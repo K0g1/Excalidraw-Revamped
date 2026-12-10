@@ -275,7 +275,12 @@ def main():
                     d.cases('primary_resize',lambda:resize(h,d,pg,folder/'Alpha.excalidraw'))
                     left=h.native_elements(pg);alpha=(folder/'Alpha.excalidraw').read_bytes()
                     ax.click('Split view','button');ax.find('Open in other pane','dialog');ax.click('Beta','button',18)
-                    right=h.eventually(lambda:next((f for f in pg.frames if f.url.startswith('chrome-extension://') and urlsplit(f.url).path.endswith('/editor-pane.html')),None),22);h.await_native(right)
+                    def secondary_frame():
+                        # Pump synchronous Playwright's event transport before reading
+                        # its cached frame list (the new frame loads asynchronously).
+                        pg.wait_for_timeout(60)
+                        return next((f for f in pg.frames if (u:=urlsplit(f.url)).scheme=='chrome-extension' and u.hostname==d.extid and u.path=='/editor-pane.html'),None)
+                    right=h.eventually(secondary_frame,22);h.await_native(right)
                     h.eventually(lambda:set(get(h.native_elements(right)))==set(get(h.stand(folder/'Beta.excalidraw')['elements'])),14)
                     right.locator('canvas.interactive').first.click(position={'x':115,'y':110},force=True)
                     d.cases('secondary_organize',lambda:organize(h,d,right,folder/'Beta.excalidraw','B-'))
