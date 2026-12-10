@@ -11,7 +11,7 @@
 
 *Revamped on Excalidraw with a sample workspace. [What was tested →](docs/VERIFICATION.md)*
 
-**Tested versions:** [Archive-specific results and their limits](docs/VERIFICATION.md) · [Screenshot of both installed panes](docs/media/installed-split.png).
+**Current beta: v0.3.0.** [Archive-specific results and their limits](docs/VERIFICATION.md) · [Screenshot of both installed panes](docs/media/installed-split.png).
 
 **Beta scope:** This is a local-first workspace, not a complete Blankpaper port. The [keyboard compatibility table](docs/keyboard-coverage.csv) distinguishes the supported shortcuts, browser-managed bindings, and features that are not implemented.
 

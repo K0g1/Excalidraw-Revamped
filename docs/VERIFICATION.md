@@ -2,6 +2,14 @@
 
 ## Cumulative v0.3.0: Organize, fit and scale, PDF crops, and folder imports
 
+The released ZIP is **26,172,251 bytes** with SHA-256 `787e2033c46f40e8341c3cd8a54aad1948004648a29de86d74fa1f4e6b336901`. All **20 installed tracks and 146 named cases passed** across three immutable runs that built byte-identical archives. [Per-track evidence (JSON)](../tests/acceptance/evidence/release-0.3.0.json).
+
+- [Cumulative run](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48674043368): all 17 original, Fit/update and PDF tracks passed. Three Map checks in this run were red; this is not an all-green full matrix.
+- [Focused Map upgrade rerun](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48674800898): both Map upgrade tracks passed with a real published v0.1.0 install and the supplemental internal C7 archive. The interaction check in this run was still red.
+- [Final Map interaction retest](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48676609081): all ten interaction cases passed, including the native second pane, saved curved routes after reopening the file, one-step Undo/Redo with proportional resize and both stale-layout cancellation guards. The settled left scene, raw file bytes and file modification time stayed unchanged during right-pane edits.
+
+These fixes changed the verification harness and synthetic fixtures, not the installation ZIP. The same digest was checked on the build job and every selected VM. They do not establish native Finder, a one-click private ZIP install, or a global optimum for every graph.
+
 The [release workflow](../.github/workflows/check.yml) adds six independent Linux desktop Chromium tracks to the fourteen below. [The PDF acceptance contract](../tests/acceptance/pdf-contract.json) covers the final installed ZIP on the live site: trusted crop drops, embedded pixels in a real file and clean Excalidraw, nested folder imports, and preserving a seeded workspace when upgrading the exact internal C7 candidate. C7 was not a release. The required real published upgrade starts with v0.1.0 in its own dedicated track. Component tests, screenshots and the test plan alone do not prove these installed workflows passed. Inspect the exact [Actions run and recorded archive hash](https://github.com/K0g1/Excalidraw-Revamped/actions/workflows/check.yml) for a given build. No native Finder integration, macOS/Windows certification or Chrome Web Store update is claimed.
 
 The [Organize and scale acceptance contract](../tests/acceptance/map-contract.json) separately checks interactions in the primary and secondary native editors, same-folder upgrade behavior, and retention of older shortcut preferences. Offline corpus and fuzz checks can catch overlaps, incorrect endpoints, or unintended mutations; they do not prove an installed renderer’s shape, zoom and autosave behavior. The workflow records test scope, version, and SHA-256 for each exact candidate.
