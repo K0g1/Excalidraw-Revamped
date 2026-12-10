@@ -6,7 +6,7 @@ TRACKS={
  'conflict':{'disk_autosave','external_conflict_preserves_both'},
  'permission':{'read_only_disk_permission_recovery'},
  'rich':{'selected_disk_board_preserves_png_and_sticky','unmodified_excalidraw_import'},
- 'organize':{'explorer_create_rename','favorites_and_templates','multiselect_drag_drop_real_files','duplicate_move_trash_restore'},
+ 'organize':{'explorer_create_rename','favorites_and_templates','multiselect_drag_drop_real_files','duplicate_move_trash_restore','new_nested_whiteboard_and_file_rename'},
  'tabs':{'pin_reorder_restore_real_tabs'},
  'performance':{'thousand_file_search','large_scene_frame_sampling'},
  'workspaces':{'two_user_selected_disk_workspaces','native_folder_permission_denial_preserves_original','automatic_return_to_drawing_other-boards'},

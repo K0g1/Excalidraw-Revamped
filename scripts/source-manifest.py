@@ -58,6 +58,7 @@ extension/workspace-worker.js
 extension/workspace.js
 scripts/check.py
 scripts/aggregate-acceptance.py
+scripts/ci-tracks.py
 scripts/make-icons.py
 scripts/package.py
 scripts/publish-release.sh

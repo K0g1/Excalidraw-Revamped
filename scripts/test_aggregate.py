@@ -22,6 +22,10 @@ class Evidence(unittest.TestCase):
         path=self.root/f'acceptance-split-{self.git}'/'observations.json';m=json.loads(path.read_text());m['cases']['split_fsa_independent_writes']['status']='blocked';m['cases'].pop('disk_autosave');m['metadata']['artifact_sha256']='c'*64;path.write_text(json.dumps(m))
         result=self.go();self.assertFalse(result['passed']);p=result['tracks']['split']['problems']
         self.assertTrue(any('blocked' in x for x in p));self.assertTrue(any('missing: disk_autosave' in x for x in p));self.assertTrue(any('digest' in x for x in p))
+    def test_partial_proof_cannot_be_reported_as_a_full_matrix(self):
+        result=mod.aggregate(self.root,self.git,self.sha,['organize']);self.assertTrue(result['passed']);self.assertFalse(result['full_matrix']);self.assertEqual(set(result['tracks']),{'organize'})
+        with self.assertRaises(ValueError):mod.aggregate(self.root,self.git,self.sha,['not-a-track'])
+        with self.assertRaises(ValueError):mod.aggregate(self.root,self.git,self.sha,[])
     def test_component_vm_sidecar_checked_even_without_full_install_receipt(self):
         p=self.root/f'acceptance-components-{self.git}'/'SHA256SUMS.txt';p.write_text('bad')
         self.assertFalse(self.go()['passed'])

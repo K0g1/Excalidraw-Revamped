@@ -361,7 +361,9 @@ def run(args):
             def folder_gate():
                 # New is deliberately relative to the selected folder. Select an
                 # actual root board first so its parent directory is the root.
-                ax.click('Beta','treeitem',8);ax.click('New…','button');ax.click('New folder',['menuitem','button']);ax.click('Name','textbox');pg.keyboard.press('Control+a');pg.keyboard.type('Temporary notes');pg.keyboard.press('Enter');eventually(lambda:(workspace/'Temporary notes').is_dir());ax.click('Temporary notes','treeitem',8,True);pg.keyboard.press('F2');ax.find('Rename','dialog');pg.keyboard.press('Control+a');pg.keyboard.type('Renamed folder');pg.keyboard.press('Enter');eventually(lambda:(workspace/'Renamed folder').is_dir());assert not (workspace/'Temporary notes').exists();return 'Created and renamed on disk via explorer keyboard actions'
+                ax.click('Beta','treeitem',8);ax.click('New…','button');ax.click('New folder',['menuitem','button']);ax.click('Name','textbox');pg.keyboard.press('Control+a');pg.keyboard.type('Temporary notes');pg.keyboard.press('Enter');eventually(lambda:(workspace/'Temporary notes').is_dir());ax.click('Temporary notes','treeitem',8,True);pg.keyboard.press('F2');ax.find('Rename','dialog');pg.keyboard.press('Control+a');pg.keyboard.type('Renamed folder');pg.keyboard.press('Enter');eventually(lambda:(workspace/'Renamed folder').is_dir() and not (workspace/'Temporary notes').exists(),16)
+                assert sorted(x.name for x in workspace.iterdir()).count('Renamed folder')==1,'Renamed directory not uniquely committed'
+                return {'created_via_user_form':True,'original_path_gone':True,'renamed_directory_on_disk':True}
             report.run('explorer_create_rename',folder_gate)
             def favorites_gate():
                 ax.click('Beta','treeitem',8,True,button='right');ax.click(['Add to favorites','Favorite'],['menuitem','menuitemcheckbox','button'],8,True);ax.click('Favorites','button');ax.find('Beta','treeitem',8,True);ax.click('Files','button');ax.click('Beta','treeitem',8,True,button='right');ax.click('Use as template',['menuitem','button']);ax.click('Templates','button');ax.find('Beta','treeitem',8,True);ax.click('Files','button');return 'Same real board appeared in Favorites and Templates, and remained on disk'
@@ -405,6 +407,20 @@ def run(args):
                 ax.click('Search files',['searchbox','textbox']);pg.keyboard.type(name);ax.click(name,'treeitem',7,True,button='right');ax.click('Move to trash',['menuitem','button']);ax.find('Move to trash?','dialog');ax.click('Move to trash','button');eventually(lambda:not dest.exists());assert base.exists();ax.click('Workspace folders','button');ax.click('Workspace trash',['menuitem','button']);ax.click('Restore '+copy.name,'button',9,True);eventually(lambda:dest.exists() and not Path(str(dest)+'.crswap').exists() and dest.read_bytes()==wanted,16)
                 ax.click('Search files',['searchbox','textbox']);pg.keyboard.press('Control+a');pg.keyboard.press('Backspace');pg.keyboard.press('Escape');return {'original_intact':True,'duplicate_moved':True,'soft_delete_restore_hash_matches':True}
             report.run('duplicate_move_trash_restore',duplicate_move_delete)
+            def create_note():
+                ax.click('Renamed folder','treeitem',8);ax.click('New…','button');ax.click('New whiteboard',['menuitem','button']);ax.click('Name','textbox');pg.keyboard.press('Control+a');pg.keyboard.type('Fresh page');pg.keyboard.press('Enter')
+                original=workspace/'Renamed folder'/'Fresh page.excalidraw'
+                def newfile():
+                    try:return original.is_file() and not Path(str(original)+'.crswap').exists() and json.loads(original.read_text()).get('type')=='excalidraw'
+                    except (OSError,ValueError):return False
+                eventually(newfile,15);ax.find('Fresh page','tab',12)
+                draw(pg,lo=(725,430),hi=(825,495));saved=eventually(lambda:material(original),14);wanted=original.read_bytes()
+                ax.click('Fresh page','treeitem',8);pg.keyboard.press('F2');ax.find('Rename','dialog');pg.keyboard.press('Control+a');pg.keyboard.type('Renamed page.excalidraw');pg.keyboard.press('Enter')
+                renamed=original.with_name('Renamed page.excalidraw')
+                eventually(lambda:renamed.is_file() and not original.exists() and renamed.read_bytes()==wanted,15)
+                ax.find('Renamed page','tab',12);return {'nested_board_created_from_native_UI':True,'named_file_rename_preserved_bytes':True,'materialized_rectangles':len(saved)}
+            if args.track=='organize' and not (workspace/'Renamed folder').is_dir():report.blocked(['new_nested_whiteboard_and_file_rename'],'An explicitly created destination folder was unavailable')
+            else:report.run('new_nested_whiteboard_and_file_rename',create_note)
             def prefs_restore():
                 ax.click('Settings','button');n=ax.find('Animate navigation','checkbox');val=lambda a: next((e['value']['value'] for e in a.get('properties',[]) if e['name']=='checked'),None);was=val(n);ax.click('Animate navigation','checkbox');now=val(ax.find('Animate navigation','checkbox'));assert now!=was;ax.click('Done','button');pg.reload(wait_until='domcontentloaded',timeout=60000);pg.locator('.excalidraw canvas').first.wait_for(state='visible',timeout=90000);ax.click('Settings','button',18);assert val(ax.find('Animate navigation','checkbox'))==now;ax.click('Done','button');return {'before':was,'after_reload':now}
             report.run('settings_persist_after_reload',prefs_restore)

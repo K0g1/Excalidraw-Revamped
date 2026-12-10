@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Produce a fixed, validated native-browser matrix. Only proof/* is intentionally partial."""
+import json,sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tests'/'acceptance'))
+from tracks import TRACKS
+PREFERRED=['conflict','organize','workspaces','components','split','rich','permission','lifecycle','basic','tabs','performance']
+def select(branch):
+    if set(PREFERRED)!=set(TRACKS)|{'components'}:raise ValueError('track inventory differs from matrix')
+    if branch.startswith('proof/'):
+        names=branch.removeprefix('proof/').split('+')
+        if len(names)!=len(set(names)) or not all(n in PREFERRED for n in names):raise ValueError('unknown proof track')
+        return names
+    return PREFERRED.copy()
+if __name__=='__main__':
+    print('tracks='+json.dumps(select(sys.argv[1]),separators=(',',':')))
