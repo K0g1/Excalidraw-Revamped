@@ -1,0 +1,517 @@
+/* Workspace engine. Loaded only by the extension service worker and its picker.
+ * Does not run on excalidraw.com. Paths are relative to a user-selected handle. */
+(() => {
+  "use strict";
+  const G = globalThis;
+  const TRASH = ".excalidraw-revamped-trash";
+  const MARK = "revamped-recycle-v1.json";
+  const BOARD = /\.excalidraw$/i;
+  const SEP = "/";
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  const memoryLocks = new Map();
+  // Names only, not handles or scene bytes. A short-lived index avoids rewalking
+  // thousands of OS entries on every keystroke; mutations invalidate immediately.
+  const searchIndex = new Map(), generations = new Map();
+  function invalidate(id) {
+    if(id.startsWith("draft:")||id==="register")return;
+    generations.set(id,(generations.get(id)||0)+1);
+    for(const [key,v] of searchIndex)if(v.id===id)searchIndex.delete(key);
+  }
+  const MAX_BOARD_BYTES = 192 * 1024 * 1024;
+  const DB_NAME = "excalidraw-revamped-vault-v1";
+  function fault(code, message, details) {
+    const error = new Error(message); error.name = "WorkspaceError"; error.code = code;
+    if (details) error.details = details;
+    return error;
+  }
+  function translate(e) {
+    if (e?.name === "WorkspaceError") return e;
+    const table = {
+      AbortError: ["CANCELLED", "Selection or operation canceled."],
+      NotAllowedError: ["PERMISSION", "Folder access was not granted. Reconnect the workspace."],
+      SecurityError: ["PERMISSION", "Chrome blocked access to this folder."],
+      NotFoundError: ["NOT_FOUND", "The file or folder no longer exists at this path."],
+      TypeMismatchError: ["WRONG_KIND", "A file and a folder cannot share this name."],
+      NoModificationAllowedError: ["BUSY", "Another writer is using this file or the folder is not empty."],
+      InvalidModificationError: ["BUSY", "The folder is not empty or the file is in use."],
+      QuotaExceededError: ["QUOTA", "The disk or browser storage is full. Your original has been retained where possible."],
+      NotReadableError: ["CONFLICT", "The file changed or became unreadable during this operation."],
+      InvalidStateError: ["BUSY", "Chrome could not complete the file operation. Try again."],
+      DataError: ["STORAGE", "Chrome could not persist workspace data."],
+    };
+    const x = table[e?.name];
+    return fault(x?.[0] || "IO", x?.[1] || String(e?.message || "The file operation failed.").slice(0, 360));
+  }
+  const part = (s) => {
+    if (typeof s !== "string" || !s || s.length > 255 || /^[.]/u.test(s) ||
+        /[.\s]$/u.test(s) || /[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(s) ||
+        /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(s)) {
+      throw fault("INVALID_PATH", "Choose a visible file or folder name without path separators or reserved characters.");
+    }
+    return s;
+  };
+  const path = (s, allowRoot = false) => {
+    if (s === "" && allowRoot) return "";
+    if (typeof s !== "string" || !s || s.length > 4096) throw fault("INVALID_PATH", "Expected a relative workspace path.");
+    s.split(SEP).forEach(part);
+    return s;
+  };
+  const join = (a,b) => a ? a + SEP + b : b;
+  const leaf = p => p.slice(p.lastIndexOf(SEP) + 1);
+  const dir = p => p.includes(SEP) ? p.slice(0, p.lastIndexOf(SEP)) : "";
+  const record = (p,kind) => ({ path:p, name:leaf(p), kind });
+  const boardPath = (p) => { path(p); if (!BOARD.test(p)) throw fault("UNSUPPORTED", "Only .excalidraw boards can be opened or changed."); return p; };
+  const namedBoard = (p) => path(BOARD.test(path(p)) ? p : p + ".excalidraw");
+  const blankScene = () => ({ type:"excalidraw", version:2, source:"https://excalidraw.com", elements:[], appState:{ viewBackgroundColor:"#ffffff" }, files:{} });
+  function checkScene(v) {
+    if (!v || v.type !== "excalidraw" || !Array.isArray(v.elements) ||
+        (v.files != null && (typeof v.files !== "object" || Array.isArray(v.files))) ||
+        (v.appState != null && (typeof v.appState !== "object" || Array.isArray(v.appState)))) {
+      throw fault("INVALID_SCENE", "This is not a standard .excalidraw board. The original was not replaced.");
+    }
+    return v;
+  }
+  const checkLimit = (n) => { if (n > MAX_BOARD_BYTES) throw fault("TOO_LARGE","This board exceeds the 192 MiB safety limit. Use native Excalidraw import/export for this file."); };
+  function encode(scene) {
+    checkScene(scene);
+    const blob = new Blob([JSON.stringify(scene)], {type:"application/json"}); checkLimit(blob.size); return blob;
+  }
+  const yieldTask = () => new Promise(resolve => setTimeout(resolve,0));
+  const uuid = () => G.crypto.randomUUID();
+  const iso = () => new Date().toISOString();
+  const stamp = () => iso().slice(0,19).replace("T"," ").replaceAll(":","-");
+  const formatHash = buf => Array.from(new Uint8Array(buf), x => x.toString(16).padStart(2, "0")).join("");
+  async function sign(blob) {
+    checkLimit(blob.size);
+    return String(blob.size) + ":" + formatHash(await G.crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
+  }
+  async function find(parent, name) {
+    try { return await parent.getFileHandle(name); } catch (e) {
+      if (e.name === "NotFoundError") return null;
+      if (e.name !== "TypeMismatchError") throw e;
+      try { return await parent.getDirectoryHandle(name); } catch (d) {
+        if (d.name === "NotFoundError") return null; throw d;
+      }
+    }
+  }
+  const existsError = name => fault("EXISTS", "An entry named “" + name + "” already exists. Choose another name.");
+  const copyLabel = (name, postfix, n) => {
+    const ext = BOARD.test(name) ? name.slice(-10) : "";
+    const base = ext ? name.slice(0,-10) : name;
+    const suffix = " (" + postfix + (n ? " " + (n+1) : "") + ")" + ext;
+    return base.slice(0, Math.max(1, 250 - suffix.length)) + suffix;
+  };
+  async function availableName(parent, src, postfix) {
+    for (let i=0;i<10000;i++) { const n = copyLabel(src,postfix,i); if (!(await find(parent,n))) return n; }
+    throw fault("EXISTS", "There are too many similarly named copies. Choose a different name.");
+  }
+  async function checkContained(root, child, relative) {
+    // resolve() returns null for handles outside the chosen tree. Chrome doesn't expose OS symlink metadata.
+    if (typeof root.resolve !== "function") throw fault("UNSUPPORTED", "This browser cannot verify folder containment.");
+    const resolved = await root.resolve(child);
+    const parts=relative!==undefined?relative.split("/").filter(Boolean):null;
+    if (!resolved || (parts && (resolved.length !== parts.length || resolved.some((v,i)=>v.normalize("NFC")!==parts[i].normalize("NFC"))))) {
+      throw fault("PERMISSION", "The selected entry no longer resolves inside the workspace.");
+    }
+  }
+  async function writeBlob(handle,blob, preClose) {
+    const stream = await handle.createWritable({ mode:"exclusive" });
+    let done=false;
+    try {
+      if (preClose) await preClose(); // recheck after obtaining Chrome's writable lease
+      await stream.write(blob);
+      if (preClose) await preClose(); // an editor outside Chrome may have changed the original meanwhile
+      await stream.close(); done=true;
+    } finally {
+      if (!done) { try { await stream.abort(); } catch { /* original error is authoritative */ } }
+    }
+  }
+  async function newFile(parent, name, blob) {
+    if (await find(parent,name)) throw existsError(name);
+    // The native picker API has no O_EXCL. Use an origin-wide lock (outer caller), and
+    // never truncate a nonempty file that appeared after the existence check.
+    const f = await parent.getFileHandle(name,{create:true});
+    const check = async () => { if ((await f.getFile()).size !== 0) throw existsError(name); };
+    try {await writeBlob(f,blob,check);}
+    catch(e) {
+      const error=translate(e);
+      // No O_EXCL or atomic ownership test: do not delete a path another program may
+      // have just created, even if it currently reads as empty.
+      throw fault(error.code,error.message+" Check the new destination before trying again.",{partial:true,destinationName:name});
+    }
+    return f;
+  }
+
+  class Database {
+    constructor(db) { this.db=db; }
+    static async open() {
+      if (!G.indexedDB) throw fault("STORAGE", "IndexedDB is unavailable in this browser.");
+      const r = G.indexedDB.open(DB_NAME,1);
+      return new Promise((resolve,reject) => {
+        r.onupgradeneeded = () => {
+          const db=r.result;
+          for (const s of ["roots","meta","tickets","trash","drafts"]) {
+            if (!db.objectStoreNames.contains(s)) db.createObjectStore(s);
+          }
+        };
+        r.onsuccess=()=> {r.result.onversionchange=()=>r.result.close();resolve(new Database(r.result));};
+        r.onerror=()=>reject(r.error); r.onblocked=()=>reject(fault("BUSY","Close other extension pages and reopen this workspace."));
+      });
+    }
+    tx(table,mode,op) {
+      return new Promise((resolve,reject) => {
+        const tx=this.db.transaction(table,mode);
+        let req;
+        try { req=op(tx.objectStore(table)); } catch(e) { tx.abort(); reject(e); return; }
+        tx.oncomplete=()=>resolve(req?.result); tx.onerror=()=>reject(tx.error || req?.error); tx.onabort=()=>reject(tx.error || req?.error || fault("STORAGE","Storage transaction canceled."));
+      });
+    }
+    get(t,k) { return this.tx(t,"readonly",s=>s.get(k)); }
+    put(t,k,v) { return this.tx(t,"readwrite",s=>s.put(v,k)); }
+    del(t,k) { return this.tx(t,"readwrite",s=>s.delete(k)); }
+    all(t) { return this.tx(t,"readonly",s=>s.getAll()); }
+    prefix(t,keys) { const range=IDBKeyRange.bound(keys,[...keys,[]],false,true);return this.tx(t,"readonly",s=>s.getAll(range)); }
+  }
+  async function underLock(id,fn) {
+    const key="revamped-workspace-"+id;
+    const task=async()=>{invalidate(id);try{return await fn();}finally{invalidate(id);}};
+    if (G.navigator?.locks?.request) return G.navigator.locks.request(key,{mode:"exclusive"},task);
+    // Fallback serializes within this worker when Web Locks isn't exposed.
+    const prev=memoryLocks.get(key)||Promise.resolve(), cur=prev.catch(()=>{}).then(task);
+    memoryLocks.set(key,cur);
+    try { return await cur; } finally { if (memoryLocks.get(key)===cur) memoryLocks.delete(key); }
+  }
+  class Manager {
+    constructor(db, row=null) { this.db=db; this.row=row; }
+    static async open(db, id) {
+      if (id === undefined) id=await db.get("meta","lastWorkspace");
+      return new Manager(db,id ? await db.get("roots",id) || null : null);
+    }
+    get activeId(){return this.row?.id||null;}
+    get activeName(){return this.row?.name||"";}
+    state(){return {activeId:this.activeId,activeName:this.activeName};}
+    async workspaces(){return (await this.db.all("roots")).map(({id,name})=>({id,name,active:id===this.activeId})).sort((a,b)=>collator.compare(a.name,b.name));}
+    async attach(handle) {
+      if (handle?.kind!=="directory" || typeof handle.queryPermission!=="function") throw fault("INVALID_PATH","Choose a local folder.");
+      if (await handle.queryPermission({mode:"readwrite"})!=="granted") throw fault("PERMISSION","Read and write access is required.");
+      // Persist and deduplicate only inside the extension's origin, never the host web page's IDB.
+      return underLock("register",async()=>{
+        let row;
+        for (const r of await this.db.all("roots")) {
+          try { if (await handle.isSameEntry(r.handle)) { row=r;break; } } catch { /* an offline/removed root is not this root */ }
+        }
+        row={ id:row?.id||uuid(), name:handle.name||"Workspace", handle };
+        await this.db.put("roots",row.id,row);
+        await this.use(row.id);
+        return this.state();
+      });
+    }
+    async use(id) {
+      const row=await this.db.get("roots",id);
+      if (!row) throw fault("NOT_FOUND","This workspace is no longer registered.");
+      this.row=row; await this.db.put("meta","lastWorkspace",id); return this.state();
+    }
+    root() { if (!this.row) throw fault("NO_WORKSPACE","Choose a workspace folder first."); return this.row.handle; }
+    async permission(request=false) {
+      const h=this.root();
+      return request ? h.requestPermission({mode:"readwrite"}) : h.queryPermission({mode:"readwrite"});
+    }
+    async allowed(write=false) {
+      const h=this.root();
+      if (await h.queryPermission({mode:write?"readwrite":"read"})!=="granted") throw fault("PERMISSION","Reconnect this workspace to grant folder access.");
+      return h;
+    }
+    async folder(p="") {
+      path(p,true); const root=this.root(); let h=root;
+      if (p) for (const segment of p.split(SEP)) h=await h.getDirectoryHandle(segment);
+      if (p) await checkContained(root,h,p);
+      return h;
+    }
+    async entry(p) {
+      path(p); const parent=await this.folder(dir(p)), h=await find(parent,leaf(p));
+      if (!h) throw fault("NOT_FOUND","This entry no longer exists.");
+      await checkContained(this.root(),h,p); if(h.kind==="file") boardPath(p);
+      return {parent,h};
+    }
+    async list(p="",signal) {
+      await this.allowed(); const d=await this.folder(p), result=[];let count=0;
+      for await (const [name,h] of d.entries()) {
+        if(++count%64===0 && signal?.aborted)throw fault("CANCELLED","Search canceled.");
+        if (name.startsWith(".") || (h.kind==="file" && !BOARD.test(name))) continue;
+        try {part(name);} catch {continue;}
+        result.push(record(join(p,name),h.kind));
+      }
+      return result.sort((a,b)=>(a.kind!==b.kind ? (a.kind==="directory"?-1:1) : collator.compare(a.name,b.name)));
+    }
+    async search(query,opts={}) {
+      if(typeof query!=="string" || query.length>1024) throw fault("INVALID_PATH","Enter a shorter search.");
+      const needle=query.trim().toLocaleLowerCase(); if(!needle) return [];
+      if(opts.signal?.aborted)throw fault("CANCELLED","Search canceled.");
+      await this.allowed();
+      const limit=Math.min(10000,Math.max(1,Number(opts.limit)||250)),base=path(opts.dir||"",true),id=this.activeId;
+      const key=JSON.stringify([id,base]),existing=searchIndex.get(key),start=Date.now(),generation=generations.get(id)||0;
+      const match=(rows)=>{const result=[];for(const r of rows)if(r.path.toLocaleLowerCase().includes(needle)){result.push(r);if(result.length>=limit)break;}return result;};
+      if(existing && existing.expires>start)return match(existing.rows);
+      const todo=[base],rows=[],first=[];let cacheable=true;
+      for (let ix=0;ix<todo.length;ix++) {
+        if (opts.signal?.aborted) throw fault("CANCELLED","Search canceled.");
+        let entries;
+        try { entries=await this.list(todo[ix],opts.signal); } catch(e) {
+          if(ix>0 && (e.name==="NotFoundError"||e.code==="NOT_FOUND")) continue; throw e;
+        }
+        for (const e of entries) {
+          if(cacheable) {rows.push(e);if(rows.length>50000){cacheable=false;rows.length=0;}}
+          if(first.length<limit && e.path.toLocaleLowerCase().includes(needle))first.push(e);
+          if(e.kind==="directory")todo.push(e.path);
+        }
+        if(!cacheable&&first.length>=limit)return first;
+        if(ix%16===15)await yieldTask();
+      }
+      if(cacheable&&(generations.get(id)||0)===generation){
+        searchIndex.set(key,{id,rows,expires:Date.now()+3500});while(searchIndex.size>3)searchIndex.delete(searchIndex.keys().next().value);
+      }
+      return first;
+    }
+    async read(p) {
+      boardPath(p); await this.allowed(); const {h}=await this.entry(p), f=await h.getFile();checkLimit(f.size);
+      const bytes=await f.arrayBuffer();
+      let scene; try {scene=JSON.parse(new TextDecoder().decode(bytes));} catch {throw fault("INVALID_SCENE","This board is not valid JSON. The original was not changed.");}
+      checkScene(scene);
+      return {scene,revision:bytes.byteLength+":"+formatHash(await G.crypto.subtle.digest("SHA-256",bytes))};
+    }
+    async changed(p,revision) {
+      boardPath(p); await this.allowed();
+      try { const {h}=await this.entry(p), f=await h.getFile();
+        if (typeof revision!=="string" || !revision.startsWith(f.size+":")) return true;
+        return (await sign(f))!==revision;
+      } catch(e) {if (e.code==="NOT_FOUND"||e.name==="NotFoundError"||e.name==="TypeMismatchError") return true; throw e;}
+    }
+    async createFile(p,scene=blankScene()) {
+      p=namedBoard(p); const blob=encode(scene); await this.allowed(true);
+      return underLock(this.activeId,async()=>{const d=await this.folder(dir(p));await newFile(d,leaf(p),blob);return record(p,"file");});
+    }
+    async createFolder(p) {
+      path(p); await this.allowed(true);
+      return underLock(this.activeId,async()=>{const d=await this.folder(dir(p)); if(await find(d,leaf(p))) throw existsError(leaf(p)); await d.getDirectoryHandle(leaf(p),{create:true});return record(p,"directory");});
+    }
+    async save(p,scene,expectedRevision) {
+      boardPath(p); const blob=encode(scene);
+      if (typeof expectedRevision!=="string" || !/^\d+:[a-f\d]{64}$/.test(expectedRevision)) throw fault("CONFLICT","Open the current disk version before saving.");
+      await this.allowed(true);
+      return underLock(this.activeId,async()=>{
+        let h;try {({h}=await this.entry(p));} catch(e) {if(e.code==="NOT_FOUND"||e.name==="NotFoundError") throw fault("CONFLICT","The original was removed or renamed. Save a separate copy."); throw e;}
+        const current=async()=>{
+          // Re-resolve by name too: an external app can replace a path rather than edit in place.
+          const other=await find(await this.folder(dir(p)),leaf(p));
+          if (!other || other.kind!=="file" || !(await h.isSameEntry(other))) throw fault("CONFLICT","The file was replaced on disk. Save a separate copy.");
+          if ((await sign(await other.getFile()))!==expectedRevision) throw fault("CONFLICT","The file changed on disk. Your version was not written over it.");
+        };
+        await current();
+        const revision=await sign(blob);
+        if(revision!==expectedRevision) {
+          await writeBlob(h,blob,current);
+          if ((await sign(await h.getFile()))!==revision) throw fault("CONFLICT","A separate writer changed the file during save. Keep your version as a separate copy.");
+        }
+        return {revision};
+      });
+    }
+    async saveCopy(p,scene) {
+      boardPath(p);const blob=encode(scene);await this.allowed(true);
+      return underLock(this.activeId,async()=>{const d=await this.folder(dir(p)),name=await availableName(d,leaf(p),"recovered "+stamp());await newFile(d,name,blob);return record(join(dir(p),name),"file");});
+    }
+    async snapshot(h) {
+      const tree=[];
+      const scan=async(entry,rel,depth)=>{
+        if(depth>100) throw fault("TOO_DEEP","This folder is nested too deeply to move safely.");
+        await checkContained(this.root(),entry);
+        if (entry.kind==="file") {const f=await entry.getFile(); tree.push({rel,kind:"file",h:entry,size:f.size,revision:await sign(f)});return;}
+        tree.push({rel,kind:"directory",h:entry});
+        for await(const [name,child] of entry.entries()) {
+          if (name.startsWith(".") || (child.kind==="file"&&!BOARD.test(name))) throw fault("MIXED_FOLDER","This folder contains hidden or non-board files. Manage it in your system file manager instead.");
+          part(name);await scan(child,join(rel,name),depth+1);
+        }
+      };
+      await scan(h,"",0);return tree;
+    }
+    async verify(h,original) {
+      const now=await this.snapshot(h),expected=new Map(original.map(e=>[e.rel,e]));
+      if (now.length!==expected.size || now.some(e=>{const was=expected.get(e.rel);return !was||was.kind!==e.kind||e.revision!==was.revision;})) {
+        throw fault("CONFLICT","The folder changed during the operation. Both copies were left in place.");
+      }
+    }
+    async transfer(src, srcParent, dstParent, dstName, removeSource, initial) {
+      if (await find(dstParent,dstName)) throw existsError(dstName);
+      const snap=initial||await this.snapshot(src);
+      const copied=new Map(), originals=new Map(snap.map(e=>[e.rel,e.h])), removed=[]; let dst;
+      try {
+        for (const e of snap) {
+          const parent=e.rel ? copied.get(dir(e.rel)) : dstParent, name=e.rel ? leaf(e.rel):dstName;
+          if (await find(parent,name)) throw existsError(name);
+          if(e.kind==="file") {
+            const file=await e.h.getFile();
+            if(await sign(file)!==e.revision)throw fault("CONFLICT","Source changed during copy.");
+            const n=await newFile(parent,name,file);copied.set(e.rel,n);if(!e.rel)dst=n;
+          } else {
+            const n=await parent.getDirectoryHandle(name,{create:true});copied.set(e.rel,n);if(!e.rel)dst=n;
+          }
+        }
+        await this.verify(dst,snap);
+        if(!removeSource)return dst;
+        await this.verify(src,snap);
+        // Never recursively unlink a live tree. Unexpected new entries survive; a partial move
+        // is recoverable because a full, hash-verified destination already exists.
+        for (const e of snap.filter(x=>x.kind==="file")) {
+          const owner=e.rel?originals.get(dir(e.rel)):srcParent;
+          const name=e.rel?leaf(e.rel):src.name;
+          const current=await find(owner,name), backup=copied.get(e.rel);
+          if(!current || current.kind!=="file" || !(await current.isSameEntry(e.h)) || await sign(await current.getFile())!==e.revision || await sign(await backup.getFile())!==e.revision) {
+            throw fault("CONFLICT","Source or destination changed during move. No further entries were removed.");
+          }
+          await owner.removeEntry(name,{recursive:false});removed.push(e);
+        }
+        const dirs=snap.filter(e=>e.kind==="directory").reverse();
+        for (const e of dirs) {
+          const owner=e.rel ? originals.get(dir(e.rel)):srcParent;
+          const name=e.rel?leaf(e.rel):src.name;
+          const current=await find(owner,name);
+          if (!current||!(await current.isSameEntry(e.h))) throw fault("CONFLICT","A folder was replaced during the move.");
+          // recursive:false is intentional even after verifying the snapshot.
+          await owner.removeEntry(name,{recursive:false});removed.push(e);
+        }
+        return dst;
+      } catch(e) {
+        if(dst) {
+          const original=translate(e);
+          let rolledBack=0, skipped=0;
+          if(removed.length&&src.kind==="directory"){
+            // Reverse only confirmed removals. Never replace newly created source files
+            // or write into a source folder whose identity changed outside the app.
+            try {
+              const rootNow=await find(srcParent,src.name);
+              if(!rootNow||!(await src.isSameEntry(rootNow)))throw fault("CONFLICT","Source location changed.");
+              const rebuilt=new Map([["",rootNow]]);
+              const removedDirs=new Set(removed.filter(e=>e.kind==="directory").map(e=>e.rel));
+              for(const e of snap.filter(e=>e.rel&&e.kind==="directory")){
+                const parent=rebuilt.get(dir(e.rel));
+                if(!parent){skipped++;continue;}
+                const name=leaf(e.rel),current=await find(parent,name);
+                if(removedDirs.has(e.rel)){
+                  if(current){skipped++;continue;}
+                  rebuilt.set(e.rel,await parent.getDirectoryHandle(name,{create:true}));rolledBack++;
+                }else if(current&&await current.isSameEntry(e.h)){rebuilt.set(e.rel,current);}
+              }
+              for(const e of removed.filter(e=>e.kind==="file")){
+                const parent=rebuilt.get(dir(e.rel)),name=leaf(e.rel),backup=copied.get(e.rel);
+                if(!parent||!backup||await find(parent,name)){skipped++;continue;}
+                const blob=await backup.getFile();
+                if(await sign(blob)!==e.revision){skipped++;continue;}
+                await newFile(parent,name,blob);rolledBack++;
+              }
+            }catch{skipped++;}
+          }
+          const note=removed.length?(skipped?" Unchanged items were restored where possible; check both folders.":" Removed source entries were restored without overwriting changes."):"";
+          throw fault(original.code,original.message+note+" Destination copies were retained for recovery.",{partial:true,destinationName:dstName,rolledBack,skipped});
+        }
+        throw e;
+      }
+    }
+    async reorder(p,destDir,destName,move,duplicate) {
+      path(p);path(destDir,true);if(destName!==undefined)part(destName);await this.allowed(true);
+      return underLock(this.activeId,async()=>{
+        const {h,parent}=await this.entry(p),to=await this.folder(destDir);
+        // Resolve handles, not only textual path: covers case-insensitive volumes.
+        if (h.kind==="directory" && typeof h.resolve==="function" && await h.resolve(to)!==null) throw fault("INVALID_PATH","A folder cannot be moved or copied into itself.");
+        let name=destName || h.name;
+        if(h.kind==="file" && !BOARD.test(name)) name=part(name+".excalidraw");
+        if(!duplicate && join(destDir,name)===p)return record(p,h.kind);
+        if(duplicate && await find(to,name))name=await availableName(to,name,"copy");
+        await this.transfer(h,parent,to,name,move);
+        return record(join(destDir,name),h.kind);
+      });
+    }
+    rename(p,name){part(name);return this.reorder(p,dir(p),name,true,false);}
+    move(p,destDir){return this.reorder(p,destDir,undefined,true,false);}
+    duplicate(p,destDir=dir(p)){return this.reorder(p,destDir,undefined,false,true);}
+    async recycleRoot() {
+      const root=this.root();let h=await find(root,TRASH);
+      if(!h) {
+        h=await root.getDirectoryHandle(TRASH,{create:true});
+        await newFile(h,MARK,new Blob([JSON.stringify({format:"excalidraw-revamped/trash",version:1})]));
+      }
+      if(h.kind!=="directory")throw fault("EXISTS","The recovery-folder name is already in use.");
+      const marker=await find(h,MARK);
+      if(!marker||marker.kind!=="file")throw fault("EXISTS","An unrelated folder already uses the recovery-folder name.");
+      const f=await marker.getFile();
+      if(f.size>1024) throw fault("EXISTS","The recovery folder could not be verified.");
+      let parsed;try{parsed=JSON.parse(await f.text());}catch{}
+      if(parsed?.format!=="excalidraw-revamped/trash"||parsed.version!==1)throw fault("EXISTS","The recovery folder could not be verified.");
+      return h;
+    }
+    async remove(p) {
+      path(p);await this.allowed(true);
+      return underLock(this.activeId,async()=>{
+        const {h,parent}=await this.entry(p),initial=await this.snapshot(h);
+        const vault=await this.recycleRoot(), token=uuid();
+        const bin=await vault.getDirectoryHandle(token,{create:true});
+        const r={token,workspaceId:this.activeId,originalPath:p,path:p,kind:h.kind,recoveryPath:TRASH+"/"+token+"/"+h.name,removedAt:iso(),state:"pending"};
+        await this.db.put("trash",token,r);
+        // Write a manifest next to the copy; projects stay recoverable after uninstall.
+        await newFile(bin,".recovery.json",new Blob([JSON.stringify({originalPath:p,removedAt:r.removedAt,kind:r.kind},null,2)]));
+        await this.transfer(h,parent,bin,h.name,true,initial);
+        r.state="removed";await this.db.put("trash",token,r);return r;
+      });
+    }
+    async listTrash(){return (await this.db.all("trash")).filter(r=>r.workspaceId===this.activeId && r.state!=="restored").sort((a,b)=>b.removedAt.localeCompare(a.removedAt));}
+    async restore(token) {
+      if(typeof token!=="string"||token.length>100)throw fault("INVALID_PATH","Invalid restore token.");
+      await this.allowed(true);
+      return underLock(this.activeId,async()=>{
+        const r=await this.db.get("trash",token);
+        if(!r||r.workspaceId!==this.activeId||r.state!=="removed")throw fault("NOT_FOUND","This recovery item is not available.");
+        const base=leaf(r.originalPath), to=await this.folder(dir(r.originalPath)), bin=await (await this.recycleRoot()).getDirectoryHandle(token), h=await find(bin,base);
+        if(!h)throw fault("NOT_FOUND","The recovery copy is missing.");
+        const name=await find(to,base)?await availableName(to,base,"restored"):base;
+        await this.transfer(h,bin,to,name,false); // recovery backup remains on disk
+        await this.db.put("trash",token,{...r,state:"restored"});
+        return record(join(dir(r.originalPath),name),h.kind);
+      });
+    }
+    draftPrefix(p) { boardPath(p);this.root();return [this.activeId,p]; }
+    async keepDraft(p,scene,revision,actor) {
+      // Fully local; a revoked disk permission must not prevent saving a recovery draft.
+      const prefix=this.draftPrefix(p),blob=encode(scene);
+      if(typeof revision!=="string"||!/^\d+:[a-f\d]{64}$/.test(revision))throw fault("CONFLICT","A recovery draft needs the board revision it was based on.");
+      const r={workspaceId:this.activeId,path:p,actor,token:uuid(),modifiedAt:iso(),revision,blob};
+      await underLock("draft:"+this.activeId+":"+p,()=>this.db.put("drafts",[...prefix,actor],r));
+      return {token:r.token,modifiedAt:r.modifiedAt};
+    }
+    async draftRecords(p) {return this.db.prefix("drafts",this.draftPrefix(p));}
+    async getDraft(p,actor,live=async()=>false) {
+      const rows=await this.draftRecords(p),own=rows.find(x=>x.actor===actor);
+      let chosen=own;
+      if(!chosen)for(const r of rows.sort((a,b)=>b.modifiedAt.localeCompare(a.modifiedAt))) {
+        if(!await live(r.actor)){chosen=r;break;}
+      }
+      if(!chosen)return null;
+      const v=JSON.parse(await chosen.blob.text());
+      return {scene:checkScene(v),revision:chosen.revision,modifiedAt:chosen.modifiedAt,token:chosen.token,own:chosen.actor===actor};
+    }
+    async clearDraft(p,token,actor,live=async()=>false) {
+      if(token!=null&&(typeof token!=="string"||token.length>100))throw fault("INVALID_PATH","Invalid recovery token.");
+      const prefix=this.draftPrefix(p);
+      return underLock("draft:"+this.activeId+":"+p,async()=>{
+        const rows=await this.draftRecords(p);
+        const r=token?rows.find(x=>x.token===token):rows.find(x=>x.actor===actor);
+        if(!r || (r.actor!==actor && await live(r.actor)))return false;
+        await this.db.del("drafts",[...prefix,r.actor]);return true;
+      });
+    }
+    metaKey(key) {
+      if(!this.activeId)throw fault("NO_WORKSPACE","Choose a workspace folder first.");
+      if(typeof key!=="string" || !key || key.length>180)throw fault("INVALID_PATH","Invalid workspace setting name.");return ["workspace",this.activeId,key];
+    }
+    async getMeta(k,fallback=null){const value=await this.db.get("meta",this.metaKey(k));return value===undefined?fallback:value;}
+    async setMeta(k,v){const text=JSON.stringify(v);if(typeof text!=="string"||text.length>500000)throw fault("TOO_LARGE","Workspace settings are too large.");await this.db.put("meta",this.metaKey(k),v);return true;}
+  }
+  Object.defineProperty(G,"RevWorkspaceCore",{value:Object.freeze({Manager,Database,translate,fault,blankScene,TRASH,MAX_BOARD_BYTES}),configurable:true});
+})();

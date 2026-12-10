@@ -1,0 +1,16 @@
+# File-system workspaces and personal scratch material do not belong in the repo.
+node_modules/
+__pycache__/
+*.pyc
+dist/
+.local/
+test-results/
+playwright-report/
+coverage/
+.DS_Store
+*.swp
+.env
+.env.*
+
+# Rebuild the pinned second renderer with editor-deps/build.mjs.
+extension/editor-vendor/

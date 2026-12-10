@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Only called after the release marker is committed on main. Do not run from PR builds.
+set -euo pipefail
+: "${GITHUB_REPOSITORY:?}" "${GITHUB_SHA:?}" "${RUNNER_TEMP:?}" "${GH_TOKEN:?}"
+[[ "$GITHUB_REPOSITORY" == 'K0g1/Excalidraw-Revamped' ]] || { printf 'Refusing other repositories.\n' >&2; exit 1; }
+[[ "${GITHUB_REF:-}" == 'refs/heads/main' ]] || { printf 'main only.\n' >&2; exit 1; }
+python3 scripts/release-gate.py
+version=$(python3 -c 'import json; print(json.load(open("extension/manifest.json"))["version"])')
+tag="v${version}"
+zip="excalidraw-revamped-${tag}.zip"
+# Never delete, overwrite assets on, or retarget a pre-existing tag / release.
+if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+  printf 'Release %s already exists; inspect it before retrying.\n' "$tag" >&2; exit 1
+fi
+# Auth errors do not qualify as an absent tag. Preserve any pre-existing tag.
+existing_refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
+if grep -Fxq "refs/tags/$tag" <<< "$existing_refs"; then
+  printf 'Tag %s already exists; release not created.\n' "$tag" >&2; exit 1
+fi
+gh release create "$tag" "dist/$zip" dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "Excalidraw Revamped $tag" --notes-file "docs/releases/$version.md"
+verify=$(mktemp -d "$RUNNER_TEMP/rev-release.XXXXXX")
+gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$verify" --pattern "$zip" --pattern SHA256SUMS.txt
+cmp "dist/$zip" "$verify/$zip"
+cmp dist/SHA256SUMS.txt "$verify/SHA256SUMS.txt"
+(cd "$verify" && sha256sum -c SHA256SUMS.txt)
+[[ $(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish --jq '[.isDraft,.targetCommitish] | @tsv') == "true"$'\t'"$GITHUB_SHA" ]]
+gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+[[ $(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName --jq '[.isDraft,.tagName] | @tsv') == "false"$'\t'"$tag" ]]
+actual=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')
+[[ "$actual" == "$GITHUB_SHA" ]] || { printf 'Published tag mismatch; inspect release.\n' >&2; exit 1; }
+gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets --jq '{url,tagName,assets:[.assets[]|{name,size,digest}]}'

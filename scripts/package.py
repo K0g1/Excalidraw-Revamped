@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Validate the declared Chrome package and build a byte-reproducible install ZIP.
+
+Python standard library only. Paths in this file are resolved relative to the checkout,
+not the caller's working directory. No git metadata, user files or timestamps enter it.
+"""
+from __future__ import annotations
+import argparse
+from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
+import re
+import struct
+import sys
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+EXT = ROOT / 'extension'
+HOST = 'https://excalidraw.com/*'
+
+class InvalidPackage(ValueError):
+    pass
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise InvalidPackage(message)
+
+@dataclass(frozen=True)
+class Result:
+    version: str
+    files: tuple[tuple[str, bytes], ...]
+
+def validate(root: Path = EXT) -> Result:
+    require(not root.is_symlink(), 'extension directory cannot be a symbolic link')
+    manifest_file = root / 'manifest.json'
+    require(manifest_file.is_file() and not manifest_file.is_symlink(), 'missing regular manifest.json')
+    m = json.loads(manifest_file.read_text('utf-8'))
+    require(m.get('manifest_version') == 3, 'only a Manifest V3 package is expected')
+    version = m.get('version', '')
+    require(isinstance(version, str) and bool(re.fullmatch(r'(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)', version)), 'expected numeric x.y.z version')
+    require(all(int(p) <= 65535 for p in version.split('.')) and any(int(p) for p in version.split('.')), 'invalid Chrome version')
+    require(set(m.get('permissions', [])).issubset({'storage'}), 'undeclared permission expansion')
+    require(not m.get('host_permissions') and not m.get('optional_host_permissions') and not m.get('optional_permissions'), 'unexpected broad host or optional permissions')
+    require(not m.get('externally_connectable') and not m.get('update_url'), 'no external messaging/update URL expected')
+    require(isinstance(m.get('description'), str) and 0 < len(m['description']) <= 132, 'invalid manifest description length')
+    paths = {'manifest.json'}
+    scripts = m.get('content_scripts', [])
+    require(isinstance(scripts, list) and len(scripts) >= 2, 'missing content scripts')
+    for cs in scripts:
+        require(cs.get('matches') == [HOST], 'content script access must be limited to the exact Excalidraw host')
+        require(cs.get('world', 'ISOLATED') in {'MAIN', 'ISOLATED'}, 'unknown content script world')
+        require(not cs.get('match_about_blank') and not cs.get('match_origin_as_fallback'), 'unexpected fallback origins')
+        if cs.get('world') == 'MAIN':
+            require(cs.get('js') == ['editor-core.js', 'editor-main.js'] and not cs.get('css'), 'only the editor bridge runs in MAIN')
+        paths.update(cs.get('js', [])); paths.update(cs.get('css', []))
+    for resource in m.get('web_accessible_resources', []):
+        require(resource.get('matches') == [HOST] and not resource.get('extension_ids'), 'web-accessible resource exposed to another site/extension')
+        paths.update(resource['resources'])
+    if 'background' in m:
+        paths.add(m['background']['service_worker'])
+    if m.get('action', {}).get('default_popup'):
+        paths.add(m['action']['default_popup'])
+    icons = m.get('icons', {})
+    require(set(icons) >= {'16','32','48','128'}, 'missing Chrome icon sizes')
+    paths.update(icons.values())
+    for p in paths:
+        require(isinstance(p,str) and p and p == PurePosixPath(p).as_posix() and not p.startswith(('/', '.')) and not any(x in p for x in ('..','\\','*','?',':','\x00')), f'unsafe package reference: {p!r}')
+        fp = root / p
+        require(fp.is_file() and not fp.is_symlink(), f'missing regular package file: {p}')
+    payload = []
+    allowed_extensions = {'.js','.mjs','.css','.html','.json','.png','.svg','.woff2','.woff','.ttf','.txt','.wasm','.gif','.webp','.jpg','.jpeg','.ico'}
+    for fp in sorted(root.rglob('*')):
+        rel = fp.relative_to(root).as_posix()
+        require(not fp.is_symlink(), f'symlink not allowed in package: {rel}')
+        require(not any(s.startswith('.') or s.lower() in {'node_modules','__pycache__'} for s in fp.relative_to(root).parts), f'unexpected hidden/build path in extension: {rel}')
+        if fp.is_dir():
+            continue
+        require(fp.is_file() and fp.suffix.lower() in allowed_extensions, f'unexpected file in extension: {rel}')
+        data = fp.read_bytes(); require(bool(data), f'empty package file: {rel}')
+        if fp.suffix == '.html':
+            require(not re.search(rb'<script\s[^>]*src\s*=\s*[\"\']\s*(?:https?:|//)', data,re.I), f'remote code not allowed: {rel}')
+        if fp.suffix in {'.js','.css','.html','.svg','.json'}: data.decode('utf-8')
+        payload.append((rel,data))
+    for size, name in icons.items():
+        data = (root/name).read_bytes()
+        require(data[:8] == b'\x89PNG\r\n\x1a\n' and data[12:16] == b'IHDR' and struct.unpack('>II',data[16:24]) == (int(size),int(size)), f'icon is not a {size}px PNG: {name}')
+    require(all(len(data) and len(data) <= 64 * 1024**2 for _,data in payload), 'invalidly sized package asset')
+    return Result(version, tuple(payload))
+
+def build(dest: Path, root: Path = EXT) -> tuple[Path, str]:
+    p = validate(root)
+    dest.mkdir(parents=True, exist_ok=True)
+    final = dest / f'excalidraw-revamped-v{p.version}.zip'
+    temp = final.with_suffix('.tmp')
+    with zipfile.ZipFile(temp, 'w', compression=zipfile.ZIP_STORED) as archive:
+        for name, data in p.files:
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, data)
+    temp.replace(final)
+    with zipfile.ZipFile(final) as archive:
+        require(archive.testzip() is None and 'manifest.json' in archive.namelist(), 'damaged or incorrectly rooted ZIP')
+        require(all(archive.read(name) == content for name,content in p.files), 'ZIP/source mismatch')
+    digest = hashlib.sha256(final.read_bytes()).hexdigest()
+    (dest / 'SHA256SUMS.txt').write_text(f'{digest}  {final.name}\n', 'ascii',newline='\n')
+    return final, digest
+
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--check',action='store_true',help='validate without producing an archive')
+    ap.add_argument('--out',type=Path,default=ROOT/'dist',help='build destination')
+    args = ap.parse_args()
+    try:
+        if args.check:
+            result=validate();print(f'Validated v{result.version}: {len(result.files)} extension resources')
+        else:
+            path, digest=build(args.out);print(f'{digest}  {path.name}')
+    except (InvalidPackage, ValueError, OSError, KeyError, struct.error) as exc:
+        print(f'package: {exc}', file=sys.stderr);sys.exit(1)

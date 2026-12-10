@@ -1,7 +1,33 @@
-# Excalidraw Revamped
+![Excalidraw Revamped: keyboard-first drawing, files you own.](docs/media/wordmark.svg)
 
-A keyboard-first workspace for local `.excalidraw` drawings, built for the existing Excalidraw website.
+**Keep your boards in a folder, not a pile of browser tabs.** Revamped adds a local file explorer and keyboard navigation to [excalidraw.com](https://excalidraw.com/). Your drawings are ordinary `.excalidraw` files, so you can open them in the original editor without this extension.
 
-This repository is being set up. There is no installable release yet. The source, installation guide, and checksummed Chrome extension ZIP will be added after the candidate has been tested.
+[Download the Chrome extension](https://github.com/K0g1/Excalidraw-Revamped/releases/latest) · [User guide](docs/USER-GUIDE.md) · [Keyboard reference](docs/shortcut-reference.md) · [Privacy](docs/PRIVACY.md)
 
-This is an independent project, not an official Excalidraw or Blankpaper extension.
+### Install
+
+1. In **Releases → Assets**, download `excalidraw-revamped-v….zip` (not GitHub’s *Source code* archive). Unzip it somewhere permanent.
+2. Open `chrome://extensions` in desktop Chrome. Turn on **Developer mode**, select **Load unpacked**, and choose the extracted folder that directly contains `manifest.json`.
+3. Open or reload [excalidraw.com](https://excalidraw.com/). Select **Choose folder** and start with an empty folder or a copy of your drawings. Prefer to look first? Select **Continue without a folder**.
+
+No Node.js, account, or API key is needed to use a release ZIP. A managed browser may disable unpacked extensions. [Installing, updating, and uninstalling →](docs/USER-GUIDE.md#install-or-update)
+
+### What changes
+
+- **On the canvas:** use keyboard commands to select, create, connect, and move between elements. Open the in-app shortcut reference to see the current bindings.
+- **Beside the canvas:** keep nested diagrams in a local folder and open boards from the collapsible file explorer. Switch documents without losing your place.
+- **On disk:** saves go back to the selected folder. Chrome asks for access; the extension does not ask you to sign into a sync service.
+
+You can [download a small sample board](docs/examples/field-notes.excalidraw) and put it in your test folder. GitHub’s file viewer has a **Download raw file** button.
+
+### In this repository
+
+| | |
+| :--- | :--- |
+| [Start here](docs/USER-GUIDE.md) | Install the extension, connect a folder, and recover from a save problem. |
+| [Shortcut reference](docs/shortcut-reference.md) | Defaults, focus contexts, and where a browser or host shortcut takes precedence. |
+| [Privacy and permissions](docs/PRIVACY.md) | What can read a board, where files live, and how to remove local access. |
+| [Build and verify](docs/DEVELOPMENT.md) | Runtime structure, local checks, reproducible ZIPs, and release verification. |
+| [Release history](https://github.com/K0g1/Excalidraw-Revamped/releases) | Installable archives, checksums, and notes for each version. |
+
+This is an independent project. It isn’t affiliated with Excalidraw or Blankpaper, and it doesn’t unlock paid Excalidraw features.

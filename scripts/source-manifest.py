@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""List exactly the allowlisted source files for a GitHub commit, never a workspace dump.
+
+Default: require every mandatory source, hash exact bytes (including git blob hashes),
+and refuse symlinks, absolute local paths, and credential-shaped strings. The JSON
+manifest is metadata; it contains no file contents. Re-run after edits before publish.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+root=Path(__file__).resolve().parents[1]
+MANDATORY='''
+.gitignore
+.github/workflows/check.yml
+.github/workflows/release.yml
+README.md
+docs/DEVELOPMENT.md
+docs/PRIVACY.md
+docs/USER-GUIDE.md
+docs/shortcut-reference.md
+docs/examples/field-notes.excalidraw
+docs/media/wordmark.svg
+docs/releases/0.1.0.md
+editor-deps/build.mjs
+editor-deps/assets/LiberationSans-Regular.woff2
+editor-deps/package-lock.json
+editor-deps/package.json
+editor-deps/pane.mjs
+editor-deps/notices/EXCALIDRAW-LICENSE.txt
+editor-deps/notices/FONT-METADATA.txt
+editor-deps/notices/LIBERATION-SANS-OFL.txt
+editor-deps/notices/OFL-1.1.txt
+extension/app.js
+extension/editor-core.js
+extension/editor-main.js
+extension/editor-pane.css
+extension/editor-pane.html
+extension/editor.js
+extension/icons/128.png
+extension/icons/16.png
+extension/icons/32.png
+extension/icons/48.png
+extension/keyboard.js
+extension/manifest.json
+extension/styles.css
+extension/ui-theme.js
+extension/workspace-core.js
+extension/workspace-picker.css
+extension/workspace-picker.html
+extension/workspace-picker.js
+extension/workspace-worker.js
+extension/workspace.js
+scripts/check.py
+scripts/make-icons.py
+scripts/package.py
+scripts/publish-release.sh
+scripts/release-gate.py
+scripts/source-manifest.py
+scripts/test_package.py
+tests/acceptance/README.md
+tests/acceptance/live.py
+tests/acceptance/native_component.py
+tests/acceptance/visual_component.py
+tests/editor-live.py
+tests/keyboard.test.mjs
+tests/workspace.test.cjs
+tests/workspace-browser.cjs
+tests/ui_browser.py
+'''.split()
+# Add only individually reviewed source or purpose-made, anonymized documentation images.
+OPTIONAL='''
+docs/media/workspace-light.png
+docs/media/workspace-dark.png
+docs/media/onboarding.png
+docs/VERIFICATION.md
+tests/editor.test.cjs
+tests/editor.test.mjs
+tests/ui.test.cjs
+tests/ui.test.mjs
+tests/ui-visual.py
+tests/keyboard-live.py
+'''.split()
+parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--partial',action='store_true',help='show missing mandatory files during development');args=parser.parse_args()
+missing=[];rows=[]
+patterns=[rb'g[h][pousr]_[A-Za-z0-9]{25,}',rb'-----BEGIN [A-Z ]*PRIVATE KE[Y]-----',rb'\blibfile[_][a-f0-9]{12,}',rb'/workspace/scratc[h]/[a-f0-9]+',rb'/User[s]/[^/\s]+/',rb'(?:AKIA|ASIA)[A-Z0-9]{16}\b']
+for name in sorted(MANDATORY+OPTIONAL):
+    p=root/name
+    if not p.is_file():
+        if name in MANDATORY:missing.append(name)
+        continue
+    if p.is_symlink() or any((root/x).is_symlink() for x in p.relative_to(root).parents if x!=Path('.')):sys.exit(f'Symlink in allowlisted source: {name}')
+    data=p.read_bytes()
+    if p.suffix not in {'.png','.woff2'}:
+        data.decode('utf-8')
+        if any(re.search(k,data) for k in patterns):sys.exit(f'Possible credential or private machine reference: {name}')
+    rows.append({'path':name,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'git_blob':hashlib.sha1(b'blob '+str(len(data)).encode('ascii')+b'\0'+data).hexdigest(),'encoding':'base64' if p.suffix in {'.png','.woff2'} else 'utf-8'})
+if missing and not args.partial:sys.exit('Missing mandatory source files: '+', '.join(missing))
+print(json.dumps({'files':rows,'missing':missing,'total_bytes':sum(r['bytes'] for r in rows)},indent=2))

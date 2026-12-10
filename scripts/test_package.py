@@ -1,0 +1,52 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+import zipfile
+import package
+
+class PackageTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
+        self.base=Path(tmp.name);self.root=self.base/'extension';self.root.mkdir()
+        self.m=json.loads((package.EXT/'manifest.json').read_text())
+        for e in self.m['content_scripts']:
+            for p in e.get('js',[])+e.get('css',[]):(self.root/p).write_text('/* packaged fixture */\n')
+        for e in self.m.get('web_accessible_resources',[]):
+            for p in e['resources']:(self.root/p).write_text('<!doctype html><title>fixture</title>')
+        (self.root/self.m['background']['service_worker']).write_text('/* fake worker */\n')
+        shutil.copytree(package.EXT/'icons',self.root/'icons');self.save()
+    def save(self):
+        (self.root/'manifest.json').write_text(json.dumps(self.m))
+    def test_zip_is_rooted_and_identical_after_mtime_change(self):
+        first,sha=package.build(self.base/'first', self.root)
+        for p in self.root.rglob('*'):os.utime(p,(1734567890,1734567890))
+        second,sha2=package.build(self.base/'second', self.root)
+        self.assertEqual(sha,sha2);self.assertEqual(first.read_bytes(),second.read_bytes())
+        with zipfile.ZipFile(second) as z:
+            self.assertIn('manifest.json',z.namelist());self.assertIsNone(z.testzip())
+            self.assertTrue(all(i.date_time==(1980,1,1,0,0,0) for i in z.infolist()))
+        self.assertEqual(hashlib.sha256(second.read_bytes()).hexdigest(),sha)
+    def test_broader_scope_fails(self):
+        self.m['content_scripts'][0]['matches']=['<all_urls>'];self.save()
+        with self.assertRaisesRegex(package.InvalidPackage,'exact Excalidraw'):package.validate(self.root)
+    def test_symlink_hidden_file_and_path_traversal_fail(self):
+        secret=self.base/'test-secret-not-packable';secret.write_text('fixture')
+        l=self.root/'symlink.txt';l.symlink_to(secret)
+        with self.assertRaisesRegex(package.InvalidPackage,'symlink'): package.validate(self.root)
+        l.unlink(); h=self.root/'.env';h.write_text('dummy')
+        with self.assertRaisesRegex(package.InvalidPackage,'hidden'):package.validate(self.root)
+        h.unlink(); self.m['icons']['32']='../not-ok.png';self.save()
+        with self.assertRaisesRegex(package.InvalidPackage,'unsafe'):package.validate(self.root)
+    def test_missing_script_and_permission_expansion_fail(self):
+        path=self.root/'app.js';path.unlink()
+        with self.assertRaisesRegex(package.InvalidPackage,'app.js'):package.validate(self.root)
+        path.write_text('// fixture\n'); self.m['permissions'].append('tabs');self.save()
+        with self.assertRaisesRegex(package.InvalidPackage,'permission expansion'):package.validate(self.root)
+    def test_remote_html_script_rejected(self):
+        (self.root/'editor-pane.html').write_text('<script src="https://example.org/pkg.js"></script>')
+        with self.assertRaisesRegex(package.InvalidPackage,'remote code'):package.validate(self.root)
+if __name__=='__main__':unittest.main()

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 245" role="img" aria-labelledby="t d">
+<title id="t">Excalidraw Revamped</title><desc id="d">Keyboard-first, local-first. Two overlapping cards linked by a hand-drawn diagonal arrow.</desc>
+<defs><pattern id="dots" width="17" height="17" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.2" fill="#8c82ab" opacity=".38"/></pattern></defs>
+<rect width="1000" height="245" rx="21" fill="#262239"/><rect x="704" width="296" height="245" rx="21" fill="url(#dots)"/>
+<g fill="none" stroke="#b8a6ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M58 70h36m-36 7h21"/></g>
+<text x="54" y="134" fill="#f8f4ff" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-weight="650" font-size="60" letter-spacing="-3.2">Excalidraw Revamped</text>
+<text x="57" y="179" fill="#ccbedf" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="21">Keyboard-first drawing. Files you own.</text>
+<g stroke-linejoin="round" stroke-linecap="round"><path d="m740 105 109-9 8 81-111 9z" fill="#e7dffd" stroke="#181429" stroke-width="4"/><path d="m811 62 113 4-5 83-110-6z" fill="#a99ae8" stroke="#181429" stroke-width="4"/><path d="m837 118 36-33 19 0m-19 0 19 0-1 19" fill="none" stroke="#fffafd" stroke-width="5"/><path d="m761 156 23-2m-22 10 13-1" fill="none" stroke="#625381" stroke-width="3"/></g>
+</svg>

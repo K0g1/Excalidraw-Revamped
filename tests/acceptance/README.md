@@ -1,0 +1,21 @@
+# Independent acceptance tests
+
+Run against a *disposable* Chrome for Testing profile, not a personal profile. All folders, board content, and downloaded files are generated for the test. Do not select a real workspace. The extension is loaded unpacked from the output of the release build, not injected into a patched copy of Excalidraw. Tests that use a stand-in or an origin-private filesystem do **not** establish correct disk writes or live integration.
+
+## Release gates
+
+| Area | Observable acceptance evidence |
+|---|---|
+| Installation and onboarding | Production ZIP unpacks to loadable MV3; cold launch on `https://excalidraw.com/` shows the real native canvas plus onboarding. All onboarding actions reachable by keyboard; folder selection is opt-in and cancel is nondestructive. |
+| Keyboard parity | Compare each documented Blankpaper gesture and applicable context to the primary source. Test creation, focus, connection, selection, movement, size, style and navigation; separate intentional extensions or unsupported keys. |
+| Motion and input | Four perpendicular arrow pairs produce both expected axes and sensible normalized speed. Key-up halts motion and releasing one key preserves the other. Form fields, contenteditable, native dialogs and IME keep their normal keys. |
+| Preferences | Searching commands, conflict detection, binding replacement and reset work; reload retains the committed binding; native keyboard/undo still work where not claimed. |
+| Workspace and privacy | Real folder selection isolated to extension origin; a fresh page's own IndexedDB has no extension directory handles or file index. Host does not receive workspace directory, names of other notes or inactive scene bodies. The scene the user explicitly opens is rendered by the host editor. |
+| Explorer | Create multiple nested folders and boards; rename, duplicate, move, multiselect, context menus, drag/drop, sort/search, favorites and templates operate on the expected files. No overwritten originals; deleting is recoverable or explicitly confirmed. |
+| Workspace and tabs | Switch real folders, pin and reorder tabs, reload session, open two notes in separate panes, resize and focus panes, edit each; independent disk output proves edits cannot leak across notes. |
+| Saving and recovery | Change drawing, wait for debounce and parse actual on-disk `.excalidraw` content. Reload, externally modify file, edit while dirty, revoke permission or cancel: alternate data must survive, no silent overwrite. Import result in pristine unmodified Excalidraw, including image blobs. |
+| Promos and design | Functional toolbar/menu, canvas and share/export controls remain usable; only promotional CTA hidden after page load, theme change, navigation and rerender. Check light/dark/screenshots, clipped labels, focus indicators, responsive layout, pause/off/reduced-motion. |
+| Scope and compatibility | Non-site pages, unrelated inputs, and externally shared/collaborative scenes remain unmodified. Degrading host API must keep native editor usable and not overwrite disk. |
+| Performance | Synthetic directory of 1,000 `.excalidraw` files plus large synthetic scene. Record directory-list/search/open times, frame intervals under keyboard motion, viewport, renderer and browser. No desktop-GPU/120 Hz claim from CI or software rendering. |
+
+Record individual passes, failures and skips. A source-level check or screenshot is not a substitute for performing an action. External service failures (DNS, denied API, auth, an official source that does not enumerate all shortcuts) are reported, not scored as passes.
