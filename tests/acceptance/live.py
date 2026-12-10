@@ -171,8 +171,9 @@ def run(args):
             report.run('installed_shortcut_conflict_remap_reload_reset',lambda:shortcut_workflow(pg,ax,reload_host))
             if not args.headed:
                 report.blocked(['workspace_picker','disk_autosave','external_changed','split_independence','performance'],'Native directory chooser must be tested in a disposable headed display');c.close();return False
-            def select(which=workspace, expected='Alpha', menu=False):
-                info=report.runtime.setdefault('native_selections',{}).setdefault(which.name,{})
+            def select(which=workspace, expected='Alpha', menu=False,decision='Allow'):
+                assert decision in ('Allow','Deny')
+                info=report.runtime.setdefault('native_selections',{}).setdefault(which.name+':'+decision,{})
                 # Playwright's fresh page event must be pumped; time.sleep around
                 # context.pages alone can starve callbacks and hide a real popup.
                 if menu:ax.click('Workspace folders','button')
@@ -192,12 +193,22 @@ def run(args):
                     except Exception: pass
                 native_result=[]
                 def ready_or_native_permission():
-                    if any(expected in n for n in ax.names(['treeitem'])):return True
+                    if decision=='Allow' and any(expected in n for n in ax.names(['treeitem'])):return True
                     if os.environ.get('GITHUB_ACTIONS')=='true' and not native_result:
-                        helper=Path(__file__).with_name('native_prompt.py');job=subprocess.run(['/usr/bin/python3',str(helper)],capture_output=True,text=True,timeout=6)
+                        visual=Path(__file__).with_name('native_file_consent.py');job=subprocess.run(['/usr/bin/python3',str(visual),which.name,'--decision',decision],capture_output=True,text=True,timeout=9)
                         if job.returncode==0:native_result.append(job.stdout.strip())
+                        elif decision=='Allow':
+                            helper=Path(__file__).with_name('native_prompt.py');job=subprocess.run(['/usr/bin/python3',str(helper)],capture_output=True,text=True,timeout=6)
+                            if job.returncode==0:native_result.append(job.stdout.strip())
+                    if decision=='Deny' and native_result and not q.is_closed():
+                        try:return q.locator('#status').inner_text(timeout=750).strip() and q.locator('#select').is_enabled()
+                        except Exception:return False
                     return False
-                eventually(ready_or_native_permission,22);info['native_folder_confirmation']=native_result or ['not required/observed']; return {'expected_filename':expected+'.excalidraw','synthetic_directory_name':which.name,'chooser':info}
+                eventually(ready_or_native_permission,28);info['native_folder_confirmation']=native_result or ['not required/observed']
+                if decision=='Deny':
+                    assert len(native_result)==1 and not any(expected in name for name in ax.names(['treeitem']))
+                    q.locator('#cancel').click(timeout=6000);eventually(lambda:q.is_closed() or (pg.wait_for_timeout(80) and False),7)
+                return {'expected_filename':expected+'.excalidraw','synthetic_directory_name':which.name,'chooser':info}
             if not report.run('real_extension_origin_folder_picker',select):
                 report.runtime['picker_diagnostics']={'page_surfaces':[(urlsplit(t.url).scheme,Path(urlsplit(t.url).path).name) for t in c.pages], 'host_status_labels':ax.names(['status','alert'])[:5]};report.flush()
                 for qp in c.pages:
@@ -285,6 +296,19 @@ def run(args):
             def switch_two():
                 other=top/'other-boards';other.mkdir();of=other/'Other test board.excalidraw';of.write_text(json.dumps(blank()))
                 protected=(workspace/'Figures.excalidraw').read_bytes();before=ax.names(['tab'])
+                # A genuine first refusal must leave the first workspace in place.
+                # Keep this separately visible if the browser auto-grants the second
+                # choice and cannot present a rejection control in this profile.
+                denied=report.run('native_folder_permission_denial_preserves_original',lambda:select(other,'Other test board',True,'Deny'))
+                if denied:assert (workspace/'Figures.excalidraw').read_bytes()==protected and ax.names(['tab'])==before
+                else:
+                    # Close only this unanswered test picker if still open.
+                    for qp in c.pages:
+                        if qp.url.startswith('chrome-extension://') and 'workspace-picker.html' in qp.url:
+                            try:qp.locator('#cancel').click(timeout=1500)
+                            except Exception:pass
+                    if any('Other test board' in n for n in ax.names(['treeitem'])):
+                        ax.click('Workspace folders','button');ax.click('boards',['menuitem','menuitemcheckbox','menuitemradio','button'],10);ax.find('Figures','treeitem',10,True)
                 select(other,'Other test board',True);ax.find('Other test board','treeitem',10,True)
                 assert not any('Figures' in n for n in ax.names(['treeitem'])),'Inactive first workspace is still in explorer'
                 ax.click('Other test board','treeitem',8,True);pg.keyboard.press('Enter');pg.wait_for_timeout(450)

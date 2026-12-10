@@ -25,6 +25,7 @@ def run(args):
     out.mkdir(exist_ok=True, parents=True)
     report = Report(out)
     fixture_name = 'Keyboard QA fixture 7n3'
+    marker = 'data-exr-qa-installed-7n3'
     renamed = 'Keyboard QA renamed 7n3'
     src = Path(args.extension).resolve()
     names = ['editor-core.js', 'editor-main.js', 'editor.js', 'keyboard.js']
@@ -34,11 +35,18 @@ def run(args):
         ext.mkdir()
         for name in names:
             shutil.copy2(src / name, ext / name)
+        # Written only by our ephemeral installed extension. The marker is a
+        # readiness probe, not authority: the driver independently verifies
+        # Chrome's actual runtime ID and manifest in the candidate world.
+        (ext / 'fixture-probe.js').write_text(
+            'if (chrome.runtime?.id && globalThis.RevKeyboard && globalThis.RevEditor) ' +
+            'document.documentElement.setAttribute(' + json.dumps(marker) + ', chrome.runtime.id);'
+        )
         (ext / 'manifest.json').write_text(json.dumps({
             'name': fixture_name, 'version': '0.0.1', 'manifest_version': 3, 'permissions': ['storage'],
             'content_scripts': [
                 {'matches': ['https://excalidraw.com/*'], 'js': names[:2], 'world': 'MAIN', 'run_at': 'document_start'},
-                {'matches': ['https://excalidraw.com/*'], 'js': names[2:], 'run_at': 'document_idle'},
+                {'matches': ['https://excalidraw.com/*'], 'js': names[2:]+['fixture-probe.js'], 'world':'ISOLATED', 'run_at': 'document_idle'},
             ]}))
         lib = temp / 'shapes.excalidrawlib'
         lib.write_text(json.dumps({'type': 'excalidrawlib', 'version': 2, 'libraryItems': [
@@ -47,7 +55,7 @@ def run(args):
         ]}))
         with sync_playwright() as pw:
             opts = {'headless': not args.headed, 'executable_path': args.browser,
-                    'args': ['--disable-dev-shm-usage', '--force-renderer-accessibility', f'--disable-extensions-except={ext}', f'--load-extension={ext}'],
+                    'args': ['--disable-dev-shm-usage', '--no-first-run', '--force-renderer-accessibility', f'--disable-extensions-except={ext}', f'--load-extension={ext}'],
                     'ignore_default_args': ['--disable-extensions'], 'viewport': {'width': 1350, 'height': 950}}
             if args.proxy_env:
                 v = urlsplit(os.environ['HTTPS_PROXY'])
@@ -74,11 +82,46 @@ def run(args):
             r = p.goto(URL, wait_until='domcontentloaded', timeout=90000)
             assert r and r.status == 200
             p.locator('.excalidraw canvas').first.wait_for(state='visible', timeout=90000)
+            frame = c.send('Page.getFrameTree')['frameTree']['frame']['id']
             if args.components_only:
-                frame = c.send('Page.getFrameTree')['frameTree']['frame']['id']
                 context_id=c.send('Page.createIsolatedWorld',{'frameId':frame,'worldName':'revamped-components-test'})['executionContextId']
             else:
-                context_id = eventually(lambda: next((x['id'] for x in contexts if x.get('name') == fixture_name or x.get('origin','').startswith('chrome-extension:')), None), 25)
+                p.locator('html['+marker+']').wait_for(state='attached', timeout=30000)
+                installed_id = p.locator('html').get_attribute(marker)
+                if not installed_id or len(installed_id)!=32 or any(x not in 'abcdefghijklmnop' for x in installed_id):
+                    raise AssertionError('The focused test extension did not supply a valid Chrome runtime ID.')
+                verify = '''(() => ({
+                    id: globalThis.chrome?.runtime?.id || null,
+                    name: globalThis.chrome?.runtime?.getManifest?.()?.name || null,
+                    installed: typeof globalThis.chrome?.storage?.local?.get === 'function' &&
+                               typeof globalThis.RevKeyboard?.init === 'function' &&
+                               typeof globalThis.RevEditor?.getScene === 'function'
+                }))()'''
+                # Do not depend on context names/origins (Chrome versions have
+                # used the page origin, an empty name, or the extension name).
+                # Attach before navigation, then replay the live contexts after
+                # the content script marker to avoid a missed context event.
+                c.send('Runtime.disable')
+                contexts.clear()
+                c.send('Runtime.enable')
+                def actual_extension_world():
+                    p.wait_for_timeout(100)
+                    for x in reversed(tuple(contexts)):
+                        meta=x.get('auxData',{})
+                        if meta.get('isDefault') or (meta.get('frameId') and meta['frameId']!=frame):
+                            continue
+                        try:
+                            info=c.send('Runtime.evaluate',{'expression':verify,'contextId':x['id'],'returnByValue':True})
+                        except Exception:
+                            continue  # Navigation can remove a previous frame context.
+                        if info.get('result',{}).get('value')=={'id':installed_id,'name':fixture_name,'installed':True}:
+                            return x['id']
+                    return None
+                try:
+                    context_id=eventually(actual_extension_world, 25)
+                except AssertionError as e:
+                    seen=[{'name':x.get('name',''),'type':x.get('auxData',{}).get('type',''),'mainFrame':x.get('auxData',{}).get('frameId')==frame} for x in contexts]
+                    raise AssertionError(f'The installed extension marker was present, but no matching Chrome isolated world was found; visible worlds: {seen!r}') from e
 
             def ev(s):
                 e = c.send('Runtime.evaluate', {'expression': s, 'contextId': context_id, 'awaitPromise': True, 'returnByValue': True})

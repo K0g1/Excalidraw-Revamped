@@ -64,11 +64,13 @@ scripts/release-gate.py
 scripts/source-manifest.py
 scripts/test_package.py
 scripts/test_gate.py
+scripts/test_publish.py
 tests/acceptance/README.md
 tests/acceptance/live.py
 tests/acceptance/gestures.py
 tests/acceptance/native_component.py
 tests/acceptance/native_prompt.py
+tests/acceptance/native_file_consent.py
 tests/acceptance/visual_component.py
 tests/editor-live.py
 tests/keyboard.test.mjs
