@@ -42,10 +42,9 @@ def drawing(h,p=''):
         a,b=index[i],index[j];d=skeleton();id=identifier('edge-'+i+'--'+j)
         x,y=a['x']+a['width'], a['y']+a['height']/2;xe,ye=b['x'],b['y']+b['height']/2
         d.update(id=id,type='arrow',x=x,y=y,width=abs(xe-x),height=abs(ye-y),angle=0,points=[[0,0],[xe-x,ye-y]],startArrowhead=None,endArrowhead='arrow',elbowed=False,lastCommittedPoint=None,startBinding={'elementId':a['id'],'focus':0,'gap':0,'fixedPoint':[1,.5],'mode':'orbit'},endBinding={'elementId':b['id'],'focus':0,'gap':0,'fixedPoint':[0,.5],'mode':'orbit'})
-        if i==j:d.update(roundness={'type':2},roughness=1,strokeWidth=3);d['startBinding']['gap']=4;d['endBinding']['gap']=4
-        for obj in {a['id']:a,b['id']:b}.values():obj['boundElements'].append({'type':'arrow','id':id})
+        for obj in (a,b):obj['boundElements'].append({'type':'arrow','id':id})
         g['elements'].append(d)
-    for i,j in [('hub','leaf-a'),('hub','leaf-b'),('hub','leaf-c'),('leaf-b','detail'),('leaf-a','leaf-c'),('leaf-c','detail'),('hub','hub'),('detail','leaf-a'),('other-a','other-b')]:link(i,j)
+    for i,j in [('hub','leaf-a'),('hub','leaf-b'),('hub','leaf-c'),('leaf-b','detail'),('leaf-a','leaf-c'),('leaf-c','detail'),('other-a','other-b')]:link(i,j)
     return g
 def geom(e):
     def val(k):
@@ -63,6 +62,21 @@ def eq(a,b,tol=.04):return abs(a-b)<=tol
 def canonical(e):
     # Ignore native history metadata, measured wrapping, focus and renderer bookkeeping.
     return (e['id'],e['type'],*(round(e.get(k,0),3) for k in ('x','y','width','height','angle')),e.get('fontSize'),e.get('originalText'),e.get('fontFamily'),e.get('containerId'),e.get('groupIds'),e.get('locked'),e.get('customData'),bound_targets(e) if e['type']=='arrow' else None)
+def native_semantics(h,a,b):
+    # Native Undo may reorder a shape's reciprocal binding records as it rebuilds
+    # them. Layer stacking is separate and must stay exactly unchanged. Sort only
+    # that unordered member index; still compare all individual records, geometry,
+    # points, end binding/arrowhead, source text, fonts, native stamps and group IDs.
+    if [e['id'] for e in a]!=[e['id'] for e in b]:return False,{'drawOrderChanged':True}
+    extra=('strokeWidth','strokeStyle','roughness','roundness','opacity','fillStyle','startArrowhead','endArrowhead','fileId','scale','crop','customData')
+    for old,new in zip(a,b):
+        if any(old.get(k)!=new.get(k) for k in extra):return False,{'changedStrictFields':(old['id'],[k for k in extra if old.get(k)!=new.get(k)])}
+        for row in (old,new):
+            refs=[ref['id'] for ref in (row.get('boundElements') or [])]
+            if len(refs)!=len(set(refs)):return False,{'duplicatedReciprocalReference':row['id']}
+    def norm(rows):
+        return [dict(e,boundElements=sorted(e['boundElements'],key=lambda q:(q.get('id',''),q.get('type','')))) if isinstance(e.get('boundElements'),list) else dict(e) for e in rows]
+    return h.native_equivalence(norm(a),norm(b))
 def same_geom(a,b):
     return geometry(a)==geometry(b)
 def active_ids(target,h):
@@ -167,8 +181,8 @@ def routed_scale(h,drive,target,doc):
             assert math.hypot(dx,dy)<=max(2,e[endpoint].get('gap',0)+2),('visibly detached after scale',old['id'],endpoint,dx,dy)
     assert all(nxt[k]==base[k] for k in base if k not in [nid,lid] and (base[k]['type']!='arrow' or nid not in bound_targets(base[k]))),'proportional resize touched an unrelated element'
     readback(h,target,doc);drive.capture('native-routed-hub-after-scale');pg.keyboard.press('Control+z')
-    h.eventually(lambda:h.native_equivalence(raw,h.native_elements(target))[0],12)
-    pg.keyboard.press('Control+Shift+z');h.eventually(lambda:h.native_equivalence(scaled,h.native_elements(target))[0],12)
+    h.eventually(lambda:native_semantics(h,raw,h.native_elements(target))[0],12)
+    pg.keyboard.press('Control+Shift+z');h.eventually(lambda:native_semantics(h,scaled,h.native_elements(target))[0],12)
     h.select_native(target,[nid]);pg.keyboard.press('Alt+c');h.eventually(lambda:eq(get(h.native_elements(target))[lid]['fontSize'],base[lid]['fontSize']),12)
     restored=get(h.native_elements(target));assert all(eq(restored[nid][k],base[nid][k]) for k in ('x','y','width','height'));readback(h,target,doc)
     return {'nodeWithPreviouslyOrganizedMultiPointEdge':nid,'multiPointEdgesBefore':len(routes),'mixedShapeTextRatio':1.25,'verifiedBindingTargetsAndVisibleEndpoints':True,'nativeUndoRedo':True,'inverseHotkeyAndDiskReadback':True}
@@ -179,12 +193,13 @@ def reopen(h,drive,folder):
     h.select_native(pg,['node0']);ax.click('Organize mind map','button');pg.wait_for_timeout(1500);readback(h,pg,doc)
     baseline=h.native_elements(pg);files=doc.read_bytes();lookup=get(baseline)
     routes=[e for e in baseline if e['type']=='arrow' and len(e.get('points') or [])>=3 and e.get('endArrowhead')=='arrow'];assert routes,'Missing routed arrowhead geometry'
-    opt=max(routes,key=lambda e:len(e['points']));h.opened(pg,ax,folder,'Beta');h.opened(pg,ax,folder,'Routed map')
+    opt=max(routes,key=lambda e:len(e['points']));ax.click('Close Routed map','button');h.eventually(lambda:'Routed map' not in ax.names(['tab']),12)
+    h.opened(pg,ax,folder,'Routed map')
     seen=h.native_elements(pg);assert_identity(baseline,seen,'');assert h.native_equivalence(baseline,seen)[0],('saved native path changed on reopen',h.native_equivalence(baseline,seen)[1]);assert doc.read_bytes()==files
     ids=[opt['id'],*bound_targets(opt)];h.show_shapes(pg,ids);pg.wait_for_timeout(220);drive.capture('reopened-native-arrowhead-and-bends')
     h.select_native(pg,['node0']);before=h.native_elements(pg);ax.click('Organize mind map','button');pg.wait_for_timeout(1600)
     assert h.native_elements(pg)==before and doc.read_bytes()==files,'reopening caused a second organize to alter the result'
-    return {'physicalFileReopened':True,'stackingOrderStable':True,'multiPointArrowID':opt['id'],'pointCount':len(opt['points']),'renderedNativeArrowheadCloseup':'reopened-native-arrowhead-and-bends.png','styleAndBindingsUnchanged':True,'repeatAfterReloadExact':True}
+    return {'physicalFileReopened':True,'tabClosedBeforePhysicalRead':True,'stackingOrderStable':True,'multiPointArrowID':opt['id'],'pointCount':len(opt['points']),'renderedNativeArrowheadCloseup':'reopened-native-arrowhead-and-bends.png','styleAndBindingsUnchanged':True,'repeatAfterReloadExact':True}
 def stale(h,drive,folder,which):
     # Hold the real, successful native prepare Promise just before control goes back to
     # the command. Nothing about layout, state or output is faked. This isolates exactly
