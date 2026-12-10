@@ -279,27 +279,16 @@ class Installed:
         def race():
             # Run through the user's own workspace and still-open file tabs. A brand-new
             # document FontFaceSet is needed because the first successful test loaded Cascadia.
-            # Holding the original HTTPS font request only changes scheduling, never its bytes.
+            # Hold delivery of this native browser Promise, not a hard-coded network request:
+            # display, metrics, FontFaces and fetches are genuine even on a browser cache hit.
             source='Font wait source';target='Font wait target';a=f/(source+'.excalidraw');b=f/(target+'.excalidraw')
             opened(pg,ax,f,source);opened(pg,ax,f,target);old_files={str(x.name):sha(x) for x in (a,b)}
             known_source=stand(a)['elements'];known_target=stand(b)['elements']
             pg.reload(wait_until='domcontentloaded',timeout=90000);await_native(pg);pg.locator('#exr-shell').wait_for(state='attached',timeout=20000)
             if 'Workspace' in ax.names(['button']) and target not in ax.names(['tab']):ax.click('Workspace','button')
             ax.find(target,'tab',20);eventually(lambda:set(F.index(native_elements(pg)))==set(F.index(known_target)),15)
-            asset='https://excalidraw.nyc3.cdn.digitaloceanspaces.com/oss/fonts/CascadiaCode/CascadiaCode-Regular.woff2'
-            held=[];responses=[];allowed=[False];detail=self.r.runtime['native_font_wait_board_switch']={}
-            def hold(rt):
-                if rt.request.resource_type=='font' and rt.request.url==asset and not allowed[0]:held.append(rt)
-                else:rt.continue_()
-            def responded(response):
-                if response.url==asset:responses.append(response.status)
-            def release():
-                if allowed[0]:return
-                allowed[0]=True
-                for route in held:
-                    try:route.continue_()
-                    except Exception:pass
-            pg.on('response',responded);pg.route(asset,hold)
+            detail=self.r.runtime['native_font_wait_board_switch']={};armed=False
+            control='window.__exrSyntheticFontReceipt'
             try:
                 def clean_switch(label,incoming,outgoing,timeout,startup=False):
                     ax.click(label,'tab',timeout)
@@ -319,25 +308,40 @@ class Installed:
                 clean_switch(source,known_source,known_target,12,startup=True)
                 assert {x.name:sha(x) for x in (a,b)}==old_files
                 selected=['font-source-0','font-source-1'];select_native(pg,selected)
-                before=native_elements(pg);cold=font_status(pg);detail.update(before=cold,preKeyRequests=len(held));self.r.flush()
-                assert cold['faces'] and not cold['ready'] and not held,('expected a cold, genuinely offscreen registered font',detail)
+                before=native_elements(pg);cold=font_status(pg);detail.update(before=cold);self.r.flush()
+                assert cold['faces'] and not cold['ready'],('expected native registered Cascadia to be cold',cold)
+                # Call the original API with the exact descriptor, both original texts, and
+                # native FontFaceSet as receiver. In a warm HTTP cache there is no request to
+                # intercept. Only delivery of the actual result back to Fit is scheduled.
+                pg.evaluate("""()=>{const f=document.fonts,own=Object.getOwnPropertyDescriptor(f,'load'),native=f.load,records=[];let unlock;const gate=new Promise(r=>unlock=r);
+                  const capture={records,release:()=>unlock(),restore(){unlock();if(own)Object.defineProperty(f,'load',own);else delete f.load;delete window.__exrSyntheticFontReceipt;}};
+                  Object.defineProperty(window,'__exrSyntheticFontReceipt',{configurable:true,value:capture});
+                  Object.defineProperty(f,'load',{configurable:true,value:function(css,source){const p=Reflect.apply(native,this,arguments);if(!/Cascadia/i.test(css))return p;
+                    const rec={descriptor:css,source,realResolved:false,delivered:false};records.push(rec);
+                    return p.then(faces=>{rec.realResolved=true;rec.faces=[...faces].map(x=>({family:x.family,status:x.status}));return gate.then(()=>{rec.delivered=true;return faces;});});}});
+                }""");armed=True
                 start=time.monotonic();pg.keyboard.press(KEY)
-                def inflight():pg.wait_for_timeout(25);return bool(held)
-                eventually(inflight,1.9);assert native_elements(pg)==before,'partial mutation while font was still loading'
+                observed=lambda:pg.evaluate('()=>'+control+'.records')
+                def inflight():pg.wait_for_timeout(20);return observed()
+                calls=eventually(inflight,1.9)
+                assert len(calls)==1 and sorted(calls[0]['source'].splitlines())==['Offscreen label 0','Offscreen label 1'] and not calls[0]['delivered'],('expected a single original browser request for both labels',calls)
+                assert native_elements(pg)==before,'partial scene mutation while the native result was still pending'
                 clean_switch(target,known_target,known_source,2.0);switched_ms=(time.monotonic()-start)*1000
-                assert switched_ms<2300,('did not switch before the actual production font deadline',switched_ms)
-                expected=native_elements(pg);release()
-                def complete():pg.wait_for_timeout(50);return responses and font_status(pg)['ready']
-                eventually(complete,14);pg.wait_for_timeout(1200)
-                assert responses==[200] and len(held)==1,('actual selected font request',responses,len(held))
+                assert switched_ms<2300 and not observed()[0]['delivered'],('did not switch before the real fit deadline',switched_ms)
+                expected=native_elements(pg);pg.evaluate('()=>'+control+'.release()')
+                def complete():
+                    pg.wait_for_timeout(45);rows=observed()
+                    return rows if rows and rows[0].get('delivered') and font_status(pg)['ready'] else None
+                done=eventually(complete,14);pg.wait_for_timeout(1400)
+                assert len(done)==1 and any(x['family'].strip('"')=='Cascadia' and x['status']=='loaded' for x in done[0]['faces']),('original browser returned no loaded Cascadia face',done)
                 assert native_elements(pg)==expected and geom_values(expected)==geom_values(known_target),'stale fit mutated destination'
                 assert {x.name:sha(x) for x in (a,b)}==old_files,'stale fit changed physical files'
                 ax.click(source,'tab');eventually(lambda:set(F.index(native_elements(pg)))==set(F.index(known_source)),8)
                 assert geom_values(native_elements(pg))==geom_values(known_source),'stale fit changed source after switching back'
                 assert {x.name:sha(x) for x in (a,b)}==old_files,'stale fit changed physical files on return'
-                detail.update(switchedBeforeDeadlineMs=round(switched_ms),fontNetworkRequests=len(held),actualStatus=responses,originalAssetBytesNotReplaced=True,oldAndNewFilesByteIdentical=True,nativeDestinationAndSourceUnchanged=True);self.r.flush()
+                detail.update(switchedBeforeDeadlineMs=round(switched_ms),observedOriginalFontLoadCalls=len(done),actualReturnedFaces=done[0]['faces'],timing='Only delivery of the actual FontFaceSet.load promise was held; HTTP cache allowed, no data or metrics replaced.',oldAndNewFilesByteIdentical=True,nativeDestinationAndSourceUnchanged=True);self.r.flush()
             finally:
-                release();pg.unroute(asset,hold);pg.remove_listener('response',responded)
+                if armed:pg.evaluate('()=>'+control+'.restore()')
             opened(pg,ax,f,'Alpha');return detail
         self.cases('cold_font_board_switch_protects_both_files',race)
         def protected():
@@ -362,12 +366,19 @@ class Installed:
             ax.click('Settings','button');ax.click('Animate navigation','checkbox');ax.click('Done','button')
             ax.click('Keyboard shortcuts','button');ax.click('Find a command',['textbox','searchbox']);pg.keyboard.type(label);ax.click(ctrl,'button');pg.keyboard.press(KEY)
             bound=eventually(lambda:(v if 'Shift' in (v:=label_text(ax,ctrl,'button')) and 'E' in v else None),7);ax.click('Done','button')
+            # Actually save two documents using v0.1's native editor and FSA, not just
+            # our fixture serializer. Keep the nested and other files pristine/raw controls.
+            for name,prefix in [('Alpha',''),('Beta','B-')]:
+                opened(pg,ax,f,name);ident=prefix+'short'
+                pg.evaluate('id=>{const a='+NATIVE+';a.updateScene({elements:a.getSceneElements().map(e=>e.id===id?{...e,strokeWidth:4,version:e.version+1,versionNonce:e.versionNonce+12}:e),captureUpdate:"IMMEDIATELY"});}',ident)
+                eventually(lambda:F.index(stand(f/(name+'.excalidraw'))['elements'])[ident]['strokeWidth']==4,12)
+            pg.wait_for_timeout(1400);ax.find('Save status: Saved locally','button',8)
             keeper=get_keeper(pg)
             def complete():
                 v=snapshot_legacy(keeper);s=v.get('session') or {};k=v.get('keyboard') or {}
                 return v if len(v['workspace'])==2 and len(s.get('tabs',[]))>=2 and s.get('pins') and s.get('favs') and s.get('templates') and k.get('overrides',{}).get('focus.first')=='Alt+Shift+E' and k.get('settings',{}).get('animations') is False else None
             old=eventually(complete,12);state.update(legacy=old,disk=files(f),other=files(f.parent/'other-boards'),bound=bound);self.capture('old-legacy-state')
-            return {'workspaces':[v['name'] for v in old['workspace']],'tabs':old['session']['tabs'],'favorites':old['session']['favs'],'templates':old['session']['templates'],'pins':old['session']['pins'],'legacyBinding':bound,'fileCount':len(state['disk'])+len(state['other'])}
+            return {'workspaces':[v['name'] for v in old['workspace']],'tabs':old['session']['tabs'],'favorites':old['session']['favs'],'templates':old['session']['templates'],'pins':old['session']['pins'],'legacyBinding':bound,'filesActuallySavedByOldVersion':['Alpha.excalidraw','Beta.excalidraw'],'fileCount':len(state['disk'])+len(state['other'])}
         self.cases('legacy_preferences_files_tabs_seeded',seed)
         def reload_ordinary():
             old=self.extid;mgmt=pg.context.new_page();mgmt.goto('chrome://extensions/');mgmt.bring_to_front()
@@ -439,11 +450,15 @@ class Installed:
             opened(pg,ax,f,'Alpha');arr=stand(f/'Alpha.excalidraw')['elements'];assert set(F.index(native_elements(pg)))==set(F.index(arr))
             ax.click('Favorites','button');ax.find('Beta','treeitem',10,True);ax.click('Templates','button');ax.find('Alpha','treeitem',10,True);ax.click('Files','button')
             ax.click('Keyboard shortcuts','button');ax.click('Find a command',['textbox','searchbox']);pg.keyboard.type(label);assert label_text(ax,ctrl,'button')==state['bound'];ax.click('Done','button')
-            old=geom_values(native_elements(pg));select_native(pg,[]);pg.keyboard.press(KEY)
+            old=geom_values(native_elements(pg));assert not pg.evaluate('()=>Object.values('+NATIVE+'.getAppState().selectedElementIds).some(Boolean)')
+            pg.evaluate('()=>document.querySelector(".excalidraw").focus({preventScroll:true})');pg.keyboard.press(KEY)
             # v0.1 focus.first draws the visible focus ring without replacing native selection.
             pg.locator('[data-exr-keyboard-focus]:visible').first.wait_for(timeout=10000)
-            assert geom_values(native_elements(pg))==old;assert files(f)==state['disk'];self.capture('upgraded-legacy-state')
-            return {'oldShortcutInvokedOriginalCommand':True,'legacyKeyboardFocusRingVisible':True,'originalFilesBitIdentical':True,'favoritesAndTemplateVisible':True,'reselectedOriginalFolderViaOSPicker':False}
+            pg.wait_for_timeout(1500);ax.find('Save status: Saved locally','button',12);final=files(f)
+            changed=[name for name,val in state['disk'].items() if final.get(name)!=val]
+            assert geom_values(native_elements(pg))==old;assert not changed and final==state['disk'],('quiet old-app-authored file changed after focus',changed)
+            assert files(f.parent/'other-boards')==state['other'];self.capture('upgraded-legacy-state')
+            return {'oldShortcutInvokedOriginalCommand':True,'legacyKeyboardFocusRingVisible':True,'originalFilesBitIdentical':True,'waitedPastTwoAutosaveDebounces':True,'favoritesAndTemplateVisible':True,'reselectedOriginalFolderViaOSPicker':False}
         self.cases('retained_workspace_reopens_and_remap_works',use_old)
     def updates(self):
         pg,ax=self.pg,self.ax;state={}
