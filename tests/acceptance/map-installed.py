@@ -42,9 +42,10 @@ def drawing(h,p=''):
         a,b=index[i],index[j];d=skeleton();id=identifier('edge-'+i+'--'+j)
         x,y=a['x']+a['width'], a['y']+a['height']/2;xe,ye=b['x'],b['y']+b['height']/2
         d.update(id=id,type='arrow',x=x,y=y,width=abs(xe-x),height=abs(ye-y),angle=0,points=[[0,0],[xe-x,ye-y]],startArrowhead=None,endArrowhead='arrow',elbowed=False,lastCommittedPoint=None,startBinding={'elementId':a['id'],'focus':0,'gap':0,'fixedPoint':[1,.5],'mode':'orbit'},endBinding={'elementId':b['id'],'focus':0,'gap':0,'fixedPoint':[0,.5],'mode':'orbit'})
-        for obj in (a,b):obj['boundElements'].append({'type':'arrow','id':id})
+        if i==j:d.update(roundness={'type':2},roughness=1,strokeWidth=3);d['startBinding']['gap']=4;d['endBinding']['gap']=4
+        for obj in {a['id']:a,b['id']:b}.values():obj['boundElements'].append({'type':'arrow','id':id})
         g['elements'].append(d)
-    for i,j in [('hub','leaf-a'),('hub','leaf-b'),('hub','leaf-c'),('leaf-b','detail'),('leaf-a','leaf-c'),('leaf-c','detail'),('other-a','other-b')]:link(i,j)
+    for i,j in [('hub','leaf-a'),('hub','leaf-b'),('hub','leaf-c'),('leaf-b','detail'),('leaf-a','leaf-c'),('leaf-c','detail'),('hub','hub'),('detail','leaf-a'),('other-a','other-b')]:link(i,j)
     return g
 def geom(e):
     def val(k):
@@ -138,46 +139,50 @@ def resize(h,drive,target,doc,p=''):
     assert eq(inc[k+'-label']['fontSize'],C[k+'-label']['fontSize'])
     press('Alt+BracketLeft',[k]);h.eventually(lambda:eq(get(h.native_elements(target))[k]['width'],C[k]['width']),12);readback(h,target,doc)
     return {'mixedFontActualRatios':ratios,'inverseReturnedOriginalSizes':True,'physicalBracketShapeOnlyStep':20,'lockedPairUnchanged':True,'sameFileReadback':True}
+def open_routed(h,drive,folder):
+    pg=drive.pg;doc=folder/'Routed map.excalidraw';h.opened(pg,drive.ax,folder,'Routed map')
+    prev=h.native_elements(pg);h.select_native(pg,['node0']);drive.ax.click('Organize mind map','button');h.eventually(lambda:any(e.get('type')=='arrow' and len(e.get('points') or [])>=3 and (e.get('customData') or {}).get('revampedMindMapRouteV1') for e in h.native_elements(pg)),20)
+    result=routed_scale(h,drive,pg,doc);h.opened(pg,drive.ax,folder,'Alpha');return result
 def routed_scale(h,drive,target,doc):
     pg=drive.pg;initial=h.native_elements(target);nodes=get(initial);routes=[e for e in initial if e['type']=='arrow' and len(e.get('points') or [])>=3]
     assert routes,'Fixture has no newly routed multi-point arrow; shape resize compatibility was not tested.'
-    candidates={}
+    labels={e.get('containerId'):e['id'] for e in initial if e['type']=='text' and e.get('containerId')};candidates={}
     for e in routes:
         for k in bound_targets(e):
-            if k and k in nodes and not nodes[k].get('locked') and k+'-label' in nodes:candidates[k]=candidates.get(k,0)+1
+            if k and k in nodes and not nodes[k].get('locked') and k in labels:candidates[k]=candidates.get(k,0)+1
     assert candidates,'No eligible multi-route node; test must not bypass this scenario'
-    nid=max(candidates,key=lambda k:(len(nodes[k].get('boundElements') or []),candidates[k],nodes[k+'-label']['fontSize']))
+    nid=max(candidates,key=lambda k:(len(nodes[k].get('boundElements') or []),candidates[k],nodes[labels[k]]['fontSize']));lid=labels[nid]
     h.select_native(target,[nid]);raw=h.native_elements(target);base=get(raw);h.show_shapes(target,[nid]+[e['id'] for e in routes if nid in bound_targets(e)][:1])
     pg.wait_for_timeout(190);drive.capture('native-routed-hub-before-scale')
     pg.keyboard.press('Alt+e')
-    scaled=h.eventually(lambda:(v if eq(get(v:=h.native_elements(target))[nid+'-label']['fontSize'],base[nid+'-label']['fontSize']*1.25) else None),14)
+    scaled=h.eventually(lambda:(v if eq(get(v:=h.native_elements(target))[lid]['fontSize'],base[lid]['fontSize']*1.25) else None),14)
     nxt=get(scaled);assert_identity(raw,scaled,'')
     assert math.dist(center(nxt[nid]),center(base[nid]))<.04 and all(eq(nxt[nid][k],base[nid][k]*1.25) for k in ('width','height'))
-    assert h.F.optical_check(target,nxt[nid],nxt[nid+'-label'])
+    assert h.F.optical_check(target,nxt[nid],nxt[lid])
     for old in routes:
         e=nxt[old['id']];assert bound_targets(e)==bound_targets(old) and e.get('endArrowhead')==old.get('endArrowhead')
         for endpoint,other in [('startBinding',0),('endBinding',-1)]:
             obj=nxt[e[endpoint]['elementId']];x,y=e['points'][other];x+=e['x'];y+=e['y']
             dx=max(obj['x']-x,0,x-obj['x']-obj['width']);dy=max(obj['y']-y,0,y-obj['y']-obj['height'])
             assert math.hypot(dx,dy)<=max(2,e[endpoint].get('gap',0)+2),('visibly detached after scale',old['id'],endpoint,dx,dy)
-    assert all(nxt[k]==base[k] for k in base if k not in [nid,nid+'-label'] and (base[k]['type']!='arrow' or nid not in bound_targets(base[k]))),'proportional resize touched an unrelated element'
+    assert all(nxt[k]==base[k] for k in base if k not in [nid,lid] and (base[k]['type']!='arrow' or nid not in bound_targets(base[k]))),'proportional resize touched an unrelated element'
     readback(h,target,doc);drive.capture('native-routed-hub-after-scale');pg.keyboard.press('Control+z')
     h.eventually(lambda:h.native_equivalence(raw,h.native_elements(target))[0],12)
     pg.keyboard.press('Control+Shift+z');h.eventually(lambda:h.native_equivalence(scaled,h.native_elements(target))[0],12)
-    h.select_native(target,[nid]);pg.keyboard.press('Alt+c');h.eventually(lambda:eq(get(h.native_elements(target))[nid+'-label']['fontSize'],base[nid+'-label']['fontSize']),12)
+    h.select_native(target,[nid]);pg.keyboard.press('Alt+c');h.eventually(lambda:eq(get(h.native_elements(target))[lid]['fontSize'],base[lid]['fontSize']),12)
     restored=get(h.native_elements(target));assert all(eq(restored[nid][k],base[nid][k]) for k in ('x','y','width','height'));readback(h,target,doc)
     return {'nodeWithPreviouslyOrganizedMultiPointEdge':nid,'multiPointEdgesBefore':len(routes),'mixedShapeTextRatio':1.25,'verifiedBindingTargetsAndVisibleEndpoints':True,'nativeUndoRedo':True,'inverseHotkeyAndDiskReadback':True}
 def reopen(h,drive,folder):
     pg,ax=drive.pg,drive.ax;ax.click('Split view','button')
-    h.opened(pg,ax,folder,'Beta');h.opened(pg,ax,folder,'Alpha');doc=folder/'Alpha.excalidraw'
+    h.opened(pg,ax,folder,'Beta');h.opened(pg,ax,folder,'Routed map');doc=folder/'Routed map.excalidraw'
     # Scale followed by inverse may reroute; first get a canonical native Organize, then close/reopen.
-    h.select_native(pg,['hub']);ax.click('Organize mind map','button');pg.wait_for_timeout(1500);readback(h,pg,doc)
+    h.select_native(pg,['node0']);ax.click('Organize mind map','button');pg.wait_for_timeout(1500);readback(h,pg,doc)
     baseline=h.native_elements(pg);files=doc.read_bytes();lookup=get(baseline)
     routes=[e for e in baseline if e['type']=='arrow' and len(e.get('points') or [])>=3 and e.get('endArrowhead')=='arrow'];assert routes,'Missing routed arrowhead geometry'
-    opt=max(routes,key=lambda e:len(e['points']));h.opened(pg,ax,folder,'Beta');h.opened(pg,ax,folder,'Alpha')
+    opt=max(routes,key=lambda e:len(e['points']));h.opened(pg,ax,folder,'Beta');h.opened(pg,ax,folder,'Routed map')
     seen=h.native_elements(pg);assert_identity(baseline,seen,'');assert h.native_equivalence(baseline,seen)[0],('saved native path changed on reopen',h.native_equivalence(baseline,seen)[1]);assert doc.read_bytes()==files
     ids=[opt['id'],*bound_targets(opt)];h.show_shapes(pg,ids);pg.wait_for_timeout(220);drive.capture('reopened-native-arrowhead-and-bends')
-    h.select_native(pg,['hub']);before=h.native_elements(pg);ax.click('Organize mind map','button');pg.wait_for_timeout(1600)
+    h.select_native(pg,['node0']);before=h.native_elements(pg);ax.click('Organize mind map','button');pg.wait_for_timeout(1600)
     assert h.native_elements(pg)==before and doc.read_bytes()==files,'reopening caused a second organize to alter the result'
     return {'physicalFileReopened':True,'stackingOrderStable':True,'multiPointArrowID':opt['id'],'pointCount':len(opt['points']),'renderedNativeArrowheadCloseup':'reopened-native-arrowhead-and-bends.png','styleAndBindingsUnchanged':True,'repeatAfterReloadExact':True}
 def stale(h,drive,folder,which):
@@ -238,6 +243,9 @@ def main():
                 report.metadata.update(baseline=args.old_version,baseline_sha256=args.old_sha256)
             h.unpack(args.old_zip if args.track=='upgrade' else args.zip,ext,args.old_version if args.track=='upgrade' else args.version)
             for name,p in [('Alpha',''),('Beta','B-')]:h.render(folder/(name+'.excalidraw'),drawing(h,p))
+            if args.track=='interaction':h.render(folder/'Routed map.excalidraw',json.loads((HERE/'map-routed-board.json').read_text()))
+            else:
+                for name in ['Group old','Group next']:h.render(folder/(name+'.excalidraw'),json.loads((HERE/'map-legacy-group.json').read_text()))
             h.render(other/'Other board.excalidraw',h.blank());(folder/'keep.txt').write_text('Synthetic control bytes.\n')
             opts={'headless':False,'ignore_default_args':['--disable-extensions'],'args':['--disable-dev-shm-usage','--no-first-run','--force-renderer-accessibility','--disable-extensions-except='+str(ext),'--load-extension='+str(ext)],'viewport':{'width':1440,'height':940},'device_scale_factor':1,'locale':'en-US'}
             if args.browser:opts['executable_path']=args.browser
@@ -248,7 +256,7 @@ def main():
                 d.cases(cases[0],d.setup);h.opened(pg,ax,folder,'Alpha')
                 if args.track=='interaction':
                     d.cases('primary_organize',lambda:organize(h,d,pg,folder/'Alpha.excalidraw'))
-                    d.cases('organize_then_scale_routed_node',lambda:routed_scale(h,d,pg,folder/'Alpha.excalidraw'))
+                    d.cases('organize_then_scale_routed_node',lambda:open_routed(h,d,folder))
                     d.cases('primary_resize',lambda:resize(h,d,pg,folder/'Alpha.excalidraw'))
                     left=h.native_elements(pg);alpha=(folder/'Alpha.excalidraw').read_bytes()
                     ax.click('Split view','button');ax.find('Open in other pane','dialog');ax.click('Beta','button',18)
@@ -273,6 +281,15 @@ def main():
     report.flush();return 0
 def upgrade(h,d,args,root,ext,folder):
     pg,ax=d.pg,d.ax;ctx=pg.context;state={}
+    def group_hotkey(name):
+        h.opened(pg,ax,folder,name);h.select_native(pg,['shape']);before=h.native_elements(pg);orig=get(before)
+        pg.keyboard.press('Alt+Shift+U')
+        after=h.eventually(lambda:(rows if get(rows:=h.native_elements(pg))['shape']['width']>orig['shape']['width'] else None),12);rebuilt=get(after)
+        moved=[k for k in orig if any(abs(orig[k][dim]-rebuilt[k][dim])>.02 for dim in ('x','y','width','height'))]
+        assert set(moved)=={'shape','label','plain','photo','line','free'},('legacy group lost members',name,moved)
+        assert all(orig[k]==rebuilt[k] for k in ('locked','other')) and all(rebuilt[k]['fontSize']>orig[k]['fontSize'] for k in ('label','plain'))
+        assert list(orig)==list(rebuilt)
+        readback(h,pg,folder/(name+'.excalidraw'));d.capture(name.lower().replace(' ','-')+'-native');return before,after,moved
     def seed():
         ax.click('Keyboard shortcuts','button');ax.click('Find a command',['textbox','searchbox']);pg.keyboard.type('Enlarge the selection')
         ax.click('Remap Enlarge the selection','button');pg.keyboard.press('Alt+Shift+U');ax.click('Done','button')
@@ -280,8 +297,10 @@ def upgrade(h,d,args,root,ext,folder):
         def confirmed():
             v=h.snapshot_legacy(h.get_keeper(pg))
             return v if v['keyboard']['overrides'].get('grow')=='Alt+Shift+U' and v['keyboard']['settings'].get('animations') is False else None
-        state['old']=h.eventually(confirmed,12);pg.wait_for_timeout(1700);state['bytes']=h.files(folder)
-        return {'oldShapeOnlyCustomBinding':'Alt+Shift+U','oldAnimationSetting':False,'ordinaryUI':True}
+        state['old']=h.eventually(confirmed,12)
+        state['groupBefore'],state['groupAfter'],moved=group_hotkey('Group old')
+        h.opened(pg,ax,folder,'Alpha');pg.wait_for_timeout(1700);state['bytes']=h.files(folder)
+        return {'oldShapeOnlyCustomBinding':'Alt+Shift+U','oldAnimationSetting':False,'ordinaryUI':True,'actualOldMixedGroupChanged':moved}
     d.cases('legacy_remap_and_setting',seed)
     def swap():
         mg=ctx.new_page();mg.goto('chrome://extensions');mg.bring_to_front();toggle=mg.locator('#devMode');toggle.wait_for(state='visible')
@@ -311,7 +330,13 @@ def upgrade(h,d,args,root,ext,folder):
         # Never choose a new directory or use a permission override.
         if 'Save status: Reconnect folder' in ax.names(['button']):
             ax.click('Workspace folders','button');ax.click('Reconnect folder',['menuitem','button'])
-            q=h.eventually(lambda:next((t for t in pg.context.pages if urlsplit(t.url).hostname==d.extid and 'workspace-picker.html' in t.url and not t.url.endswith('#companion')),None),15);q.bring_to_front()
+            def reconnect_tab():
+                # context.pages is cached by sync Playwright; pump its event loop so
+                # a new Chrome tab can be observed. No fake grant or picker substitution.
+                pg.wait_for_timeout(60);return next((t for t in pg.context.pages if urlsplit(t.url).hostname==d.extid and 'workspace-picker.html' in t.url and not t.url.endswith('#companion')),None)
+            try:q=h.eventually(reconnect_tab,15)
+            except Exception as exc:raise AssertionError('Reconnect: no verified workspace picker tab observed after menu click') from exc
+            q.bring_to_front()
             q.locator('#title').filter(has_text=re.compile(r'^Reconnect your workspace$')).wait_for(state='visible',timeout=14000)
             q.locator('#description').filter(has_text=re.compile(r'^Allow this extension to read and write boards in “boards”\.$')).wait_for(state='visible',timeout=14000)
             q.get_by_role('button',name='Reconnect folder',exact=True).click(timeout=14000);approved=[False]
@@ -330,8 +355,12 @@ def upgrade(h,d,args,root,ext,folder):
         assert eq(after[k+'-label']['fontSize'],base[k+'-label']['fontSize']),'old grow remap incorrectly resized text'
         h.select_native(pg,[k]);before=h.native_elements(pg);pg.keyboard.press('Alt+e');pg.wait_for_timeout(600)
         assert same_geom(before,h.native_elements(pg)),'old explicitly freed E silently reclaimed'
-        readback(h,pg,test_doc);check=h.files(folder);assert all(check[k]==v for k,v in state['bytes'].items() if k!='Alpha.excalidraw'),'unrelated file changed after hotkey'
-        return {'retainedFileDigests':len(state['bytes']),'oldShapeCommandRanWithoutFontChange':True,'explicitlyFreedEStillFree':True,'oldPreferenceAndMappingsPreserved':True}
+        readback(h,pg,test_doc)
+        prior,aftergroup,moved=group_hotkey('Group next')
+        before_eq=h.native_equivalence(state['groupBefore'],prior);after_eq=h.native_equivalence(state['groupAfter'],aftergroup)
+        assert before_eq[0] and after_eq[0] and [e['id'] for e in state['groupBefore']]==[e['id'] for e in prior],('changed old mixed group behavior',before_eq,after_eq)
+        check=h.files(folder);assert all(check[k]==v for k,v in state['bytes'].items() if k not in ('Alpha.excalidraw','Group next.excalidraw')),'unrelated file changed after hotkey'
+        return {'mixedCommonCenterGeometryVsActualOldVersion':after_eq[1],'mixedGroupChanged':moved,'retainedFileDigests':len(state['bytes']),'oldShapeCommandRanWithoutFontChange':True,'explicitlyFreedEStillFree':True,'oldPreferenceAndMappingsPreserved':True}
     d.cases('settings_files_and_command',result)
 if __name__=='__main__':sys.exit(main())
 

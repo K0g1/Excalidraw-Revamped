@@ -41,6 +41,8 @@ tests/acceptance/map-contract.json
 tests/acceptance/map-corpus.cjs
 tests/acceptance/map-fuzz.cjs
 tests/acceptance/map-installed.py
+tests/acceptance/map-routed-board.json
+tests/acceptance/map-legacy-group.json
 tests/acceptance/map-metamorphic.cjs
 tests/acceptance/map-native-visual.py
 tests/acceptance/map-visual.py
