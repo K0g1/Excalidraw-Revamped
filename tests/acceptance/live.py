@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Independent packaged-extension/live-Excalidraw checks. Uses only disposable profiles/files."""
-import argparse, base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, zipfile
+import argparse, base64, copy, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
+from tracks import COMMON,TRACKS
 
 URL='https://excalidraw.com/'
 
@@ -45,9 +46,10 @@ class Ax:
     def names(self,roles): return [n.get('name',{}).get('value','') for n in self.nodes() if n.get('role',{}).get('value') in roles]
 
 class Report:
-    def __init__(self,out): self.out=out;self.cases={};self.metadata={}; self.runtime={};self.onfailure=None
+    def __init__(self,out): self.out=out;self.cases={};self.metadata={}; self.runtime={};self.onfailure=None;self.allowed=None
     def flush(self): (self.out/'observations.json').write_text(json.dumps({'metadata':self.metadata,'runtime':self.runtime,'cases':self.cases},indent=2)+'\n')
     def run(self,key,fn):
+        if self.allowed is not None and key not in self.allowed:return True
         start=time.perf_counter()
         try: evidence=fn(); self.cases[key]={'status':'pass','evidence':evidence}
         except Exception as e:
@@ -129,7 +131,7 @@ def file_stats(pg):
     return pg.evaluate("""async () => {let times=[];for(let i=0;i<45;i++)times.push(await new Promise(r=>requestAnimationFrame(r)));let gaps=times.slice(1).map((t,i)=>t-times[i]).sort((a,b)=>a-b);return {samples:gaps.length,median:gaps[Math.floor(gaps.length*.5)],p95:gaps[Math.floor(gaps.length*.95)],over_33ms:gaps.filter(x=>x>33).length,devicePixelRatio,viewport:[innerWidth,innerHeight]};}""")
 
 def run(args):
-    out=Path(args.output).resolve();out.mkdir(parents=True,exist_ok=True); report=Report(out)
+    out=Path(args.output).resolve();out.mkdir(parents=True,exist_ok=True); report=Report(out);report.allowed=COMMON|TRACKS[args.track];report.metadata['isolated_track']=args.track
     with tempfile.TemporaryDirectory(prefix='exr-independent-') as tmp:
         top=Path(tmp);provided=Path(args.extension).resolve();ext=provided
         if provided.is_file():
@@ -158,11 +160,13 @@ def run(args):
                 v=urlsplit(os.environ.get('HTTPS_PROXY','')); assert v.hostname; opts['proxy']={'server':f'{v.scheme}://{v.hostname}:{v.port}'};opts['ignore_https_errors']=True
                 if v.username:opts['proxy'].update(username=v.username,password=v.password or '')
             c=p.chromium.launch_persistent_context(str(top/'profile'),**opts); pg=c.pages[0];ax=Ax(pg);pg.set_default_timeout(9000)
-            report.metadata['runtime']=pg.evaluate('navigator.userAgent');report.flush()
+            report.metadata['runtime']=pg.evaluate('navigator.userAgent');report.flush();print('Track:',args.track,flush=True)
             def fail_snapshot(key):
                 info={'synthetic_workspace_tabs':ax.names(['tab'])[:18],'dialogs':ax.names(['dialog'])[:4],
                       'visible_saving_buttons':[i for i in ax.names(['button']) if i.startswith('Save status')][:2],
                       'recovery_messages':[i for i in ax.names(['StaticText']) if 'reconnect your folder' in i.lower() or 'current drawing' in i.lower() or 'externally' in i.lower()][:5],
+                      'fixture_nonstandard_names':[x.name for x in workspace.iterdir() if x.is_file() and not x.name.casefold().endswith('.excalidraw')][:12],
+                      'file_operation_messages':[i for i in ax.names(['StaticText']) if any(a in i.lower() for a in ('failed','select a','denied','could not','not saved','recovery','cannot ','couldn','only ','permission'))][:8],
                       'fixture_file_counts':{f.name:len(material(f)) for f in workspace.glob('*.excalidraw') if f.name in ('Alpha.excalidraw','Beta.excalidraw','Figures.excalidraw','Permissions.excalidraw')}}
                 pg.screenshot(path=str(out/('failure-'+key+'.png')),timeout=3500)
                 if any(word in key for word in ('permission','keeper','workspace')) and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('DISPLAY') and shutil.which('import'):
@@ -278,25 +282,61 @@ def run(args):
             def visible(label):
                 try:return bool(ax.find(label,timeout=1.5))
                 except Exception:return False
-            def open_file(name): ax.click(name,'treeitem',8,True);pg.keyboard.press('Enter');pg.wait_for_timeout(800)
+            observe='''() => {let e=document.querySelector('.excalidraw canvas.interactive')||document.querySelector('.excalidraw canvas'),f;while(e&&!f){const k=Object.getOwnPropertyNames(e).find(k=>k.startsWith('__reactFiber$'));if(k)f=e[k];e=e.parentElement;}while(f){const a=f.memoizedProps?.value;if(typeof a?.getSceneElements==='function'&&typeof a.getFiles==='function'){const keys=['id','type','x','y','width','height','text','fileId','containerId'];return {elements:a.getSceneElements().filter(e=>!e.isDeleted).map(e=>Object.fromEntries(keys.filter(k=>e[k]!=null).map(k=>[k,e[k]]))),images:Object.fromEntries(Object.entries(a.getFiles()).map(([k,v])=>[k,v.dataURL]))};}f=f.return;}return null;}'''
+            def native_state(target=pg):return target.evaluate(observe)
+            def compatible(native,value):
+                if not native:return False
+                d=[e for e in value['elements'] if not e.get('isDeleted')];other=native['elements']
+                if [e['id'] for e in d]!=[e['id'] for e in other]:return False
+                for a,b in zip(d,other):
+                    for k in ('type','x','y','width','height','text','fileId','containerId'):
+                        if a.get(k)!=b.get(k):return False
+                return native['images']=={k:v['dataURL'] for k,v in value.get('files',{}).items()}
+            def settle_unlinked():
+                if 'Keep the current drawing?' not in ax.names(['dialog']):return False
+                v=native_state();assert v is not None
+                if not v['elements'] or any(compatible(v,json.loads(t.read_text())) for t in workspace.glob('*.excalidraw')):
+                    ax.click('Open without saving','button');return True
+                raise AssertionError('Unlinked synthetic canvas was not identical to any verified disk board; refusing to discard it.')
+            def open_file(name):
+                path=workspace/(name+'.excalidraw');expected=json.loads(path.read_text());ax.click(name,'treeitem',8,True);pg.keyboard.press('Enter')
+                def ready():
+                    settle_unlinked()
+                    states=[a for a in ax.nodes() if a.get('role',{}).get('value')=='tab' and a.get('name',{}).get('value')==name]
+                    chosen=any(t.get('name')=='selected' and t['value']['value'] is True for a in states for t in a.get('properties',[]))
+                    if not chosen or any('No file open' in t for t in ax.names(['button'])):return False
+                    v=native_state();return bool(v and {e['id'] for e in expected['elements'] if not e.get('isDeleted')}=={e['id'] for e in v['elements']})
+                try:eventually(ready,11)
+                except Exception as fail:raise AssertionError('Could not verify native selected '+name+' and exact saved element IDs: '+str(fail))
             def draw(target=pg,lo=(700,330),hi=(800,410)):
-                target.mouse.click(690,295);target.keyboard.press('r');target.mouse.move(*lo);target.mouse.down();target.mouse.move(*hi,steps=5);target.mouse.up();target.keyboard.press('Escape')
+                before=native_state(target);assert before is not None,'Native editable surface not ready'
+                target.mouse.click(680,280);target.keyboard.press('r');target.mouse.move(*lo);target.mouse.down();target.mouse.move(*hi,steps=5);target.mouse.up();target.keyboard.press('Escape')
+                new=eventually(lambda:(state if(state:=native_state(target)) and len(state['elements'])>len(before['elements']) else None),6)
+                assert any(e['type']=='rectangle' and e['id'] not in {old['id'] for old in before['elements']} for e in new['elements']),'Trusted primary input produced no new native rectangle'
             def autosave():
                 open_file('Alpha');draw(); data=eventually(lambda:material(workspace/'Alpha.excalidraw'),14);assert any(e.get('type')=='rectangle' for e in data);return {'materials':len(data),'on_disk':True}
             report.run('disk_autosave',autosave)
             def no_promo():
                 shell=pg.locator('body');assert not pg.get_by_text('Try Excalidraw+',exact=True).is_visible();controls=pg.locator('.excalidraw button').evaluate_all("""bs=>bs.filter(b=>[b.getAttribute('aria-label'),b.title,b.innerText,b.getAttribute('data-testid')].some(x=>x&&/share|live collaboration|collab-button/i.test(x))&&b.getClientRects().length).length""");assert controls>0,'Visible native share/collaboration control missing';return 'Rendered native canvas and Share retained; trial CTA not visible'
             report.run('native_share_and_promo',no_promo)
-            pg.screenshot(path=str(out/'workspace-light.png'))
+            if args.track=='split':pg.screenshot(path=str(out/'workspace-light.png'))
             def split_gate():
                 open_file('Alpha');before=material(workspace/'Alpha.excalidraw');assert before
-                ax.click('Split view','button');ax.find('Open in other pane','dialog');ax.click('Beta','button',12)
-                frame=eventually(lambda:next((f for f in pg.frames if f.url.startswith('chrome-extension://') and f.url.split('?')[0].endswith('editor-pane.html')),None),20)
-                can=frame.locator('.excalidraw canvas.interactive, .excalidraw canvas').last;can.wait_for(state='visible',timeout=25000);box=can.bounding_box();assert box and box['width']>150 and box['height']>250,box
-                x,y=int(box['x']+box['width']*.38),int(box['y']+box['height']*.47);pg.mouse.click(x,y);pg.keyboard.press('r');pg.mouse.move(x,y);pg.mouse.down();pg.mouse.move(x+55,y+57,steps=4);pg.mouse.up();pg.keyboard.press('Escape');
+                ax.click('Split view','button');ax.find('Open in other pane','dialog')
+                with pg.expect_event('framenavigated',predicate=lambda f:f.url.startswith('chrome-extension://') and urlsplit(f.url).path.endswith('/editor-pane.html'),timeout=20000) as attached:
+                    ax.click('Beta','button',12)
+                frame=attached.value;report.runtime['split_phases']=['second native frame navigated'];report.flush()
+                can=frame.locator('canvas.interactive').first;can.wait_for(state='visible',timeout=25000);box=can.bounding_box();assert box and box['width']>150 and box['height']>250,box
+                frame.get_by_role('button',name='Rectangle',exact=True).click();report.runtime['split_phases'].append('clicked rendered rectangle tool');report.flush()
+                x,y=int(box['x']+box['width']*.38),int(box['y']+box['height']*.47);pg.mouse.move(x,y);pg.mouse.down();pg.mouse.move(x+55,y+57,steps=7);pg.mouse.up()
+                right=eventually(lambda:(v if(v:=native_state(frame)) and any(e['type']=='rectangle' for e in v['elements']) else None),8)
+                report.runtime['split_phases'].append('new rectangle visible in actual secondary native scene');report.flush();pg.keyboard.press('Escape')
                 beta=eventually(lambda:material(workspace/'Beta.excalidraw'),20);alpha=material(workspace/'Alpha.excalidraw');assert [a['id'] for a in before]==[a['id'] for a in alpha] and not ({a['id'] for a in alpha}&{e['id'] for e in beta})
                 ax.click('Resize split views','separator');pg.keyboard.press('ArrowRight');after=can.bounding_box();assert after and abs(after['width']-box['width'])>1,(box,after)
-                pg.screenshot(path=str(out/'workspace-split.png'));ax.click('Split view','button');eventually(lambda:not any(f.url.startswith('chrome-extension://') and 'editor-pane' in f.url for f in pg.frames),5);return {'primary_elements':len(alpha),'secondary_elements':len(beta),'initial_secondary_width':round(box['width'],1),'resized_secondary_width':round(after['width'],1),'disjoint_drawing_ids':True}
+                pg.screenshot(path=str(out/'workspace-split.png'));ax.click('Split view','button')
+                def detached():
+                    pg.wait_for_timeout(80);return not any(f.url.startswith('chrome-extension://') and 'editor-pane' in f.url for f in pg.frames)
+                eventually(detached,7);return {'primary_elements':len(alpha),'secondary_elements':len(beta),'initial_secondary_width':round(box['width'],1),'resized_secondary_width':round(after['width'],1),'disjoint_drawing_ids':True}
             report.run('split_fsa_independent_writes',split_gate)
             def folder_gate():
                 ax.click('New…','button');ax.click('New folder',['menuitem','button']);ax.click('Name','textbox');pg.keyboard.press('Control+a');pg.keyboard.type('Temporary notes');pg.keyboard.press('Enter');eventually(lambda:(workspace/'Temporary notes').is_dir());ax.click('Temporary notes','treeitem',8,True);pg.keyboard.press('F2');ax.find('Rename','dialog');pg.keyboard.press('Control+a');pg.keyboard.type('Renamed folder');pg.keyboard.press('Enter');eventually(lambda:(workspace/'Renamed folder').is_dir());assert not (workspace/'Temporary notes').exists();return 'Created and renamed on disk via explorer keyboard actions'
@@ -341,9 +381,9 @@ def run(args):
                 t=time.perf_counter();ax.click('Search files',['searchbox','textbox','button']);pg.keyboard.type('Perf-0999');ax.find('Perf-0999','treeitem',15,True);dt=1000*(time.perf_counter()-t);pg.keyboard.press('Control+a');pg.keyboard.press('Backspace');pg.keyboard.press('Escape');return {'search_ms_including_trusted_input_and_AX_poll':round(dt,1),'synthetic_file_count':1000}
             report.run('thousand_file_search',search_perf)
             def large():
-                t=time.perf_counter();open_file('Large scene');stats=file_stats(pg);stats['open_ms_including_800ms_settle']=round((time.perf_counter()-t)*1000,1);stats['source_elements']=1500;return stats
+                t=time.perf_counter();open_file('Large scene');v=native_state();assert len(v['elements'])==1500 and 'Keep the current drawing?' not in ax.names(['dialog']);duration=1000*(time.perf_counter()-t);stats=file_stats(pg);stats['verified_open_ms']=round(duration,1);stats['actually_rendered_native_elements']=len(v['elements']);return stats
             report.run('large_scene_frame_sampling',large)
-            pg.screenshot(path=str(out/'large-scene.png'))
+            if args.track=='performance':pg.screenshot(path=str(out/'large-scene.png'))
             def switch_two():
                 other=top/'other-boards';other.mkdir();of=other/'Other test board.excalidraw';of.write_text(json.dumps(blank()))
                 protected=(workspace/'Figures.excalidraw').read_bytes();before=ax.names(['tab'])
@@ -411,5 +451,24 @@ def run(args):
             report.run('keeper_close_and_real_permission_recovery',keeper_lifecycle)
             c.close();report.flush();return all(x['status']=='pass' for x in report.cases.values())
 
+def all_tracks(args):
+    out=Path(args.output).resolve();out.mkdir(parents=True,exist_ok=True);thumb=out/'screenshots';thumb.mkdir(exist_ok=True);merged={'metadata':{'method':'Each track used a fresh profile, genuine selected temporary OS folder and known baseline.'},'runtime':{},'cases':{}};ok=True
+    for track in TRACKS:
+        opt=copy.copy(args);opt.track=track;opt.output=str(out/'tracks'/track);folder=Path(opt.output)
+        try:
+            good=run(opt);ok=ok and good
+        except Exception as ex:
+            ok=False;merged['cases'][track+'/driver']={'status':'fail','error':str(ex).split('Call log:')[0][:500]}
+        if (folder/'observations.json').is_file():
+            sub=json.loads((folder/'observations.json').read_text())
+            if sub['metadata'].get('artifact_sha256'):merged['metadata']['artifact_sha256']=sub['metadata']['artifact_sha256']
+            merged['metadata']['target']=URL;merged['metadata']['runtime']=sub['metadata'].get('runtime')
+            merged['runtime'][track]=sub['runtime'];merged['cases'].update({track+'/'+k:v for k,v in sub['cases'].items()})
+        for snap in folder.glob('*.png'):
+            if snap.name=='onboarding.png' and track!='basic':continue
+            shutil.copyfile(snap,thumb/(track+'-'+snap.name))
+        (out/'observations.json').write_text(json.dumps(merged,indent=2)+'\n')
+    return ok
+
 if __name__=='__main__':
-    a=argparse.ArgumentParser(description=__doc__);a.add_argument('--extension',required=True);a.add_argument('--browser');a.add_argument('--output',required=True);a.add_argument('--headed',action='store_true');a.add_argument('--proxy-env',action='store_true',help='Explicit corporate test proxy only; accepts that proxy\'s test cert.');ar=a.parse_args();sys.exit(0 if run(ar) else 1)
+    a=argparse.ArgumentParser(description=__doc__);a.add_argument('--extension',required=True);a.add_argument('--browser');a.add_argument('--output',required=True);a.add_argument('--headed',action='store_true');a.add_argument('--track',choices=['all',*TRACKS],default='all');a.add_argument('--proxy-env',action='store_true',help='Use an explicit corporate test proxy only.');ar=a.parse_args();sys.exit(0 if (all_tracks(ar) if ar.track=='all' else run(ar)) else 1)

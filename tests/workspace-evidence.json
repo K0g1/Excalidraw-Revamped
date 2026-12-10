@@ -1,13 +1,13 @@
 {
   "kind": "storage component evidence, not a packaged-extension live-site or native OS picker gate",
-  "dateUTC": "2026-12-10T03:30:00.295251+00:00",
+  "dateUTC": "2026-12-10T03:41:20.844523+00:00",
   "testSources": [
     "tests/workspace-browser.cjs",
     "tests/workspace-rpc.test.cjs",
     "tests/workspace.test.cjs"
   ],
   "sha256": {
-    "extension/workspace-core.js": "b396da02af7b9f88f07ed0e93c33431977ca8814c282f1b8da9cd23f8e353c78",
+    "extension/workspace-core.js": "c7f2ee26c572deadd8aa71ec034d6d1e03d685adb7be7a55d77ffaa78f3e7f02",
     "extension/workspace-picker.css": "7b6789bc5d78b02758e55d81161378a77542258c824af33030eb7a11f79118e8",
     "extension/workspace-picker.html": "11c2828588fa3b00f4cbe2bd0de56bed458201d6794ab299e0148f982fb251ad",
     "extension/workspace-picker.js": "aa4eba717193155f96e7101e3ccd22357bc4fabf0a116ef114fd143bd136483f",
@@ -15,7 +15,7 @@
     "extension/workspace.js": "93c48f27643c98a4ef97af58e5c8a6dc7c59681aef4a081465b65060575b8330"
   },
   "unit": {
-    "passed": 18,
+    "passed": 19,
     "failed": 0,
     "checks": [
       "accepts only the extension’s top-frame private canvas; rejects shared or other surfaces",
@@ -35,7 +35,8 @@
       "workspace IDs are persistent and metadata/disk writes stay bound to original root",
       "large folder navigation/search: 2,000 disk files, capped results, cancellation, no scene body reads",
       "surviving dirty drafts: persist despite revoked write grant, isolate live tabs; stale token cannot clear another edit",
-      "search uses a short-lived names-only index; create and rename invalidate it immediately"
+      "search uses a short-lived names-only index; create and rename invalidate it immediately",
+      "board copy/recovery/restore names keep the full suffix, reopen in the explorer and never overwrite"
     ]
   },
   "browser": {
@@ -47,17 +48,24 @@
     "reloadHandles": true,
     "crashDraftReload": true,
     "metaIsolation": true,
+    "generatedBoardPaths": [
+      "Board (copy).excalidraw",
+      "Board (recovered 2026-12-10 03-41-20).excalidraw",
+      "Section/Other (restored).excalidraw"
+    ],
     "visible": [
       "Section",
+      "Board (copy).excalidraw",
+      "Board (recovered 2026-12-10 03-41-20).excalidraw",
       "Board.excalidraw"
     ],
     "search": {
       "count": 2000,
       "coldResults": 100,
       "warmResults": 10,
-      "seedMs": 195,
-      "listMs": 88,
-      "coldSearchMs": 95,
+      "seedMs": 190,
+      "listMs": 85,
+      "coldSearchMs": 76,
       "warmSearchMs": 1
     }
   }

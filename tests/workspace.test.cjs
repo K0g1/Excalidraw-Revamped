@@ -73,7 +73,9 @@ test('equal-length concurrent external change with preserved mtime is caught; re
   const p=(await m.createFile('Same',scene('A'))).path, observed=await m.read(p);
   const fp=P.join(root,p),stat=await fs.stat(fp);await fs.writeFile(fp,JSON.stringify(scene('B')));await fs.utimes(fp,stat.atime,stat.mtime);
   assert.equal(await m.changed(p,observed.revision),true);await assert.rejects(m.save(p,scene('C'),observed.revision),code('CONFLICT'));
-  const cp=await m.saveCopy(p,scene('C'));assert.notEqual(cp.path,p);assert.equal((await diskScene(root,p)).elements[0].id,'B');assert.equal((await diskScene(root,cp.path)).elements[0].id,'C');
+  const cp=await m.saveCopy(p,scene('C'));assert.match(cp.path,/^Same \(recovered \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\)\.excalidraw$/);
+  assert.equal((await diskScene(root,p)).elements[0].id,'B');assert.equal((await diskScene(root,cp.path)).elements[0].id,'C');assert.equal((await m.read(cp.path)).scene.elements[0].id,'C');
+  assert.ok((await m.list()).some(e=>e.path===cp.path));
 }));
 test('external write while staging aborts original replacement; detached path cannot be silently recreated',()=>run(async({m,root,opts})=>{
   const p=(await m.createFile('Board',scene('old'))).path,rev=(await m.read(p)).revision;
@@ -169,4 +171,29 @@ test('search uses a short-lived names-only index; create and rename invalidate i
  await m.createFile('Morning');assert.equal((await m.search('mor')).length,1);await m.createFile('Morning Two');
  assert.equal((await m.search('mor')).length,2);await m.rename('Morning.excalidraw','Afternoon');
  assert.equal((await m.search('mor')).length,1);assert.equal((await m.search('after')).length,1);
+}));
+
+test('board copy/recovery/restore names keep the full suffix, reopen in the explorer and never overwrite',()=>run(async({m,root})=>{
+ const name='Jane’s Plan.ExCaLiDrAw', p=(await m.createFile(name,scene('Plan'))).path;
+ const duplicate=await m.duplicate(p);
+ assert.equal(duplicate.path,'Jane’s Plan (copy).ExCaLiDrAw');
+ assert.equal((await m.read(duplicate.path)).scene.elements[0].id,'Plan');
+ await m.save(duplicate.path,scene('New draft'),(await m.read(duplicate.path)).revision);
+ const second=await m.duplicate(p);
+ assert.equal(second.path,'Jane’s Plan (copy 2).ExCaLiDrAw');
+ assert.equal((await m.read(second.path)).scene.elements[0].id,'Plan');
+ assert.equal((await m.read(duplicate.path)).scene.elements[0].id,'New draft');
+ const conflict=await m.saveCopy(p,scene('local edited'));
+ assert.match(conflict.path,/^Jane’s Plan \(recovered [^)]+\)\.ExCaLiDrAw$/);
+ assert.equal((await m.read(conflict.path)).scene.elements[0].id,'local edited');
+ assert.equal((await m.read(p)).scene.elements[0].id,'Plan');
+ const trash=await m.remove(p);await m.createFile(p,scene('Replacement'));
+ await m.createFile('Jane’s Plan (restored).ExCaLiDrAw',scene('Other file'));
+ const restored=await m.restore(trash.token);
+ assert.equal(restored.path,'Jane’s Plan (restored 2).ExCaLiDrAw');
+ assert.equal((await m.read(restored.path)).scene.elements[0].id,'Plan');
+ assert.equal((await m.read(p)).scene.elements[0].id,'Replacement');
+ assert.equal((await m.read('Jane’s Plan (restored).ExCaLiDrAw')).scene.elements[0].id,'Other file');
+ assert.equal((await diskScene(root,trash.recoveryPath)).elements[0].id,'Plan');
+ const names=(await m.list()).map(x=>x.name);for(const n of [duplicate.path,second.path,conflict.path,restored.path])assert.ok(names.includes(n),n);
 }));

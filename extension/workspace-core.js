@@ -96,8 +96,8 @@
   }
   const existsError = name => fault("EXISTS", "An entry named “" + name + "” already exists. Choose another name.");
   const copyLabel = (name, postfix, n) => {
-    const ext = BOARD.test(name) ? name.slice(-10) : "";
-    const base = ext ? name.slice(0,-10) : name;
+    const ext = name.match(BOARD)?.[0] ?? "";
+    const base = name.slice(0, name.length - ext.length);
     const suffix = " (" + postfix + (n ? " " + (n+1) : "") + ")" + ext;
     return base.slice(0, Math.max(1, 250 - suffix.length)) + suffix;
   };

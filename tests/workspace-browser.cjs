@@ -20,13 +20,17 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
    const external={...base.scene,elements:[{id:'separate-writer',type:'text',text:'changed'}]};
    const alt=await(await root.getFileHandle(p)).createWritable();await alt.write(JSON.stringify(external));await alt.close();
    let caught=false;try{await m.save(p,next,saved.revision);}catch(e){caught=e.code==='CONFLICT';}
+   const copy=await m.duplicate(p), recovery=await m.saveCopy(p,next);
    await m.createFolder('Section');await m.duplicate(p,'Section');const moved=await m.rename('Section/Board.excalidraw','Other');
-   const rec=await m.remove(moved.path),restored=await m.restore(rec.token);
+   const rec=await m.remove(moved.path);await m.createFile(moved.path,blankScene());const restored=await m.restore(rec.token);
+   const names=[copy.path,recovery.path,restored.path],opened=await Promise.all(names.map(x=>m.read(x)));
    await m.setMeta('session',{open:p});
    await m.keepDraft(p,next,(await m.read(p)).revision,'synthetic-tab');
-   return {browser:navigator.userAgent,actual:raw.elements[0].id,caught,recovery:(await m.read(restored.path)).scene.elements[0].id,id:m.activeId};
+   return {browser:navigator.userAgent,actual:raw.elements[0].id,caught,recovery:(await m.read(restored.path)).scene.elements[0].id,id:m.activeId,names,opened:opened.map(x=>x.scene.elements[0].id)};
   });
   assert.equal(verified.actual,'disk-roundtrip');assert.equal(verified.caught,true);assert.equal(verified.recovery,'separate-writer');
+  assert.equal(verified.names[0],'Board (copy).excalidraw');assert.match(verified.names[1],/^Board \(recovered [^)]+\)\.excalidraw$/);assert.equal(verified.names[2],'Section/Other (restored).excalidraw');
+  assert.deepEqual(verified.opened,['separate-writer','disk-roundtrip','separate-writer']);
   await page.reload();await page.addScriptTag({path:core});
   const persisted=await page.evaluate(async()=>{
    const m=await RevWorkspaceCore.Manager.open(await RevWorkspaceCore.Database.open());
@@ -45,6 +49,6 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
       return {count:list.length,coldResults:one.length,warmResults:two.length,seedMs:Math.round(t0-t),listMs:Math.round(t1-t0),coldSearchMs:Math.round(t2-t1),warmSearchMs:Math.round(t3-t2)};
     });assert.equal(search.count,2000);assert.equal(search.coldResults,100);assert.equal(search.warmResults,10);
   }
-  console.log(JSON.stringify({engine:'real Chromium OPFS + IDB; not a native OS picker test',browser:verified.browser,nativeWrites:true,parallelExternalConflict:true,restore:true,reloadHandles:true,crashDraftReload:true,metaIsolation:true,visible:persisted.visible,search},null,2));
+  console.log(JSON.stringify({engine:'real Chromium OPFS + IDB; not a native OS picker test',browser:verified.browser,nativeWrites:true,parallelExternalConflict:true,restore:true,reloadHandles:true,crashDraftReload:true,metaIsolation:true,generatedBoardPaths:verified.names,visible:persisted.visible,search},null,2));
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
