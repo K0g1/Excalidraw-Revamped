@@ -20,7 +20,7 @@ import unicodedata
 import zipfile
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
-from live import URL, Ax, Report, blank, eventually, select_native_dir, x_active
+from live import URL, Ax, Report, blank, eventually, make_native_picker, x_active
 from gestures import label_text
 
 HERE = Path(__file__).resolve().parent
@@ -104,22 +104,37 @@ def card_id(p):
 
 def chosen_folder(pg,ax,folder,report,button='Choose folder',expected='Alpha'):
     assert folder.resolve().parent.name.startswith('exr-independent-') and folder.name in ('boards','other-boards')
-    ax.click(button, ['menuitem','button'],18)
-    def locate():
-        pg.wait_for_timeout(60)
-        return next((p for p in pg.context.pages if p.url.startswith('chrome-extension://') and 'workspace-picker.html' in p.url and urlsplit(p.url).fragment!='companion'),None)
-    q=eventually(locate,18)
-    q.bring_to_front();q.get_by_role('button',name='Choose folder',exact=True).click(timeout=16000)
-    info={};select_native_dir(folder,info);granted=[]
-    def mounted():
-        if any(expected in n for n in ax.names(['treeitem'])):return True
-        if not granted:
-            r=subprocess.run(['/usr/bin/python3',str(HERE/'native_file_consent.py'),folder.name,'--decision','Allow'],capture_output=True,text=True,timeout=10)
-            if r.returncode==0:granted.append(r.stdout.strip())
-        return False
-    eventually(mounted,32);pg.bring_to_front()
-    report.runtime['visible_native_folder_permissions']=granted;report.flush()
-    return urlsplit(q.url).hostname
+    class PickerReport:
+        runtime=report.runtime
+        def flush(self): report.flush()
+        def run(self,key,fn):
+            try:
+                self.runtime.setdefault('native_picker_focus',{})[key]=fn();self.flush();return True
+            except Exception as err:
+                self.runtime.setdefault('native_picker_focus',{})[key]={'error':str(err)[:220]};self.flush();return False
+    def reread(q,which,expected,info):
+        if q.is_closed() or urlsplit(q.url).fragment!='companion' or info.get('ordinaryWorkspaceReopen'):return
+        observed=q.evaluate("""async name=>{const db=await RevWorkspaceCore.Database.open();try{const m=await RevWorkspaceCore.Manager.open(db);if(!m.activeId||m.activeName!==name)return null;const h=m.root();return {name:m.activeName,read:await h.queryPermission({mode:'read'}),write:await h.queryPermission({mode:'readwrite'})};}finally{db.db.close();}}""",which.name)
+        info['actual_retained_grant']=observed
+        # Only reopen the workspace through its own visible launcher if the extension's
+        # real companion already confirms the exact selected OS directory and permissions.
+        if observed and observed['write']=='granted' and observed['read']=='granted' and ax.names(['button'])==['Workspace']:
+            pg.bring_to_front();ax.click('Workspace','button');info['ordinaryWorkspaceReopen']=True;report.flush()
+    pick=make_native_picker(pg,ax,pg.context,PickerReport(),folder,after_grant=reread)
+    try:
+        pick(which=folder,expected=expected,menu=button=='Add workspace folder')
+    except Exception:
+        report.runtime['failed_picker_native_focus']=x_active();report.flush()
+        for t in pg.context.pages:
+            if t.url.startswith('chrome-extension://') and 'workspace-picker.html' in t.url:
+                try:
+                    report.runtime['failed_picker_state']=t.locator('main').evaluate("x=>({companion:location.hash==='#companion',status:x.querySelector('#status')?.innerText,title:x.querySelector('#title')?.innerText,selectionButton:x.querySelector('#select')?.innerText})");t.screenshot(path=str(report.out/'failed-extension-picker.png'),timeout=2500)
+                except Exception:pass
+        if os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('DISPLAY') and shutil.which('import'):
+            try: subprocess.run(['import','-window','root',str(report.out/'failed-native-picker-desktop.png')],capture_output=True,timeout=6)
+            except Exception: pass
+        report.flush();raise
+    pg.bring_to_front();return urlsplit(get_keeper(pg).url).hostname
 
 
 def opened(pg,ax,folder,name,target=None):
@@ -182,7 +197,7 @@ class Installed:
         checks=F.diff_checks(before,after,prefix,target)
         named='secondary' if prefix else 'primary';self.capture(named+'-autofit')
         # Save closeups of actual native ink & outlines, not reconstructed HTML.
-        for short in ('ellipse','diamond','undersize'):
+        for short in ('ellipse','diamond','undersize','rounded-center'):
             show_shapes(target,[prefix+short])
             self.pg.wait_for_timeout(190);self.capture(named+'-'+short+'-closeup')
         show_shapes(target,None)
@@ -263,7 +278,7 @@ class Installed:
         def seed():
             # Enter all preferences through v0.1's actual UI. Include collision with the
             # future default Fit chord, not merely a random legacy shortcut mapping.
-            ax.click('Workspace folders','button'); chosen_folder(pg,ax,f.parent/'other-boards',self.r,button='Add workspace folder',expected='Other board')
+            chosen_folder(pg,ax,f.parent/'other-boards',self.r,button='Add workspace folder',expected='Other board')
             ax.click('Workspace folders','button');ax.click('boards',['menuitem','menuitemradio','menuitemcheckbox','button']);ax.find('Alpha','treeitem',16,True)
             opened(pg,ax,f,'Alpha');opened(pg,ax,f,'Beta')
             ax.click('Beta','tab',button='right');ax.click('Pin tab',['menuitem','button']);ax.click('Beta','treeitem',12,True,button='right');ax.click('Add to favorites',['menuitem','menuitemcheckbox','button'],12,True)
@@ -384,7 +399,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix='exr-independent-') as d, sync_playwright() as playwright:
             t=Path(d);ext=t/'unpacked';folder=t/'boards';folder.mkdir();other=t/'other-boards';other.mkdir();render(other/'Other board.excalidraw',blank());unpack(args.old_zip if args.track=='upgrade' else args.zip,ext,'0.1.0' if args.track=='upgrade' else '0.2.0')
             render(folder/'Alpha.excalidraw',F.drawing());render(folder/'Beta.excalidraw',F.drawing('B-'));(folder/'Nested').mkdir();render(folder/'Nested'/'Field notes.excalidraw',blank());(folder/'Nested'/'unknown.bin').write_bytes(bytes(range(255)));(folder/'readme.txt').write_text('legacy fixture, do not modify.\n')
-            opts={'headless':False,'ignore_default_args':['--disable-extensions'],'args':['--disable-dev-shm-usage','--no-first-run','--force-renderer-accessibility','--disable-extensions-except='+str(ext),'--load-extension='+str(ext)],'viewport':{'width':1500,'height':950},'device_scale_factor':1,'locale':'en-US'}
+            opts={'headless':False,'ignore_default_args':['--disable-extensions'],'args':['--disable-dev-shm-usage','--no-first-run','--force-renderer-accessibility','--disable-extensions-except='+str(ext),'--load-extension='+str(ext)],'viewport':{'width':1440,'height':940},'device_scale_factor':1,'locale':'en-US'}
             if args.browser:opts['executable_path']=args.browser
             else:opts['channel']='chromium'
             c=playwright.chromium.launch_persistent_context(str(t/'profile'),**opts)

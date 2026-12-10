@@ -424,6 +424,7 @@
     incompleteBinding:'A label or connector has an incomplete binding; its shape was left alone.',noBoundText:'The shape has no bound label. Double-click inside the shape to add one.',
     emptyText:'The bound label is empty.',missingOriginalText:'The original label text is unavailable; its existing line breaks were left alone.',
     complexConnector:'A connected arrow is locked, bent, rotated or labeled. Its layout was left alone.',
+    roundedTextEdge:'The label would cross a rounded corner. Center the label or use square corners, then try again.',
     textTooLong:'The text exceeds the fit limit. Try fewer or shorter labels.',unsupportedFont:'The label uses a font that cannot be measured safely.',
     fontLoading:'The label’s font has not loaded. Try again after the text appears.',unsupportedMetrics:'The label could not be measured safely.',
     noTextMeasurer:'Font measurements are unavailable in this editor.'

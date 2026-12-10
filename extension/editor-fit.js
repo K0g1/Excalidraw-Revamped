@@ -74,6 +74,8 @@
     const ctx=doc?.createElement("canvas")?.getContext("2d");
     if(!ctx)fail("noTextMeasurer");
     if("textRendering" in ctx)ctx.textRendering="optimizeLegibility";
+    ctx.textAlign="left";
+    ctx.textBaseline="alphabetic";
     const caches=new Map();
     return (el,source) => {
       if(!finite(el.fontSize)||el.fontSize<1||el.fontSize>1024)fail("unsupportedMetrics");
@@ -81,25 +83,63 @@
       const css=native?native.font(el):fallback;
       if(doc.fonts && !doc.fonts.check(css,source))fail("fontLoading");
       ctx.font=css;
-      let cache=caches.get(css);
-      if(!cache){cache=new Map();caches.set(css,cache);}
+      const direction=native?.isRTL(source)?"rtl":"ltr";
+      ctx.direction=direction;
+      const cacheKey=css+";"+direction;
+      let cache=caches.get(cacheKey);
+      if(!cache){cache=new Map();caches.set(cacheKey,cache);}
       const ink = s=>{
         if(cache.has(s))return cache.get(s);
         const m=ctx.measureText(s);
         // Use advance width for wrapping and native alignment. Ink can extend
         // past that advance (e.g. italic flourishes); reserve its overhang too.
         if(!finite(m.width)||m.width<0)fail("noTextMeasurer");
-        const metric={width:m.width,overhang:Math.max(0,
-          finite(m.actualBoundingBoxLeft)?m.actualBoundingBoxLeft:0,
-          finite(m.actualBoundingBoxRight)?m.actualBoundingBoxRight-m.width:0)};
+        const metric={width:m.width,left:m.actualBoundingBoxLeft,right:m.actualBoundingBoxRight,
+          ascent:m.actualBoundingBoxAscent,descent:m.actualBoundingBoxDescent,overhang:Math.max(0,
+            finite(m.actualBoundingBoxLeft)?m.actualBoundingBoxLeft:0,
+            finite(m.actualBoundingBoxRight)?m.actualBoundingBoxRight-m.width:0)};
         if(cache.size<8192)cache.set(s,metric);
         return metric;
       };
       const measure=s=>ink(s).width;
       measure.overhang=s=>ink(s).overhang;
-      if(native)measure.wrap=max=>native.wrap(el,max);
+      measure.ink=ink;
+      if(native){
+        measure.wrap=max=>native.wrap(el,max);
+        measure.baseline=lineHeight=>native.baseline(el,lineHeight);
+      }
       return measure;
     };
+  }
+  // Native sharp/rounded rectangles share the same fixed label anchor, so
+  // even a large box can put left/top-aligned text into the rounded corner.
+  // Excalidraw draws a quadratic corner; a circular quarter-arc of equal
+  // radius is slightly farther inside at every point and is a safe envelope.
+  function roundedInkFits(shape,w,h,actual,ax,ay,lineHeight,measure) {
+    const round=shape.roundness,proportional=.25*Math.min(w,h),
+      radius=round.type===3?Math.min(round.value??32,proportional):proportional;
+    if(!radius)return true;
+    const stroke=Math.max(0,finite(shape.strokeWidth)?shape.strokeWidth/2:0);
+    const rough=clamp(shape.roughness,0,4,0);
+    const spare=stroke+.5+.8*rough+(shape.strokeStyle==="dashed"||shape.strokeStyle==="dotted"?.25:0);
+    const baseline=measure.baseline?.(lineHeight);
+    const x=5+ax*(w-10-actual.width),y=5+ay*(h-10-actual.height);
+    return actual.text.split("\n").every((line,row)=>{
+      if(!line.trim())return true;
+      const m=measure.ink?.(line), advance=m?.width??measure(line);
+      const inkLeft=finite(m?.left)?m.left:measure.overhang?.(line)||0;
+      const inkRight=finite(m?.right)?m.right:advance+(measure.overhang?.(line)||0);
+      const anchor=x+ax*(actual.width-advance);
+      const lineTop=y+row*lineHeight;
+      const inkTop=finite(m?.ascent)&&finite(baseline)?baseline-m.ascent:0;
+      const inkBottom=finite(m?.descent)&&finite(baseline)?baseline+m.descent:lineHeight;
+      // This rectangle contains the entire line's visible ink. Test the pair
+      // of coordinates closest to any border, including overhanging glyphs.
+      const dx=Math.min(anchor-inkLeft,w-(anchor+inkRight));
+      const dy=Math.min(lineTop+inkTop,h-(lineTop+inkBottom));
+      return dx+EPS>=spare&&dy+EPS>=spare&&
+        (radius<=spare||Math.hypot(Math.max(0,radius-dx),Math.max(0,radius-dy))<=radius-spare+EPS);
+    });
   }
   function layout(shape,text,opts,measure) {
     const source=text.originalText;
@@ -137,34 +177,67 @@
       }
       if(!best || score<best.score-1e-8)best={lines,ink,h,score};
     }
-    const f=factor(shape.type);
+    const f=factor(shape.type),rounded=shape.type==="rectangle"&&shape.roundness;
+    if(rounded&&(![1,2,3].includes(rounded.type)||
+       (rounded.type===3&&rounded.value!=null&&(!finite(rounded.value)||rounded.value<0))))fail("unsupportedGeometry");
+    const ax=text.textAlign==="left"?0:text.textAlign==="right"?1:.5;
+    const ay=text.verticalAlign==="top"?0:text.verticalAlign==="bottom"?1:.5;
     const getOverhang=lines=>measure.overhang?Math.max(0,...lines.map(s=>measure.overhang(s))):0;
     function clearance(ink,h,overhang) {
       let inset=pad+overhang;
-      if(shape.type==="rectangle" && shape.roundness) {
-        // The nearest corner of a text box must clear a rounded rectangle's
-        // quarter-circle arc, not merely the straight edges.
+      if(rounded) {
+        // Initial balanced layout; check actual ink after native anchors and
+        // wrapping are applied, rather than assuming symmetric padding.
         const cornerLoss=1-Math.SQRT1_2, k=.25*cornerLoss;
         const stroke=Math.max(0,finite(shape.strokeWidth)?shape.strokeWidth/2:0);
         const proportional=(k*Math.min(ink,h)+stroke)/(1-2*k);
-        if(shape.roundness.type===3 && shape.roundness.value!=null &&
-           (!finite(shape.roundness.value)||shape.roundness.value<0))fail("unsupportedGeometry");
-        const limit=shape.roundness.type===3?Math.max(0,shape.roundness.value??32)*cornerLoss+stroke:Infinity;
+        const limit=rounded.type===3?(rounded.value??32)*cornerLoss+stroke:Infinity;
         inset=Math.max(inset,Math.min(proportional,limit)+overhang);
       }
       return inset;
     }
     const inset=clearance(best.ink,best.h,getOverhang(best.lines));
-    let insideW=best.ink+2*inset;
+    const targetW=best.ink+2*inset;
     // Native bound text has a fixed 5px inset on its anchored edge. If an
-    // original line exceeds the configured limit, keep that native wrap width
-    // under the requested cap too, including when the user selects wide margins.
-    if(nat>softCap)insideW=Math.min(insideW,(f===1?softCap:Math.floor(softCap))+10);
+    // original line exceeds the configured limit, keep native wrapping under
+    // the same requested cap, including when the user selects wide margins.
+    const limitW=nat>softCap?(f===1?softCap:Math.floor(softCap))+10:Infinity;
     const nativeSize=size=>(f===1?size:Math.round(size))-10;
-    const actual=measure.wrap?measure.wrap(nativeSize(insideW)):{text:best.lines.join("\n"),width:best.ink,height:best.h};
-    if(![actual.width,actual.height].every(finite)||actual.width<0||actual.height<=0)fail("unsupportedMetrics");
-    if(actual.width>nativeSize(insideW)+.501)insideW=actual.width+10; // one unbreakable grapheme
-    const insideH=actual.height+2*clearance(actual.width,actual.height,getOverhang(actual.text.split("\n")));
+    function dimensions(width,extraH=0) {
+      let w=Math.min(width,limitW);
+      const actual=measure.wrap?measure.wrap(nativeSize(w)):{text:best.lines.join("\n"),width:best.ink,height:best.h};
+      if(typeof actual.text!=="string"||![actual.width,actual.height].every(finite)||actual.width<0||actual.height<=0)fail("unsupportedMetrics");
+      if(actual.width>nativeSize(w)+.501)w=actual.width+10; // one unbreakable grapheme
+      return {w,h:actual.height+2*clearance(actual.width,actual.height,getOverhang(actual.text.split("\n")))+extraH,actual};
+    }
+    let dim=dimensions(targetW);
+    if(rounded) {
+      const safe=({w,h,actual})=>roundedInkFits(shape,w,h,actual,ax,ay,lineHeight,measure);
+      if(!safe(dim)) {
+        let alternative=null;
+        // With a centered axis there is usually room to move ink inside the
+        // curve without changing either native text alignment. Keep the
+        // choice bounded and deterministic, and prefer the least extra space.
+        if(ax===.5||ay===.5){
+          const amount=clamp(Math.min(dim.w,dim.h)*.25,4,96,24);
+          const extraX=ax===.5&&targetW<limitW,extraY=ay===.5;
+          for(const multiplier of [.25,.5,1,2]){
+            const added=amount*multiplier;
+            const trials=[];
+            if(extraY)trials.push(dimensions(targetW,added));
+            if(extraX)trials.push(dimensions(targetW+added));
+            if(extraX&&extraY)trials.push(dimensions(targetW+added,added));
+            alternative=trials.find(safe);
+            if(alternative)break;
+          }
+        }
+        // When a native anchor puts glyphs across an existing curved edge,
+        // never change the user's edge style, alignment, or text to force it.
+        if(!alternative)fail("roundedTextEdge");
+        dim=alternative;
+      }
+    }
+    const {w:insideW,h:insideH,actual}=dim;
     const outerW=insideW/f,outerH=insideH/f,[cx,cy]=center(shape);
     if(![outerW,outerH,cx,cy,cx-outerW/2,cy-outerH/2].every(finite))fail("unsupportedGeometry");
     // Keep the host's existing alignment anchor. Native undo, redo, or the
@@ -172,8 +245,6 @@
     // Ellipse and diamond interiors use rounded widths/heights on that path.
     const availableW=nativeSize(insideW),availableH=nativeSize(insideH);
     const left=cx-insideW/2+5, top=cy-insideH/2+5;
-    const ax=text.textAlign==="left"?0:text.textAlign==="right"?1:.5;
-    const ay=text.verticalAlign==="top"?0:text.verticalAlign==="bottom"?1:.5;
     const pivotX=left+availableW/2,pivotY=top+availableH/2;
     const offsetX=(ax-.5)*(availableW-actual.width),offsetY=(ay-.5)*(availableH-actual.height);
     const angle=shape.angle||0,c=Math.cos(angle),s=Math.sin(angle);

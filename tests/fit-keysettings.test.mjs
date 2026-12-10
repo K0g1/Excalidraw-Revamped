@@ -131,6 +131,7 @@ test('no-op and mixed selections give an honest result; a queued fit is cancelle
     [{changed:0,unchanged:0,skipped:3},/unlocked rectangle/,false],
     [{changed:0,unchanged:0,skipped:1,reasons:{fontLoading:1}},/font has not loaded/,false],
     [{changed:0,unchanged:0,skipped:2,reasons:{complexConnector:2}},/connected arrow is locked, bent/,false],
+    [{changed:0,unchanged:0,skipped:1,reasons:{roundedTextEdge:1}},/rounded corner.*Center the label or use square corners/,false],
     [{changed:0,unchanged:0,skipped:3,reasons:{missingOriginalText:1,locked:2}},/group is locked/,false],
     [{changed:2,unchanged:0,skipped:1},/Fitted 2 shapes\. 1 skipped/,true]
   ]){

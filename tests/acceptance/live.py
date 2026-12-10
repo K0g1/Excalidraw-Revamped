@@ -144,6 +144,80 @@ def root_bridge_audit(pg):
 def file_stats(pg):
     return pg.evaluate("""async () => {let times=[];for(let i=0;i<45;i++)times.push(await new Promise(r=>requestAnimationFrame(r)));let gaps=times.slice(1).map((t,i)=>t-times[i]).sort((a,b)=>a-b);return {samples:gaps.length,median:gaps[Math.floor(gaps.length*.5)],p95:gaps[Math.floor(gaps.length*.95)],over_33ms:gaps.filter(x=>x>33).length,devicePixelRatio,viewport:[innerWidth,innerHeight]};}""")
 
+def make_native_picker(pg,ax,c,report,workspace,after_grant=None):
+    """Same native chooser, guarded Chrome confirmation, and focus check for all installed tracks."""
+    def select(which=workspace, expected='Alpha', menu=False,decision='Allow'):
+        assert decision in ('Allow','Deny')
+        info=report.runtime.setdefault('native_selections',{}).setdefault(which.name+':'+decision,{})
+        # Playwright's fresh page event must be pumped; time.sleep around
+        # context.pages alone can starve callbacks and hide a real popup.
+        if menu:ax.click('Workspace folders','button')
+        old_keeper=next((t for t in c.pages if t.url.startswith('chrome-extension://') and urlsplit(t.url).fragment=='companion'),None)
+        def start():
+            if menu:ax.click('Add workspace folder',['menuitem','button'])
+            else:ax.click('Choose folder','button')
+        if old_keeper:
+            start()
+            def picker_now():
+                for t in c.pages:
+                    if t.url.startswith('chrome-extension://') and 'workspace-picker.html' in t.url and urlsplit(t.url).fragment!='companion':return t
+                pg.wait_for_timeout(70)
+            q=eventually(picker_now,17)
+        else:
+            with c.expect_page(timeout=18000) as opened:start()
+            q=opened.value
+        q.wait_for_url(re.compile(r'^chrome-extension://[^/]+/workspace-picker\.html'),timeout=12000);q.wait_for_load_state('domcontentloaded');a=Ax(q);choices=a.names(['button']);print('Picker actions:',choices,flush=True);q.bring_to_front()
+        # This button is deliberately disabled during ticket and extension
+        # database setup. A raw coordinate click can silently be discarded.
+        q.get_by_role('button',name='Choose folder',exact=True).click(timeout=15000)
+        report.runtime['extension_picker_button_clicked_after_enabled']=True
+        select_native_dir(which,info);pg.wait_for_timeout(300)
+        # Chrome may present a browser-owned confirmation after the OS chooser.
+        # Use only the emerging confirmation and focused extension-origin surface.
+        native_result=[]
+        def ready_or_native_permission():
+            if decision=='Allow' and any(expected in n for n in ax.names(['treeitem'])):return True
+            if decision=='Allow' and after_grant:after_grant(q,which,expected,info)
+            if os.environ.get('GITHUB_ACTIONS')=='true' and not native_result:
+                visual=Path(__file__).with_name('native_file_consent.py');job=subprocess.run(['/usr/bin/python3',str(visual),which.name,'--decision',decision],capture_output=True,text=True,timeout=9)
+                info['consent_driver_attempts']=info.get('consent_driver_attempts',0)+1;info['last_consent_driver_result']={'code':job.returncode,'status':job.stdout.strip()[:180]}
+                if job.returncode==0:
+                    native_result.append(job.stdout.strip());info['native_folder_confirmation']=list(native_result);report.flush();print('Browser UI decision:',native_result[0],flush=True)
+            if decision=='Deny' and native_result and not q.is_closed():
+                try:return q.locator('#status').inner_text(timeout=750).strip() and q.locator('#select').is_enabled()
+                except Exception:return False
+            return False
+        eventually(ready_or_native_permission,28);info['native_folder_confirmation']=native_result or ['not required/observed']
+        if decision=='Deny':
+            assert len(native_result)==1 and not any(expected in name for name in ax.names(['treeitem']))
+            q.locator('#cancel').click(timeout=6000);eventually(lambda:q.is_closed() or urlsplit(q.url).fragment=='companion' or (pg.wait_for_timeout(80) and False),7)
+        if decision=='Allow':
+            def find_keeper():
+                hits=[t for t in c.pages if t.url.startswith('chrome-extension://') and urlsplit(t.url).fragment=='companion']
+                if len(hits)==1:return hits[0]
+                pg.wait_for_timeout(60)
+            companion=eventually(find_keeper,7);assert companion.get_by_role('button',name='Return to Excalidraw').count()==1
+            info['retained_extension_documents']=[Path(urlsplit(t.url).path).name for t in c.pages if t.url.startswith('chrome-extension://')]
+            info['keeper_title']=companion.title()
+            def source_focus():
+                # A headed, instrumented Chrome can report both renderers
+                # 'visible'. Tab selection and the window manager, not
+                # this hint, govern what is really frontmost.
+                def settled():
+                    z=companion.evaluate('''async()=>{const self=await chrome.tabs.getCurrent();const wins=await chrome.tabs.query({windowId:self.windowId});const chosen=await chrome.tabs.query({active:true,lastFocusedWindow:true});const active=chosen[0];return {hasCurrent:!!self,hasSingleActive:chosen.length===1,sameWindow:active?.windowId===self.windowId,keeperIsActive:active?.id===self.id,tabCount:wins.length,activeUrlIsSource:active?.url?new URL(active.url).origin==="https://excalidraw.com":null};}''')
+                    os_title=x_active().get('title','');two=len(c.pages)==2 and {urlsplit(t.url).scheme for t in c.pages}=={'https','chrome-extension'}
+                    z.update(systemWindowIsSource=os_title.startswith(pg.title()+' - '),exactTwoKnownTestPages=two)
+                    info['native_foreground_observation']=z
+                    if z['hasCurrent'] and z['hasSingleActive'] and z['sameWindow'] and not z['keeperIsActive'] and z['tabCount']==2 and two and z['activeUrlIsSource'] is not False and z['systemWindowIsSource']:return z
+                pos=eventually(settled,8);pos['sourceRendererVisibility']=pg.evaluate('document.visibilityState');pos['companionRendererVisibility']=companion.evaluate('document.visibilityState');return pos
+            # This checks the true automatic behavior BEFORE activating anything.
+            # Even a genuine focus defect must not hide disk safety outcomes.
+            returned=report.run('automatic_return_to_drawing_'+which.name,source_focus)
+            if not returned:
+                pg.bring_to_front();info['explicit_test_focus_recovery']=True
+        return {'expected_filename':expected+'.excalidraw','synthetic_directory_name':which.name,'chooser':info}
+    return select
+
 def run(args):
     out=Path(args.output).resolve();out.mkdir(parents=True,exist_ok=True); report=Report(out);report.allowed=COMMON|TRACKS[args.track];report.metadata['isolated_track']=args.track
     with tempfile.TemporaryDirectory(prefix='exr-independent-') as tmp:
@@ -204,75 +278,7 @@ def run(args):
             report.run('installed_shortcut_conflict_remap_reload_reset',lambda:shortcut_workflow(pg,ax,reload_host))
             if not args.headed:
                 report.blocked(['workspace_picker','disk_autosave','external_changed','split_independence','performance'],'Native directory chooser must be tested in a disposable headed display');c.close();return False
-            def select(which=workspace, expected='Alpha', menu=False,decision='Allow'):
-                assert decision in ('Allow','Deny')
-                info=report.runtime.setdefault('native_selections',{}).setdefault(which.name+':'+decision,{})
-                # Playwright's fresh page event must be pumped; time.sleep around
-                # context.pages alone can starve callbacks and hide a real popup.
-                if menu:ax.click('Workspace folders','button')
-                old_keeper=next((t for t in c.pages if t.url.startswith('chrome-extension://') and urlsplit(t.url).fragment=='companion'),None)
-                def start():
-                    if menu:ax.click('Add workspace folder',['menuitem','button'])
-                    else:ax.click('Choose folder','button')
-                if old_keeper:
-                    start()
-                    def picker_now():
-                        for t in c.pages:
-                            if t.url.startswith('chrome-extension://') and 'workspace-picker.html' in t.url and urlsplit(t.url).fragment!='companion':return t
-                        pg.wait_for_timeout(70)
-                    q=eventually(picker_now,17)
-                else:
-                    with c.expect_page(timeout=18000) as opened:start()
-                    q=opened.value
-                q.wait_for_url(re.compile(r'^chrome-extension://[^/]+/workspace-picker\.html'),timeout=12000);q.wait_for_load_state('domcontentloaded');a=Ax(q);choices=a.names(['button']);print('Picker actions:',choices,flush=True);q.bring_to_front()
-                # This button is deliberately disabled during ticket and extension
-                # database setup. A raw coordinate click can silently be discarded.
-                q.get_by_role('button',name='Choose folder',exact=True).click(timeout=15000)
-                report.runtime['extension_picker_button_clicked_after_enabled']=True
-                select_native_dir(which,info);pg.wait_for_timeout(300)
-                # Chrome may present a browser-owned confirmation after the OS chooser.
-                # Use only the emerging confirmation and focused extension-origin surface.
-                native_result=[]
-                def ready_or_native_permission():
-                    if decision=='Allow' and any(expected in n for n in ax.names(['treeitem'])):return True
-                    if os.environ.get('GITHUB_ACTIONS')=='true' and not native_result:
-                        visual=Path(__file__).with_name('native_file_consent.py');job=subprocess.run(['/usr/bin/python3',str(visual),which.name,'--decision',decision],capture_output=True,text=True,timeout=9)
-                        info['consent_driver_attempts']=info.get('consent_driver_attempts',0)+1;info['last_consent_driver_result']={'code':job.returncode,'status':job.stdout.strip()[:180]}
-                        if job.returncode==0:
-                            native_result.append(job.stdout.strip());info['native_folder_confirmation']=list(native_result);report.flush();print('Browser UI decision:',native_result[0],flush=True)
-                    if decision=='Deny' and native_result and not q.is_closed():
-                        try:return q.locator('#status').inner_text(timeout=750).strip() and q.locator('#select').is_enabled()
-                        except Exception:return False
-                    return False
-                eventually(ready_or_native_permission,28);info['native_folder_confirmation']=native_result or ['not required/observed']
-                if decision=='Deny':
-                    assert len(native_result)==1 and not any(expected in name for name in ax.names(['treeitem']))
-                    q.locator('#cancel').click(timeout=6000);eventually(lambda:q.is_closed() or urlsplit(q.url).fragment=='companion' or (pg.wait_for_timeout(80) and False),7)
-                if decision=='Allow':
-                    def find_keeper():
-                        hits=[t for t in c.pages if t.url.startswith('chrome-extension://') and urlsplit(t.url).fragment=='companion']
-                        if len(hits)==1:return hits[0]
-                        pg.wait_for_timeout(60)
-                    companion=eventually(find_keeper,7);assert companion.get_by_role('button',name='Return to Excalidraw').count()==1
-                    info['retained_extension_documents']=[Path(urlsplit(t.url).path).name for t in c.pages if t.url.startswith('chrome-extension://')]
-                    info['keeper_title']=companion.title()
-                    def source_focus():
-                        # A headed, instrumented Chrome can report both renderers
-                        # 'visible'. Tab selection and the window manager, not
-                        # this hint, govern what is really frontmost.
-                        def settled():
-                            z=companion.evaluate('''async()=>{const self=await chrome.tabs.getCurrent();const wins=await chrome.tabs.query({windowId:self.windowId});const chosen=await chrome.tabs.query({active:true,lastFocusedWindow:true});const active=chosen[0];return {hasCurrent:!!self,hasSingleActive:chosen.length===1,sameWindow:active?.windowId===self.windowId,keeperIsActive:active?.id===self.id,tabCount:wins.length,activeUrlIsSource:active?.url?new URL(active.url).origin==="https://excalidraw.com":null};}''')
-                            os_title=x_active().get('title','');two=len(c.pages)==2 and {urlsplit(t.url).scheme for t in c.pages}=={'https','chrome-extension'}
-                            z.update(systemWindowIsSource=os_title.startswith(pg.title()+' - '),exactTwoKnownTestPages=two)
-                            info['native_foreground_observation']=z
-                            if z['hasCurrent'] and z['hasSingleActive'] and z['sameWindow'] and not z['keeperIsActive'] and z['tabCount']==2 and two and z['activeUrlIsSource'] is not False and z['systemWindowIsSource']:return z
-                        pos=eventually(settled,8);pos['sourceRendererVisibility']=pg.evaluate('document.visibilityState');pos['companionRendererVisibility']=companion.evaluate('document.visibilityState');return pos
-                    # This checks the true automatic behavior BEFORE activating anything.
-                    # Even a genuine focus defect must not hide disk safety outcomes.
-                    returned=report.run('automatic_return_to_drawing_'+which.name,source_focus)
-                    if not returned:
-                        pg.bring_to_front();info['explicit_test_focus_recovery']=True
-                return {'expected_filename':expected+'.excalidraw','synthetic_directory_name':which.name,'chooser':info}
+            select=make_native_picker(pg,ax,c,report,workspace)
             if not report.run('real_extension_origin_folder_picker',select):
                 report.runtime['picker_diagnostics']={'page_surfaces':[(urlsplit(t.url).scheme,Path(urlsplit(t.url).path).name) for t in c.pages], 'host_status_labels':ax.names(['status','alert'])[:5]};report.flush()
                 for qp in c.pages:

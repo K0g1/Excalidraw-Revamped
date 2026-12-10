@@ -15,8 +15,10 @@ CASES = (
     ('undersize', 'rectangle', 'A handwritten label has room to breathe', 5, 22, 0),
     ('locked', 'rectangle', 'Locked box never changes', 2, 20, 0),
     ('empty', 'rectangle', '   ', 2, 16, 0),
+    ('rounded-edge','rectangle','\n'.join(['MATH NUCLEI BOUNDARY TEST']*12),2,12,0),
+    ('rounded-center','rectangle','\n'.join(['MATH NUCLEI BOUNDARY TEST']*12),2,12,0),
 )
-REQUIRED = ('short', 'large', 'ellipse', 'diamond', 'long', 'undersize')
+REQUIRED = ('short', 'large', 'ellipse', 'diamond', 'long', 'undersize','rounded-center')
 POS = ('x', 'y', 'width', 'height', 'angle')
 STABLE = ('id','type','fontFamily','fontSize','lineHeight','originalText','containerId','boundElements','angle','groupIds','frameId','locked','strokeColor','backgroundColor','customData')
 
@@ -33,11 +35,14 @@ def drawing(prefix=''):
                  boundElements=[{'type':'text', 'id':key+'-label'}], locked=short=='locked',
                  customData={'legacyFixture': short})
         if kind == 'stickynote': s['baseHeight'] = s['height']
+        if short.startswith('rounded-'):s.update(width=265,height=267,roundness={'type':3},strokeWidth=3,roughness=0,backgroundColor='#afe8ee',strokeColor='#116788')
         if short=='undersize':s.update(width=32,height=20)
         t = rectangle(i+51)
         t.update(id=key+'-label', type='text', x=x+140, y=y+105, width=230, height=size*1.25*len(label.split('\n')),
                  text=label, originalText=label, containerId=key, angle=angle, fontSize=size, fontFamily=family,
                  lineHeight=1.25, textAlign='center', verticalAlign='middle', autoResize=True, customData={'label':short})
+        if short.startswith('rounded-'):
+            edge=short=='rounded-edge';t.update(x=x+(5 if edge else 41),y=y+(5 if edge else 43.5),width=183,height=180,strokeColor='#25042e',textAlign='left' if edge else 'center',verticalAlign='top' if edge else 'middle')
         if short=='undersize':t.update(x=x+3,y=y+2,width=26,height=27.5,textAlign='left',verticalAlign='top')
         if short=='ellipse':t.update(textAlign='right',verticalAlign='bottom')
         scene['elements'].extend((s, t))
@@ -77,6 +82,9 @@ def optical_check(target, s, l):
             for y in (y1,y2):
                 dx,dy=abs((x-cx)/cw),abs((y-cy)/ch)
                 norm=dx+dy if s['type']=='diamond' else math.hypot(dx,dy) if s['type']=='ellipse' else max(dx,dy)
+                if s['type']=='rectangle' and s.get('roundness'):
+                    r=min(32,cw/2,ch/2);bx=cw-abs(x-cx);by=ch-abs(y-cy)
+                    assert min(bx,by)>=-.45 and math.hypot(max(0,r-bx),max(0,r-by))<=r+.45,('glyph crosses rounded area',s['id'],row)
                 worst=max(worst,norm)
     assert nonempty and worst<=1.005, ('visual protrusion',s['id'],round(worst,4),s['width'],s['height'],l['text'])
     return {'boundingRatio':round(worst,4),'fontFamily':l['fontFamily'],'fontSize':l['fontSize'],'lines':len(metrics)}
@@ -101,7 +109,7 @@ def diff_checks(before,after,prefix,target):
         assert unicodedata.normalize('NFC',''.join(l['text'].split()))==unicodedata.normalize('NFC',''.join(l['originalText'].split())),('display text changed',k)
         notes[k]=optical_check(target,s,l)
     sm,bg=b[prefix+'short'],b[prefix+'large']; assert bg['height']>sm['height']*1.3 and bg['width']>sm['width']*1.3,('font scaling', sm['width'],bg['width'])
-    for name in ('locked','locked-label','empty','empty-label','unbound','sticky','sticky-label'):
+    for name in ('locked','locked-label','empty','empty-label','unbound','sticky','sticky-label','rounded-edge','rounded-edge-label'):
         assert b[prefix+name]==a[prefix+name],('non-target mutated',name)
     edge=prefix+'wire'; old,new=a[edge],b[edge]
     for k in ('startBinding','endBinding'):
@@ -113,5 +121,5 @@ def diff_checks(before,after,prefix,target):
         oldbox=a[old[k]['elementId']]; op=old['points'][0 if side else -1]; oldface=(oldbox['x']+side*oldbox['width'],oldbox['y']+oldbox['height']/2)
         oldgap=(old['x']+op[0]-oldface[0],old['y']+op[1]-oldface[1]);gap=(endpoint[0]-face[0],endpoint[1]-face[1])
         assert math.dist(gap,oldgap)<.8,('detached visible connector',k,gap,oldgap)
-    notes['safeSkips']=['sticky (native owned layout)','locked box','empty label','unbound text'];notes['attachmentEndpointsVerified']=2
+    notes['safeSkips']=['sticky (native owned layout)','locked box','empty label','unbound text','unfit corner-aligned rounded rectangle'];notes['attachmentEndpointsVerified']=2
     return notes

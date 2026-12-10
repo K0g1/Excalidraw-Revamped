@@ -32,7 +32,7 @@ function inside(b,l,pad){
 }
 test("centered independent rectangle, ellipse and diamond fit; preserve original and mixed element state; second invocation is literally empty",()=>{
  for(const type of ["rectangle","ellipse","diamond"]){
-  const orig=pair("Short title\n\nFirst point and a second, deliberately longer point.",type,{box:{angle:.63,customData:{keep:1},roundness:{type:3}},label:{textAlign:"right",verticalAlign:"bottom",foo:"yes"}});
+  const orig=pair("Short title\n\nFirst point and a second, deliberately longer point.",type,{box:{angle:.63,customData:{keep:1}},label:{textAlign:"right",verticalAlign:"bottom",foo:"yes"}});
   const frozen=structuredClone(orig),q=p(orig,["shape","label","shape"]);
   assert.deepEqual(q.result,{changed:1,unchanged:0,skipped:0,reasons:{}});
   const [b,l]=merged(orig,q);near(center(b)[0],center(orig[0])[0]);near(center(b)[1],center(orig[0])[1]);
@@ -128,4 +128,34 @@ test("rounded rectangle clearance includes ink that overhangs the advance and th
  const inset=(shape.width-label.width)/2;assert.ok(inset>=6+radius*(1-Math.SQRT1_2)+shape.strokeWidth/2-1e-6);
  const malformed=pair("Keep unchanged","rectangle",{box:{roundness:{type:3,value:"not numeric"}}});
  assert.deepEqual(p(malformed).result.reasons,{unsupportedGeometry:1});
+});
+
+test("twelve 12px corner-aligned lines are not fitted through a 32px rounded curve, with sharp and safely aligned controls",()=>{
+ const source=Array(12).fill("MATH NUCLEI BOUNDARY TEST").join("\n");
+ const box={x:0,y:0,width:265,height:267,strokeWidth:3,roughness:0,strokeStyle:"solid",roundness:{type:3}};
+ const label={x:5,y:5,width:183,height:180,fontFamily:2,fontSize:12,originalText:source,text:source,lineHeight:1.25};
+ // These conservative simulated canvas ink bounds establish the known dangerous
+ // top and bottom corners. The live component check uses the real font/renderer.
+ const measured=el=>{
+  const m=widthFor(el.fontSize);
+  m.baseline=()=>11;
+  m.ink=line=>({left:0,right:m(line),width:m(line),ascent:9,descent:2});
+  return m;
+ };
+ for(const textAlign of ["left","right"])for(const verticalAlign of ["top","bottom"]){
+  const e=pair(source,"rectangle",{box,label:{...label,textAlign,verticalAlign}}), snapshot=structuredClone(e);
+  const q=plan(e,["shape"],{},measured);
+  assert.equal(q.patches.size,0);assert.equal(q.result.reasons.roundedTextEdge,1);assert.deepEqual(e,snapshot);
+  const sharp=pair(source,"rectangle",{box:{...box,roundness:null},label:{...label,textAlign,verticalAlign}});
+  const q2=plan(sharp,["shape"],{},measured);assert.equal(q2.result.changed,1);assert.equal(q2.result.skipped,0);
+ }
+ for(const [textAlign,verticalAlign] of [["left","middle"],["center","top"],["center","middle"]]){
+  const e=pair(source,"rectangle",{box,label:{...label,textAlign,verticalAlign}}),q=plan(e,["shape"],{},measured);
+  assert.equal(q.result.changed,1, JSON.stringify(q.result));const [b,l]=merged(e,q);
+  assert.equal(b.roundness,box.roundness);
+  assert.equal(l.textAlign,textAlign);assert.equal(l.verticalAlign,verticalAlign);assert.equal(l.fontSize,12);assert.equal(l.originalText,source);
+  const after=plan([b,l],["shape"],{},measured);assert.equal(after.patches.size,0);assert.equal(after.result.unchanged,1);
+ }
+ const small=pair("OK","rectangle",{box:{...box},label:{fontFamily:2,fontSize:12,lineHeight:1.25,textAlign:"left",verticalAlign:"top"}});
+ assert.equal(plan(small,["shape"],{},measured).result.changed,1);
 });
