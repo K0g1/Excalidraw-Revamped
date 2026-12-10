@@ -181,6 +181,10 @@ class Installed:
     def setup(self):
         self.start();self.extid=chosen_folder(self.pg,self.ax,self.folder,self.r)
         assert re.fullmatch('[a-p]{32}',self.extid), self.extid
+        # GTK's folder-only picker highlights a lone child directory after navigating.
+        # Keep the directory list empty until consent explicitly names our root; then
+        # seed the old nested assets well BEFORE the upgrade and its byte comparison.
+        nest=self.folder/'Nested';nest.mkdir();render(nest/'Field notes.excalidraw',blank());(nest/'unknown.bin').write_bytes(bytes(range(255)))
         return {'site':URL,'on_disk_workspace_chosen':True,'actual_extension_id':self.extid,'browser':self.pg.evaluate('navigator.userAgent')}
     def cases(self,key,fn):
         if not self.r.run(key,fn):raise RuntimeError(key+' failed (see observations.json)')
@@ -398,7 +402,7 @@ def main():
         assert os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('DISPLAY'),'Dedicated hosted Chromium/Xvfb CI desktop required; never change a private local profile.'
         with tempfile.TemporaryDirectory(prefix='exr-independent-') as d, sync_playwright() as playwright:
             t=Path(d);ext=t/'unpacked';folder=t/'boards';folder.mkdir();other=t/'other-boards';other.mkdir();render(other/'Other board.excalidraw',blank());unpack(args.old_zip if args.track=='upgrade' else args.zip,ext,'0.1.0' if args.track=='upgrade' else '0.2.0')
-            render(folder/'Alpha.excalidraw',F.drawing());render(folder/'Beta.excalidraw',F.drawing('B-'));(folder/'Nested').mkdir();render(folder/'Nested'/'Field notes.excalidraw',blank());(folder/'Nested'/'unknown.bin').write_bytes(bytes(range(255)));(folder/'readme.txt').write_text('legacy fixture, do not modify.\n')
+            render(folder/'Alpha.excalidraw',F.drawing());render(folder/'Beta.excalidraw',F.drawing('B-'));(folder/'readme.txt').write_text('legacy fixture, do not modify.\n')
             opts={'headless':False,'ignore_default_args':['--disable-extensions'],'args':['--disable-dev-shm-usage','--no-first-run','--force-renderer-accessibility','--disable-extensions-except='+str(ext),'--load-extension='+str(ext)],'viewport':{'width':1440,'height':940},'device_scale_factor':1,'locale':'en-US'}
             if args.browser:opts['executable_path']=args.browser
             else:opts['channel']='chromium'
