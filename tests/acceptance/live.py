@@ -3,7 +3,7 @@
 import argparse, base64, copy, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
 from tracks import COMMON,TRACKS
 
 URL='https://excalidraw.com/'
@@ -41,8 +41,22 @@ class Ax:
                 if (not roles or role in roles) and any((s.casefold() in name.casefold() if contains else s.casefold()==name.casefold()) for s in names) and n.get('backendDOMNodeId'): return n
         return eventually(seek,timeout)
     def click(self,names,roles=None,timeout=9,contains=False,button='left'):
-        node=self.find(names,roles,timeout,contains); b=node['backendDOMNodeId']; self.c.send('DOM.scrollIntoViewIfNeeded',{'backendNodeId':b}); quad=self.c.send('DOM.getBoxModel',{'backendNodeId':b})['model']['content']; x=sum(quad[::2])/4; y=sum(quad[1::2])/4
-        self.pg.mouse.click(x,y,button=button); return node.get('name',{}).get('value','')
+        deadline=time.monotonic()+timeout
+        for attempt in range(3):
+            node=self.find(names,roles,max(0,deadline-time.monotonic()),contains)
+            target={'backendNodeId':node['backendDOMNodeId']}
+            try:
+                self.c.send('DOM.scrollIntoViewIfNeeded',target)
+                quad=self.c.send('DOM.getBoxModel',target)['model']['content']
+            except PlaywrightError as exc:
+                # A redraw can detach the AX node between lookup and geometry. Only
+                # re-find the same control before any input; never re-click after input.
+                if 'Node is detached from document' not in str(exc) or attempt==2 or time.monotonic()>=deadline:
+                    raise
+                continue
+            x=sum(quad[::2])/4; y=sum(quad[1::2])/4
+            self.pg.mouse.click(x,y,button=button)
+            return node.get('name',{}).get('value','')
     def names(self,roles): return [n.get('name',{}).get('value','') for n in self.nodes() if n.get('role',{}).get('value') in roles]
 
 class Report:
