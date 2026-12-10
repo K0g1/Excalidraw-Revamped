@@ -188,18 +188,12 @@ def run(args):
                 select_native_dir(which,info);pg.wait_for_timeout(300)
                 # Chrome may present a browser-owned confirmation after the OS chooser.
                 # Use only the emerging confirmation and focused extension-origin surface.
-                if not q.is_closed():
-                    try: axp=Ax(q);axp.click(['Allow','Continue','Confirm','Open workspace'],'button',1)
-                    except Exception: pass
                 native_result=[]
                 def ready_or_native_permission():
                     if decision=='Allow' and any(expected in n for n in ax.names(['treeitem'])):return True
                     if os.environ.get('GITHUB_ACTIONS')=='true' and not native_result:
                         visual=Path(__file__).with_name('native_file_consent.py');job=subprocess.run(['/usr/bin/python3',str(visual),which.name,'--decision',decision],capture_output=True,text=True,timeout=9)
                         if job.returncode==0:native_result.append(job.stdout.strip())
-                        elif decision=='Allow':
-                            helper=Path(__file__).with_name('native_prompt.py');job=subprocess.run(['/usr/bin/python3',str(helper)],capture_output=True,text=True,timeout=6)
-                            if job.returncode==0:native_result.append(job.stdout.strip())
                     if decision=='Deny' and native_result and not q.is_closed():
                         try:return q.locator('#status').inner_text(timeout=750).strip() and q.locator('#select').is_enabled()
                         except Exception:return False
