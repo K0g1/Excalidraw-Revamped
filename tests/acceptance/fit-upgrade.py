@@ -301,17 +301,30 @@ class Installed:
                     except Exception:pass
             pg.on('response',responded);pg.route(asset,hold)
             try:
-                ax.click(source,'tab');eventually(lambda:set(F.index(native_elements(pg)))==set(F.index(known_source)),9)
+                def clean_switch(label,incoming,outgoing,timeout,startup=False):
+                    ax.click(label,'tab',timeout)
+                    def loaded():
+                        if 'Keep the current drawing?' in ax.names(['dialog']):
+                            # Upstream reload may leave the physical file's exact source in an
+                            # unlinked native canvas. Dismiss ONLY for the verified identical
+                            # synthetic board; never drop unrelated or modified editor content.
+                            assert startup and any('Save a copy before opening '+label+'.excalidraw' in n for n in ax.names(['StaticText'])), 'unexpected prompt during the race: no dismissal'
+                            assert geom_values(native_elements(pg))==geom_values(outgoing),'unknown/modified native drawing: refusing to discard'
+                            assert {x.name:sha(x) for x in (a,b)}==old_files,'physical files changed before switching'
+                            ax.click('Open without saving','button',timeout)
+                        active=ax.find(label,'tab',1)
+                        selected=any(prop['name']=='selected' and prop['value']['value'] is True for prop in active.get('properties',[]))
+                        return selected and 'Save status: Saved locally' in ax.names(['button']) and set(F.index(native_elements(pg)))==set(F.index(incoming))
+                    eventually(loaded,timeout)
+                clean_switch(source,known_source,known_target,12,startup=True)
+                assert {x.name:sha(x) for x in (a,b)}==old_files
                 selected=['font-source-0','font-source-1'];select_native(pg,selected)
                 before=native_elements(pg);cold=font_status(pg);detail.update(before=cold,preKeyRequests=len(held));self.r.flush()
                 assert cold['faces'] and not cold['ready'] and not held,('expected a cold, genuinely offscreen registered font',detail)
                 start=time.monotonic();pg.keyboard.press(KEY)
                 def inflight():pg.wait_for_timeout(25);return bool(held)
                 eventually(inflight,1.9);assert native_elements(pg)==before,'partial mutation while font was still loading'
-                ax.click(target,'tab',2)
-                def changed_board():
-                    pg.wait_for_timeout(25);return set(F.index(native_elements(pg)))==set(F.index(known_target))
-                eventually(changed_board,2.0);switched_ms=(time.monotonic()-start)*1000
+                clean_switch(target,known_target,known_source,2.0);switched_ms=(time.monotonic()-start)*1000
                 assert switched_ms<2300,('did not switch before the actual production font deadline',switched_ms)
                 expected=native_elements(pg);release()
                 def complete():pg.wait_for_timeout(50);return responses and font_status(pg)['ready']
@@ -399,8 +412,14 @@ class Installed:
                 def reconnect_tab():
                     pg.wait_for_timeout(50);return next((p for p in pg.context.pages if urlsplit(p.url).hostname==self.extid and 'workspace-picker.html' in p.url and not p.url.endswith('#companion')),None)
                 q=eventually(reconnect_tab,15);q.bring_to_front()
-                assert 'boards' in q.locator('#description').inner_text() and '“boards”' in q.locator('#description').inner_text(),'reconnect is not for the original workspace'
-                q.get_by_role('button',name='Reconnect folder',exact=True).click(timeout=14000)
+                # This page first renders a generic Choose-folder shell while the worker
+                # looks up its trusted ticket. Wait for the specific restored handle.
+                try:
+                    q.locator('#title').filter(has_text=re.compile(r'^Reconnect your workspace$')).wait_for(state='visible',timeout=14000)
+                    q.locator('#description').filter(has_text=re.compile(r'^Allow this extension to read and write boards in “boards”\.$')).wait_for(state='visible',timeout=14000)
+                    q.get_by_role('button',name='Reconnect folder',exact=True).click(timeout=14000)
+                except Exception:
+                    self.r.runtime['reconnect_prepare']={'title':q.locator('#title').inner_text(),'description':q.locator('#description').inner_text(),'status':q.locator('#status').inner_text(),'modeIsCompanion':urlsplit(q.url).fragment=='companion'};self.r.flush();raise
                 attempts=self.r.runtime['native_upgrade_reauthorization']={'existingCompanion':state.get('keptExistingCompanion'),'confirmed':False,'results':[]}
                 dest=self.r.out/'native-upgrade-reconnect.png'
                 def available():
