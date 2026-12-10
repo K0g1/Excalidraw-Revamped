@@ -3,12 +3,16 @@
   'use strict';
   const W = globalThis, doc = () => W.document;
   if (W.RevKeyboard) return;
-  const KEY = 'exr.keyboard.v1', COMPONENTS = 'exr.components.v1';
+  const KEY = 'exr.keyboard.v1', COMPONENTS = 'exr.components.v1', ITEM = 'exr.component.v2:';
   const dirs = {up:[0,-1],right:[1,0],down:[0,1],left:[-1,0]};
   const names = {up:'Up',right:'Right',down:'Down',left:'Left'};
   const defaults = Object.freeze({step:1,coarseStep:5,fineStep:0.25,resizeStep:20,speed:260,acceleration:700,holdDelay:155,animationMs:140,animations:true,coarseModifier:'Shift',fineModifier:'Mod+Alt+Shift'});
   const limits = {step:[0.1,200],coarseStep:[0.1,1000],fineStep:[0.01,100],resizeStep:[1,500],speed:[5,5000],acceleration:[0,10000],holdDelay:[50,1000],animationMs:[0,1000]};
   const base=[], directionIds=new Map(), nativeDefaults=new Map();
+  const clipboard='Chrome handles this clipboard shortcut. Use its shown keys or the editor’s clipboard menu; Revamped does not request clipboard access.';
+  const imagePicker='Use 9 or the editor’s Insert image button. The native picker requires a user gesture.';
+  const browserManaged={'native.cut':clipboard,'native.copy':clipboard,'native.paste':clipboard,'native.plainPaste':clipboard,
+    'native.copyPNG':clipboard,'native.copyStyle':clipboard,'native.pasteStyle':clipboard,'tool.image':imagePicker};
   function def(id,label,category,defaultBinding='',extra={}) {base.push({id,label,category,defaultBinding,...extra});}
   for (const [dir,d] of Object.entries(dirs)) {
     const arrow='Arrow'+names[dir], label=dir;
@@ -39,6 +43,8 @@
   ].forEach(([i,l,k])=>def('style.'+i,'Cycle '+l.toLowerCase(),'Style','Alt+'+k));
   def('components.add','Save selected elements as a component','Components','Mod+Alt+L');
   def('components.insert','Find and insert a saved component','Components','/');
+  def('components.manage','Manage saved components','Components','Mod+Alt+M');
+  def('components.import','Import an Excalidraw component library','Components','Mod+Alt+Shift+L');
   // These commands are executed by the editor. Unmodified defaults pass through
   // as real trusted keystrokes, preserving the host's selection-sensitive logic.
   const native=[
@@ -120,7 +126,8 @@
     records=[];byId=new Map();keyMap=new Map();
     for(const rec of [...base,...(options.appCommands||[])]){
       if(!rec||typeof rec.id!=='string'||byId.has(rec.id))continue;
-      const kind=rec.id.split('.')[0];const original=(kind==='coarse'||kind==='fine')?settings[kind+'Modifier']+'+Arrow'+names[rec.id.split('.')[1]]:rec.defaultBinding; const r={...rec,defaultBinding:norm(original||'')};let explicit=Object.hasOwn(overrides,r.id);
+      const kind=rec.id.split('.')[0];const original=(kind==='coarse'||kind==='fine')?settings[kind+'Modifier']+'+Arrow'+names[rec.id.split('.')[1]]:rec.defaultBinding; const r={...rec,defaultBinding:norm(original||'')};if(Object.hasOwn(browserManaged,r.id)){r.remappable=false;r.limitation=browserManaged[r.id];}
+      let explicit=r.remappable!==false&&Object.hasOwn(overrides,r.id);
       try{r.binding=explicit?norm(overrides[r.id]):r.defaultBinding;}catch{r.binding=r.defaultBinding;}
       records.push(r);byId.set(r.id,r);
       if(r.binding&&!keyMap.has(r.binding))keyMap.set(r.binding,r);
@@ -137,12 +144,13 @@
   } if(next.coarseModifier===next.fineModifier)throw Error('Choose different fine and coarse modifiers.');return next;}
   function accept(value){if(value===undefined)return;overrides={...value?.overrides};try{settings=applySettings(value?.settings);}catch{settings={...defaults};}reindex();signal();}
   function bind(id,k){try{
-    if(!byId.has(id))throw Error('Unknown command.');
+    const row=byId.get(id);if(!row)throw Error('Unknown command.');
+    if(row.remappable===false)throw Error(row.limitation||'This binding is managed by Chrome.');
     k=norm(k);const other=records.find(r=>r.id!==id&&r.binding===k&&k);if(other)return {ok:false,conflict:other.id,error:'Already assigned to '+other.label+'.'};
     if(/^(Mod\+(?:T|W|N|L|R|Shift\+T)|Alt\+F4|F5|F11|F12)$/.test(k))throw Error('Chrome reserves this shortcut. Choose another.');
     overrides={...overrides,[id]:k};reindex();persist();signal();return {ok:true};
   }catch(e){return {ok:false,error:e.message};}}
-  function reset(id){if(id){const r=byId.get(id);if(!r)return {ok:false,error:'Unknown command.'};const conflict=records.find(o=>o.id!==id&&o.binding&&o.binding===r.defaultBinding);if(conflict)return {ok:false,error:'Default key is in use by '+conflict.label+'.',conflict:conflict.id};delete overrides[id];}
+  function reset(id){if(id){const r=byId.get(id);if(!r)return {ok:false,error:'Unknown command.'};if(r.remappable===false)return {ok:false,error:r.limitation||'This binding is managed by Chrome.'};const conflict=records.find(o=>o.id!==id&&o.binding&&o.binding===r.defaultBinding);if(conflict)return {ok:false,error:'Default key is in use by '+conflict.label+'.',conflict:conflict.id};delete overrides[id];}
     else{overrides={};settings={...defaults};}reindex();persist();signal();return {ok:true};}
   function configure(patch){try{const next=applySettings(patch,true);
     if(patch.coarseModifier||patch.fineModifier){for(const mod of [next.coarseModifier,next.fineModifier])for(const dir of Object.keys(dirs)){
@@ -201,7 +209,7 @@
     }
     const p=pane(),s=state(p);
     const editFocused=r.id==='native.label'&&s.focus&&!s.marks.length&&s.view&&!s.view.selectedElementIds?.[s.focus]&&(!s.view.activeTool||s.view.activeTool==='selection');
-    if(r.native&&k===norm(r.native)&&!editFocused)return;
+    if(r.remappable===false||(r.native&&k===norm(r.native)&&!editFocused))return;
     if(s.view?.editing||s.view?.editingElementId)return;
     if((r.id==='convert'||directionIds.has(r.id))&&!s.focus&&s.view&&!Object.keys(s.view.selectedElementIds||{}).length)return;
     if(r.id==='convert'&&!s.focus&&!s.view)return; // preserve native Tab navigation until a drawing has a target
@@ -389,7 +397,9 @@
   }
   const readActions=new Set(['focus.first','focus.next','focus.previous','focus.part','focus.forward','focus.back','focus.islandNext','focus.islandPrevious','focus.clear','focus.properties']);
   function run(id,p=pane()){
-    const r=byId.get(id);if(!r)return Promise.reject(Error('Unknown command.'));if(id!=='convert')closeType();
+    const r=byId.get(id);if(!r)return Promise.reject(Error('Unknown command.'));
+    if(r.remappable===false){notice(r.limitation||'Use the displayed Chrome shortcut.');return Promise.resolve(false);}
+    if(id!=='convert')closeType();
     finishMotion();held.clear();
     // A workspace command may open a palette and call run() itself. It must
     // not await that nested call while holding the serialized canvas queue.
@@ -412,6 +422,8 @@
     if(id==='mark.mode'){s.selectMode=!s.selectMode;if(!s.selectMode){s.marks=[];}notice(s.selectMode?'Select mode on.':'Select mode off.');return true;}
     if(id==='mermaid')return nativeFeature('mermaid',p);
     if(id==='pen')return nativeFeature('pen',p);
+    if(id==='components.manage')return manageComponent();
+    if(id==='components.import')return importLibrary();
     const els=await sceneEls(p,id.startsWith('focus.')||id.startsWith('walk.')),by=new Map(els.map(x=>[x.id,x]));
     s.marks=s.marks.filter(x=>by.has(x));if(!by.has(s.focus)){s.focus=null;s.box=null;}
     const current=by.get(s.focus)||by.get(selection(v)[0]), targets=selectedTargets(els,s,v),all=drawingOrder(els);
@@ -528,7 +540,7 @@
     notice(f==='mermaid'?'Mermaid insertion is unavailable in this editor build.':'Pen mode is unavailable on this device.');return false;
   }
   function closeDialog(){const old=overlay;if(old){overlay=null;old.host.remove();old.resolve(null);old.before?.focus?.({preventScroll:true});}}
-  function dialog({title,placeholder,save,items=[]}){
+  function dialog({title,placeholder,save,items=[],initial='',hint='',acceptFiles=false,choices=false}){
     closeDialog();return new Promise(resolve=>{
       const d=doc();if(!d?.body){resolve(null);return;}
       const before=d.activeElement,host=d.createElement('div');host.setAttribute('data-exr-key-dialog','');
@@ -539,23 +551,112 @@
       const section=el('section');section.setAttribute('role','dialog');section.setAttribute('aria-modal','true');section.setAttribute('aria-label',title);
       const h=el('h2',title),input=el('input'),ul=el('ul'),footer=el('footer'),cancelBtn=el('button','Cancel');input.type='text';input.placeholder=placeholder;input.setAttribute('aria-label',placeholder);
       const use=save?el('button','Save'):null;let cursor=0,matches=[];
+      if(initial){input.value=initial;input.select();}
+      if(acceptFiles){input.type='file';input.accept='.excalidrawlib,application/json';input.addEventListener('change',e=>{if(e.isTrusted&&input.files?.[0])finish(input.files[0]);});}
+      if(choices)input.hidden=true;
       function finish(value){if(!overlay||overlay.host!==host)return;overlay=null;host.remove();before?.focus?.({preventScroll:true});resolve(value);}
-      function render(){ul.replaceChildren();matches=items.filter(x=>x.name.toLocaleLowerCase().includes(input.value.trim().toLocaleLowerCase()));cursor=Math.max(0,Math.min(cursor,matches.length-1));if(save)return;
+      function render(){ul.replaceChildren();matches=items.filter(x=>x.name.toLocaleLowerCase().includes(input.value.trim().toLocaleLowerCase()));cursor=Math.max(0,Math.min(cursor,matches.length-1));if(save||acceptFiles)return;
         for(const [i,item] of matches.entries()){const li=el('li'),b=el('button',item.name);b.type='button';b.setAttribute('aria-selected',String(i===cursor));b.addEventListener('click',e=>{if(e.isTrusted)finish(item);});li.append(b);ul.append(li);}
         if(!matches.length)ul.append(el('li',items.length?'No matching components.':'No saved components.'));}
       cancelBtn.onclick=e=>{if(e.isTrusted)finish(null);};if(use){use.onclick=e=>{if(e.isTrusted&&input.value.trim())finish(input.value.trim().slice(0,100));};footer.append(cancelBtn,use);}else footer.append(cancelBtn);
-      section.append(h,input);if(!save)section.append(ul);section.append(footer);shadow.append(style,section);d.body.append(host);overlay={host,resolve,before};
+      section.append(h);if(hint)section.append(el('p',hint));section.append(input);if(!save&&!acceptFiles)section.append(ul);section.append(footer);shadow.append(style,section);d.body.append(host);overlay={host,resolve,before};
       input.oninput=()=>{cursor=0;render();};render();
       shadow.addEventListener('keydown',e=>{
         e.stopPropagation();if(!e.isTrusted)return;
         if(e.key==='Escape'){e.preventDefault();finish(null);return;}
-        if(e.key==='Tab'){const fs=[input,...shadow.querySelectorAll('button')],i=fs.indexOf(shadow.activeElement);if(e.shiftKey&&i===0){e.preventDefault();fs.at(-1)?.focus();}else if(!e.shiftKey&&i===fs.length-1){e.preventDefault();fs[0].focus();}return;}
-        if(e.key==='ArrowDown'||e.key==='ArrowUp'){if(!save){e.preventDefault();cursor+=e.key==='ArrowDown'?1:-1;render();ul.children[cursor]?.scrollIntoView({block:'nearest'});}return;}
-        if(e.key==='Enter'&&shadow.activeElement===input){e.preventDefault();if(save){if(input.value.trim())finish(input.value.trim().slice(0,100));}else if(matches[cursor])finish(matches[cursor]);}
-      });host.addEventListener('pointerdown',e=>{if(e.isTrusted&&e.composedPath()[0]===host)finish(null);});input.focus();
+        if(e.key==='Tab'){const fs=[...(!choices?[input]:[]),...shadow.querySelectorAll('button')],i=fs.indexOf(shadow.activeElement);if(e.shiftKey&&i===0){e.preventDefault();fs.at(-1)?.focus();}else if(!e.shiftKey&&i===fs.length-1){e.preventDefault();fs[0].focus();}return;}
+        if(e.key==='ArrowDown'||e.key==='ArrowUp'){if(!save&&!acceptFiles){e.preventDefault();cursor+=e.key==='ArrowDown'?1:-1;render();ul.children[cursor]?.scrollIntoView({block:'nearest'});}return;}
+        if(e.key==='Enter'&&shadow.activeElement===input&&!acceptFiles){e.preventDefault();if(save){if(input.value.trim())finish(input.value.trim().slice(0,100));}else if(matches[cursor])finish(matches[cursor]);}
+      });host.addEventListener('pointerdown',e=>{if(e.isTrusted&&e.composedPath()[0]===host)finish(null);});(choices?ul.querySelector('button')||cancelBtn:input).focus();if(initial&&!acceptFiles)input.select();
     });
   }
-  async function componentsList(){const data=await store()?.get(COMPONENTS);return Array.isArray(data?.[COMPONENTS])?data[COMPONENTS]:[];}
+  async function libraryRows(){
+    const st=store();if(!st)return [];
+    const keys=st.getKeys?await st.getKeys():null;
+    const data=keys?await st.get([COMPONENTS,...keys.filter(k=>k.startsWith(ITEM))]):await st.get(null);
+    const by=new Map((Array.isArray(data?.[COMPONENTS])?data[COMPONENTS]:[]).filter(r=>r&&r.id&&r.name).map(r=>[r.id,r]));
+    for(const [key,value] of Object.entries(data||{})){
+      if(!key.startsWith(ITEM))continue;const id=key.slice(ITEM.length);
+      if(value===null)by.delete(id);else if(value?.id===id)by.set(id,value);
+    }return [...by.values()].sort((a,b)=>a.name.localeCompare(b.name));
+  }
+  const componentsList=libraryRows;
+  const sameName=(a,b)=>a.toLocaleLowerCase()===b.toLocaleLowerCase();
+  async function writeComponents(entries){
+    if(!store())throw Error('Browser storage is unavailable.');
+    try{await store().set(entries);}catch{throw Error('Not enough local extension storage. No components were changed.');}
+  }
+  const serializedComponents=fn=>W.navigator?.locks?W.navigator.locks.request('exr-components',fn):fn();
+  async function manageComponent(){
+    const picked=await dialog({title:'Manage components',placeholder:'Find a component',items:await componentsList()});if(!picked)return false;
+    const action=await dialog({title:picked.name,placeholder:'Choose an action',choices:true,items:[{name:'Rename component',id:'rename'},{name:'Remove component',id:'remove'}]});if(!action)return false;
+    const newName=action.id==='rename'?await dialog({title:'Rename component',placeholder:'Component name',save:true,initial:picked.name}):'';
+    if(action.id==='rename'&&!newName)return false;
+    if(action.id==='remove'&&!await dialog({title:'Remove component?',placeholder:'Confirm removal',choices:true,hint:'This removes the saved component. Copies already placed on boards will stay.',items:[{name:'Remove “'+picked.name+'”',id:'confirm'}]}))return false;
+    const done=await serializedComponents(async()=>{
+      const rows=await componentsList(),active=rows.find(x=>x.id===picked.id);
+      if(!active||active.name!==picked.name){notice('The saved component changed in another tab. Open the manager again.');return false;}
+      if(action.id==='rename'&&rows.some(x=>x.id!==active.id&&sameName(x.name,newName))){notice('A component already has that name.');return false;}
+      // One key per component prevents unrelated concurrent edits from replacing each other.
+      // Legacy array records are hidden by a tombstone; new records can be removed outright.
+      const key=ITEM+active.id;
+      if(action.id==='remove'){
+        const old=await store()?.get(COMPONENTS);
+        if(old?.[COMPONENTS]?.some(e=>e?.id===active.id))await writeComponents({[key]:null});
+        else await store().remove(key);
+      }else await writeComponents({[key]:{...active,name:newName}});
+      return true;
+    });
+    if(done)notice(action.id==='rename'?'Component renamed.':'Component removed.');return done;
+  }
+  const record=(o)=>o&&typeof o==='object'&&!Array.isArray(o);
+  const libTypes=new Set(['rectangle','diamond','ellipse','arrow','line','freedraw','text','frame','stickynote']);
+  const libFields=['id','type','x','y','width','height','angle','strokeColor','backgroundColor','fillStyle','strokeWidth','strokeStyle','roughness',
+    'opacity','roundness','groupIds','frameId','index','seed','version','versionNonce','boundElements','isDeleted','updated','locked','points',
+    'startBinding','endBinding','startArrowhead','endArrowhead','lastCommittedPoint','elbowed','fixedSegments','startIsSpecial','endIsSpecial',
+    'containerId','text','originalText','fontSize','fontFamily','textAlign','verticalAlign','lineHeight','autoResize','pressures','simulatePressure','name','label'];
+  function parseLibrary(s){
+    if(!record(s)||s.type!=='excalidrawlib'||![1,2].includes(s.version))throw Error('Choose a standard Excalidraw library file.');
+    const raw=s.version===1?(s.library||s.libraryItems):s.libraryItems;
+    if(!Array.isArray(raw)||!raw.length||raw.length>200)throw Error('That library has no components or exceeds the 200-item limit.');
+    const recognized=[],unsupported=[];
+    const validId=id=>typeof id==='string'&&id.length>0&&id.length<=512&&!['__proto__','constructor','prototype'].includes(id);
+    for(let i=0;i<raw.length;i++){
+      const entry=raw[i], name=typeof entry?.name==='string'&&entry.name.trim()?entry.name.trim().slice(0,100):'Component '+(i+1);
+      const es=Array.isArray(entry)?entry:entry?.elements;const ids=new Set();
+      if(!Array.isArray(es)||!es.length||es.length>500||es.some(e=>{
+        if(!record(e)||!validId(e.id)||ids.has(e.id)||!libTypes.has(e.type)||![e.x,e.y,e.width,e.height].every(Number.isFinite))return true;
+        ids.add(e.id);return ['arrow','line','freedraw'].includes(e.type)&&(!Array.isArray(e.points)||e.points.length>25000||e.points.some(p=>!Array.isArray(p)||!Number.isFinite(p[0])||!Number.isFinite(p[1])));
+      })){unsupported.push(name);continue;}
+      const elements=es.filter(e=>!e.isDeleted).map(e=>{
+        const clean=Object.fromEntries(libFields.filter(k=>Object.hasOwn(e,k)).map(k=>[k,e[k]]));
+        const groups=Array.isArray(e.groupIds)?e.groupIds.filter(validId):[],bound=Array.isArray(e.boundElements)?e.boundElements.filter(b=>record(b)&&validId(b.id)&&['arrow','text'].includes(b.type)).map(b=>({id:b.id,type:b.type})):[];
+        function binding(b){if(!record(b)||!validId(b.elementId))return null;
+          const f=b.fixedPoint;if(Array.isArray(f)&&f.length===2&&f.every(Number.isFinite))return {elementId:b.elementId,fixedPoint:[f[0],f[1]],mode:['orbit','inside','skip'].includes(b.mode)?b.mode:'orbit'};
+          return {elementId:b.elementId,focus:finite(b.focus,0),gap:finite(b.gap,4),fixedPoint:null};}
+        const props={...make(e.type,e.x,e.y,e.width,e.height),...clean,groupIds:groups,boundElements:bound,link:null};
+        if(e.type==='arrow'||e.type==='line'){props.startBinding=binding(e.startBinding);props.endBinding=binding(e.endBinding);}
+        return props;
+      });if(elements.length)recognized.push({id:uid(),name,elements,files:{}});else unsupported.push(name);
+    }
+    if(!recognized.length)throw Error('No supported drawing components were found. External embeds and component images are not imported.');
+    return {recognized,unsupported};
+  }
+  async function importLibrary(){
+    const f=await dialog({title:'Import component library',placeholder:'Choose an Excalidraw library file',hint:'Choose a local .excalidrawlib file. This won’t change the current board.',acceptFiles:true});
+    if(!f)return false;if(f.size>5*1024*1024)throw Error('Select an Excalidraw library under 5 MB.');
+    let value;try{value=JSON.parse(await f.text());}catch{throw Error('That file is not a readable Excalidraw library.');}
+    const {recognized,unsupported}=parseLibrary(value);
+    const count=await serializedComponents(async()=>{
+      const names=new Set((await componentsList()).map(row=>row.name.toLocaleLowerCase())),writes={};
+      for(const row of recognized){const base=row.name;let suffix=2;
+        while(names.has(row.name.toLocaleLowerCase()))row.name=base.slice(0,90)+' ('+(suffix++)+')';
+        names.add(row.name.toLocaleLowerCase());writes[ITEM+row.id]=row;}
+      await writeComponents(writes);return recognized.length;
+    });
+    notice('Imported '+count+' component'+(count===1?'':'s')+(unsupported.length?' and skipped '+unsupported.length+' unsupported item'+(unsupported.length===1?'':'s')+'.':'.'));
+    return true;
+  }
   async function saveComponent(p,els,ids){
     const selected=new Set(ids);if(!ids.length){notice('Select something on the canvas first.');return false;}
     let progress=true;while(progress){progress=false;for(const e of els)if(!selected.has(e.id)&&(selected.has(e.containerId)||selected.has(e.frameId))){selected.add(e.id);progress=true;}}
@@ -563,9 +664,9 @@
     const name=await dialog({title:'Save component',placeholder:'Component name',save:true});if(!name)return false;
     const imageIds=new Set(picks.filter(e=>e.type==='image'&&e.fileId).map(e=>e.fileId));
     const scene=imageIds.size?await ed().getScene(p):null,files={};for(const id of imageIds){if(!scene?.files?.[id])throw Error('Image is still loading; component not saved.');files[id]=scene.files[id];}
-    const add=async()=>{const list=await componentsList();if(list.some(x=>x.name.toLocaleLowerCase()===name.toLocaleLowerCase())){notice('A component already has that name.');return false;}
-      list.push({id:uid(),name,elements:clone(picks),files:clone(files)});if(!store())throw Error('Browser storage is unavailable.');try{await store().set({[COMPONENTS]:list});}catch{throw Error('Not enough browser storage for that component.');}return true;};
-    const ok=W.navigator?.locks?await W.navigator.locks.request('exr-components',add):await add();if(ok)notice('Saved “'+name+'”.');return ok;
+    const add=async()=>{const list=await componentsList();if(list.some(x=>sameName(x.name,name))){notice('A component already has that name.');return false;}
+      const row={id:uid(),name,elements:clone(picks),files:clone(files)};await writeComponents({[ITEM+row.id]:row});return true;};
+    const ok=await serializedComponents(add);if(ok)notice('Saved “'+name+'”.');return ok;
   }
   async function pickComponent(p,v) {
     const component=await dialog({title:'Insert component',placeholder:'Find a component',items:await componentsList()});if(!component)return false;
@@ -583,7 +684,7 @@
     return focus(p,copies.find(e=>!e.containerId));
   }
   reindex();
-  const API=Object.freeze({init,destroy,commands:()=>records.map(({id,label,category,binding,defaultBinding})=>({id,label,category,binding,defaultBinding})),bind,reset,configure,
+  const API=Object.freeze({init,destroy,commands:()=>records.map(({id,label,category,binding,defaultBinding,remappable,limitation})=>({id,label,category,binding,defaultBinding,remappable:remappable!==false,limitation:limitation||''})),bind,reset,configure,
     prefs:()=>({...settings}),chord,display,run,clearFocus:(p=pane())=>{if(motion?.p===p)releaseAll();closeDialog();clearRing(p);const s=state(p);s.boardEpoch=(s.boardEpoch||0)+1;s.marks=[];s.selectMode=false;s.view=null;s.memo=null;s.generation=(s.generation||0)+1;},
     defaults:()=>({...defaults}),flush:()=>Promise.all([busy,persistence]),
     search:(q='')=>records.filter(r=>(r.label+' '+r.category+' '+r.binding).toLowerCase().includes(q.toLowerCase())).map(r=>r.id)});

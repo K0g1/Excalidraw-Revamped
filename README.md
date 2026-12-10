@@ -17,7 +17,7 @@
 2. Open `chrome://extensions` in desktop Chrome. Turn on **Developer mode**, select **Load unpacked**, and choose the extracted folder that directly contains `manifest.json`.
 3. Open or reload [excalidraw.com](https://excalidraw.com/). Select **Choose folder** and start with an empty folder or a copy of your drawings. Prefer to look first? Select **Continue without a folder**.
 
-No Node.js, account, or API key is needed to use a release ZIP. A managed browser may disable unpacked extensions. [Installing, updating, and uninstalling →](docs/USER-GUIDE.md#install-or-update)
+No Node.js, Excalidraw account, or API key is needed to use a release ZIP. A private GitHub download still requires repository access. A managed browser may disable unpacked extensions. [Installing, updating, and uninstalling →](docs/USER-GUIDE.md#install-or-update)
 
 ### What changes
 
@@ -37,4 +37,4 @@ You can [download a small sample board](docs/examples/field-notes.excalidraw) an
 | [Build and verify](docs/DEVELOPMENT.md) | Runtime structure, local checks, reproducible ZIPs, and release verification. |
 | [Release history](https://github.com/K0g1/Excalidraw-Revamped/releases) | Installable archives, checksums, and notes for each version. |
 
-This is an independent project. It isn’t affiliated with Excalidraw or Blankpaper, and it doesn’t unlock paid Excalidraw features.
+This is an independent project. It isn’t affiliated with Excalidraw or Blankpaper, and it doesn’t unlock paid Excalidraw features. The split renderer uses [Excalidraw’s licensed package](editor-deps/notices/EXCALIDRAW-LICENSE.txt); the install ZIP includes the upstream notices.

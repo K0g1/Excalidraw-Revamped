@@ -46,6 +46,9 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(package.InvalidPackage,'app.js'):package.validate(self.root)
         path.write_text('// fixture\n'); self.m['permissions'].append('tabs');self.save()
         with self.assertRaisesRegex(package.InvalidPackage,'permission expansion'):package.validate(self.root)
+    def test_workspace_picker_must_not_be_web_accessible(self):
+        self.m['web_accessible_resources'][0]['resources'].append('workspace-picker.html');self.save()
+        with self.assertRaisesRegex(package.InvalidPackage,'only the split'):package.validate(self.root)
     def test_remote_html_script_rejected(self):
         (self.root/'editor-pane.html').write_text('<script src="https://example.org/pkg.js"></script>')
         with self.assertRaisesRegex(package.InvalidPackage,'remote code'):package.validate(self.root)

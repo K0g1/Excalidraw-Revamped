@@ -2228,6 +2228,7 @@
       ["Add workspace folder", chooseFolder, { icon: "plus" }],
       ["Reconnect folder", reconnect, { disabled: !ws?.activeId }],
       ["Refresh files", refresh, { disabled: !ws?.activeId }],
+      ["Export a copy", exportCopy, { icon: "board" }],
       ["Workspace trash", trash, { icon: "trash", disabled: !ws?.activeId }],
       null,
       ["Keyboard shortcuts", () => shortcutDialog(), { icon: "keys" }],
@@ -2272,6 +2273,7 @@
       [
         ["New whiteboard", () => createBoard(), { icon: "board" }],
         ["New folder", () => createFolder(), { icon: "folder" }],
+        ["Import whiteboard…", importBoard, { icon: "file" }],
         [
           "From template",
           () => fromTemplate(),
@@ -2351,6 +2353,115 @@
       await rebuild();
       await protectedOpen(e.path, panel.active);
     });
+  }
+  const MAX_IMPORT_BYTES = 192 * 1024 * 1024;
+  async function importBoard() {
+    return exclusive(async () => {
+      ensureWorkspace();
+      const dir = targetDir(),
+        workspaceId = ws.activeId;
+      const file = await dialog("Import whiteboard", (c, end) => {
+        const wrap = node("label", "field");
+        const picker = node("input", "board-picker");
+        picker.type = "file";
+        picker.accept = ".excalidraw";
+        picker.setAttribute("autofocus", "");
+        wrap.append(node("span", "grow", "Excalidraw file"), picker);
+        c.append(wrap);
+        const actions = node("div", "buttons");
+        const next = btn("Continue", () => end(picker.files[0]), {
+          cls: "primary",
+        });
+        next.disabled = true;
+        picker.addEventListener("change", (ev) => {
+          if (ev.isTrusted) next.disabled = !picker.files?.length;
+        });
+        actions.append(
+          btn("Cancel", () => end(null)),
+          next,
+        );
+        c.append(actions);
+      });
+      if (!file || !clean() || workspaceId !== ws.activeId) return;
+      if (!/\.excalidraw$/i.test(file.name) || file.size > MAX_IMPORT_BYTES)
+        throw Error("Choose a .excalidraw file no larger than 192 MiB.");
+      let board;
+      try {
+        board = JSON.parse(await file.text());
+      } catch {
+        throw Error("This is not a readable .excalidraw file.");
+      }
+      if (
+        board?.type !== "excalidraw" ||
+        ![1, 2].includes(board.version) ||
+        !Array.isArray(board.elements)
+      )
+        throw Error("Choose a standard .excalidraw drawing (version 1 or 2).");
+      if (!clean() || workspaceId !== ws.activeId) return;
+      let suggestion = label(file.name).slice(0, 140) || "Imported whiteboard";
+      while (clean() && workspaceId === ws.activeId) {
+        const name = await getName(
+          "Save imported copy",
+          suggestion,
+          "Save copy",
+        );
+        if (!name || !clean() || workspaceId !== ws.activeId) return;
+        let entry;
+        try {
+          // Exclusive creation: an existing name is never replaced by an import.
+          entry = await ws.createFile(join(dir, name), board);
+        } catch (e) {
+          if (e.code !== "EXISTS") throw e;
+          showMessage(errorMessage(e));
+          suggestion = label(name).slice(0, 140) + " copy";
+          continue;
+        }
+        panel.cache.clear();
+        if (dir) panel.folds.add(dir);
+        await rebuild();
+        if (!(await protectedOpen(entry.path, panel.active)))
+          showMessage(
+            "Imported " + entry.name + " without changing your current canvas.",
+          );
+        return;
+      }
+    });
+  }
+  async function exportCopy() {
+    return exclusive(() =>
+      lockEditors(async () => {
+        if (!clean() || !panel.open)
+          throw Error("Open a private workspace canvas first.");
+        const id = panel.active,
+          p = panes[id];
+        if (p.loading || p.saving || p.conflict || p.replaced || p.error)
+          throw Error(
+            "Resolve the current save status before exporting a copy.",
+          );
+        const board = await E.getScene(id);
+        if (!clean()) return;
+        const name = p.path ? base(p.path) : "Untitled.excalidraw";
+        const blob = new Blob([JSON.stringify(board)], {
+          type: "application/octet-stream",
+        });
+        if (blob.size > MAX_IMPORT_BYTES)
+          throw Error("This board exceeds the 192 MiB safety limit.");
+        const url = URL.createObjectURL(blob),
+          a = node("a");
+        a.href = url;
+        a.download = name;
+        a.hidden = true;
+        // Inside the closed shell; no directory paths or object URL exposed to site DOM.
+        sh.append(a);
+        try {
+          a.click();
+        } finally {
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        }
+        showMessage("Download requested: " + name);
+      }),
+    );
   }
   async function createFolder() {
     return exclusive(async () => {
@@ -2876,7 +2987,9 @@
                 " " +
                 r.binding +
                 " " +
-                K.display(r.binding)
+                K.display(r.binding) +
+                " " +
+                (r.limitation || "")
               )
                 .toLocaleLowerCase()
                 .includes(q),
@@ -2890,11 +3003,25 @@
           for (const [cat, items] of cats) {
             list.append(node("h3", "section", cat));
             for (const r of items) {
-              const row = node("div", "command"),
-                rec = node("button");
+              const row = node("div", "command");
+              const key = node("kbd", "", K.display(r.binding));
+              if (r.remappable === false) {
+                const name = node("div", "grow");
+                name.append(
+                  node("div", "", r.label),
+                  node(
+                    "small",
+                    "browser-managed",
+                    r.limitation || "Use the editor's existing shortcut.",
+                  ),
+                );
+                row.append(name, key);
+                list.append(row);
+                continue;
+              }
+              const rec = node("button");
               rec.type = "button";
               rec.setAttribute("aria-label", "Remap " + r.label);
-              const key = node("kbd", "", K.display(r.binding));
               rec.append(key);
               rec.addEventListener("click", (e) => {
                 if (!e.isTrusted) return;
@@ -3091,6 +3218,8 @@
     ["app.settings", "Workspace settings", "Mod+Shift+B", settings],
     ["app.add", "Add workspace", "Mod+Alt+Shift+W", chooseFolder],
     ["app.open", "Open whiteboard", "Mod+Alt+O", quickOpen],
+    ["app.import", "Import whiteboard", "Mod+O", importBoard],
+    ["app.export", "Export a copy", "Mod+Shift+E", exportCopy],
     ["app.new", "New whiteboard", "Mod+Alt+N", () => createBoard()],
     ["app.folder", "New folder", "Mod+Shift+F", createFolder],
     [
@@ -3212,10 +3341,12 @@
       const render = () => {
         const q = input.value.toLocaleLowerCase().trim(),
           records = K.commands()
-            .filter((r) =>
-              (r.label + " " + r.category + " " + r.binding)
-                .toLocaleLowerCase()
-                .includes(q),
+            .filter(
+              (r) =>
+                r.remappable !== false &&
+                (r.label + " " + r.category + " " + r.binding)
+                  .toLocaleLowerCase()
+                  .includes(q),
             )
             .sort(
               (a, b) =>

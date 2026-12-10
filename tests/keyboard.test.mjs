@@ -120,3 +120,55 @@ test('switching boards cancels a queued edit and an unfinished held movement',as
   const f=fixture([box('a')],['a']);const pending=f.K.run('create.right');f.K.clearFocus('primary');await pending;assert.equal(f.data.size,1);
   f.press('ArrowUp');f.K.clearFocus('primary');await f.K.flush();await f.frame(200);assert.equal(f.data.get('a').y,20);
 });
+
+test('trusted browser clipboard and image picker bindings cannot be captured, rebound/reset or simulated',async()=>{
+  const f=fixture([box('a')],['a'],{database:{'exr.keyboard.v1':{overrides:{'native.copy':'F8','tool.image':''}}}});
+  await new Promise(r=>setImmediate(r));
+  for(const id of ['native.cut','native.copy','native.paste','native.plainPaste','native.copyPNG','native.copyStyle','native.pasteStyle','tool.image']){
+    const row=f.K.commands().find(e=>e.id===id);
+    assert.equal(row.remappable,false);assert.ok(row.limitation);assert.equal(row.binding,row.defaultBinding);
+    assert.equal(f.K.bind(id,'F7').ok,false);assert.equal(f.K.reset(id).ok,false);assert.equal(await f.K.run(id),false);
+  }
+  assert.equal(f.K.bind('focus.first','Mod+C').ok,false);
+  assert.notEqual(f.press('c',{ctrlKey:true}).stopped,true);
+  assert.notEqual(f.press('9',{code:'Digit9'}).stopped,true);
+  assert.equal(f.log.length,0);
+});
+
+test('all four branch actions place a reachable native bound node in the intended direction',async()=>{
+  for(const [id,axis,dir] of [['up','y',-1],['right','x',1],['down','y',1],['left','x',-1]]){
+    const f=fixture([box('root',330,270)],['root']);await f.K.run('branch.'+id);
+    const chain=[...f.data.values()],a=f.data.get('root'),b=chain.find(e=>e.type==='rectangle'&&e.id!=='root'),e=chain.find(e=>e.type==='arrow');
+    assert.equal(Math.sign(b[axis]-a[axis]),dir);assert.equal(e.startBinding.elementId,a.id);assert.equal(e.endBinding.elementId,b.id);
+    assert.ok(a.boundElements.some(x=>x.id===e.id)&&b.boundElements.some(x=>x.id===e.id));
+  }
+});
+test('all four disconnected actions move in the requested direction and leave graph unchanged',async()=>{
+  for(const [id,axis,dir] of [['up','y',-1],['right','x',1],['down','y',1],['left','x',-1]]){
+    const f=fixture([box('root',330,270)],['root']);await f.K.run('create.'+id);
+    const [a,b]=[...f.data.values()];assert.equal(f.data.size,2);assert.equal(Math.sign(b[axis]-a[axis]),dir);assert.equal(b.boundElements.length,0);
+  }
+});
+test('all four directional walk actions prefer connected nodes over nearer unrelated shapes',async()=>{
+  for(const [id,x,y] of [['up',400,80],['right',700,350],['down',400,520],['left',80,350]]){
+    const f=fixture([box('a',400,350),box('unconnected',(x+400)/2,(y+350)/2),box('neighbor',x,y),
+      box('link',410,360,{type:'arrow',points:[[0,0],[60,30]],startBinding:{elementId:'a'},endBinding:{elementId:'neighbor'}})],['a']);
+    await f.K.run('walk.'+id);assert.deepEqual(f.v.selectedElementIds,{neighbor:true},id);
+  }
+});
+test('all nine style actions change the intended properties on a selected shape or its bound label',async()=>{
+  const f=fixture([box('a',20,20,{strokeColor:'#1e1e1e',backgroundColor:'transparent',strokeWidth:1,fillStyle:'hachure',roughness:0,opacity:100}),
+    box('txt',24,25,{type:'text',containerId:'a',text:'sample',fontSize:16,fontFamily:1,textAlign:'left'})],['a']);
+  for(const [id,item,value] of [['strokeColor','a','#e03131'],['backgroundColor','a','#ffc9c9'],['strokeWidth','a',2],['fillStyle','a','cross-hatch'],['roughness','a',1],
+    ['opacity','a',75],['fontSize','txt',20],['fontFamily','txt',2],['textAlign','txt','center']]){
+    await f.K.run('style.'+id);assert.equal(f.data.get(item)[id],value,id);
+  }
+  assert.equal(f.data.get('txt').text,'sample');
+});
+test('fine and coarse increments apply in all directions and functional resize respects user setting',async()=>{
+  for(const [command,step] of [['fine',.7],['coarse',8]])for(const [dir,axis,sign] of [['up','y',-1],['right','x',1],['down','y',1],['left','x',-1]]){
+    const f=fixture([box('a')],['a']);assert.equal(f.K.configure({fineStep:.7,coarseStep:8,resizeStep:45}).ok,true);
+    await f.K.run(command+'.'+dir);assert.ok(Math.abs(f.data.get('a')[axis]-20-step*sign)<1e-9);
+    await f.K.run('grow');assert.equal(f.data.get('a').width,145);await f.K.run('shrink');assert.equal(f.data.get('a').width,100);
+  }
+});

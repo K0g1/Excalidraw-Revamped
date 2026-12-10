@@ -15,6 +15,8 @@ Download the extension ZIP from the [release page](https://github.com/K0g1/Excal
 3. In the extension’s folder-picking tab, choose your folder and approve the read/write request. Return to the editor. Chrome can ask again later; always check the directory name before approving.
 4. Create a board, add a shape, then wait for the save indicator. Find its `.excalidraw` file in Finder or your file manager. To verify portability, open a **copy** in an ordinary Excalidraw tab with the extension disabled. Avoid editing the same board in two places while you're getting started.
 
+**Import a file you already have:** choose **New… → Import whiteboard…** or press Cmd+O (Ctrl+O on Windows/Linux). Pick a standard `.excalidraw` file and give its new workspace copy a name. A name collision asks again instead of replacing the existing board. To download a separate copy of the active board, choose **Workspace options → Export a copy** or press Cmd+Shift+E / Ctrl+Shift+E. Resolve a save conflict first. Exporting a copy does not change the working file.
+
 The included [Field notes sample](examples/field-notes.excalidraw) is a disposable board with two shapes, labels, and an arrow. Download it into your test folder if you'd rather start with something to navigate.
 
 ## Find your way around
@@ -41,7 +43,7 @@ Open one board, then use **Split view** to pick a different board for the second
 
 ### Move through a diagram and customize the keys
 
-On an open board, **Alt+Enter** focuses the first visible element. **Alt+Arrow** navigates spatially; **Cmd+Arrow** on macOS or **Ctrl+Arrow** on Windows/Linux creates a connected shape. Hold two perpendicular move arrows together for a diagonal. These are canvas commands, not text-editing commands; click or focus the drawing first. Some browser or OS shortcuts cannot be intercepted, so remap a conflict rather than depending on a reserved key.
+On an open board, **Alt+Enter** focuses the first visible element. **Alt+Arrow** navigates spatially; **Cmd+Arrow** on macOS or **Ctrl+Arrow** on Windows/Linux creates a connected shape. Hold two perpendicular move arrows together for a diagonal. These are canvas commands, not text-editing commands; click or focus the drawing first. Some browser or OS shortcuts cannot be intercepted. Native clipboard and file-picker commands that require a trusted browser gesture are labeled read-only: use their native keys or the native menu instead of trying to reassign them. [Command-by-command coverage](keyboard-coverage.csv) distinguishes documented mappings from host and browser limitations.
 
 Go to **Settings → Customize shortcuts** and search for a command. Activate its current binding, press the replacement combination, then read the conflict message if another command uses it. Escape cancels recording. You can also type a chord or clear the assigned shortcut in the binding editor. Reset an individual binding or use **Restore all defaults** for shortcuts and movement settings together. In **Settings**, tune move/resize increments, fine/coarse modifiers, hold delay, speed, acceleration, and transition duration. Turn off **Animate navigation** if you prefer immediate jumps.
 

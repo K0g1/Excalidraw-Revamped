@@ -28,4 +28,10 @@ gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 [[ $(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName --jq '[.isDraft,.tagName] | @tsv') == "false"$'\t'"$tag" ]]
 actual=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')
 [[ "$actual" == "$GITHUB_SHA" ]] || { printf 'Published tag mismatch; inspect release.\n' >&2; exit 1; }
+published=$(mktemp -d "$RUNNER_TEMP/rev-published.XXXXXX")
+gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$published" --pattern "$zip" --pattern SHA256SUMS.txt
+cmp "dist/$zip" "$published/$zip"
+cmp dist/SHA256SUMS.txt "$published/SHA256SUMS.txt"
+(cd "$published" && sha256sum -c SHA256SUMS.txt)
+printf 'Published install asset matches audited SHA-256: %s\n' "$(sha256sum "$published/$zip" | cut -d' ' -f1)"
 gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,assets --jq '{url,tagName,assets:[.assets[]|{name,size,digest}]}'

@@ -36,7 +36,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/rev-py"
           "$RUNNER_TEMP/rev-py/bin/pip" --disable-pip-version-check install 'playwright==1.56.0'
           "$RUNNER_TEMP/rev-py/bin/python" -m playwright install --with-deps chromium
-          sudo apt-get install --no-install-recommends -y xvfb xauth xdotool openbox python3-pyatspi at-spi2-core dbus-x11
+          sudo apt-get install --no-install-recommends -y xvfb xauth xdotool openbox python3-pyatspi at-spi2-core dbus-x11 x11-utils imagemagick
       - name: Exercise actual release ZIP on the live site
         run: |
           py="$RUNNER_TEMP/rev-py/bin/python"

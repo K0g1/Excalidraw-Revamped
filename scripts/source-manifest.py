@@ -14,6 +14,7 @@ import sys
 root=Path(__file__).resolve().parents[1]
 MANDATORY='''
 .gitignore
+.github/ISSUE_TEMPLATE/bug.yml
 .github/workflows/check.yml
 .github/workflows/release.yml
 README.md
@@ -21,6 +22,7 @@ docs/DEVELOPMENT.md
 docs/PRIVACY.md
 docs/USER-GUIDE.md
 docs/shortcut-reference.md
+docs/keyboard-coverage.csv
 docs/examples/field-notes.excalidraw
 docs/media/wordmark.svg
 docs/releases/0.1.0.md

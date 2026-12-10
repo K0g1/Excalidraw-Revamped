@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Independent packaged-extension/live-Excalidraw checks. Uses only disposable profiles/files."""
-import argparse, base64, hashlib, json, os, re, subprocess, sys, tempfile, time, zipfile
+import argparse, base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
@@ -56,21 +56,62 @@ class Report:
         for key in keys: self.cases.setdefault(key,{'status':'blocked','reason':why})
         self.flush()
 
-def select_native_dir(path, timeout=16):
-    """Type only into the transient chooser inside a disposable test X display."""
-    def titles():
-        p=subprocess.run(['xdotool','getactivewindow','getwindowname'],capture_output=True,text=True)
-        return p.stdout.strip()
+def x_active():
+    """Non-secret X11 metadata, used only inside a deliberately disposable CI display."""
+    if os.environ.get('GITHUB_ACTIONS')!='true' or not os.environ.get('DISPLAY'):return {}
+    def run(*a):
+        try:return subprocess.run(a,capture_output=True,text=True,timeout=2).stdout.strip()
+        except (OSError,subprocess.TimeoutExpired):return ''
+    wid=run('xdotool','getactivewindow')
+    if not wid.isdigit():return {'title':'','class':'','dialog':False,'transient':False}
+    title=run('xdotool','getwindowname',wid)[:180]
+    wm=run('xprop','-id',wid,'_NET_WM_WINDOW_TYPE','WM_TRANSIENT_FOR','WM_CLASS')
+    transient=bool(re.search(r'WM_TRANSIENT_FOR[^\n]*window id # 0x[1-9a-f]',wm,re.I))
+    clazz=next((l.partition('=')[2].strip() for l in wm.splitlines() if l.startswith('WM_CLASS')), '')[:180]
+    return {'title':title,'class':clazz,'dialog':'_NET_WM_WINDOW_TYPE_DIALOG' in wm,'transient':transient}
+
+def select_native_dir(path, info, timeout=16):
+    """Ordinary OS chooser interaction only, never input into the host web page.
+
+    Accept a recognized native directory-selection dialog, allowing localized
+    GTK versions whose English title is just 'Open'. Never infer permission
+    from a title: downstream original-file bytes must actually change.
+    """
+    assert os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('DISPLAY') and path.parent.name.startswith('exr-independent-') and path.name in ('boards','other-boards') and path.is_dir()
+    seen=[]
     def picker_active():
-        title=titles();return bool(re.search(r'select folder|choose (?:a |the )?folder|open file|select directory',title,re.I)) and not re.search(r'Chrome|Chromium|Excalidraw Revamped',title,re.I)
+        x=x_active()
+        if x and x not in seen and len(seen)<12:seen.append(x);info['native_chooser_windows']=seen
+        title=x.get('title','')
+        if re.search('choose a workspace|excalidraw whiteboard',title,re.I):return False
+        titled=bool(re.search(r'\b(?:select|choose|open) (?:a |an |the )?(?:folder|directory)\b|\bopen file\b',title,re.I)) or bool(re.fullmatch(r'Open|Select|Choose',title,re.I))
+        return bool(titled and (x.get('dialog') or x.get('transient')) and re.search('chrome|chromium|gtk|portal',x.get('class',''),re.I))
     eventually(picker_active,timeout)
-    for args in [('key','ctrl+l'),('type','--clearmodifiers',str(path)),('key','Return')]: subprocess.run(['xdotool',*args],check=True);time.sleep(.25)
-    time.sleep(.4)
-    if picker_active(): subprocess.run(['xdotool','key','Return'],check=True)
+    info['native_folder_method']='Recognized X11 transient/directory dialog; Ctrl+L, typed only the temporary directory, Enter'
+    for args in [('key','ctrl+l'),('type','--clearmodifiers',str(path)),('key','Return')]:subprocess.run(['xdotool',*args],check=True);time.sleep(.28)
+    time.sleep(.45)
+    if picker_active():subprocess.run(['xdotool','key','Return'],check=True)
 
 def root_bridge_audit(pg):
-    v=pg.evaluate("""async () => {const h=document.querySelector('#exr-shell');const dbs=await indexedDB.databases();return {closed:!!h&&h.shadowRoot===null,globals:[typeof window.RevWorkspace,typeof window.RevKeyboard],databases:dbs.map(d=>d.name),bodyLeak:document.body.innerText.includes('qa-private-inactive-7d13'),htmlLeak:document.documentElement.outerHTML.includes('qa-private-inactive-7d13')};}""")
-    assert v['closed'] and v['globals']==['undefined','undefined'] and not v['bodyLeak'] and not v['htmlLeak'] and not any(re.search('revamp|workspace',s or '',re.I) for s in v['databases']),v
+    v=pg.evaluate("""async () => {
+  const h=document.querySelector('#exr-shell'), ds=await indexedDB.databases();
+  const info={closed:!!h&&h.shadowRoot===null,globals:[typeof window.RevWorkspace,typeof window.RevKeyboard],databases:ds.map(d=>d.name),bodyLeak:document.body.innerText.includes('qa-private-inactive-7d13'),htmlLeak:document.documentElement.outerHTML.includes('qa-private-inactive-7d13'),sampledStores:0,records:0,visibleFSHandles:0,inactiveMetadataSeen:false};
+  const contains=(v,seen=new WeakSet(),depth=0)=>{
+    if(typeof v==='string'){if(v.includes('qa-private-inactive-7d13'))info.inactiveMetadataSeen=true;return;}
+    if(!v||typeof v!=='object'||depth>14||seen.has(v))return;seen.add(v);
+    if(typeof FileSystemHandle==='function'&&v instanceof FileSystemHandle){info.visibleFSHandles++;return;}
+    if(v instanceof ArrayBuffer||ArrayBuffer.isView(v)||v instanceof Blob)return;
+    for(const w of Object.values(v))contains(w,seen,depth+1);
+  };
+  // This is a fresh synthetic profile built by this test; never enumerate a
+  // user's actual browser. Only counts/boolean sentinel matches leave the page.
+  for(const d of ds){if(!d.name)continue;const db=await new Promise((ok,bad)=>{const t=indexedDB.open(d.name);t.onsuccess=()=>ok(t.result);t.onerror=()=>bad(t.error);});try{
+    for(const name of db.objectStoreNames){info.sampledStores++;await new Promise((ok,bad)=>{let t=db.transaction(name,'readonly').objectStore(name).openCursor();t.onerror=()=>bad(t.error);t.onsuccess=()=>{const v=t.result;if(!v)return ok();info.records++;contains(v.key);contains(v.value);v.continue();};});}
+  }finally{db.close();}}
+  return info;
+}
+""")
+    assert v['closed'] and v['globals']==['undefined','undefined'] and not v['bodyLeak'] and not v['htmlLeak'] and v['visibleFSHandles']==0 and not v['inactiveMetadataSeen'] and not any(re.search('revamp|workspace',s or '',re.I) for s in v['databases']),v
     return v
 
 def file_stats(pg):
@@ -115,7 +156,12 @@ def run(args):
                 # Playwright's fresh page event must be pumped; time.sleep around
                 # context.pages alone can starve callbacks and hide a real popup.
                 with c.expect_page(timeout=18000) as opened:ax.click('Choose folder','button')
-                q=opened.value;q.wait_for_url(re.compile(r'^chrome-extension://[^/]+/workspace-picker\.html'),timeout=12000);q.wait_for_load_state('domcontentloaded');a=Ax(q);choices=a.names(['button']);print('Picker actions:',choices,flush=True);q.bring_to_front();a.click(['Choose folder','Select folder','Choose a folder','Select a folder','Open folder'],'button',8,True);select_native_dir(workspace);time.sleep(.6)
+                q=opened.value;q.wait_for_url(re.compile(r'^chrome-extension://[^/]+/workspace-picker\.html'),timeout=12000);q.wait_for_load_state('domcontentloaded');a=Ax(q);choices=a.names(['button']);print('Picker actions:',choices,flush=True);q.bring_to_front()
+                # This button is deliberately disabled during ticket and extension
+                # database setup. A raw coordinate click can silently be discarded.
+                q.get_by_role('button',name='Choose folder',exact=True).click(timeout=15000)
+                report.runtime['extension_picker_button_clicked_after_enabled']=True
+                select_native_dir(workspace,report.runtime);q.wait_for_timeout(300) if not q.is_closed() else None
                 # Chrome may present a browser-owned confirmation after the OS chooser.
                 # Use only the emerging confirmation and focused extension-origin surface.
                 if not q.is_closed():
@@ -131,6 +177,17 @@ def run(args):
                 eventually(ready_or_native_permission,22);report.runtime['native_folder_confirmation']=native_result or ['not required/observed']; return {'expected_filename':'Alpha.excalidraw','synthetic_stress_files':1000}
             if not report.run('real_extension_origin_folder_picker',select):
                 report.runtime['picker_diagnostics']={'page_surfaces':[(urlsplit(t.url).scheme,Path(urlsplit(t.url).path).name) for t in c.pages], 'host_status_labels':ax.names(['status','alert'])[:5]};report.flush()
+                for qp in c.pages:
+                    if qp.url.startswith('chrome-extension://') and 'workspace-picker.html' in qp.url:
+                        try:
+                            report.runtime['picker_diagnostics']['extension_state']=qp.locator('main').evaluate("(m)=>({status:m.querySelector('#status')?.textContent,buttonEnabled:!m.querySelector('#select')?.disabled,visibility:document.visibilityState,focused:document.hasFocus()})")
+                            qp.screenshot(path=str(out/'extension-picker-blocker.png'),timeout=3500)
+                        except Exception:pass
+                if os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('DISPLAY'):
+                    report.runtime['picker_diagnostics']['active_native']=x_active()
+                    if shutil.which('import'):
+                        try:subprocess.run(['import','-window','root',str(out/'synthetic-desktop-blocker.png')],capture_output=True,timeout=5)
+                        except (OSError,subprocess.TimeoutExpired):pass
                 pg.screenshot(path=str(out/'picker-blocker.png'));report.blocked(['disk_autosave','split_independence','external_changed','large_workspace','round_trip'],'Could not grant a real synthetic disk folder; not substituting a fake handle');c.close();return False
             report.run('host_origin_boundary_mounted',lambda:root_bridge_audit(pg));
             def visible(label):

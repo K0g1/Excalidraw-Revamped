@@ -13,7 +13,7 @@ python3 scripts/check.py
 python3 scripts/package.py
 ```
 
-The first command fetches the locked dependencies for the second canvas. The release ZIP contains the built runtime and its assets: installing that ZIP does **not** require npm or any third-party script download by the extension. Generated vendor files are excluded from version control; build them before loading `extension/` as an unpacked extension. Rebuilding icons is optional and requires the Python Pillow package (`python3 scripts/make-icons.py`). The icons are already included.
+The first command fetches the locked dependencies for the second canvas, including the exact official `@excalidraw/excalidraw` revision recorded in [`editor-deps/package.json`](../editor-deps/package.json). The live first pane and the packaged second pane can evolve at different rates; the adapter must reject unsupported scene data instead of silently resaving it. The release ZIP contains the built runtime and its assets: installing that ZIP does **not** require npm or any third-party script download by the extension. Generated vendor files are excluded from version control; build them before loading `extension/` as an unpacked extension. Rebuilding icons is optional and requires the Python Pillow package (`python3 scripts/make-icons.py`). The icons are already included.
 
 `dist/excalidraw-revamped-vVERSION.zip` is the installable. Its `manifest.json` sits at the archive root. `dist/SHA256SUMS.txt` is a separate integrity check. To compare a download on macOS, put both files in one directory and run `shasum -a 256 -c SHA256SUMS.txt`; on Linux, use `sha256sum -c SHA256SUMS.txt`. This verifies bytes, not repository identity. Obtain both files from a release you trust.
 
@@ -44,3 +44,5 @@ The **Validate extension** GitHub Actions workflow runs on `main` and `candidate
 4. Check the release URL, tag/commit, downloaded archive’s SHA, and asset names. If an interrupted run left a draft, inspect it instead of deleting, overwriting, or silently publishing it. A tag or GitHub’s automatic source archive by itself is not a release deliverable.
 
 If the repository does not allow workflow changes or Actions, a maintainer can use the authenticated GitHub **Draft a new release** UI: choose the independently checked commit, attach the tested ZIP and checksum, review the resulting draft assets, and publish. Do not enable new workflows, change repository visibility, or broaden account permissions merely to make a release.
+
+The distribution includes `editor-vendor/THIRD-PARTY-NOTICES.txt` and separate notices under `editor-vendor/notices/`. The source copies for Excalidraw and the bundled fonts are under [`editor-deps/notices/`](../editor-deps/notices/). These notices apply to their respective third-party material, not as a blanket license for this repository.

@@ -63,7 +63,10 @@ def validate(root: Path = EXT) -> Result:
         if cs.get('world') == 'MAIN':
             require(cs.get('js') == ['editor-core.js', 'editor-main.js'] and not cs.get('css'), 'only the editor bridge runs in MAIN')
         paths.update(cs.get('js', [])); paths.update(cs.get('css', []))
-    for resource in m.get('web_accessible_resources', []):
+    exposed=m.get('web_accessible_resources', [])
+    require(len(exposed)==1 and exposed[0].get('resources')==['editor-pane.html'], 'only the split editor may be web-accessible')
+    require(m.get('background')=={'service_worker':'workspace-worker.js'}, 'unexpected background worker')
+    for resource in exposed:
         require(resource.get('matches') == [HOST] and not resource.get('extension_ids'), 'web-accessible resource exposed to another site/extension')
         paths.update(resource['resources'])
     if 'background' in m:
