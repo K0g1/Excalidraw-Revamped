@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {createContext,runInContext} from 'node:vm';
 import {webcrypto} from 'node:crypto';
 const code=await readFile(new URL('../extension/keyboard.js',import.meta.url),'utf8');
+const scaleCode=await Promise.all(['editor-fit.js','editor-scale.js'].map(n=>readFile(new URL('../extension/'+n,import.meta.url),'utf8')));
 const box=(id,x=20,y=20,extra={})=>({id,type:'rectangle',x,y,width:100,height:60,boundElements:[],groupIds:[],isDeleted:false,locked:false,...extra});
 function fixture(elements=[],selected=[], extra={}){
   let now=0,seq=0,onView=null;
@@ -14,7 +15,10 @@ function fixture(elements=[],selected=[], extra={}){
   const data=new Map(elements.map(e=>[e.id,e])),changes=new Set();
   const editor={getView:async()=>({...v}),getElements:async()=>[...data.values()].filter(x=>!x.isDeleted),
     getScene:async()=>({elements:[...data.values()],files:{}}),onView(fn){onView=fn;return ()=>{onView=null;};},
-    async command(p,c){log.push(structuredClone(c));if(c.type==='patch')for(const e of c.elements)data.set(e.id,e);
+    async command(p,c){log.push(structuredClone(c));if(c.type==='scaleText'){
+      const q=ctx.RevEditorScale.plan([...data.values()],c.ids,c,()=>{throw Error('unexpected text metrics in unlabelled fixture');});
+      for(const [id,patch] of q.patches)data.set(id,{...data.get(id),...patch});return q.result;}
+      if(c.type==='patch'||c.type==='legacyScale')for(const e of c.elements)data.set(e.id,e);
       if(c.type==='select'||c.selectedIds)v.selectedElementIds=Object.fromEntries((c.ids||c.selectedIds).map(id=>[id,true]));
       if(c.type==='translate'&&(c.dx||c.dy))for(const id of c.ids){const e=data.get(id);if(e)data.set(id,{...e,x:e.x+c.dx,y:e.y+c.dy});}
       if(c.type==='viewport')Object.assign(v,c);onView?.({pane:p,view:{...v}});return true;}};
@@ -25,7 +29,7 @@ function fixture(elements=[],selected=[], extra={}){
     requestAnimationFrame(f){const id=++seq;raf.set(id,f);return id;},cancelAnimationFrame(id){raf.delete(id);},matchMedia:()=>({matches:false}),
     chrome:{storage:{local:{get:async k=>({[k]:database[k]}),set:async r=>{for(const [k,n] of Object.entries(r)){const oldValue=database[k];database[k]=structuredClone(n);for(const h of changes)h({[k]:{oldValue,newValue:n}},'local');}}},
       onChanged:{addListener:f=>changes.add(f),removeListener:f=>changes.delete(f)}}}});
-  ctx.parent=ctx;runInContext(code,ctx);const K=ctx.RevKeyboard;
+  ctx.parent=ctx;for(const src of scaleCode)runInContext(src,ctx);runInContext(code,ctx);const K=ctx.RevKeyboard;
   K.init({getPane:()=> 'primary',isActive:()=>true,notify:m=>notices.push(m),onAppCommand:i=>appLog.push(i),appCommands:extra.app||[]});
   function input(type,extra){
     const e={key:'',code:'',isTrusted:true,getModifierState:()=>false,composedPath:()=>[root],preventDefault(){this.defaultPrevented=true;},stopImmediatePropagation(){this.stopped=true;},...extra};
@@ -39,7 +43,7 @@ function fixture(elements=[],selected=[], extra={}){
 test('public command inventory and recorded Blankpaper keys, including nine styles',()=>{
   const {K}=fixture(),a=K.commands(),find=id=>a.find(x=>x.id===id)?.binding;
   assert.ok(a.length>=135);assert.equal(new Set(a.map(x=>x.id)).size,a.length);
-  for(const [id,k] of [['tool.sticky','N'],['tool.text.alternate','8'],['native.theme','Mod+Alt+T'],['mark.toggle','Alt+M'],['mark.mode','Alt+Shift+M'],['focus.back','Alt+A'],['focus.islandNext','Alt+G'],['focus.part','F8'],['style.strokeColor','Alt+O'],['grow','Alt+E'],['create.right','Mod+Enter'],['branch.up','Mod+ArrowUp'],['walk.left','Alt+ArrowLeft'],['components.insert','/'],['coarse.right','Shift+ArrowRight'],['fine.up','Mod+Alt+Shift+ArrowUp']])assert.equal(find(id),k,id);
+  for(const [id,k] of [['tool.sticky','N'],['tool.text.alternate','8'],['native.theme','Mod+Alt+T'],['mark.toggle','Alt+M'],['mark.mode','Alt+Shift+M'],['focus.back','Alt+A'],['focus.islandNext','Alt+G'],['focus.part','F8'],['style.strokeColor','Alt+O'],['scaleUp','Alt+E'],['scaleDown','Alt+C'],['grow','Alt+]'],['shrink','Alt+['],['create.right','Mod+Enter'],['branch.up','Mod+ArrowUp'],['walk.left','Alt+ArrowLeft'],['components.insert','/'],['coarse.right','Shift+ArrowRight'],['fine.up','Mod+Alt+Shift+ArrowUp']])assert.equal(find(id),k,id);
   assert.equal(a.filter(c=>c.category==='Style').length,9);
   assert.equal(new Set(a.filter(k=>k.binding).map(x=>x.binding)).size,a.filter(k=>k.binding).length);
 });

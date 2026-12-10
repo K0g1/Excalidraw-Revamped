@@ -10,6 +10,9 @@
   const limits = {step:[0.1,200],coarseStep:[0.1,1000],fineStep:[0.01,100],resizeStep:[1,500],fitPaddingEm:[0.25,2],fitMaxWidthEm:[8,64],fitAspectRatio:[1,4],speed:[5,5000],acceleration:[0,10000],holdDelay:[50,1000],animationMs:[0,1000]};
   const fitFieldNames={fitPaddingEm:'Label padding (em)',fitMaxWidthEm:'Maximum line width (em)',fitAspectRatio:'Preferred width / height'};
   const fitNumber=v=>typeof v==='number'||(typeof v==='string'&&v.trim()!=='')?Number(v):NaN;
+  const scaling=new Set(['scaleUp','scaleDown','grow','shrink']);
+  const priorOwner={scaleUp:'grow',scaleDown:'shrink'};
+  const protectedShortcut=id=>scaling.has(id)||id==='fitText';
   const base=[], directionIds=new Map(), nativeDefaults=new Map();
   const clipboard='Chrome handles this clipboard shortcut. Use its shown keys or the editor’s clipboard menu; Revamped does not request clipboard access.';
   const imagePicker='Use 9 or the editor’s Insert image button. The native picker requires a user gesture.';
@@ -35,8 +38,11 @@
   [
     ['mark.toggle','Mark or unmark the focused element','Alt+M'],['mark.mode','Add elements to the selection while navigating','Alt+Shift+M'],
     ['connect','Connect marked elements in order','Alt+K'],['remove','Delete the focused element','Alt+Backspace'],
-    ['grow','Enlarge the selection','Alt+E'],['shrink','Shrink the selection','Alt+C'],
+    ['scaleUp','Enlarge shape and text','Alt+E'],['scaleDown','Shrink shape and text','Alt+C'],
+    // Preserve these v0.1 command IDs: older explicit remaps must still resize the shape only.
+    ['grow','Enlarge shape only','Alt+]'],['shrink','Shrink shape only','Alt+['],
     ['fitText','Fit shape to text','Alt+Shift+E'],
+    ['organizeMap','Organize mind map',''],
     ['convert','Cycle the shape or connector type','Tab'],['mermaid','Open Mermaid diagram insertion','Mod+Alt+Shift+T'],
     ['ink','Convert selected ink to a shape','Mod+Alt+Shift+O'],['pen','Toggle pen mode','Mod+Alt+Shift+Y'],
   ].forEach(([i,l,k])=>def(i,l,'Drawing',k));
@@ -137,8 +143,14 @@
     }
     // An upgrade must not steal a chord already assigned to another command, even
     // a workspace command registered after drawing commands. Do not write a migration.
-    const fit=byId.get('fitText');
-    if(fit?.binding&&!Object.hasOwn(overrides,'fitText')&&records.some(r=>r!==fit&&r.binding===fit.binding))fit.binding='';
+    for(const id of ['fitText','scaleUp','scaleDown','grow','shrink']){
+      const rec=byId.get(id);
+      if(!rec?.binding||Object.hasOwn(overrides,id))continue;
+      // Keep explicitly freed E/C free, and honor all existing commands (including
+      // commands registered by the workspace). An upgrade never writes a migration.
+      if((priorOwner[id]&&Object.hasOwn(overrides,priorOwner[id]))||
+         records.some(other=>other!==rec&&other.binding===rec.binding))rec.binding='';
+    }
     for(const r of records)if(r.binding&&!keyMap.has(r.binding))keyMap.set(r.binding,r);
   }
   const signal=()=>{try{W.dispatchEvent(new CustomEvent('exr-keymap-change'));}catch{}};
@@ -163,13 +175,15 @@
   }
   function bind(id,k){try{
     const row=byId.get(id);if(!row)throw Error('Unknown command.');
-    if(id==='fitText'&&profileState!=='ready')throw Error(profileNotice());
+    if(protectedShortcut(id)&&profileState!=='ready')throw Error(profileNotice());
     if(row.remappable===false)throw Error(row.limitation||'This binding is managed by Chrome.');
     k=norm(k);const other=records.find(r=>r.id!==id&&r.binding===k&&k);if(other)return {ok:false,conflict:other.id,error:'Already assigned to '+other.label+'.'};
     if(/^(Mod\+(?:T|W|N|L|R|Shift\+T)|Alt\+F4|F5|F11|F12)$/.test(k))throw Error('Chrome reserves this shortcut. Choose another.');
     overrides={...overrides,[id]:k};reindex();persist();signal();return {ok:true};
   }catch(e){return {ok:false,error:e.message};}}
-  function reset(id){if(id==='fitText'&&profileState!=='ready')return {ok:false,error:profileNotice()};if(id){const r=byId.get(id);if(!r)return {ok:false,error:'Unknown command.'};if(r.remappable===false)return {ok:false,error:r.limitation||'This binding is managed by Chrome.'};const conflict=records.find(o=>o.id!==id&&o.binding&&o.binding===r.defaultBinding);if(conflict)return {ok:false,error:'Default key is in use by '+conflict.label+'.',conflict:conflict.id};delete overrides[id];}
+  function reset(id){if(protectedShortcut(id)&&profileState!=='ready')return {ok:false,error:profileNotice()};if(id){const r=byId.get(id);if(!r)return {ok:false,error:'Unknown command.'};if(r.remappable===false)return {ok:false,error:r.limitation||'This binding is managed by Chrome.'};const conflict=records.find(o=>o.id!==id&&o.binding&&o.binding===r.defaultBinding);if(conflict)return {ok:false,error:'Default key is in use by '+conflict.label+'.',conflict:conflict.id};
+    if(priorOwner[id]&&Object.hasOwn(overrides,priorOwner[id]))overrides[id]=r.defaultBinding;
+    else delete overrides[id];}
     else{overrides={};settings={...defaults};}reindex();persist();signal();return {ok:true};}
   function configure(patch){try{
     if(profileState!=='ready'&&Object.keys(patch||{}).some(k=>Object.hasOwn(fitFieldNames,k)))throw Error(profileNotice());
@@ -229,7 +243,7 @@
       return;
     }
     // A cold-start read may still reveal a legacy owner of the new default.
-    if(r.id==='fitText'&&profileState!=='ready')return;
+    if(protectedShortcut(r.id)&&profileState!=='ready')return;
     const p=pane(),s=state(p);
     const editFocused=r.id==='native.label'&&s.focus&&!s.marks.length&&s.view&&!s.view.selectedElementIds?.[s.focus]&&(!s.view.activeTool||s.view.activeTool==='selection');
     if(r.remappable===false||(r.native&&k===norm(r.native)&&!editFocused))return;
@@ -254,7 +268,7 @@
     const result=(a?.elements||a||[]).filter(e=>!e.isDeleted);
     if(forNavigation&&sceneUnsub&&generation===(s.generation||0))s.memo=result;return result;};
   const cmd=(p,data)=>{if(activeRun?.p===p&&activeRun.epoch!==(state(p).boardEpoch||0))return Promise.reject(Error('The board changed; the previous command was cancelled.'));
-    if(data.type==='fitText'||data.type==='patch'||data.type==='translate'){const s=state(p);s.memo=null;s.generation=(s.generation||0)+1;}return Promise.resolve(ed()?.command(p,data)).then(result=>{if(result===false||result?.ok===false)throw Error(result?.error||'The editor could not apply the change.');return result;});};
+    if(data.type==='fitText'||data.type==='scaleText'||data.type==='legacyScale'||data.type==='patch'||data.type==='translate'){const s=state(p);s.memo=null;s.generation=(s.generation||0)+1;}return Promise.resolve(ed()?.command(p,data)).then(result=>{if(result===false||result?.ok===false)throw Error(result?.error||'The editor could not apply the change.');return result;});};
   function vector(values){let x=0,y=0;for(const t of values){const d=dirs[t.dir];x+=d[0];y+=d[1];}
     x=Math.sign(x);y=Math.sign(y);const n=Math.hypot(x,y);return n?[x/n,y/n]:[0,0];}
   function startMove(code,dir,p,mode){
@@ -459,6 +473,28 @@
     }
     const s=state(p),v=s.view=viewData(await ed().getView(p));if(v.editing||v.editingElementId)return false;
     if(v.viewModeEnabled&&!readActions.has(id)&&!id.startsWith('walk.')){notice('Leave view mode to edit the drawing.');return false;}
+    if(scaling.has(id)&&profileState!=='ready'){notice(profileNotice());return false;}
+    if(id==='scaleUp'||id==='scaleDown'){
+      const ids=s.marks.length?[...s.marks]:s.focus?[s.focus]:selection(v);
+      if(!ids.length){notice('Select a rectangle, diamond or ellipse, or its bound text.');return false;}
+      const result=await cmd(p,{type:'scaleText',ids,direction:id==='scaleUp'?'up':'down',mode:'both'});
+      if(!result||!Number.isInteger(result.changed))throw Error('The editor could not confirm the resize.');
+      const changed=result.changed;
+      if(changed&&s.focus){
+        const target=(await sceneEls(p,true)).find(e=>e.id===s.focus);
+        if(target){s.box=bounds(target);drawRing(p);}
+      }
+      const why=Object.entries(result.reasons||{}).sort((a,b)=>b[1]-a[1])[0]?.[0];
+      const help={scaleLimit:'That would exceed the supported size range.',
+        scaleTextClipped:'The label would not fit. Use Fit shape to text first.',
+        routeCollision:'An organized connector needs more room. Try a smaller selection or move the connected shapes apart.',
+        complexConnector:'A locked, manually routed or edited connector was left alone.',
+        unsupportedShape:'Use a rectangle, full ellipse or diamond. Sticky notes size their own text.'};
+      const detail=help[why]||fitSkipHelp[why]||'';
+      notice([(changed?'Resized '+changed+' shape'+(changed===1?'':'s')+'.':'No shapes resized.'),
+        result.skipped?result.skipped+' skipped.':'',result.skipped?detail:''].filter(Boolean).join(' '));
+      return changed>0;
+    }
     if(id==='fitText'){
       if(profileState!=='ready'){notice(profileNotice());return false;}
       const ids=s.marks.length?[...s.marks]:s.focus?[s.focus]:selection(v);
@@ -475,6 +511,36 @@
       }
       notice(fitNotice(result));
       return changed>0;
+    }
+    if(id==='organizeMap'){
+      if(profileState!=='ready'){notice(profileNotice());return false;}
+      // Selection scopes the command. An old navigation ring is not a native
+      // selection and must not silently replace the promised whole-board scope.
+      const ids=s.marks.length?[...s.marks]:selection(v);
+      notice('Organizing the mind map…');
+      const prep=await cmd(p,{type:'prepareOrganize',ids,settings:{paddingEm:settings.fitPaddingEm,maxWidthEm:settings.fitMaxWidthEm,aspectRatio:settings.fitAspectRatio}});
+      if(prep?.empty){notice(prep.message);return false;}
+      if(!prep?.graph||typeof prep.token!=='string')throw Error('The editor could not prepare this map.');
+      let finished=false;
+      try{
+        let graph=prep.graph,r;
+        for(let i=0;i<4;i++){
+        const layout=await W.chrome.runtime.sendMessage({type:'exr.organize.geometry.v1',graph});
+        if(!layout?.ok){const msgs={'too-large':'This map exceeds the organizer limits.','no-clear-route':'No route cleared the surrounding items. Make room around the fixed items, then try again.','work-limit':'This map exceeded the layout search budget. Try one connected component at a time.','outside-scene':'The organized map would extend outside supported scene bounds.'};throw Error(msgs[layout?.reason]||'The map could not be organized safely. Nothing was changed.');}
+        if(pane()!==p)throw Error('The active pane changed. No layout was applied.');
+        r=await cmd(p,{type:'commitOrganize',token:prep.token,layout});
+        if(!r?.retry)break;
+        graph=r.graph;notice('Making more room for arrowheads…');
+        }
+        finished=!r?.retry;
+        if(!r||!Number.isInteger(r.changed))throw Error('The editor could not confirm the map layout.');
+        const detail=[r.pinned?r.pinned+' fixed.':'',r.unfitted?r.unfitted+' kept their existing box size.':'',...(r.warnings||[]).slice(0,1).map(w=>({'some-connectors-cross':'Some arrows still cross.','some-connectors-share-a-track':'Some arrows share part of a path.'}[w]||'Some routing constraints remain.'))].filter(Boolean).join(' ');
+        const verb=r.changed?'Organized: '+r.moved+' moved, '+r.fit+' fitted, '+r.rerouted+' rerouted.':'Already organized.';
+        notice([verb,detail].filter(Boolean).join(' '));
+        if(r.changed){s.memo=null;s.generation=(s.generation||0)+1;}
+        if(r.changed&&s.focus){const el=(await sceneEls(p,true)).find(e=>e.id===s.focus);if(el){s.box=bounds(el);drawRing(p);}}
+        return !!r.changed;
+      }finally{if(!finished)try{await ed().command(p,{type:'cancelOrganize',token:prep.token});}catch{}}
     }
     if(id==='focus.clear'){clearRing(p);return true;}
     if(id==='mark.mode'){s.selectMode=!s.selectMode;if(!s.selectMode){s.marks=[];}notice(s.selectMode?'Select mode on.':'Select mode off.');return true;}
@@ -540,8 +606,9 @@
         if(a||b||kept.length!==(e.boundElements||[]).length)patches.push({...e,boundElements:kept,...(a?{startBinding:null}:{}),...(b?{endBinding:null}:{})});
       }
       s.marks=[];clearRing(p);await cmd(p,{type:'patch',elements:patches,selectedIds:[]});return true;
-    }else if(id==='grow'||id==='shrink'){patches=refreshLinks(els,sizeGroup(targets,id==='grow'?settings.resizeStep:-settings.resizeStep));}
-    else if(id==='convert'){
+    }else if(id==='grow'||id==='shrink'){
+      patches=refreshLinks(els,sizeGroup(targets,id==='grow'?settings.resizeStep:-settings.resizeStep));
+    }else if(id==='convert'){
       if(!current||!['rectangle','ellipse','diamond','line','arrow'].includes(current.type))return false;
       if(!typeBadge||typeBadge.dataset.exrShape!==current.id){showType(current,v);return true;}
       if(['rectangle','ellipse','diamond'].includes(current.type)){const type=nextVal(['rectangle','diamond','ellipse'],current.type);patches=[{...current,type,roundness:type==='rectangle'?{type:3}:null}];}
@@ -566,7 +633,7 @@
       if(!patches.length){notice('Select a closed freehand loop to convert.');return false;}
     }
     if(!patches.length)return false;
-    await cmd(p,{type:'patch',elements:patches});if(id==='convert')showType(patches[0],v);
+    await cmd(p,{type:id==='grow'||id==='shrink'?'legacyScale':'patch',elements:patches});if(id==='convert')showType(patches[0],v);
     const changed=patches.find(e=>e.id===s.focus);if(changed){s.box=bounds(changed);drawRing(p);}return true;
   }
   function nativeTarget(){return doc()?.querySelector('.excalidraw, [data-exr-editor]');}

@@ -1,6 +1,6 @@
 # Keyboard shortcuts for Mac
 
-Defaults for Excalidraw Revamped v0.2.0. [Windows reference](SHORTCUTS-WINDOWS.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md)
+Defaults for Excalidraw Revamped v0.3.0. [Windows reference](SHORTCUTS-WINDOWS.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md)
 
 **Command palette:** `Command + K` · **Keyboard settings:** `Command + /` · **Open a board:** `Command + Option + O`
 
@@ -36,8 +36,10 @@ The dashed outline is keyboard focus. Marks are a separate, ordered selection. I
 | Add elements to the selection while navigating | `Option + Shift + M` |
 | Connect marked elements in order | `Option + K` |
 | Delete the focused element | `Option + Delete` |
-| Enlarge the selection | `Option + E` |
-| Shrink the selection | `Option + C` |
+| Enlarge shape and text | `Option + E` |
+| Shrink shape and text | `Option + C` |
+| Enlarge shape only | `Option + ]` |
+| Shrink shape only | `Option + [` |
 | Fit shape to text | `Option + Shift + E` |
 | Open or cycle the shape/connector type switcher | `Tab` |
 | Open Mermaid diagram insertion | `Command + Option + Shift + T` |
@@ -45,6 +47,14 @@ The dashed outline is keyboard focus. Marks are a separate, ordered selection. I
 | Toggle pen mode | `Command + Option + Shift + Y` |
 
 Press `Tab` once to open the type switcher, then again to cycle the current shape or connector. Press `Esc` to close it. Tab keeps its usual focus behavior in text fields, dialogs and workspace controls. Mermaid and pen mode depend on the editor build or device. Ink conversion handles closed freehand loops; it does not replace open strokes.
+
+### Resize a shape and its label
+
+Select a rectangle, full ellipse or diamond, or select its bound label. Press `Option + E` to enlarge the shape and font together to 125% of their current size. Press `Option + C` to scale both to 80%, the reciprocal step. Each selected shape keeps its center and rotation. The label is measured in its original font and rewrapped to the new space. The command does not change the wording, alignments or line breaks you typed. Unlabeled shapes can scale too.
+
+To resize a shape **without changing its font size**, use `Option + ]` to grow or `Option + [` to shrink. These are the previous resize commands: use **Resize increment (px)** to change the longer side of the selection, 20 px by default. A group scales around its shared center, and standalone text, lines, and images still resize as before. A shape’s bound label normally keeps its font size; use **Fit shape to text** if the resized container needs more room. All four resize commands work from the palette and can be remapped.
+
+One Undo restores the whole action. The shape-and-text command skips locked elements, sticky notes, ellipse arcs, and broken bindings. Straight arrows keep their attachments. Resize can also keep bends added by Organize: it moves the attached endpoints and keeps the route’s bends where possible. If a short end segment needs more room, only its nearest bend is moved. If the arrow was manually edited or the new size would make an organized arrow hit something, it leaves the affected geometry unchanged. Previously remapped resize keys retain their original behavior; the upgrade doesn't take back keys you freed.
 
 ### Fit shape to text
 

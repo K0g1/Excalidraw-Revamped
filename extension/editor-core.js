@@ -187,48 +187,160 @@
     const trueKeys=obj=>Object.keys(obj||{}).filter(id=>obj[id]);
     const keyStamp=obj=>JSON.stringify(trueKeys(obj).sort());
     const cancelFitMessage="The drawing or selection changed while fonts loaded. Fit was canceled.";
-    function fitText(c) {
-      const fit=globalThis.RevEditorFit,a=api.getAppState(),revision=fitRevision,board=sequence;
-      if(!fit)fail("Fit to text is unavailable in this editor build.");
-      if(fitStateBusy(a))fail("Finish editing or dragging before fitting a shape.");
-      const ids=[...safeIds(c.ids===undefined?trueKeys(a.selectedElementIds):c.ids)];
-      if(!ids.length)return {changed:0,skipped:0,unchanged:0,reasons:{}};
-      if(ids.length>1000)fail("Fit up to 1,000 selected elements at a time.");
-      const opts=fit.settings(c.settings),doc=root.ownerDocument||globalThis.document;
-      const old=elementsNow(),measure=fit.makeMeasurer(doc);
-      const plan=fit.plan(old,ids,opts,measure,a.lockedMultiSelections);
-      const waiting=measure.waitForFonts();
-      function commit(els,{patches,result}) {
-        // One native history transaction, even if some labels needed fonts.
-        // No-op and excluded selections add no undo entries or autosaves.
-        if(patches.size)api.updateScene({elements:els.map(e=>patches.has(e.id)?bump(e,patches.get(e.id)):e),captureUpdate:"IMMEDIATELY"});
-        return result;
-      }
-      if(!waiting)return commit(old,plan);
-      const selected=keyStamp(a.selectedElementIds),locked=keyStamp(a.lockedMultiSelections);
-      // Native elements may be mutated in place. Capture revision primitives
-      // as well as identities and original source while waiting for a font.
-      const snapshot=old.map(e=>[e,e.id,e.version,e.versionNonce,e.updated,e.originalText]);
-      return waiting.then(()=>{
+    function guardedGeometry(old,a,revision,board,busy,message){
+      const selected=keyStamp(a.selectedElementIds),locked=keyStamp(a.lockedMultiSelections),groups=keyStamp(a.selectedGroupIds);
+      // Record native identities and geometry primitives as well as versions.
+      const snapshot=old.map(e=>[e,e.id,e.version,e.versionNonce,e.updated,e.originalText,e.x,e.y,e.width,e.height,e.angle,e.points]);
+      return ()=>{
         editable();
         const fresh=api.getAppState(),els=elementsNow();
-        if(revision!==fitRevision||board!==sequence||fitStateBusy(fresh)||
-           selected!==keyStamp(fresh.selectedElementIds)||locked!==keyStamp(fresh.lockedMultiSelections)||
+        if(revision!==fitRevision||board!==sequence||busy(fresh)||
+           selected!==keyStamp(fresh.selectedElementIds)||locked!==keyStamp(fresh.lockedMultiSelections)||groups!==keyStamp(fresh.selectedGroupIds)||
            els.length!==snapshot.length||!els.every((e,i)=>{
-             const [prior,id,ver,nonce,updated,source]=snapshot[i];
-             return e===prior&&e.id===id&&e.version===ver&&e.versionNonce===nonce&&e.updated===updated&&e.originalText===source;
-           }))fail(cancelFitMessage);
-        // Re-measure only after readiness. A timed-out/unavailable font is
-        // still skipped; there is no retry or delayed write from its promise.
-        return commit(els,fit.plan(els,ids,opts,fit.makeMeasurer(doc),fresh.lockedMultiSelections));
+             const [prior,id,ver,nonce,updated,source,x,y,w,h,angle,points]=snapshot[i];
+             return e===prior&&e.id===id&&e.version===ver&&e.versionNonce===nonce&&e.updated===updated&&e.originalText===source&&
+               e.x===x&&e.y===y&&e.width===w&&e.height===h&&e.angle===angle&&e.points===points;
+           }))fail(message);
+        return {els,fresh};
+      };
+    }
+    const resizeBusy=a=>fitStateBusy(a)||a.isCollaborating||a.collaborators?.size||motion;
+    const resizeCanceled="The drawing or selection changed while verifying the resize. Resize was canceled.";
+    function geometryCommit(els,{patches,result}) {
+      // One native history transaction; no-op and excluded actions make no entries.
+      if(patches.size)api.updateScene({elements:els.map(e=>patches.has(e.id)?bump(e,patches.get(e.id)):e),captureUpdate:"IMMEDIATELY"});
+      return result;
+    }
+    function fitText(c) {
+      const fit=globalThis.RevEditorFit,a=api.getAppState(),revision=fitRevision,board=sequence;
+      const resize=c.type==="scaleText",engine=resize?globalThis.RevEditorScale:fit,busy=resize?resizeBusy:fitStateBusy;
+      if(!fit||!engine)fail(resize?"Scaling is unavailable in this editor build.":"Fit to text is unavailable in this editor build.");
+      if(busy(a))fail(resize?"Use an editable local board and finish editing or dragging before resizing.":"Finish editing or dragging before fitting a shape.");
+      const ids=[...safeIds(c.ids===undefined?trueKeys(a.selectedElementIds):c.ids)];
+      if(!ids.length)return {changed:0,skipped:0,unchanged:0,reasons:{}};
+      if(ids.length>1000)fail(resize?"Resize up to 1,000 selected elements at a time.":"Fit up to 1,000 selected elements at a time.");
+      const opts=resize?engine.options(c):fit.settings(c.settings),doc=root.ownerDocument||globalThis.document;
+      const old=elementsNow(),measure=fit.makeMeasurer(doc);
+      const plan=engine.plan(old,ids,opts,measure,a.lockedMultiSelections),waiting=measure.waitForFonts();
+      const needs=out=>resize&&engine.requiresVerification(old,out);
+      if(!waiting&&!needs(plan))return geometryCommit(old,plan);
+      const guard=guardedGeometry(old,a,revision,board,busy,resize?resizeCanceled:cancelFitMessage);
+      const finish=(els,ready)=>{
+        if(!needs(ready))return geometryCommit(els,ready);
+        return engine.verifyRoutes(els,ready,guard).then(()=>{guard();return geometryCommit(els,ready);});
+      };
+      if(!waiting)return finish(old,plan);
+      return waiting.then(()=>{
+        const {els,fresh}=guard();
+        // Only re-measure once after waiting; no late writes after cancellation.
+        return finish(els,engine.plan(els,ids,opts,fit.makeMeasurer(doc),fresh.lockedMultiSelections));
       });
+    }
+    function legacyScale(c){
+      const engine=globalThis.RevEditorScale,a=api.getAppState(),old=elementsNow();
+      if(!engine||resizeBusy(a))fail("Use an editable local board and finish editing or dragging before resizing.");
+      if(!Array.isArray(c.elements)||c.elements.length>3000)fail("Resize a smaller selection.");
+      validateElements(c.elements);
+      const plan=engine.legacyPlan(old,c.elements,a.lockedMultiSelections);
+      if(!engine.requiresVerification(old,plan))return geometryCommit(old,plan);
+      const guard=guardedGeometry(old,a,fitRevision,sequence,resizeBusy,resizeCanceled);
+      return engine.verifyRoutes(old,plan,guard).then(()=>{guard();return geometryCommit(old,plan);});
+    }
+
+    let activeOrganize=null;
+    const organizeCancel="The board or selection changed. No layout was applied.";
+    function cancelOrganize(){activeOrganize=null;}
+    async function prepareOrganize(c){
+      const impl=globalThis.RevEditorOrganize,a=api.getAppState();
+      if(!impl)fail("Organize is not included in this editor build.");
+      const blocked=s=>fitStateBusy(s)||s.isCollaborating||s.collaborators?.size||s.editingGroupId||motion;
+      if(blocked(a))fail("Finish editing or dragging and use an editable local board before organizing.");
+      const ids=safeIds(c.ids===undefined?trueKeys(a.selectedElementIds):c.ids);
+      if(ids.length>3000)fail("The selection is too large to organize safely.");
+      const old=elementsNow();if(old.length>impl.MAX_SCENE)fail("This board is too large to organize safely.");
+      const selected=keyStamp(a.selectedElementIds),locked=keyStamp(a.lockedMultiSelections),groups=keyStamp(a.selectedGroupIds);
+      const version=fitRevision,board=sequence,doc=root.ownerDocument||globalThis.document;
+      const snapshot=old.map(e=>[e,e.id,e.version,e.versionNonce,e.updated,e.originalText,e.x,e.y,e.width,e.height]);
+      const handle={token:crypto.randomUUID(),expires:Date.now()+45000};activeOrganize=handle;
+      function guard(){
+        editable();const current=api.getAppState(),els=elementsNow();
+        if(activeOrganize!==handle||handle.expires<Date.now()||version!==fitRevision||board!==sequence||blocked(current)||
+          selected!==keyStamp(current.selectedElementIds)||locked!==keyStamp(current.lockedMultiSelections)||groups!==keyStamp(current.selectedGroupIds)||
+          els.length!==snapshot.length||els.some((e,i)=>{const p=snapshot[i];return e!==p[0]||e.id!==p[1]||e.version!==p[2]||e.versionNonce!==p[3]||
+          e.updated!==p[4]||e.originalText!==p[5]||e.x!==p[6]||e.y!==p[7]||e.width!==p[8]||e.height!==p[9];}))fail(organizeCancel);
+      }
+      try{
+        const plan=await impl.prepare(old,ids,c.settings,a.lockedMultiSelections,doc,guard);guard();
+        if(plan.empty){activeOrganize=null;return {empty:true,message:plan.message};}
+        handle.guard=guard;handle.plan=plan;handle.attempt=0;return {token:handle.token,graph:plan.graph};
+      }catch(e){if(activeOrganize===handle)activeOrganize=null;throw e;}
+    }
+    async function commitOrganize(c){
+      const h=activeOrganize;
+      if(!h||!h.guard||c.token!==h.token)fail(organizeCancel);
+      let retry=false;
+      try{
+        h.guard();
+        const {patches,result}=await globalThis.RevEditorOrganize.finishAsync(h.plan,c.layout,h.guard);
+        if(patches.size){
+          await globalThis.RevEditorOrganize.verifyRoutes(elementsNow(),patches,[...h.plan.m.edges.keys()],h.guard);
+          h.guard();
+        }
+        if(patches.size)api.updateScene({elements:elementsNow().map(e=>patches.has(e.id)?bump(e,patches.get(e.id)):e),captureUpdate:"IMMEDIATELY"});
+        return result;
+      }catch(err){
+        const margins=globalThis.RevEditorOrganize.inkRetryClearance;
+        if(err.organizeInkConflict&&h.attempt+1<margins.length){
+          h.guard();retry=true;h.attempt++;
+          return {retry:true,graph:{...h.plan.graph,inkClearance:margins[h.attempt]}};
+        }
+        throw err;
+      }finally{if(!retry&&activeOrganize===h)activeOrganize=null;}
     }
     function command(c) {
       editable();if(!dict(c)||typeof c.type!=="string")fail("Invalid editor command.");
-      if(["fitText","cancelFit","select","patch","translate","editText","undo","redo","penMode"].includes(c.type))fitRevision++;
+      if(["fitText","scaleText","legacyScale","cancelFit","insertCrop","select","patch","translate","editText","undo","redo","penMode"].includes(c.type))fitRevision++;
+      if(c.type==="prepareOrganize"){fitRevision++;cancelOrganize();}
+      if(c.type==="cancelFit"||(c.type==="cancelOrganize"&&(!c.token||activeOrganize?.token===c.token)))cancelOrganize();
       switch(c.type){
+        case "prepareOrganize": return prepareOrganize(c);
+        case "commitOrganize": return commitOrganize(c);
+        case "cancelOrganize": return true;
         case "focus": return focus();
-        case "fitText": return fitText(c);
+        case "insertCrop": {
+          // Only the selected PNG reaches the active native editor. This is one
+          // native history capture, and a cache entry is exported only while
+          // referenced: undoing a fresh insertion doesn't save a hidden crop.
+          const a=api.getAppState(),geom=[c.x,c.y,c.width,c.height],src=c.dataURL;
+          if(suppress || root.closest?.("[inert]") || getView().editing || a.isResizing || a.isRotating || a.draggingElement || a.newElement ||
+              a.isCollaborating || a.collaborators?.size)
+            fail("Use an editable local whiteboard and finish editing before inserting the crop.");
+          if(!geom.every(finite)||Math.abs(c.x)>1e9||Math.abs(c.y)>1e9||c.width<=0||c.height<=0||
+             c.width>2400||c.height>2400||typeof src!=="string"||!src.startsWith("data:image/png;base64,iVBORw0KGgo")||
+             src.length>22+Math.ceil(12*1024*1024/3)*4)fail("Invalid PDF crop image.");
+          const imgHeader=atob(src.slice(22,54)), bytes=Uint8Array.from(imgHeader,ch=>ch.charCodeAt(0));
+          if(bytes.length!==24)fail("Invalid PDF crop PNG.");
+          const h=new DataView(bytes.buffer),pw=h.getUint32(16),ph=h.getUint32(20);
+          if(h.getUint32(8)!==13||h.getUint32(12)!==0x49484452||!pw||!ph||pw!==c.pixelWidth||ph!==c.pixelHeight||
+              pw>3072||ph>3072||pw*ph>4000000)fail("Invalid PDF crop dimensions.");
+          const old=api.getSceneElementsIncludingDeleted?.()||api.getSceneElements();
+          const taken=new Set([...imageBindings.keys(), ...nativeImageIds.keys(), ...old.map(e=>e.fileId).filter(Boolean)]);
+          const fid=uniqueFileId(taken,api.getFiles()), now=Date.now();
+          let id;const elementIds=new Set(old.map(e=>e.id));do{id="rev-crop-"+crypto.randomUUID();}while(elementIds.has(id));
+          const img={id,type:"image",x:c.x,y:c.y,width:c.width,height:c.height,angle:0,strokeColor:"transparent",
+            backgroundColor:"transparent",fillStyle:"solid",strokeWidth:1,strokeStyle:"solid",roughness:0,opacity:100,
+            groupIds:[],frameId:null,roundness:null,seed:crypto.getRandomValues(new Uint32Array(1))[0]>>>1,version:1,
+            versionNonce:crypto.getRandomValues(new Uint32Array(1))[0]>>>1,index:null,isDeleted:false,boundElements:null,
+            updated:now,link:null,locked:false,fileId:fid,status:"saved",scale:[1,1],crop:null};
+          const file={id:fid,mimeType:"image/png",dataURL:src,created:now};
+          api.addFiles([file]);
+          if(!sameAsset(assetAt(api.getFiles(),fid),file))fail("The editor could not store the crop; nothing was placed.");
+          api.updateScene({elements:[...old,img],appState:{selectedElementIds:{[id]:true},selectedGroupIds:{},editingGroupId:null},
+            captureUpdate:"IMMEDIATELY"});
+          return {id,fileId:fid,priorEmpty:!old.some(e=>!e.isDeleted)};
+        }
+        case "fitText": case "scaleText": return fitText(c);
+        case "legacyScale": return legacyScale(c);
         case "cancelFit": return true; // invalidation happens before dispatch
         case "penMode":{const a=api.getAppState();if(typeof a.penMode!=="boolean")return false;api.updateScene({appState:{penMode:typeof c.value==="boolean"?c.value:!a.penMode},captureUpdate:"NEVER"});return true;}
         case "select":api.updateScene({appState:{selectedElementIds:selection(c.ids),selectedGroupIds:{},editingGroupId:null},captureUpdate:"NEVER"});return true;
@@ -258,7 +370,7 @@
         case "properties":return afterPaint().then(()=>{const panel=root.querySelector('.selected-shape-actions,.panelColumn,[aria-label="Selected shape actions"]');const b=panel?.querySelector('button:not([disabled]),input:not([disabled]),[tabindex="0"]');if(b){b.focus();return true;}return false;});
         default:fail("Unknown editor command.");
       }}
-    function close(){closed=true;if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
+    function close(){closed=true;cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
     return {getScene,load,command,getView,focus,close,elements:()=>{active();return exportedElements(api.getSceneElements());}};
   }
   const api=Object.freeze({adapter,validateScene,translated,exportState,hasNativeContent});

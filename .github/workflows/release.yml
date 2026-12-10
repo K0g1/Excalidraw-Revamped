@@ -26,6 +26,9 @@ jobs:
       - run: |
           npm ci --prefix editor-deps --ignore-scripts --no-audit --no-fund
           node editor-deps/build.mjs
+          python3 pdf-renderer-deps/build.py
+          (cd extension/pdf-renderer-assets && sha256sum -c --quiet CONTENTS.sha256)
+          python3 scripts/source-manifest.py > /dev/null
           python3 scripts/check.py
           python3 scripts/package.py
           python3 scripts/release-gate.py

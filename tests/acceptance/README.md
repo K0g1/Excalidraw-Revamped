@@ -19,3 +19,11 @@ Run against a *disposable* Chrome for Testing profile, not a personal profile. A
 | Performance | Synthetic directory of 1,000 `.excalidraw` files plus large synthetic scene. Record directory-list/search/open times, frame intervals under keyboard motion, viewport, renderer and browser. No desktop-GPU/120 Hz claim from CI or software rendering. |
 
 Record individual passes, failures and skips. A source-level check or screenshot is not a substitute for performing an action. External service failures (DNS, denied API, auth, an official source that does not enumerate all shortcuts) are reported, not scored as passes.
+
+## PDF acceptance
+
+Three separate tracks install a single candidate ZIP with the same digest. See [the explicit case list](pdf-contract.json) and [the driver](pdf-live.py). Run `python pdf-live.py --track capture|files|upgrade --zip PATH --version VERSION --evidence DIRECTORY` from this directory in the disposable, headed Linux desktop environment used by CI. For upgrade, also supply `--old-zip PATH --old-sha256 DIGEST` for the exact internal C7 v0.2.0 candidate (not a release). The independent fit-upgrade track still installs the published v0.1.0 ZIP. The test never uses a user PDF. The generated test PDF, arbitrary files, profile, workspace and packager tarball are not release assets.
+
+## Organize and scale acceptance
+
+Run `python map-installed.py --track interaction --zip PATH --version VERSION --evidence DIRECTORY` on its own hosted, headed test desktop. Run `--track upgrade` with `--old-version`, `--old-zip`, and `--old-sha256` in another fresh Linux Chromium profile. One job upgrades from the actual published v0.1.0 ZIP; the other tests the pinned internal C7 candidate as a supplement. The driver reuses the adjacent native picker and fit support, not a fixture authorization bypass. See the [case inventory](map-contract.json). Separately, the pure layout oracles examine only synthetic inputs and returned geometry, not native rendering.

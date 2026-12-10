@@ -12,7 +12,7 @@ Download the extension ZIP from the [release page](https://github.com/K0g1/Excal
 2. Download the install ZIP, not the source archive. Extract it elsewhere first, then **replace the contents of the same installed extension directory**. There should still be a `manifest.json` immediately inside that directory, not inside a second version-named folder. Change the extension files, not your workspace.
 3. On `chrome://extensions`, click **Reload** on the existing Revamped card. Reopen the drawing site. If the status says **Reconnect folder**, use **Workspace folders → Reconnect folder** and approve access to the **same** folder in Chrome. Keep **Workspace access** open again. Chrome can reset the temporary grant on reload even though your workspace, settings and drawing files are still there. It isn't asking you to import or copy your boards.
 
-Already on v0.2.0? **Settings → Extension updates** helps you compare a published GitHub tag with your installed version. You can also opt in to compare the releases shown on the project's release list when you click Revamped on that tab. There is no background GitHub check. An unpacked copy cannot install a GitHub ZIP by itself. v0.1.0 has no in-app update checker, so use the manual steps above for the first upgrade. [Update details →](UPDATES.md)
+In this version, **Settings → Extension updates** helps you compare a published GitHub tag with your installed version. You can also opt in to compare the releases shown on the project's release list when you click Revamped on that tab. There is no background GitHub check. An unpacked copy cannot install a GitHub ZIP by itself. v0.1.0 has no in-app update checker, so use the manual steps above for the first upgrade. [Update details →](UPDATES.md)
 
 **To go back:** save open work, put the old ZIP's contents back into the **same** extension directory, and reload the same extension card. Do not delete the Chrome profile, clear its extension data, or move the workspace. Going back restores the old program, not an older revision of an edited drawing: use Undo while the board is open or restore a drawing from **your** backup.
 
@@ -72,6 +72,16 @@ In **Settings → Fit shape to text**, the three controls affect the next fit:
 For example, leave an explicit line break between a title and its subtitle, then run Fit. If a note feels too tall, raise the preferred width or maximum line width and run Fit again. Use the normal editor Undo command to reverse the change.
 
 Fit works on rectangles, diamonds, and ellipses with a bound label. You can select the container, the bound label, or several labeled shapes at once. It keeps the center, angle, font size, and explicit line breaks. Padding is a layout target: left-, right-, top-, or bottom-aligned labels keep Excalidraw's own inset on the anchored edge. It does not convert a loose text object, an image, a sticky note, or a locked shape. A complex or locked connector can also keep its attached shape from being resized. If a label anchored in a rounded corner would touch the outline, Fit may leave that shape unchanged rather than move the label against its alignment. To fit it, center the text on one axis or switch that shape to sharp corners, then try again. Skipping a shape leaves it and its label alone.
+
+### Organize and resize a mind map
+
+Click **Organize** in the workspace toolbar, or choose **Organize mind map** in the command palette. To work on just one map, select a shape, label, or connector in that map first. With no selection, the command considers all connected maps on the active whiteboard. The organizer fits labels without changing font size, spaces branches, and reroutes eligible arrows. Locked or otherwise unsupported items stay where they are. Use one Undo if you prefer the original layout. [Which objects can move →](ORGANIZE.md)
+
+Use **Option/Alt+E** to enlarge a shape and its label together and **Option/Alt+C** to shrink both. Use **Option/Alt+]** or **Option/Alt+[** to resize the shape without changing the font, or use **Fit shape to text** to fit its existing words. Old custom bindings retain their original action. See the [Mac](SHORTCUTS-MAC.md) or [Windows](SHORTCUTS-WINDOWS.md) shortcut reference.
+
+## PDFs and other local files
+
+Open a PDF from the explorer to see it beside your board. Draw a crop, adjust its corners, and drag from inside the box onto the canvas to embed the image. To copy a new file into the workspace, select the destination folder in the explorer, then drop the file onto the labeled private drop area. [Crop controls, keyboard alternative, file limits, and how to find the original folder →](PDF-WORKSPACE.md)
 
 ## If a save doesn't finish
 

@@ -1,0 +1,26 @@
+{
+  "map-interaction": [
+    "installed",
+    "primary_organize",
+    "organize_then_scale_routed_node",
+    "primary_resize",
+    "secondary_organize",
+    "secondary_resize",
+    "panes_isolated",
+    "native_multipoint_reopen",
+    "cancel_inflight_selection",
+    "cancel_inflight_board"
+  ],
+  "map-upgrade-v01": [
+    "installed_baseline",
+    "legacy_remap_and_setting",
+    "same_id_real_chrome_upgrade",
+    "settings_files_and_command"
+  ],
+  "map-upgrade-v02": [
+    "installed_baseline",
+    "legacy_remap_and_setting",
+    "same_id_real_chrome_upgrade",
+    "settings_files_and_command"
+  ]
+}

@@ -323,7 +323,9 @@
     }
     return false;
   }
-  function plan(elements, ids, rawOpts, measurer, lockedGroups) {
+  // The optional strategy is an internal function from this renderer, never command data.
+  // Both Fit and proportional Scale share the same binding/lock checks and arrow updates.
+  function plan(elements, ids, rawOpts, measurer, lockedGroups, strategy=null) {
     const opts=settings(rawOpts),byId=new Map(),labels=new Map(),arrows=new Map();
     function append(map,id,x){if(!id)return;let a=map.get(id);if(!a){a=[];map.set(id,a);}a.push(x);}
     for(const e of elements){
@@ -353,27 +355,40 @@
       const bound=refs||[];
       if(bound.some(b=>!b||typeof b.id!=="string"||!["text","arrow"].includes(b.type))){skip("incompleteBinding");continue;}
       const advertised=bound.filter(b=>b.type==="text");
-      if(!actual.length&&!advertised.length){skip("noBoundText");continue;}
-      if(actual.length!==1||advertised.length!==1||actual[0].id!==advertised[0].id){skip("incompleteBinding");continue;}
+      const hasLabel=actual.length>0||advertised.length>0;
+      if(!hasLabel&&!strategy){skip("noBoundText");continue;}
+      if(hasLabel&&(actual.length!==1||advertised.length!==1||actual[0].id!==advertised[0].id)){skip("incompleteBinding");continue;}
       const label=actual[0];
-      if(groupLocked(label,byId,lockedGroups)){skip("locked");continue;}
+      if(label&&groupLocked(label,byId,lockedGroups)){skip("locked");continue;}
       const links=arrows.get(shape.id)||[],advertisedLinks=bound.filter(b=>b.type==="arrow");
       if(advertisedLinks.length!==links.length||!advertisedLinks.every(b=>links.some(a=>a.id===b.id))){skip("incompleteBinding");continue;}
-      if(links.some(a=>!properArrow(a)||groupLocked(a,byId,lockedGroups)||(labels.get(a.id)||[]).length)){skip("complexConnector");continue;}
-      const source=label.originalText;
-      if(typeof source!=="string"||!source.trim()){skip(typeof source==="string"?"emptyText":"missingOriginalText");continue;}
-      if(source.length>8192||source.length>charBudget){skip("textTooLong");continue;}
-      charBudget-=source.length;
+      if(links.some(a=>!(strategy?.canResizeArrow?strategy.canResizeArrow(a,properArrow(a)):properArrow(a))||groupLocked(a,byId,lockedGroups)||(labels.get(a.id)||[]).length)){skip("complexConnector");continue;}
+      const source=label?.originalText;
+      if(label){
+        if(typeof source!=="string"||!source.trim()){skip(typeof source==="string"?"emptyText":"missingOriginalText");continue;}
+        if(source.length>8192||source.length>charBudget){skip("textTooLong");continue;}
+        charBudget-=source.length;
+      }
       try{
-        const layouted=layout(shape,label,opts,measurer(label,source));
-        const cs=changed(shape,layouted.shape),ct=changed(label,layouted.text);
+        const layouted=strategy?strategy(shape,label,measurer,roundedInkFits):layout(shape,label,opts,measurer(label,source));
+        const cs=changed(shape,layouted.shape),ct=!!label&&changed(label,layouted.text);
         if(!cs&&!ct){result.unchanged++;continue;}
         if(cs){patches.set(shape.id,layouted.shape);resized.set(shape.id,{...shape,...layouted.shape});for(const a of links)affectedArrows.add(a);}
         if(ct)patches.set(label.id,layouted.text);
         result.changed++;
       }catch(err){if(!err.fitReason)throw err;skip(err.fitReason);}
     }
+    const managed=new Set();
     for(const a of affectedArrows){
+      if(strategy?.isManagedArrow?.(a)){
+        try{const patch=strategy.repositionManagedArrow(a,byId,resized);if(patch){patches.set(a.id,patch);managed.add(a.id);}}
+        catch(err){
+          if(!err.fitReason)throw err;
+          const failed=result.changed;result.changed=0;result.skipped+=failed;result.reasons[err.fitReason]=(result.reasons[err.fitReason]||0)+failed;
+          return {result,patches:new Map(),managed:new Set()};
+        }
+        continue;
+      }
       const ends=a.points.map((p,i)=>{
         const binding=i?a.endBinding:a.startBinding;
         const old=byId.get(binding?.elementId),next=resized.get(binding?.elementId);
@@ -383,7 +398,7 @@
       const [[x,y],[ex,ey]]=ends,dx=ex-x,dy=ey-y;
       if(!close(a.x,x)||!close(a.y,y)||!close(a.points[1][0],dx)||!close(a.points[1][1],dy))patches.set(a.id,{x,y,width:Math.abs(dx),height:Math.abs(dy),points:[[0,0],[dx,dy]]});
     }
-    return {result,patches};
+    return {result,patches,managed};
   }
   Object.defineProperty(globalThis,"RevEditorFit",{value:Object.freeze({defaults,settings,makeMeasurer,plan}),configurable:true});
 })();

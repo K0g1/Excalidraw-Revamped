@@ -20,3 +20,17 @@ _fit=json.loads(Path(__file__).with_name('fit-upgrade-contract.json').read_text(
 if set(_fit)!={'fit-geometry','fit-updates','fit-upgrade'} or any(not isinstance(v,list) or not v or len(v)!=len(set(v)) or not all(isinstance(k,str) and k for k in v) for v in _fit.values()):
     raise ValueError('Invalid v0.2.0 acceptance case contract')
 FIT_TRACKS={k:set(v) for k,v in _fit.items()}
+
+# Supplemental intermediate upgrade: exact C7 internal ZIP, not a release. Mandatory published baseline above remains v0.1.0.
+PDF_BASELINE_SHA256='a404b08d7a3d346acf8f1b9f5ab1a15d03bc4424558e0db5537c9d6bab92ae17'
+_pdf=json.loads(Path(__file__).with_name('pdf-contract.json').read_text())
+if set(_pdf)!={'pdf-capture','pdf-files','pdf-upgrade'} or any(not isinstance(v,list) or not v or len(v)!=len(set(v)) or not all(isinstance(k,str) and k for k in v) for v in _pdf.values()):
+    raise ValueError('Invalid PDF acceptance case contract')
+PDF_TRACKS={k:set(v) for k,v in _pdf.items()}
+
+# Map cases are written by the independent acceptance owner, not inferred from a run.
+_map=json.loads(Path(__file__).with_name('map-contract.json').read_text())
+if set(_map)!={'map-interaction','map-upgrade-v01','map-upgrade-v02'} or any(not isinstance(v,list) or not v or len(v)!=len(set(v)) or not all(isinstance(k,str) and k for k in v) for v in _map.values()):
+    raise ValueError('Invalid map acceptance case contract')
+MAP_TRACKS={k:set(v) for k,v in _map.items()}
+MAP_BASELINES={'map-upgrade-v01':('0.1.0',BASELINE_SHA256),'map-upgrade-v02':('0.2.0',PDF_BASELINE_SHA256)}

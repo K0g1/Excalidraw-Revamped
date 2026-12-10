@@ -121,6 +121,13 @@
   }; // bubble only: native controls still receive their key events
   sh.addEventListener("keydown", stopKeys);
   sh.addEventListener("keyup", (e) => e.stopPropagation());
+  // A PDF is a read-only reference, not a board tab or a scene to autosave.
+  // auto-restoring a workspace must never read a PDF without a new selection.
+  let pdf = null, pendingPdf = null, dropDock = null, dropBox = null;
+  const fileType = e => e?.kind === "directory" ? "folder" : e?.fileType ||
+    (/\.excalidraw$/i.test(e?.name || e?.path || "") ? "board" :
+     /\.pdf$/i.test(e?.name || e?.path || "") ? "pdf" : "other");
+  const canManage = e => !!e && ["folder","board"].includes(fileType(e));
   const panel = {
     open: false,
     side: true,
@@ -161,6 +168,8 @@
     allowReplace: false,
     draftToken: null,
     lastDraftEdit: -1,
+    cropOnlyIds: new Set(),
+    cropUndoUntil: 0,
     draftSerial: Promise.resolve(),
   });
   const panes = { primary: newPane(), secondary: newPane() };
@@ -207,6 +216,7 @@
     }
   }
   async function lockEditors(fn) {
+    pdf?.controller?.cancelPointerDrag();
     const surfaces = [document.body.querySelector(":scope > #root"), split];
     editorLocks++;
     surfaces.forEach(reserve);
@@ -214,7 +224,7 @@
       // A requested pane/board transition must not race a Fit that is
       // waiting for a native font. Cancel across both editor realms before
       // protecting or replacing their scenes.
-      if (panel.open && E.allowed()) {
+      if (panel.open && E.allowed() && E.command) {
         const targets = panel.split ? ["primary", "secondary"] : ["primary"];
         await Promise.allSettled(targets.map(id => E.command(id, {type:"cancelFit"})));
       }
@@ -288,7 +298,7 @@
     const sideWidth =
       on && panel.side ? Math.min(panel.width, Math.max(180, vw - 180)) : 0;
     const second =
-      on && panel.split
+      on && (panel.split || pdf)
         ? Math.round(Math.max(0, vw - sideWidth) * panel.ratio)
         : 0;
     document.documentElement.toggleAttribute("data-exr-workspace", on);
@@ -302,8 +312,9 @@
     bar.hidden = !on;
     side.hidden = !on || !panel.side;
     sideGrip.hidden = side.hidden;
-    split.hidden = !on || !panel.split;
+    split.hidden = !on || (!panel.split && !pdf);
     splitGrip.hidden = split.hidden;
+    syncPrivateDrop();
     for (const [g, value] of [
       [sideGrip, Math.round(panel.width)],
       [splitGrip, Math.round(panel.ratio * 100)],
@@ -691,6 +702,7 @@
   }
   function status() {
     if (!statusA) return;
+    syncPrivateDrop();
     const p = panes[panel.active];
     let t = "Saved locally",
       issue = false;
@@ -719,8 +731,8 @@
       s.setAttribute("aria-label", "Save status: " + t);
     }
     if (splitBtn) {
-      splitBtn.setAttribute("aria-pressed", panel.split);
-      splitBtn.title = panel.split ? "Close split view" : "Split view";
+      splitBtn.setAttribute("aria-pressed", String(!!(panel.split || pdf)));
+      splitBtn.title = panel.split || pdf ? "Close split view" : "Split view";
     }
   }
   async function statusAction() {
@@ -773,6 +785,18 @@
     barTabs.setAttribute("role", "tablist");
     barTabs.setAttribute("aria-label", "Open whiteboards");
     bar.append(barTabs);
+    const organizeButton = btn("Organize", async () => {
+      const pane = panel.active;
+      await K.run("organizeMap", pane);
+      // A toolbar click transfers focus to the shell. Give it back only when
+      // that button still owns focus, so immediate native Undo works without
+      // stealing focus after a tab switch or while the user edits elsewhere.
+      if (panel.open && panel.active === pane && !modal && !popup && sh.activeElement === organizeButton)
+        await E.focus(pane);
+    });
+    organizeButton.setAttribute("aria-label", "Organize mind map");
+    organizeButton.title = "Organize selected connected maps, or all maps if nothing is selected";
+    bar.append(organizeButton);
     bar.append(iconBtn("Open whiteboard", "search", () => quickOpen()));
     splitBtn = iconBtn("Split view", "split", () => toggleSplit());
     updateNotice = btn("Extension update available", openUpdates, {icon:"down"});
@@ -896,35 +920,34 @@
     });
     tree.addEventListener("dragstart", (ev) => {
       if (!ev.isTrusted) return;
-      const r = ev.target.closest(".item");
-      if (!r) return;
-      const x = rowObj.get(r);
+      const r = ev.target.closest(".item"), x = r && rowObj.get(r);
+      if (!x || !canManage(x.entry)) { ev.preventDefault(); return; }
       if (!panel.selected.has(x.entry.path)) selectRow(x.index, false, false);
+      if (!manageable([...panel.selected])) { ev.preventDefault(); return; }
       drag = topPaths([...panel.selected]);
       ev.dataTransfer.setData("application/x-exr-workspace", "items");
       ev.dataTransfer.effectAllowed = "move";
     });
-    tree.addEventListener("dragover", (ev) => {
-      if (drag) {
-        ev.preventDefault();
-        ev.dataTransfer.dropEffect = "move";
-      }
+    // Host explorer drag events only move existing workspace rows. Desktop
+    // files are accepted by the extension-owned drop zone below, never here.
+    const internalMove = ev => ev.isTrusted && !!drag &&
+      Array.from(ev.dataTransfer?.types || []).includes("application/x-exr-workspace");
+    tree.addEventListener("dragover", ev => {
+      if (!internalMove(ev)) return;
+      ev.preventDefault(); ev.stopPropagation();
+      ev.dataTransfer.dropEffect=opBusy || permission!=="granted" ? "none" : "move";
     });
-    tree.addEventListener("drop", (ev) => {
-      if (!ev.isTrusted || !drag) return;
-      ev.preventDefault();
-      const r = ev.target.closest(".item"),
-        target = r ? rowObj.get(r).entry : null,
-        to = target
-          ? target.kind === "directory"
-            ? target.path
-            : parent(target.path)
-          : "";
-      const paths = drag;
-      drag = null;
-      void perform(() => exclusive(() => relocate(paths, to)));
+    tree.addEventListener("drop", ev => {
+      if (!internalMove(ev)) return;
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      const r=ev.target.closest(".item"),e=r && rowObj.get(r)?.entry;
+      const to=e ? e.kind==="directory" ? e.path : parent(e.path) : "";
+      const paths=drag;drag=null;
+      void perform(()=>exclusive(()=>relocate(paths,to)));
     });
-    tree.addEventListener("dragend", () => (drag = null));
+    tree.addEventListener("dragend", () => { drag=null; });
+    dropDock=node("div","private-drop");
+    dropDock.hidden=true;side.append(dropDock);
     const ft = node("div", "foot");
     statusA = btn("Save status", statusAction, { cls: "status grow" });
     ft.append(
@@ -1030,9 +1053,9 @@
   async function listing(dir) {
     if (!panel.cache.has(dir)) {
       const source = epoch;
-      const res = await ws.list(dir);
+      const res = await (ws.listEntries ? ws.listEntries(dir) : ws.list(dir));
       if (source !== epoch) return [];
-      panel.cache.set(dir, res.filter(visibleFile));
+      panel.cache.set(dir, res.filter(e => e?.kind === "file" || e?.kind === "directory"));
     }
     return panel.cache.get(dir);
   }
@@ -1055,7 +1078,7 @@
       if (panel.filter && panel.view === "files") {
         let found;
         try {
-          found = await ws.search(panel.filter, {
+          found = await (ws.searchEntries || ws.search).call(ws, panel.filter, {
             limit: 750,
             signal: dirSearch.signal,
           });
@@ -1063,7 +1086,7 @@
           if (e.name === "AbortError" || e.code === "CANCELLED") return;
           throw e;
         }
-        for (const e of sorted(found.filter(visibleFile)))
+        for (const e of sorted(found.filter(e => e?.kind === "file" || e?.kind === "directory")))
           rows.push({ ...e, depth: 0, hint: parent(e.path) });
       } else if (panel.view !== "files") {
         const entries =
@@ -1078,13 +1101,15 @@
             !p.toLocaleLowerCase().includes(panel.filter.toLocaleLowerCase())
           )
             continue;
-          rows.push({
-            path: p,
-            name: base(p),
-            kind: /\.excalidraw$/i.test(p) ? "file" : "directory",
-            depth: 0,
-            hint: parent(p),
-          });
+          // Favorites can include folders whose names end in a file suffix, or
+          // files without a suffix. Resolve metadata only, never file contents.
+          let entry;
+          for(const group of panel.cache.values()) { entry=group.find(e=>e.path===p); if(entry)break; }
+          if(!entry && ws.entryInfo) {
+            try { entry=await ws.entryInfo(p); } catch(e){ if(e.code==="NOT_FOUND")continue; throw e; }
+            if(seq!==lookupSeq || source!==epoch)return;
+          }
+          rows.push({...(entry || {path:p,name:base(p),kind:/\.(excalidraw|pdf)$/i.test(p)?"file":"directory"}),depth:0,hint:parent(p)});
         }
       } else {
         async function branch(dir, depth) {
@@ -1125,6 +1150,7 @@
   }
   function paintTree() {
     if (!tree) return;
+    syncPrivateDrop();
     const n = panel.rows.length;
     if (!n) {
       const empty = node(
@@ -1135,7 +1161,7 @@
           : panel.filter
             ? "No matching files."
             : panel.view === "files"
-              ? "No whiteboards here yet."
+              ? "Drop files here, or create a whiteboard."
               : "No " + panel.view + " yet.",
       );
       tree.replaceChildren(empty);
@@ -1170,16 +1196,16 @@
       );
       r.classList.toggle(
         "current",
-        Object.values(panes).some((p) => p.path === e.path),
+        pdf?.path === e.path || Object.values(panes).some((p) => p.path === e.path),
       );
-      r.draggable = true;
+      r.draggable = canManage(e);
       r.style.paddingLeft = 5 + Math.min(15, e.depth) * 13 + "px";
       if (dir) r.setAttribute("aria-expanded", String(panel.folds.has(e.path)));
       const arrow = node("span", "arrow");
       if (dir) arrow.append(ico(panel.folds.has(e.path) ? "down" : "right"));
       r.append(
         arrow,
-        ico(dir ? "folder" : "board"),
+        ico(dir ? "folder" : fileType(e) === "board" ? "board" : "file"),
         node("span", "clip name", dir ? e.name : label(e.path)),
       );
       if (e.hint) r.append(node("small", "clip muted", e.hint));
@@ -1206,6 +1232,7 @@
   }
   function treeIndicators() {
     if (!tree) return;
+    syncPrivateDrop();
     let live = false;
     for (const r of tree.querySelectorAll(".item")) {
       const x = rowObj.get(r);
@@ -1214,7 +1241,7 @@
       r.setAttribute("aria-selected", String(panel.selected.has(p)));
       r.classList.toggle(
         "current",
-        Object.values(panes).some((q) => q.path === p),
+        pdf?.path === p || Object.values(panes).some((q) => q.path === p),
       );
       const cursor = x.index === panel.cursor;
       r.classList.toggle("focused", tree === sh.activeElement && cursor);
@@ -1268,6 +1295,8 @@
       if (panel.view !== "files" || panel.filter) return reveal(e.path);
       return expand(e.path);
     }
+    if (fileType(e) === "pdf") return openPdf(e.path);
+    if (fileType(e) !== "board") return showMessage("This file is stored in your workspace. Only whiteboards and PDFs open here.");
     return panel.view === "templates" ? createBoard(e.path) : openDoc(e.path);
   }
   async function reveal(path) {
@@ -1529,6 +1558,8 @@
     )
       return;
     if (panel.active !== id) {
+      // Cancel an Organize result computed for the pane the user just left.
+      if(E.allowed())void E.command(panel.active,{type:"cancelOrganize"}).catch(()=>{});
       panel.active = id;
       renderTabs();
       paintTree();
@@ -1640,9 +1671,15 @@
         );
         // Native Open/Import/New can swap every element without changing our linked filename.
         // Pause rather than silently overwriting that file. Also covers wholesale deletion.
+        // Undoing the only content on an initially empty board is not a native
+        // import/replacement. Permit *only* the crop-only -> empty transition
+        // after a real Undo gesture on this board; keep the default guard for
+        // New/Open, deleted originals and unrelated replacements.
+        const undoOfCrops = !nextIDs.size && performance.now()<p.cropUndoUntil &&
+          p.ids.size>0 && [...p.ids].every(id=>p.cropOnlyIds.has(id));
         if (
           p.ids.size &&
-          !p.allowReplace &&
+          !p.allowReplace && !undoOfCrops &&
           ![...p.ids].some((id) => nextIDs.has(id))
         ) {
           p.replaced = true;
@@ -1666,6 +1703,8 @@
         p.revision = result.revision;
         p.saved = n;
         p.ids = nextIDs;
+        if([...nextIDs].some(id=>!p.cropOnlyIds.has(id)))p.cropOnlyIds.clear();
+        p.cropUndoUntil = 0;
         p.allowReplace = false;
         if (n === p.edited) await clearCheckpoint(p, path);
       }
@@ -1837,6 +1876,7 @@
       p.initial = false;
       p.draftToken = null;
       p.lastDraftEdit = -1;
+      p.cropOnlyIds=new Set();p.cropUndoUntil=0;
       K.clearFocus?.(id);
     } finally {
       p.loading = false;
@@ -1856,6 +1896,7 @@
     exclusive(() => protectedOpen(p, id));
   async function closeTab(path) {
     return exclusive(async () => {
+      pdf?.controller?.cancelPointerDrag();
       if (panel.pins.includes(path)) {
         const yes = await choice(
           "Close pinned tab?",
@@ -2061,10 +2102,120 @@
     await protect();
     await persistNow();
     if (panel.split) await closeSplit(false);
+    stopPdf(false); closePrivateDrop();
     panel.open = false;
     await E.setEnabled(false);
     layout();
     launch.focus();
+  }
+  function stopPdf(save=true, abortPending=true) {
+    if(abortPending && pendingPdf){pendingPdf.abort(); pendingPdf=null;}
+    const old=pdf; if(!old)return;
+    pdf=null;
+    try{old.controller?.close();}finally{old.container.remove(); layout(); status(); treeIndicators(); if(save)record();}
+  }
+  function viewerAlive(s) {
+    return !!s && pdf===s && panel.open && clean() && ws?.activeId===s.wsId && epoch===s.epoch;
+  }
+  function placeCrop(s, claim, at) {
+    return exclusive(async()=>{
+      ensureWorkspace();
+      if(!viewerAlive(s) || editorLocks || modal || popup) throw Error("Return to the PDF and an editable local board.");
+      const p=panes.primary,path=p.path;
+      if(p.loading || p.conflict || p.replaced || p.error) throw Error("Resolve the whiteboard's save status before placing this crop.");
+      const pinned=()=>viewerAlive(s) && panes.primary===p && p.path===path && panel.active==="primary" &&
+        permission==="granted" && !editorLocks && !modal && !popup && !p.loading && !p.conflict && !p.error && !p.replaced;
+      // Sample the native viewport at release and verify that it is editable
+      // before asking the private renderer for pixel bytes.
+      const v=await E.getView("primary"),crop=globalThis.RevBoardCrop,pos=crop.viewportPoint(v,at);
+      if(!pinned())throw Error("The destination changed. No crop was placed.");
+      const png=await claim();
+      if(!png)throw Error("That selection expired. Drag the crop again.");
+      if(!pinned())throw Error("The destination changed. No crop was placed.");
+      const geometry=crop.geometry(png,pos), dataURL=await crop.pngUrl(png.bytes);
+      if(!pinned())throw Error("The destination changed. No crop was placed.");
+      const result=await E.command("primary",{type:"insertCrop",...geometry,dataURL});
+      if(!pinned())return;
+      if(!result?.id)throw Error("The editor did not confirm the image insertion.");
+      if(path && (result.priorEmpty || p.cropOnlyIds.size))p.cropOnlyIds.add(result.id);
+      if(path)changed("primary"); // do not depend on a future animation frame before a tab switch
+      await E.focus("primary");
+      showMessage(path ? "Crop added. Undo removes the image." : "Crop added to your current canvas. It is not linked to a workspace file.");
+    });
+  }
+  function canvasSurface(el) {
+    return el instanceof Element && !!el.closest(".excalidraw canvas, .excalidraw .excalidraw__canvas-wrapper") &&
+      !el.closest("button,input,textarea,[role=dialog],.App-toolbar,.layer-ui__wrapper");
+  }
+  function canReceiveCrop() {
+    return !!pdf?.controller && viewerAlive(pdf) && !modal && !popup && !editorLocks;
+  }
+  function armCropTarget(s) {
+    if(!viewerAlive(s) || !canReceiveCrop() || opBusy || panel.active!=="primary" || permission!=="granted")return null;
+    const p=panes.primary,path=p.path;
+    const surface=document.querySelector("body > #root .excalidraw canvas")?.closest(".excalidraw");
+    if(!surface||p.loading||p.conflict||p.replaced||p.error)return null;
+    return (x,y)=>{
+      if(!viewerAlive(s)||!canReceiveCrop()||opBusy||panes.primary!==p||p.path!==path||
+        panel.active!=="primary"||permission!=="granted"||p.loading||p.conflict||p.replaced||p.error||!surface.isConnected)return false;
+      const hit=document.elementFromPoint(x,y);
+      return canvasSurface(hit)&&hit.closest(".excalidraw")===surface;
+    };
+  }
+  function nativeUndoIntent(e) {
+    const p=panes.primary;
+    if(!e.isTrusted || !clean() || !panel.open || !p?.cropOnlyIds?.size || !p.path ||
+        !(e.target instanceof Element) || !e.target.closest(".excalidraw") ||
+        e.target.closest("input,textarea,[contenteditable=true]"))return;
+    const undo=e.type==="keydown" ? (e.metaKey||e.ctrlKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==="z" :
+      !!e.target.closest('[data-testid="button-undo"]');
+    if(undo)p.cropUndoUntil=performance.now()+15000;
+  }
+  window.addEventListener("keydown",nativeUndoIntent,true);
+  window.addEventListener("click",nativeUndoIntent,true);
+  const openPdf=path=>exclusive(()=>openPdfLocked(path));
+  async function openPdfLocked(path) {
+    ensureWorkspace();
+    if(!/\.pdf$/i.test(path) || !ws.readPdf || !globalThis.RevPdfPane)throw Error("This version cannot open that PDF.");
+    if(pdf?.path===path) {pdf.container.querySelector("iframe")?.focus();return;}
+    pdf?.controller?.cancelPointerDrag();
+    const id=ws.activeId,gen=epoch,ctrl=new AbortController(); pendingPdf=ctrl;
+    const live=()=>!ctrl.signal.aborted && clean() && ws.activeId===id && epoch===gen && panel.open;
+    let state;
+    try{
+      const bytes=await ws.readPdf(path,{signal:ctrl.signal});
+      if(!live())return;
+      if(panel.split)await closeSplit(false);
+      if(!live())return;
+      stopPdf(false,false);
+      const container=node("div","pdf-dock"); split.append(container);
+      pdf=state={path,wsId:id,epoch:gen,container,controller:null};
+      panel.active="primary"; layout(); status(); treeIndicators();
+      const controller=await RevPdfPane.mount(container,{
+        onClose:()=>{if(viewerAlive(state)){stopPdf(); void perform(()=>E.focus("primary"));}},
+        onFocusBoard:()=>{if(viewerAlive(state))void perform(()=>E.focus("primary"));},
+        onError:e=>{if(viewerAlive(state))showMessage(errorMessage(e));},
+        onPointerArm:()=>armCropTarget(state),
+        onPointerDrop:({clientX,clientY,take})=>{
+          // As a second check, resolve the actual canvas at the trusted release
+          // point before the private control channel may request a selected PNG.
+          if(!viewerAlive(state) || !canReceiveCrop() || opBusy || typeof take!=="function" ||
+              ![clientX,clientY].every(Number.isFinite) ||
+              !canvasSurface(document.elementFromPoint(clientX,clientY)))return;
+          return placeCrop(state,take,{clientX,clientY});
+        },
+        onInsert:png=>placeCrop(state,()=>png,null)
+      });
+      if(!live() || !viewerAlive(state)){controller.close();return;}
+      state.controller=controller;
+      await controller.open({name:base(path),bytes});
+      if(!live() || !viewerAlive(state))return;
+      const i=panel.recent.indexOf(path); if(i>=0) panel.recent.splice(i,1);
+      panel.recent.unshift(path); panel.recent.length=Math.min(100,panel.recent.length);
+      record(); treeIndicators();
+      if(!panes.primary.path)showMessage("PDF open. Choose a workspace whiteboard to save crops there, or use the current canvas.");
+    }catch(e){if(pdf===state)stopPdf(false,false); if(!ctrl.signal.aborted)throw e;}
+    finally{if(pendingPdf===ctrl)pendingPdf=null;}
   }
   async function closeSplit(save = true) {
     if (!panel.split) return;
@@ -2081,6 +2232,7 @@
   async function toggleSplit(path) {
     return exclusive(async () => {
       ensureWorkspace();
+      if (typeof path !== "string" && pdf) { stopPdf(); await E.focus("primary"); return; }
       if (typeof path !== "string" && panel.split) {
         await closeSplit();
         E.focus("primary");
@@ -2094,11 +2246,13 @@
         path = null;
       }
       if (!path)
-        path = await pickFile(
-          "Open in other pane",
+        path = await pickPath(
+          "Open in other pane", "document",
           (p) => p !== panes[other(id)].path,
         );
       if (!path) return;
+      if (/\.pdf$/i.test(path))return openPdfLocked(path);
+      if(pdf)stopPdf(false);
       if (!panel.split) {
         panel.split = true;
         layout();
@@ -2165,6 +2319,7 @@
     showMessage("Workspace reconnected.");
   }
   async function activateWorkspace(restore) {
+    stopPdf(false); closePrivateDrop();
     ++epoch;
     ++lookupSeq;
     for (const p of Object.values(panes)) cancelTimer(p);
@@ -2287,6 +2442,43 @@
     }
     return "";
   };
+  function privateDropPath() {
+    if (panel.selected.size>1) return null;
+    if (!panel.selected.size) return "";
+    const path=[...panel.selected][0],e=panel.rows.find(r=>r.path===path);
+    return e?.kind==="directory" ? path : e ? parent(path) : null;
+  }
+  function closePrivateDrop() {
+    dropBox?.close();dropBox=null;
+    if(dropDock)dropDock.hidden=true;
+  }
+  function syncPrivateDrop() {
+    if(!dropDock)return;
+    if(!panel.open||!panel.side||!clean()||!ws?.activeId||permission!=="granted"||!globalThis.RevWorkspaceDrop){
+      closePrivateDrop();return;
+    }
+    if(!dropBox){
+      const workspace=ws.activeId,source=epoch;
+      dropDock.hidden=false;
+      dropBox=RevWorkspaceDrop.mount(dropDock,{
+        permit:(id,dir)=>id===workspace && ws?.activeId===id && epoch===source &&
+          panel.open && panel.side && clean() && permission==="granted" && !opBusy && !modal && !popup &&
+          privateDropPath()===dir,
+        onDone:r=>{
+          if(!clean()||!panel.open||ws?.activeId!==workspace||epoch!==source)return;
+          if(r.imported){
+            panel.cache.clear();
+            void perform(()=>rebuild());
+          }
+          if(r.imported||r.failed||r.skipped||r.error)showMessage(r.imported+" file"+(r.imported===1?"":"s")+" copied"+
+            (r.failed ? "; "+r.failed+" failed":"")+(r.skipped ? "; "+r.skipped+" skipped":"")+"."+(r.error?" "+r.error:""));
+        },
+        onError:e=>showMessage(e)
+      });
+    }
+    const dir=privateDropPath();
+    dropBox.scope(dir===null?null:{id:ws.activeId,dir,label:dir?"Into /"+dir:"Into workspace root"});
+  }
   function remap(path, to) {
     const transform = (p) =>
       !within(p, path) ? p : to == null ? null : to + p.slice(path.length);
@@ -2296,6 +2488,7 @@
     panel.selected = new Set(
       [...panel.selected].map(transform).filter(Boolean),
     );
+    if (pdf && within(pdf.path,path)) stopPdf(false);
     if (to != null)
       for (const p of Object.values(panes))
         if (p.path && within(p.path, path)) p.path = transform(p.path);
@@ -2324,19 +2517,25 @@
       one = paths.length === 1 ? paths[0] : null,
       entry = panel.rows.find((r) => r.path === one),
       isFile = entry?.kind === "file";
-    const items = [];
-    if (one) {
-      items.push([
-        isFile ? "Open whiteboard" : "Open folder",
+    const items = [], type=fileType(entry), mutable=manageable(paths);
+    if (one && entry) {
+      if(type!=="other")items.push([
+        type==="pdf" ? "Open PDF beside whiteboard" : isFile ? "Open whiteboard" : "Open folder",
         () => activate(entry),
-        { icon: isFile ? "board" : "folder" },
+        { icon: type==="pdf" ? "file" : isFile ? "board" : "folder" },
       ]);
-      if (isFile)
+      if (type==="board")
         items.push([
           "Open in other pane",
           () => toggleSplit(one),
           { icon: "split" },
         ]);
+      if(type==="folder"&&globalThis.RevWorkspaceDrop)items.push(["Import files here",()=>{
+        syncPrivateDrop();dropBox?.focus();
+      },{icon:"file"}]);
+      if(navigator.clipboard?.writeText)items.push(["Copy workspace-relative path",async()=>{
+        await navigator.clipboard.writeText(one);showMessage("Copied “"+one+"”.");
+      }]);
       items.push(null);
     }
     items.push(
@@ -2346,14 +2545,14 @@
     );
     if (one)
       items.push(
-        ["Rename", () => renameEntry(one)],
+        ["Rename", () => renameEntry(one), {disabled:!mutable}],
         [
           (panel.favs.includes(one) ? "Remove from" : "Add to") + " favorites",
           () => toggleFlag("favs", one),
           { icon: "star" },
         ],
       );
-    if (isFile)
+    if (type==="board" && isFile)
       items.push([
         panel.templates.includes(one)
           ? "Remove from templates"
@@ -2362,13 +2561,13 @@
         { icon: "template" },
       ]);
     items.push(
-      ["Duplicate", () => duplicateEntries(paths), { disabled: !paths.length }],
-      ["Move to…", () => moveDialog(paths), { disabled: !paths.length }],
+      ["Duplicate", () => duplicateEntries(paths), { disabled: !mutable }],
+      ["Move to…", () => moveDialog(paths), { disabled: !mutable }],
       null,
       [
         "Move to trash",
         () => removeEntries(paths),
-        { disabled: !paths.length, danger: true, icon: "trash" },
+        { disabled: !mutable, danger: true, icon: "trash" },
       ],
     );
     menu(anchor, items, point);
@@ -2515,8 +2714,19 @@
     const p = await selectFrom("Choose a template", panel.templates);
     if (p) await createBoard(p);
   }
+  function manageable(paths) {
+    return paths.length>0 && paths.every(p=>{
+      const e=panel.rows.find(r=>r.path===p);
+      // Open (but currently filtered-out) board tabs are still renameable.
+      return e?canManage(e):panel.tabs.includes(p) && /\.excalidraw$/i.test(p);
+    });
+  }
+  function guardManaged(paths) {
+    if(!manageable(paths))throw Error("Only whiteboards and folders can be changed here. Other files are kept as originals.");
+  }
   async function renameEntry(p) {
     if (!p) return;
+    guardManaged([p]);
     return exclusive(async () => {
       ensureWorkspace();
       const n = await getName("Rename", base(p), "Rename");
@@ -2538,6 +2748,7 @@
   }
   async function duplicateEntries(paths) {
     if (!paths.length) return;
+    guardManaged(paths);
     return exclusive(async () => {
       ensureWorkspace();
       await protect();
@@ -2561,6 +2772,7 @@
     });
   }
   async function relocate(paths, to) {
+    guardManaged(paths);
     ensureWorkspace();
     await protect();
     const selected = topPaths(paths);
@@ -2587,6 +2799,7 @@
   }
   async function moveDialog(paths) {
     if (!paths.length) return;
+    guardManaged(paths);
     return exclusive(async () => {
       const dest = await pickPath(
         "Move to folder",
@@ -2599,6 +2812,7 @@
   }
   async function removeEntries(paths) {
     if (!paths.length) return;
+    guardManaged(paths);
     return exclusive(async () => {
       ensureWorkspace();
       const selected = topPaths(paths);
@@ -2716,7 +2930,7 @@
     const promise = dialog(title, (c, end) => {
       const { input, list } = pickerContents(
         c,
-        kind === "file" ? "Search whiteboards" : "Search folders",
+        kind === "document" ? "Search whiteboards and PDFs" : kind === "file" ? "Search whiteboards" : "Search folders",
       );
       let gen = 0;
       let debounce = 0,
@@ -2728,13 +2942,14 @@
           q = input.value.trim();
         list.replaceChildren(node("div", "empty", "Searching…"));
         try {
+          const all=kind==="document", search=all && ws.searchEntries || ws.search, listDir=all && ws.listEntries || ws.list;
           const results = q
-            ? await ws.search(q, { limit: 1000, signal: ctrl.signal })
-            : await ws.list(folder);
+            ? await search.call(ws,q,{limit:1000,signal:ctrl.signal})
+            : await listDir.call(ws,folder);
           if (id !== gen || !c.isConnected) return;
           const matches = results.filter(
             (e) =>
-              e.kind === kind &&
+              (kind==="document" ? e.kind==="file" && ["board","pdf"].includes(fileType(e)) : e.kind===kind) &&
               (kind !== "file" || visibleFile(e)) &&
               include(e.path),
           );
@@ -2751,7 +2966,7 @@
                 "folder",
               ),
             );
-          if (!q && kind === "file") {
+          if (!q && (kind === "file" || kind === "document")) {
             for (const d of results.filter((e) => e.kind === "directory"))
               opts.push(
                 option(
@@ -2794,10 +3009,10 @@
           for (const x of matches.slice(0, 150))
             opts.push(
               option(
-                kind === "file" ? label(x.path) : x.name,
+                kind !== "directory" ? label(x.path) : x.name,
                 () => end(x.path),
                 parent(x.path),
-                kind === "file" ? "board" : "folder",
+                kind === "directory" ? "folder" : fileType(x)==="pdf" ? "file" : "board",
               ),
             );
           list.replaceChildren(...opts);
@@ -3361,6 +3576,7 @@
       "Focus other pane",
       "Alt+Shift+P",
       () => {
+        if(pdf){pdf.container.querySelector("iframe")?.focus(); return;}
         if (!panel.split) {
           showMessage("Open a split view first.");
           return;
@@ -3463,6 +3679,7 @@
   function freeze() {
     if (E.allowed() && clean()) return;
     blocked = true;
+    stopPdf(false); closePrivateDrop();
     for (const p of Object.values(panes)) cancelTimer(p);
     closeMenu();
     closeModal(null);
@@ -3537,6 +3754,7 @@
       }
     });
     window.addEventListener("pagehide", () => {
+      stopPdf(false); closePrivateDrop();
       for (const p of Object.values(panes)) cancelTimer(p);
     });
     refreshTimer = setInterval(checkDisk, 12000);

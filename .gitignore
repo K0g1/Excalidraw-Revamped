@@ -14,3 +14,9 @@ coverage/
 
 # Rebuild the pinned second renderer with editor-deps/build.mjs.
 extension/editor-vendor/
+
+# PDF.js is verified and rebuilt, included only in the installation ZIP.
+extension/pdf-renderer-assets/
+pdf-renderer-deps/*.tgz
+tests/pdf-pane-tools/
+tests/pdf-*-evidence/

@@ -1,0 +1,16 @@
+{
+  "pdf-capture": [
+    "installed_pdf_workspace", "native_split_renders_local_chart", "persistent_box_and_corner_resize",
+    "zoom_rotation_page_restore", "native_drag_embeds_only_correct_pixels", "one_step_undo_redo_autosaves",
+    "reopen_in_unmodified_excalidraw", "local_parser_and_unrelated_files"
+  ],
+  "pdf-files": [
+    "installed_import_workspace", "native_desktop_drop_nested_pdf_and_binary", "copy_without_overwrite",
+    "size_limit_partial_failure", "unknown_files_and_directory_context", "stored_pdf_opens_without_changing_board",
+    "private_import_origin_boundary_and_native_canvas_positive_control"
+  ],
+  "pdf-upgrade": [
+    "internal_c7_seeded_through_ui", "unpacked_same_id_ordinary_upgrade", "known_files_and_preferences_retained",
+    "old_workspace_still_opens_including_pdf"
+  ]
+}

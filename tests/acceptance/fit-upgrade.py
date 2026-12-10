@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Installed v0.2 release acceptance, with synthetic real files in a disposable CI profile.
+"""Installed fit/update acceptance, including the published v0.1.0-to-current upgrade, with synthetic real files in a disposable CI profile.
 
 No policy overrides, mocked API, injected updater, fake permission or signed-store claims.
 The older published ZIP is loaded first for upgrade; only Chrome's own developer Reload is
@@ -203,7 +203,7 @@ def safe_link(page,expected):
 
 
 class Installed:
-    def __init__(self,pg,folder,report):self.pg,self.folder,self.r=pg,folder,report;self.ax=Ax(pg);self.extid=None
+    def __init__(self,pg,folder,report,version=None):self.pg,self.folder,self.r=pg,folder,report;self.ax=Ax(pg);self.extid=None;self.target_version=version
     def start(self):
         response=self.pg.goto(URL,wait_until='domcontentloaded',timeout=100000)
         assert response and response.status==200 and self.pg.url==URL
@@ -439,11 +439,11 @@ class Installed:
             button=item.locator('#dev-reload-button');button.wait_for(state='visible');assert item.get_attribute('id')==old,'unexpected pre-upgrade card ID'
             # Replace only a validated, deliberately disposable extension-code directory.
             assert ext.name=='unpacked' and ext.parent.name.startswith('exr-independent-') and not ext.is_symlink()
-            tmp=ext.parent/'validated-next';unpack(candidate,tmp,'0.2.0');backup=ext.parent/'old-extension';ext.rename(backup);tmp.rename(ext)
-            button.click();eventually(lambda:version.inner_text(timeout=1500).strip()=='0.2.0' and item.get_attribute('id')==old,15)
+            tmp=ext.parent/'validated-next';unpack(candidate,tmp,self.target_version);backup=ext.parent/'old-extension';ext.rename(backup);tmp.rename(ext)
+            button.click();eventually(lambda:version.inner_text(timeout=1500).strip()==self.target_version and item.get_attribute('id')==old,15)
             self.r.metadata['actual_upgrade_method']='chrome://extensions, Developer mode, Reload, same unpacked folder in one running browser/profile';self.r.flush()
             mgmt.close(); pg.bring_to_front();pg.reload(wait_until='domcontentloaded',timeout=90000);await_native(pg);pg.locator('#exr-shell').wait_for(state='attached',timeout=18000)
-            return {'originalExtensionID':old,'upgradedExtensionID':old,'before':'0.1.0','after':'0.2.0','sameBrowserProcessAndProfile':True}
+            return {'originalExtensionID':old,'upgradedExtensionID':old,'before':'0.1.0','after':self.target_version,'sameBrowserProcessAndProfile':True}
         self.cases('chrome_ordinary_reload_same_id',reload_ordinary)
         def saved_data():
             before=state['legacy'];oldkeeper=next((p for p in pg.context.pages if urlsplit(p.url).hostname==self.extid and p.url.endswith('#companion')),None)
@@ -515,8 +515,8 @@ class Installed:
             ax.click('Extension updates','button')
             def edition():
                 pg.wait_for_timeout(70);return next((p for p in pg.context.pages if p.url.startswith('chrome-extension://') and urlsplit(p.url).path.endswith('/updates.html')),None)
-            q=eventually(edition,12);q.wait_for_load_state();text=q.locator('body').inner_text();assert '0.2.0' in text
-            state.update(tab=q,originalFiles=files(self.folder));q.screenshot(path=str(self.r.out/'installed-update-status.png'));return {'privateExtensionPage':True,'versionObserved':'0.2.0','extensionId':urlsplit(q.url).hostname}
+            q=eventually(edition,12);q.wait_for_load_state();text=q.locator('body').inner_text();assert self.target_version in text
+            state.update(tab=q,originalFiles=files(self.folder));q.screenshot(path=str(self.r.out/'installed-update-status.png'));return {'privateExtensionPage':True,'versionObserved':self.target_version,'extensionId':urlsplit(q.url).hostname}
         self.cases('installed_candidate_update_surface',surface)
         def honest():
             q=state['tab']; notice=q.locator('#notice');notice.filter(has_text='cannot install').wait_for(timeout=10000)
@@ -550,18 +550,19 @@ class Installed:
 
 def main():
     cli=argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('--track',required=True,choices=['geometry','upgrade','updates']);cli.add_argument('--zip',type=Path,required=True);cli.add_argument('--old-zip',type=Path);cli.add_argument('--evidence',type=Path,required=True);cli.add_argument('--browser',default=os.environ.get('EXR_BROWSER'));args=cli.parse_args()
+    cli.add_argument('--version',required=True);cli.add_argument('--track',required=True,choices=['geometry','upgrade','updates']);cli.add_argument('--zip',type=Path,required=True);cli.add_argument('--old-zip',type=Path);cli.add_argument('--evidence',type=Path,required=True);cli.add_argument('--browser',default=os.environ.get('EXR_BROWSER'));args=cli.parse_args()
     args.evidence.mkdir(exist_ok=True,parents=True);report=Report(args.evidence);cases=CONTRACT['fit-'+args.track]
     try:
+        assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',args.version),'Expected numeric candidate version'
         assert sys.flags.optimize==0,'Assertions are required for release acceptance'
-        report.metadata.update(artifact_sha256=sha(args.zip),isolated_track='fit-'+args.track,version='0.2.0',target=URL,channel='unpacked',platform='Linux',releases='Exact candidate ZIP; no signed/Web Store or native macOS/Windows claim')
+        report.metadata.update(artifact_sha256=sha(args.zip),isolated_track='fit-'+args.track,version=args.version,target=URL,channel='unpacked',platform='Linux',releases='Exact candidate ZIP; no signed/Web Store or native macOS/Windows claim')
         if args.track=='upgrade':
             assert args.old_zip and sha(args.old_zip)==OLD_SHA,'Not the published v0.1.0 ZIP';report.metadata['baseline_sha256']=OLD_SHA
         report.flush()
         # The native permission helper is deliberately limited to a fresh CI desktop.
         assert os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('DISPLAY'),'Dedicated hosted Chromium/Xvfb CI desktop required; never change a private local profile.'
         with tempfile.TemporaryDirectory(prefix='exr-independent-') as d, sync_playwright() as playwright:
-            t=Path(d);ext=t/'unpacked';folder=t/'boards';folder.mkdir();other=t/'other-boards';other.mkdir();render(other/'Other board.excalidraw',blank());unpack(args.old_zip if args.track=='upgrade' else args.zip,ext,'0.1.0' if args.track=='upgrade' else '0.2.0')
+            t=Path(d);ext=t/'unpacked';folder=t/'boards';folder.mkdir();other=t/'other-boards';other.mkdir();render(other/'Other board.excalidraw',blank());unpack(args.old_zip if args.track=='upgrade' else args.zip,ext,'0.1.0' if args.track=='upgrade' else args.version)
             render(folder/'Alpha.excalidraw',F.drawing());render(folder/'Beta.excalidraw',F.drawing('B-'));(folder/'readme.txt').write_text('legacy fixture, do not modify.\n')
             if args.track=='geometry':
                 for label,prefix,family in [('Font wait source','font-source-',3),('Font wait target','font-target-',2)]:
@@ -580,7 +581,7 @@ def main():
             else:opts['channel']='chromium'
             c=playwright.chromium.launch_persistent_context(str(t/'profile'),**opts)
             try:
-                pg=c.pages[0];pg.set_default_timeout(10000);drive=Installed(pg,folder,report)
+                pg=c.pages[0];pg.set_default_timeout(10000);drive=Installed(pg,folder,report,version=args.version)
                 def failed(key):
                     m=next((t for t in c.pages if t.url.startswith('chrome://extensions')),None)
                     if m:

@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 12
     outputs:
       digest: ${{ steps.check.outputs.digest }}
+      version: ${{ steps.check.outputs.version }}
       tracks: ${{ steps.check.outputs.tracks }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -29,6 +30,10 @@ jobs:
         run: |
           npm ci --prefix editor-deps --ignore-scripts --no-audit --no-fund
           node editor-deps/build.mjs
+      - name: Build and verify the local-only PDF renderer
+        run: |
+          python3 pdf-renderer-deps/build.py
+          (cd extension/pdf-renderer-assets && sha256sum -c --quiet CONTENTS.sha256)
       - name: Check and package
         id: check
         run: |
@@ -36,8 +41,21 @@ jobs:
           python3 scripts/check.py
           python3 scripts/package.py
           (cd dist && sha256sum -c SHA256SUMS.txt)
+          version=$(python3 -c 'import json; print(json.load(open("extension/manifest.json"))["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(cut -d' ' -f3 dist/SHA256SUMS.txt)" = "excalidraw-revamped-v$version.zip"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "digest=$(cut -d' ' -f1 dist/SHA256SUMS.txt)" >> "$GITHUB_OUTPUT"
           python3 scripts/ci-tracks.py "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+      - name: Challenge the packaged map geometry against the independent corpus
+        run: |
+          set -euo pipefail
+          path="$RUNNER_TEMP/exr-map-oracle"
+          mkdir -p "$path"
+          python3 -m zipfile -e dist/*.zip "$path/package"
+          node tests/acceptance/map-corpus.cjs --engine="$path/package/organize-layout.js" --out="$path/corpus"
+          node tests/acceptance/map-fuzz.cjs --engine="$path/package/organize-layout.js" --out="$path/fuzz.json"
+          node tests/acceptance/map-metamorphic.cjs "$path/package/organize-layout.js"
       - name: Keep the exact bytes all hosts must install
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -52,7 +70,7 @@ jobs:
     name: Dedicated browser VM / ${{ matrix.track }}
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 16
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -61,6 +79,7 @@ jobs:
     env:
       EXR_TRACK: ${{ matrix.track }}
       EXR_DIGEST: ${{ needs.build.outputs.digest }}
+      EXR_VERSION: ${{ needs.build.outputs.version }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -73,11 +92,13 @@ jobs:
         run: |
           (cd dist && sha256sum -c SHA256SUMS.txt)
           [[ "$EXR_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$EXR_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(cat dist/SHA256SUMS.txt)" = "$EXR_DIGEST  excalidraw-revamped-v$EXR_VERSION.zip"
           test "$(cut -d' ' -f1 dist/SHA256SUMS.txt)" = "$EXR_DIGEST"
           mkdir -p "$RUNNER_TEMP/revamped-evidence"
           cp dist/SHA256SUMS.txt "$RUNNER_TEMP/revamped-evidence/"
       - name: Fetch the previously published, pinned install for the upgrade VM only
-        if: matrix.track == 'fit-upgrade'
+        if: matrix.track == 'fit-upgrade' || matrix.track == 'map-upgrade-v01'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -85,7 +106,31 @@ jobs:
           test "$GITHUB_REPOSITORY" = K0g1/Excalidraw-Revamped
           mkdir -p "$RUNNER_TEMP/old-release"
           gh release download v0.1.0 --repo "$GITHUB_REPOSITORY" --pattern 'excalidraw-revamped-v0.1.0.zip' --dir "$RUNNER_TEMP/old-release"
-          printf '%s  %s\n' '94ba3b6ee72f2be35f060b7308adbc0c9a760c7d76ce1e8da8e6e3a31aa5581d' "$RUNNER_TEMP/old-release/excalidraw-revamped-v0.1.0.zip" | sha256sum -c -
+          old=$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.insert(0,"tests/acceptance"); from tracks import BASELINE_SHA256; print(BASELINE_SHA256)')
+          printf '%s  %s\n' "$old" "$RUNNER_TEMP/old-release/excalidraw-revamped-v0.1.0.zip" | sha256sum -c -
+          echo "EXR_V01_SHA=$old" >> "$GITHUB_ENV"
+      - name: Read the pinned, private C7 source for the supplemental compatibility test
+        if: matrix.track == 'pdf-upgrade' || matrix.track == 'map-upgrade-v02'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: 305fb6a348f349dbaa6c41a867fc52ac032e8efe
+          path: .local/internal-c7
+          persist-credentials: false
+      - name: Set up the C7 renderer build
+        if: matrix.track == 'pdf-upgrade' || matrix.track == 'map-upgrade-v02'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Reconstruct the exact internal C7 ZIP (never a published release)
+        if: matrix.track == 'pdf-upgrade' || matrix.track == 'map-upgrade-v02'
+        run: |
+          set -euo pipefail
+          test "$(git -C .local/internal-c7 rev-parse HEAD)" = 305fb6a348f349dbaa6c41a867fc52ac032e8efe
+          mkdir -p "$RUNNER_TEMP/old-release"
+          (cd .local/internal-c7 && npm ci --prefix editor-deps --ignore-scripts --no-audit --no-fund && node editor-deps/build.mjs && python3 scripts/package.py --out "$RUNNER_TEMP/old-release")
+          old=$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.insert(0,"tests/acceptance"); from tracks import PDF_BASELINE_SHA256; print(PDF_BASELINE_SHA256)')
+          printf '%s  %s\n' "$old" "$RUNNER_TEMP/old-release/excalidraw-revamped-v0.2.0.zip" | sha256sum -c -
+          echo "EXR_PDF_OLD_SHA=$old" >> "$GITHUB_ENV"
       - name: Prepare dedicated Linux desktop
         run: |
           python3 -m venv "$RUNNER_TEMP/rev-py"
@@ -98,19 +143,33 @@ jobs:
           export EXR_PY="$py"
           EXR_BROWSER=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
           export EXR_BROWSER
+          export EXR_ZIP="dist/excalidraw-revamped-v$EXR_VERSION.zip"
           if [ "$EXR_TRACK" = components ]; then
-            python3 -m zipfile -e dist/*.zip "$RUNNER_TEMP/checked-extension"
+            python3 -m zipfile -e "$EXR_ZIP" "$RUNNER_TEMP/checked-extension"
           fi
           dbus-run-session -- xvfb-run -a bash -c '
             openbox >"$RUNNER_TEMP/rev-openbox.log" 2>&1 &
             if [ "$EXR_TRACK" = components ]; then
               exec "$EXR_PY" tests/keyboard_components_live.py --extension "$RUNNER_TEMP/checked-extension" --browser "$EXR_BROWSER" --output "$RUNNER_TEMP/revamped-evidence" --headed
+            elif [[ "$EXR_TRACK" == map-* ]]; then
+              old=(); scenario=interaction
+              case "$EXR_TRACK" in
+                map-upgrade-v01) scenario=upgrade; old=(--old-version 0.1.0 --old-zip "$RUNNER_TEMP/old-release/excalidraw-revamped-v0.1.0.zip" --old-sha256 "$EXR_V01_SHA");;
+                map-upgrade-v02) scenario=upgrade; old=(--old-version 0.2.0 --old-zip "$RUNNER_TEMP/old-release/excalidraw-revamped-v0.2.0.zip" --old-sha256 "$EXR_PDF_OLD_SHA");;
+                map-interaction) ;;
+                *) exit 2;;
+              esac
+              exec "$EXR_PY" tests/acceptance/map-installed.py --track "$scenario" "${old[@]}" --zip "$EXR_ZIP" --version "$EXR_VERSION" --evidence "$RUNNER_TEMP/revamped-evidence"
+            elif [[ "$EXR_TRACK" == pdf-* ]]; then
+              old=()
+              if [ "$EXR_TRACK" = pdf-upgrade ]; then old=(--old-zip "$RUNNER_TEMP/old-release/excalidraw-revamped-v0.2.0.zip" --old-sha256 "$EXR_PDF_OLD_SHA"); fi
+              exec "$EXR_PY" tests/acceptance/pdf-live.py --track "${EXR_TRACK#pdf-}" "${old[@]}" --zip "$EXR_ZIP" --version "$EXR_VERSION" --evidence "$RUNNER_TEMP/revamped-evidence"
             elif [[ "$EXR_TRACK" == fit-* ]]; then
               old=()
               if [ "$EXR_TRACK" = fit-upgrade ]; then old=(--old-zip "$RUNNER_TEMP/old-release/excalidraw-revamped-v0.1.0.zip"); fi
-              exec "$EXR_PY" tests/acceptance/fit-upgrade.py --track "${EXR_TRACK#fit-}" "${old[@]}" --zip dist/*.zip --evidence "$RUNNER_TEMP/revamped-evidence"
+              exec "$EXR_PY" tests/acceptance/fit-upgrade.py --track "${EXR_TRACK#fit-}" "${old[@]}" --zip "$EXR_ZIP" --version "$EXR_VERSION" --evidence "$RUNNER_TEMP/revamped-evidence"
             else
-              exec "$EXR_PY" tests/acceptance/live.py --track "$EXR_TRACK" --extension dist/*.zip --browser "$EXR_BROWSER" --output "$RUNNER_TEMP/revamped-evidence" --headed
+              exec "$EXR_PY" tests/acceptance/live.py --track "$EXR_TRACK" --extension "$EXR_ZIP" --browser "$EXR_BROWSER" --output "$RUNNER_TEMP/revamped-evidence" --headed
             fi'
       - name: Keep this VM's disposable evidence
         if: ${{ !cancelled() }}
@@ -143,8 +202,9 @@ jobs:
       - name: Reconcile which scenarios really passed
         env:
           EXR_DIGEST: ${{ needs.build.outputs.digest }}
+          EXR_VERSION: ${{ needs.build.outputs.version }}
           EXR_TRACK_NAMES: ${{ needs.build.outputs.tracks }}
-        run: python3 scripts/aggregate-acceptance.py receipts ${{ github.sha }} "$EXR_DIGEST" result.json --selected "$EXR_TRACK_NAMES"
+        run: python3 scripts/aggregate-acceptance.py receipts ${{ github.sha }} "$EXR_DIGEST" result.json --selected "$EXR_TRACK_NAMES" --version "$EXR_VERSION"
       - name: Keep the combined machine-readable verdict
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

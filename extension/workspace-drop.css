@@ -1,0 +1,9 @@
+*{box-sizing:border-box}
+:root{color-scheme:light dark;--brand:#615cc9}
+body{margin:0;padding:1px 1px 2px;font:12px/1.35 system-ui,sans-serif;color:CanvasText;background:Canvas}
+#drop-zone{height:46px;display:grid;align-content:center;border:1px dashed color-mix(in srgb,CanvasText 28%,transparent);border-radius:6px;padding:3px 8px;outline-offset:-2px}
+#drop-name{font-weight:650}
+#drop-destination,#drop-status{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;unicode-bidi:plaintext;color:GrayText}
+#drop-zone[data-over]{background:color-mix(in srgb,var(--brand) 15%,Canvas);border-color:var(--brand)}
+#drop-zone[aria-disabled=true]{opacity:.65}
+#drop-status{height:16px;padding:1px 6px 0}

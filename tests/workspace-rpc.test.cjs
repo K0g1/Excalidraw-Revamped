@@ -22,7 +22,18 @@ function harness(){
  ctx.importScripts=(...names)=>{for(const n of names){load(n);if(n==='workspace-core.js')ctx.RevWorkspaceCore.Database.open=async()=>db;}};
  load('workspace-worker.js');
  const sender={id,url:'https://excalidraw.com/',frameId:0,documentId:'doc-1',tab:{id:7,windowId:1}};
- return {ctx,chrome,db,ext,tabsCreated,tabUpdates,notices,sender,contexts,call:(op,args=[],workspace=null,src=sender)=>ctx.handle(src,{op,id:workspace,args},new AbortController())};
+ // Chrome offers a message to all listeners. The typed handlers which do
+ // not own it must neither respond nor hold its async response channel.
+ const dispatch=(message,source,reply)=>{
+  let replies=0;
+  const results=chrome.runtime.onMessage.list.map(fn=>fn(message,source,value=>{
+   assert.equal(++replies,1,'More than one listener replied to a typed message.');
+   reply(value);
+  }));
+  assert.ok(results.filter(x=>x===true).length<=1,'More than one listener held the typed response channel.');
+  return results.includes(true);
+ };
+ return {ctx,chrome,db,ext,tabsCreated,tabUpdates,notices,sender,contexts,dispatch,call:(op,args=[],workspace=null,src=sender)=>ctx.handle(src,{op,id:workspace,args},new AbortController())};
 }
 test('accepts only the extension’s top-frame private canvas; rejects shared or other surfaces',async()=>{
  const h=harness();assert.equal(h.ctx.trustedSite(h.sender),true);
@@ -39,7 +50,7 @@ test('picker tickets are scoped to the creating document and extension tab; unre
  assert.equal((await h.call('pickerStatus',[ticket])).state,'pending');
  await assert.rejects(h.call('pickerStatus',[ticket],null,{...h.sender,documentId:'different'}),e=>e.code==='CANCELLED');
  await assert.rejects(h.call('beginPick',['pick',crypto.randomUUID()]),e=>e.code==='BUSY');
- const select={...h.sender,url:h.ext+'workspace-picker.html#'+ticket,tab:{id:201,windowId:1}},receive=h.chrome.runtime.onMessage.list[0];
+ const select={...h.sender,url:h.ext+'workspace-picker.html#'+ticket,tab:{id:201,windowId:1}},receive=h.dispatch;
  const message={type:'revamped-picker-v1',action:'prepare',ticket};
  assert.equal(receive(message,h.sender,()=>{}),false); // a site content script is not a picker page
  const ask=(data,source)=>new Promise(resolve=>{const accepted=receive(data,source,resolve);assert.equal(accepted,true);});
@@ -62,7 +73,7 @@ test('closing a successful picker no longer retires the session document; active
  await h.call('beginPick',['pick',t1]);
  await h.db.put('roots',workspaceId,{id:workspaceId,name:'Fixture'});
  const select={...h.sender,url:h.ext+'workspace-picker.html#'+t1,tab:{id:201,windowId:1}};
- const ask=(source,ticket,action,extra={})=>new Promise(resolve=>assert.equal(h.chrome.runtime.onMessage.list[0]({type:'revamped-picker-v1',action,ticket,...extra},source,resolve),true));
+ const ask=(source,ticket,action,extra={})=>new Promise(resolve=>assert.equal(h.dispatch({type:'revamped-picker-v1',action,ticket,...extra},source,resolve),true));
  const finished=await ask(select,t1,'finish',{workspaceId});assert.equal(finished.result.keep,true);
  assert.equal((await h.call('pickerStatus',[t1])).state,'done');
  assert.deepEqual(h.tabUpdates.map(x=>[x.id,x.update.url||null,x.update.active||null]),[[201,h.ext+'workspace-picker.html#companion',null],[7,null,true]]);
@@ -78,4 +89,19 @@ test('closing a successful picker no longer retires the session document; active
  assert.equal((await ask(keeper,'','return')).ok,true);
  const third=crypto.randomUUID();h.contexts.length=0;await h.call('beginPick',['pick',third]);
  assert.equal(h.tabsCreated.length,2,'a user-navigated or closed tab must not be hijacked');
+});
+
+
+test('the local organizer cannot intercept picker replies or expose workspace state',async()=>{
+ const h=harness(),p={x:0,y:0,width:80,height:40,fontSize:18},graph={
+  nodes:[{id:'root',...p},{id:'leaf',...p}],edges:[{id:'edge',source:'root',target:'leaf'}],obstacles:[]
+ };
+ const message={type:'exr.organize.geometry.v1',graph};
+ for (const [sender,want] of [[h.sender,true],[{...h.sender,frameId:5,url:h.ext+'editor-pane.html'},true],[{...h.sender,id:'external-origin'},false],[{...h.sender,url:h.sender.url+'#shared'},false],[{...h.sender,frameId:2,url:h.ext+'pdf-pane.html'},false]]){
+  let result;
+  assert.equal(h.dispatch(message,sender,r=>{result=r}),false,'pure geometry must not open an asynchronous picker channel');
+  assert.equal(result.ok,want);
+  if(want){assert.equal(result.positions.length,2);assert.equal(result.routes.length,1);}
+ }
+ assert.equal(h.tabsCreated.length,0);assert.equal((await h.call('state')).activeId,null);
 });

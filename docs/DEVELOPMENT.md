@@ -9,6 +9,8 @@ Use a supported Node.js 22 release with npm and Python 3.10 or later. From the r
 ```sh
 npm ci --prefix editor-deps --ignore-scripts --no-audit --no-fund
 node editor-deps/build.mjs
+python3 pdf-renderer-deps/build.py
+(cd extension/pdf-renderer-assets && sha256sum -c CONTENTS.sha256)
 python3 scripts/check.py
 python3 scripts/package.py
 ```
@@ -36,7 +38,7 @@ The packager enumerates regular runtime files under `extension/` in a fixed orde
 
 Run the project’s [browser suite](../tests/acceptance/README.md) against a **temporary profile and an empty temporary folder**. Do not use your normal Chrome profile, existing drawings, or a live collaboration room. The suite loads the unpacked contents of the actual ZIP into headed Chromium and opens the production website. Acceptance evidence must distinguish a real pass, a fixture-only result, and an unavailable check. Software-rendered cloud frame times do not establish performance on a particular laptop display.
 
-The **Validate extension** GitHub Actions workflow runs on `main` and `candidate/**` branches. It has read-only repository access, and its **browser evidence** contains only the allowlisted JSON, screenshots and checksum. The build also uploads its exact installation ZIP for the other jobs. It doesn't upload browser profiles, traces, network captures, or credentials. Only the upgrade job's old-asset fetch receives a read token, not the browser test.
+The **Validate extension** GitHub Actions workflow runs on `main` and `candidate/**` branches. It has read-only repository access, and its **browser evidence** contains only the allowlisted JSON, screenshots and checksum. The build also uploads its exact installation ZIP for the other jobs. It doesn't upload browser profiles, traces, network captures, or credentials. The published-v0.1 archive fetch uses a read token only for that step. The supplemental C7 checkout disables persisted credentials. No test browser receives a token.
 
 ## Release procedure
 
@@ -51,8 +53,14 @@ The distribution includes `editor-vendor/THIRD-PARTY-NOTICES.txt` and separate n
 
 **Early test builds:** An unreleased candidate could misplace the dot in generated duplicate or recovery filenames, making a present file invisible to the board explorer. Current builds keep the entire `.excalidraw` suffix and never rename old files automatically. If you ran that candidate and see a file ending `)excalidraw`, back it up and give it an unused name ending `.excalidraw` in your file manager. Do not overwrite the original board.
 
-**Installed tests in CI:** The build job produces one ZIP. All fourteen tracks verify that archive before testing. Ten tracks exercise the original installed workspace, one tests reusable keyboard components, and three cover the new features: `fit-geometry`, `fit-upgrade`, and `fit-updates`. The VMs receive their own browser profile and disposable data; at most three run simultaneously. The final step compares all expected cases with the written receipts. Skipped, blocked, or missing cases do not pass.
+**Installed tests in CI:** The build job produces one ZIP. All twenty tracks verify that archive before testing. Ten tracks exercise the original installed workspace, one tests reusable keyboard components, three retain `fit-geometry`, `fit-upgrade`, and `fit-updates`, three cover `pdf-capture`, `pdf-files`, and `pdf-upgrade`, and three cover native Organize/scale interaction and both upgrade baselines. The VMs receive their own browser profile and disposable data; at most three run simultaneously. The final step compares all expected cases with the written receipts. Skipped, blocked, or missing cases do not pass.
 
 **Upgrade contract:** `fit-upgrade` downloads the actual published v0.1.0 install ZIP and checks its pinned SHA-256 (`94ba3b6e…5581d`, full value in [the v0.1.0 release](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.1.0)). It loads the old unpacked folder, creates disposable workspace state and draws against real disk files, replaces only the extension files at the *same absolute path*, and reloads the installed extension. A fresh profile, a fixture initialized directly in v0.2.0, a different extension ID, or a changed old archive is not an upgrade pass. `fit-updates` tests the private-unpacked distribution; it cannot certify Chrome Web Store signing or delivery.
 
 Normal `main`, pull-request, and `candidate/*` validation runs request every track. A dedicated diagnostic branch such as `proof/organize` runs **only** the named track; multiple known tracks can be joined with `+`. Its receipt says `full_matrix: false`. A focused recheck is not a full-suite pass. Compare an identical ZIP digest and cite both commits/runs when combining prior evidence with a corrected test.
+
+**PDF build:** [The dependency recipe](../pdf-renderer-deps/README.md) downloads the exact published PDF.js tarball, verifies its SHA-512 before extraction and writes only the selected Mozilla runtime and licenses. The packager checks all 196 asset hashes against its separately pinned inventory, rejecting missing, changed or extra files. To build offline, supply the same verified tarball to `python3 pdf-renderer-deps/build.py --archive /path/to/pdfjs-dist-6.5.438.tgz`. The runtime is included in the install ZIP, never fetched from a CDN at use time. On a Mac without `sha256sum`, use `shasum -a 256 -c CONTENTS.sha256` in the same directory.
+
+**PDF acceptance:** [19 required observations](../tests/acceptance/pdf-contract.json) are collected in three independent disposable Linux Chromium profiles. `pdf-upgrade` starts from a deterministic reconstruction of the exact [internal v0.2.0 C7 commit](https://github.com/K0g1/Excalidraw-Revamped/commit/305fb6a348f349dbaa6c41a867fc52ac032e8efe), verified against the independently recorded ZIP SHA-256. C7 was never released. `fit-upgrade` separately retains the longer v0.1.0-to-current route. No run on a more recent version, fresh install or different source archive stands in for either.
+
+**Organize and scale:** `map-interaction` exercises the live command entry points on both canvases and checks durable edits and native Undo/Redo. The two separate upgrade jobs check the published v0.1.0 ZIP and the pinned internal C7 candidate; the published upgrade is required and the internal C7 test does not represent another user release. The build also runs independent [corpus](../tests/acceptance/map-corpus.cjs), [fuzz](../tests/acceptance/map-fuzz.cjs), and [metamorphic](../tests/acceptance/map-metamorphic.cjs) checks against the engine extracted from the candidate ZIP. Those geometry checks cannot replace the installed-browser checks. See each Actions job for observed results.

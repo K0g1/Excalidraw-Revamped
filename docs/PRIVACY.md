@@ -4,7 +4,7 @@
 
 | Where | What lives there |
 | :--- | :--- |
-| Your selected folder | Standard `.excalidraw` drawings, subfolders, and local recovery copies when a board is deleted or a conflict copy is requested. |
+| Your selected folder | Standard `.excalidraw` drawings, locally imported PDFs or other files, subfolders, and local recovery copies when a board is deleted or a conflict copy is requested. |
 | Your Chrome profile | Remembered folder handles, workspace/session state, preferences, and recovery metadata. Removing the extension or resetting profile data can clear these. |
 | The editor | The current drawing is passed to the active Excalidraw renderer so it can display and edit the scene. Opening a file in the website is not the same as keeping that file invisible to the site. |
 
@@ -21,3 +21,7 @@ Revamped does not include an account, analytics endpoint, paid-feature unlock, o
 A remembered handle is not permanent access. Chrome can end a session’s permission or ask again after restarting; Revamped cannot grant it silently. [Chrome’s permission-persistence explanation](https://developer.chrome.com/blog/persistent-permissions-for-the-file-system-access-api) describes the browser’s choices.
 
 The [Chrome File System Access guide](https://developer.chrome.com/docs/capabilities/web-apis/file-system-access) explains the browser’s consent model and why a returning browser session may ask for permission again. For a sensitive mistake, close open boards, resolve any unsaved edits, and follow [the uninstall steps](USER-GUIDE.md#install-or-update).
+
+### What happens when you open a PDF
+
+The extension reads the PDF you chose into its own viewer. The parser, its worker, fonts and character maps ship in the ZIP; it does not send PDFs or file listings to a remote conversion service. The ordinary website does not receive the PDF bytes or directory handle. A crop you deliberately drop on the drawing **does** enter the editor as image pixels and can be included wherever you save or share that drawing. The PDF is not embedded wholesale. Desktop imports belong on the labeled, extension-owned drop area. Do not drop a private file elsewhere on the website; its own canvas may have independent file handlers. Files of other types dropped into the private area are copied, not run. No additional Chrome, Finder, native messaging or Downloads permission is requested by this feature.

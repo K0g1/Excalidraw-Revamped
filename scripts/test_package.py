@@ -18,8 +18,11 @@ class PackageTests(unittest.TestCase):
                 fp=self.root/p;fp.parent.mkdir(parents=True,exist_ok=True);fp.write_text('/* packaged fixture */\n')
         for e in self.m.get('web_accessible_resources',[]):
             for p in e['resources']:(self.root/p).write_text('<!doctype html><title>fixture</title>')
-        (self.root/'editor-pane.html').write_text('<script src="editor-vendor/fit-metrics.js"></script><script src="editor-fit.js"></script><script src="editor-core.js"></script>')
-        for p in ('update-core.js','update-worker.js','updates.html','updates-page.js','updates.css'):(self.root/p).write_text('/* fixture */')
+        (self.root/'editor-pane.html').write_text('<script src="editor-vendor/fit-metrics.js"></script><script src="editor-fit.js"></script><script src="editor-scale.js"></script><script src="editor-organize.js"></script><script src="editor-core.js"></script>')
+        (self.root/'pdf-pane.html').write_text('<script type="module" src="pdf-pane.mjs"></script>')
+        (self.root/'workspace-drop.html').write_text('<script src="workspace.js"></script><script src="workspace-drop-frame.js"></script>')
+        shutil.copytree(package.EXT/'pdf-renderer-assets',self.root/'pdf-renderer-assets')
+        for p in ('organize-layout.js','organize-worker.js','workspace-drop-auth.js','workspace-drop-frame.js','workspace-drop.css','pdf-pane-auth.js','pdf-pane-geometry.mjs','pdf-pane.mjs','pdf-pane.css','update-core.js','update-worker.js','updates.html','updates-page.js','updates.css'):(self.root/p).write_text('/* fixture */')
         (self.root/self.m['background']['service_worker']).write_text('/* fake worker */\n')
         shutil.copytree(package.EXT/'icons',self.root/'icons');self.save()
     def save(self):
@@ -65,6 +68,44 @@ class PackageTests(unittest.TestCase):
         cs['js'][0],cs['js'][1]=cs['js'][1],cs['js'][0];self.save()
         (self.root/'editor-pane.html').write_text('<script src="editor-core.js"></script>')
         with self.assertRaisesRegex(package.InvalidPackage,'split editor'):package.validate(self.root)
+    def test_organize_geometry_precedes_native_adapters_and_worker_is_not_public(self):
+        p=self.root/'editor-pane.html';body=p.read_text();self.assertIn('editor-organize.js',body)
+        p.write_text(body.replace('editor-scale.js','editor-organize.js').replace('editor-organize.js','editor-fit.js',1))
+        with self.assertRaisesRegex(package.InvalidPackage,'split editor|geometry'):package.validate(self.root)
+        p.write_text(body)
+        worker=self.root/'organize-worker.js';save=worker.read_bytes();worker.unlink()
+        with self.assertRaisesRegex(package.InvalidPackage,'organize-worker.js'):package.validate(self.root)
+        worker.write_bytes(save)
+        self.m['web_accessible_resources'][0]['resources'].append('organize-layout.js');self.save()
+        with self.assertRaisesRegex(package.InvalidPackage,'web-accessible'):package.validate(self.root)
+    def test_pdf_contents_must_be_exact_not_just_self_consistent(self):
+        vendor=self.root/'pdf-renderer-assets'
+        (vendor/'LICENSE').write_bytes(b'changed upstream notice')
+        with self.assertRaisesRegex(package.InvalidPackage,'PDF asset bytes'):package.validate(self.root)
+        (vendor/'CONTENTS.sha256').write_bytes(b'new invented receipt')
+        with self.assertRaisesRegex(package.InvalidPackage,'pinned upstream'):package.validate(self.root)
+    def test_added_pdf_runtime_or_unlisted_file_is_rejected(self):
+        (self.root/'pdf-renderer-assets'/'unlisted.js').write_text('// fixture')
+        with self.assertRaisesRegex(package.InvalidPackage,'unlisted PDF asset'):package.validate(self.root)
+    def test_private_drop_exact_frame_and_isolated_broker(self):
+        cs=next(c for c in self.m['content_scripts'] if 'app.js' in c.get('js',[]))
+        cs['js'].remove('workspace-drop-client.js');self.save()
+        with self.assertRaisesRegex(package.InvalidPackage,'isolated gesture'):package.validate(self.root)
+        cs['js'].insert(cs['js'].index('app.js'),'workspace-drop-client.js');self.save()
+        (self.root/'workspace-drop.html').write_text('<script src="app.js"></script>')
+        with self.assertRaisesRegex(package.InvalidPackage,'private file-drop frame'):package.validate(self.root)
+    def test_extension_wide_worker_csp_must_reject_arbitrary_remote_connections(self):
+        for altered in (None,{"extension_pages": "script-src 'self'; object-src 'self'; connect-src *"}):
+            with self.subTest(altered=altered):
+                self.m['content_security_policy']=altered;self.save()
+                with self.assertRaisesRegex(package.InvalidPackage,'network CSP'):package.validate(self.root)
+    def test_pdf_entry_and_isolated_broker_cannot_be_substituted(self):
+        cs=next(c for c in self.m['content_scripts'] if 'app.js' in c.get('js',[]))
+        cs['js'].remove('pdf-pane-client.js');self.save()
+        with self.assertRaisesRegex(package.InvalidPackage,'isolated gesture'):package.validate(self.root)
+        cs['js'].insert(cs['js'].index('workspace-drop-client.js'),'pdf-pane-client.js');self.save()
+        (self.root/'pdf-pane.html').write_text('<script src="app.js"></script>')
+        with self.assertRaisesRegex(package.InvalidPackage,'PDF frame'):package.validate(self.root)
     def test_remote_html_script_rejected(self):
         (self.root/'editor-pane.html').write_text('<script src="https://example.org/pkg.js"></script>')
         with self.assertRaisesRegex(package.InvalidPackage,'remote code'):package.validate(self.root)
