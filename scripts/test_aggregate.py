@@ -1,0 +1,28 @@
+"""Offline tests of multi-host CI accounting; synthetic files only."""
+from importlib.util import module_from_spec,spec_from_file_location
+import json
+from pathlib import Path
+import tempfile
+import unittest
+sp=spec_from_file_location('exr_aggregate',Path(__file__).with_name('aggregate-acceptance.py'));mod=module_from_spec(sp);sp.loader.exec_module(mod)
+class Evidence(unittest.TestCase):
+    def setUp(self):
+        t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.root=Path(t.name);self.git='a'*40;self.sha='b'*64
+        for name in [*mod.TRACKS,'components']:
+            folder=self.root/f'acceptance-{name}-{self.git}';folder.mkdir();checks=mod.COMPONENTS if name=='components' else mod.COMMON|mod.TRACKS[name]
+            if name=='components':meta={'scope':'separate focused VM'}
+            else:meta={'artifact_sha256':self.sha}
+            (folder/'observations.json').write_text(json.dumps({'metadata':meta,'cases':{x:{'status':'pass'} for x in checks}}))
+            (folder/'SHA256SUMS.txt').write_text(f'{self.sha}  excalidraw-revamped-v0.1.0.zip\n')
+    def go(self):return mod.aggregate(self.root,self.git,self.sha)
+    def test_all_unique_receipts_and_hashes_required(self):
+        self.assertTrue(self.go()['passed']);self.assertEqual(len(self.go()['tracks']),11)
+        (self.root/f'acceptance-components-{self.git}'/'observations.json').unlink();self.assertFalse(self.go()['passed'])
+    def test_missing_blocked_and_false_digests_do_not_pass(self):
+        path=self.root/f'acceptance-split-{self.git}'/'observations.json';m=json.loads(path.read_text());m['cases']['split_fsa_independent_writes']['status']='blocked';m['cases'].pop('disk_autosave');m['metadata']['artifact_sha256']='c'*64;path.write_text(json.dumps(m))
+        result=self.go();self.assertFalse(result['passed']);p=result['tracks']['split']['problems']
+        self.assertTrue(any('blocked' in x for x in p));self.assertTrue(any('missing: disk_autosave' in x for x in p));self.assertTrue(any('digest' in x for x in p))
+    def test_component_vm_sidecar_checked_even_without_full_install_receipt(self):
+        p=self.root/f'acceptance-components-{self.git}'/'SHA256SUMS.txt';p.write_text('bad')
+        self.assertFalse(self.go()['passed'])
+if __name__=='__main__':unittest.main()

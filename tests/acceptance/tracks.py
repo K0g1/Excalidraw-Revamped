@@ -2,7 +2,7 @@
 COMMON={'live_native_canvas','installed_mv3_onboarding','host_origin_boundary_initial','real_extension_origin_folder_picker','host_origin_boundary_mounted','automatic_return_to_drawing_boards'}
 TRACKS={
  'basic':{'onboarding_shortcuts_search','installed_shortcut_conflict_remap_reload_reset','native_share_and_promo','settings_persist_after_reload','theme_rerender_and_controls'},
- 'split':{'disk_autosave','split_fsa_independent_writes'},
+ 'split':{'disk_autosave','split_fsa_independent_writes','split_keyboard_and_pointer_resize'},
  'conflict':{'disk_autosave','external_conflict_preserves_both'},
  'permission':{'read_only_disk_permission_recovery'},
  'rich':{'selected_disk_board_preserves_png_and_sticky','unmodified_excalidraw_import'},

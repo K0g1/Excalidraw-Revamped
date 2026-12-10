@@ -64,18 +64,24 @@ def main():
         point=locate(Image.open(a.verify_image),a.folder,a.decision);print(point if point else 'not matched');return 0 if point else 1
     if os.environ.get('GITHUB_ACTIONS')!='true' or not os.environ.get('DISPLAY'):return 3
     wid=command(['xdotool','getactivewindow']).decode().strip()
-    if not wid.isdigit():return 3
+    if not wid.isdigit():print('No focused native window.');return 3
     title=command(['xdotool','getwindowname',wid]).decode().strip()
-    if not re.fullmatch(r'Choose a workspace · Excalidraw Revamped - (?:Chromium|Google Chrome(?: for Testing)?)',title):return 2
+    if not re.fullmatch(r'Choose a workspace · Excalidraw Revamped - (?:Chromium|Google Chrome(?: for Testing)?)',title):print('The actual active window is not the expected extension picker.');return 2
     prop=command(['xprop','-id',wid,'WM_CLASS']).decode()
     if not re.search(r'chromium|chrome',prop,re.I):return 2
     im=Image.open(io.BytesIO(command(['import','-window','root','png:-'])))
     point=locate(im,a.folder,a.decision)
-    if not point:return 2
+    if not point:print('Native heading, folder and button bounds did not all match.');return 2
     # Don't click if window focus changed between taking the screenshot and OCR.
     if command(['xdotool','getactivewindow']).decode().strip()!=wid:return 2
-    command(['xdotool','mousemove','--sync',str(point[0]),str(point[1]),'click','1'])
+    # --sync waits for movement, so it can wait forever when the cursor
+    # already sits on the correct button from a previous permission prompt.
+    command(['xdotool','mousemove',str(point[0]),str(point[1])])
+    coords=dict(x.split('=',1) for x in command(['xdotool','getmouselocation','--shell']).decode().splitlines() if '=' in x)
+    if (int(coords.get('X',-1)),int(coords.get('Y',-1)))!=point:print('System pointer did not reach the verified control.');return 2
+    if command(['xdotool','getactivewindow']).decode().strip()!=wid:print('Window changed before input.');return 2
+    command(['xdotool','click','1'])
     print('Read exact native Chrome folder permission for '+a.folder+'; clicked '+a.decision+' at the visually identified control.');return 0
 if __name__=='__main__':
     try:sys.exit(main())
-    except (OSError,ValueError,subprocess.SubprocessError):sys.exit(3)
+    except (OSError,ValueError,subprocess.SubprocessError) as err:print('Visual test driver did not act: '+type(err).__name__);sys.exit(3)

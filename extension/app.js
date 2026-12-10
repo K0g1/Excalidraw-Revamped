@@ -925,6 +925,8 @@
       g.addEventListener("pointerdown", (e) => {
         if (!e.isTrusted || e.button !== 0) return;
         e.preventDefault();
+        // The canceled default otherwise leaves keyboard input on the canvas.
+        g.focus({ preventScroll: true });
         g.setPointerCapture(e.pointerId);
         g.classList.add("drag");
       });

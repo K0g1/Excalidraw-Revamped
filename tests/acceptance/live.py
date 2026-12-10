@@ -223,6 +223,7 @@ def run(args):
                     if decision=='Allow' and any(expected in n for n in ax.names(['treeitem'])):return True
                     if os.environ.get('GITHUB_ACTIONS')=='true' and not native_result:
                         visual=Path(__file__).with_name('native_file_consent.py');job=subprocess.run(['/usr/bin/python3',str(visual),which.name,'--decision',decision],capture_output=True,text=True,timeout=9)
+                        info['consent_driver_attempts']=info.get('consent_driver_attempts',0)+1;info['last_consent_driver_result']={'code':job.returncode,'status':job.stdout.strip()[:180]}
                         if job.returncode==0:
                             native_result.append(job.stdout.strip());info['native_folder_confirmation']=list(native_result);report.flush();print('Browser UI decision:',native_result[0],flush=True)
                     if decision=='Deny' and native_result and not q.is_closed():
@@ -277,7 +278,7 @@ def run(args):
                         if t.url.startswith('chrome-extension://'):
                             try:report.runtime['picker_diagnostics'][label+'_synthetic_grant']=t.evaluate(read_grant)
                             except Exception:pass
-                pg.screenshot(path=str(out/'picker-blocker.png'));report.blocked(['disk_autosave','split_independence','external_changed','large_workspace','round_trip'],'Could not grant a real synthetic disk folder; not substituting a fake handle');c.close();return False
+                pg.screenshot(path=str(out/'picker-blocker.png'));report.blocked(sorted(TRACKS[args.track]-set(report.cases)),'This track could not grant its real synthetic folder; no downstream data assertions were made');c.close();return False
             report.run('host_origin_boundary_mounted',lambda:root_bridge_audit(pg));
             def visible(label):
                 try:return bool(ax.find(label,timeout=1.5))
@@ -320,6 +321,7 @@ def run(args):
                 shell=pg.locator('body');assert not pg.get_by_text('Try Excalidraw+',exact=True).is_visible();controls=pg.locator('.excalidraw button').evaluate_all("""bs=>bs.filter(b=>[b.getAttribute('aria-label'),b.title,b.innerText,b.getAttribute('data-testid')].some(x=>x&&/share|live collaboration|collab-button/i.test(x))&&b.getClientRects().length).length""");assert controls>0,'Visible native share/collaboration control missing';return 'Rendered native canvas and Share retained; trial CTA not visible'
             report.run('native_share_and_promo',no_promo)
             if args.track=='split':pg.screenshot(path=str(out/'workspace-light.png'))
+            split_handles={}
             def split_gate():
                 open_file('Alpha');before=material(workspace/'Alpha.excalidraw');assert before
                 ax.click('Split view','button');ax.find('Open in other pane','dialog')
@@ -332,12 +334,30 @@ def run(args):
                 right=eventually(lambda:(v if(v:=native_state(frame)) and any(e['type']=='rectangle' for e in v['elements']) else None),8)
                 report.runtime['split_phases'].append('new rectangle visible in actual secondary native scene');report.flush();pg.keyboard.press('Escape')
                 beta=eventually(lambda:material(workspace/'Beta.excalidraw'),20);alpha=material(workspace/'Alpha.excalidraw');assert [a['id'] for a in before]==[a['id'] for a in alpha] and not ({a['id'] for a in alpha}&{e['id'] for e in beta})
-                ax.click('Resize split views','separator');pg.keyboard.press('ArrowRight');after=can.bounding_box();assert after and abs(after['width']-box['width'])>1,(box,after)
-                pg.screenshot(path=str(out/'workspace-split.png'));ax.click('Split view','button')
+                split_handles.update(canvas=can,original=box);pg.screenshot(path=str(out/'workspace-split.png'))
+                return {'primary_elements':len(alpha),'secondary_elements':len(beta),'disjoint_drawing_ids':True,'native_secondary_width':round(box['width'],1),'disk_elements_from_two_different_file_handles':True}
+            split_result=report.run('split_fsa_independent_writes',split_gate)
+            def resize_gate():
+                can=split_handles['canvas'];sep=ax.find('Resize split views','separator');ref=ax.c.send('DOM.resolveNode',{'backendNodeId':sep['backendDOMNodeId']})['object']['objectId']
+                def read():
+                    z=ax.c.send('Runtime.callFunctionOn',{'objectId':ref,'functionDeclaration':'function(){let r=this.getBoundingClientRect();return {ratio:Number(this.getAttribute("aria-valuenow")),focused:this.getRootNode().activeElement===this,x:r.x+r.width/2,y:r.y+r.height/2};}','returnByValue':True})['result']['value'];z['canvasWidth']=round(can.bounding_box()['width'],1);return z
+                initial=read();report.runtime['split_geometry']={'initial':initial}
+                ax.click('Resize split views','separator');after_focus=read();report.runtime['split_geometry']['afterTrustedClick']=after_focus
+                assert after_focus['focused'],'Clicking divider did not focus its own keyboard control'
+                pg.keyboard.press('ArrowRight')
+                def narrowed():
+                    v=read();report.runtime['split_geometry']['afterKey']=v;return v if v['ratio']<initial['ratio'] and v['canvasWidth']<initial['canvasWidth']-1 else None
+                key=eventually(narrowed,5)
+                pg.mouse.move(key['x'],key['y']);pg.mouse.down();pg.mouse.move(key['x']-72,key['y'],steps=7);pg.mouse.up()
+                def widened():
+                    v=read();report.runtime['split_geometry']['afterDrag']=v;return v if v['ratio']>key['ratio'] and v['canvasWidth']>key['canvasWidth']+5 else None
+                moved=eventually(widened,6)
+                pg.screenshot(path=str(out/'workspace-split-resized.png'));ax.click('Split view','button')
                 def detached():
                     pg.wait_for_timeout(80);return not any(f.url.startswith('chrome-extension://') and 'editor-pane' in f.url for f in pg.frames)
-                eventually(detached,7);return {'primary_elements':len(alpha),'secondary_elements':len(beta),'initial_secondary_width':round(box['width'],1),'resized_secondary_width':round(after['width'],1),'disjoint_drawing_ids':True}
-            report.run('split_fsa_independent_writes',split_gate)
+                eventually(detached,7);return {'initial_width':initial['canvasWidth'],'after_ArrowRight':key['canvasWidth'],'after_drag':moved['canvasWidth'],'keyboard_and_pointer':True}
+            if args.track=='split' and not split_result:report.blocked(['split_keyboard_and_pointer_resize'],'The second editor did not finish its true disk readback')
+            else:report.run('split_keyboard_and_pointer_resize',resize_gate)
             def folder_gate():
                 ax.click('New…','button');ax.click('New folder',['menuitem','button']);ax.click('Name','textbox');pg.keyboard.press('Control+a');pg.keyboard.type('Temporary notes');pg.keyboard.press('Enter');eventually(lambda:(workspace/'Temporary notes').is_dir());ax.click('Temporary notes','treeitem',8,True);pg.keyboard.press('F2');ax.find('Rename','dialog');pg.keyboard.press('Control+a');pg.keyboard.type('Renamed folder');pg.keyboard.press('Enter');eventually(lambda:(workspace/'Renamed folder').is_dir());assert not (workspace/'Temporary notes').exists();return 'Created and renamed on disk via explorer keyboard actions'
             report.run('explorer_create_rename',folder_gate)

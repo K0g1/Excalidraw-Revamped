@@ -11,10 +11,12 @@ concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  verify:
-    name: Build, unit tests, live Excalidraw
+  build:
+    name: Build one exact installation ZIP
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 12
+    outputs:
+      digest: ${{ steps.check.outputs.digest }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -27,40 +29,109 @@ jobs:
           npm ci --prefix editor-deps --ignore-scripts --no-audit --no-fund
           node editor-deps/build.mjs
       - name: Check and package
+        id: check
         run: |
           python3 scripts/check.py
           python3 scripts/package.py
           (cd dist && sha256sum -c SHA256SUMS.txt)
-      - name: Prepare browser and native picker driver
+          echo "digest=$(cut -d' ' -f1 dist/SHA256SUMS.txt)" >> "$GITHUB_OUTPUT"
+      - name: Keep the exact bytes all hosts must install
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: checked-beta-${{ github.sha }}
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+  installed:
+    name: Dedicated browser VM / ${{ matrix.track }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        track: [split, rich, conflict, permission, workspaces, organize, lifecycle, basic, tabs, performance, components]
+    env:
+      EXR_TRACK: ${{ matrix.track }}
+      EXR_DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: checked-beta-${{ github.sha }}
+          path: dist
+      - name: Verify exact install bytes against the independent build job
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          [[ "$EXR_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          test "$(cut -d' ' -f1 dist/SHA256SUMS.txt)" = "$EXR_DIGEST"
+          mkdir -p "$RUNNER_TEMP/revamped-evidence"
+          cp dist/SHA256SUMS.txt "$RUNNER_TEMP/revamped-evidence/"
+      - name: Prepare dedicated Linux desktop
         run: |
           python3 -m venv "$RUNNER_TEMP/rev-py"
           "$RUNNER_TEMP/rev-py/bin/pip" --disable-pip-version-check install 'playwright==1.56.0'
           "$RUNNER_TEMP/rev-py/bin/python" -m playwright install --with-deps chromium
           sudo apt-get install --no-install-recommends -y xvfb xauth xdotool openbox at-spi2-core dbus-x11 x11-utils imagemagick tesseract-ocr tesseract-ocr-eng python3-pil
-      - name: Exercise actual release ZIP on the live site
+      - name: Exercise the single scenario on the live site
         run: |
           py="$RUNNER_TEMP/rev-py/bin/python"
-          browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
-          export EXR_PY="$py" EXR_BROWSER="$browser"
-          dbus-run-session -- xvfb-run -a bash -c 'openbox >"$RUNNER_TEMP/rev-openbox.log" 2>&1 & exec "$EXR_PY" tests/acceptance/live.py --extension dist/*.zip --browser "$EXR_BROWSER" --output "$RUNNER_TEMP/revamped-evidence" --headed'
-      - name: Check reusable components against the live host
-        if: ${{ !cancelled() }}
-        run: |
-          py="$RUNNER_TEMP/rev-py/bin/python"
-          browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
-          export EXR_PY="$py" EXR_BROWSER="$browser"
-          dbus-run-session -- xvfb-run -a bash -c 'openbox >"$RUNNER_TEMP/rev-components-openbox.log" 2>&1 & exec "$EXR_PY" tests/keyboard_components_live.py --extension extension --browser "$EXR_BROWSER" --output "$RUNNER_TEMP/revamped-keyboard-evidence" --headed'
-      - name: Keep disposable acceptance evidence
+          export EXR_PY="$py"
+          EXR_BROWSER=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          export EXR_BROWSER
+          if [ "$EXR_TRACK" = components ]; then
+            python3 -m zipfile -e dist/*.zip "$RUNNER_TEMP/checked-extension"
+          fi
+          dbus-run-session -- xvfb-run -a bash -c '
+            openbox >"$RUNNER_TEMP/rev-openbox.log" 2>&1 &
+            if [ "$EXR_TRACK" = components ]; then
+              exec "$EXR_PY" tests/keyboard_components_live.py --extension "$RUNNER_TEMP/checked-extension" --browser "$EXR_BROWSER" --output "$RUNNER_TEMP/revamped-evidence" --headed
+            else
+              exec "$EXR_PY" tests/acceptance/live.py --track "$EXR_TRACK" --extension dist/*.zip --browser "$EXR_BROWSER" --output "$RUNNER_TEMP/revamped-evidence" --headed
+            fi'
+      - name: Keep this VM's disposable evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: acceptance-${{ github.sha }}
-          # A browser profile can contain tokens. Never upload one, HARs or dumps.
+          name: acceptance-${{ matrix.track }}-${{ github.sha }}
+          # Allow only generated test receipts, synthetic screenshots, and the checksum.
           path: |
             ${{ runner.temp }}/revamped-evidence/observations.json
+            ${{ runner.temp }}/revamped-evidence/SHA256SUMS.txt
             ${{ runner.temp }}/revamped-evidence/*.png
             ${{ runner.temp }}/revamped-evidence/screenshots/*.png
-            ${{ runner.temp }}/revamped-keyboard-evidence/observations.json
-            dist/SHA256SUMS.txt
+          if-no-files-found: warn
+          retention-days: 7
+  aggregate:
+    name: Verify all independent receipts
+    needs: [build, installed]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: acceptance-*-${{ github.sha }}
+          path: receipts
+          merge-multiple: false
+      - name: Reconcile which scenarios really passed
+        env:
+          EXR_DIGEST: ${{ needs.build.outputs.digest }}
+        run: python3 scripts/aggregate-acceptance.py receipts ${{ github.sha }} "$EXR_DIGEST" result.json
+      - name: Keep the combined machine-readable verdict
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: acceptance-summary-${{ github.sha }}
+          path: result.json
           if-no-files-found: warn
           retention-days: 7

@@ -4,6 +4,8 @@
 
 Download the extension ZIP from the [release page](https://github.com/K0g1/Excalidraw-Revamped/releases), then extract it. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and select the directory containing `manifest.json`. Reload your Excalidraw tab. Chrome's [installation walkthrough](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) shows the same buttons.
 
+**Browser support:** The manifest requires desktop Chrome 120 or later; that is an installation minimum, not a promise that every Chrome version or OS was tested. The [verification record](VERIFICATION.md) identifies the actual browser used for each installed test. Safari, Firefox, and mobile Chrome are not supported.
+
 **To update:** finish saving open boards, close those tabs, and back up your working folder. Extract the new release into the **same extension directory** (replace the old contents; don't overlay leftover files). Click **Reload** on its card on `chrome://extensions`, then reopen Excalidraw. Moving an unpacked extension can change its extension ID; Chrome may ask you to select your workspace again. The drawings stay on disk.
 
 **To uninstall:** first resolve or export any unsaved edits. Remove the extension on `chrome://extensions`. Your own `.excalidraw` files remain in their folder. Removing Chrome extension data can also remove its remembered directory permissions, preferences, and other browser-only state.

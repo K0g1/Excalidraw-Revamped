@@ -57,12 +57,14 @@ extension/workspace-picker.js
 extension/workspace-worker.js
 extension/workspace.js
 scripts/check.py
+scripts/aggregate-acceptance.py
 scripts/make-icons.py
 scripts/package.py
 scripts/publish-release.sh
 scripts/release-gate.py
 scripts/source-manifest.py
 scripts/test_package.py
+scripts/test_aggregate.py
 scripts/test_gate.py
 scripts/test_publish.py
 tests/acceptance/README.md
