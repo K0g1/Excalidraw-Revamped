@@ -186,6 +186,56 @@ def routed_scale(h,drive,target,doc):
     h.select_native(target,[nid]);pg.keyboard.press('Alt+c');h.eventually(lambda:eq(get(h.native_elements(target))[lid]['fontSize'],base[lid]['fontSize']),12)
     restored=get(h.native_elements(target));assert all(eq(restored[nid][k],base[nid][k]) for k in ('x','y','width','height'));readback(h,target,doc)
     return {'nodeWithPreviouslyOrganizedMultiPointEdge':nid,'multiPointEdgesBefore':len(routes),'mixedShapeTextRatio':1.25,'verifiedBindingTargetsAndVisibleEndpoints':True,'nativeUndoRedo':True,'inverseHotkeyAndDiskReadback':True}
+def pane_snapshot(h,target,doc):
+    # These are tiny generated files only. Detect even a rewrite of identical bytes.
+    return {'live':h.native_elements(target),'raw':doc.read_bytes(),'mtimeNs':doc.stat().st_mtime_ns}
+def ready_saved_pane(h,drive,target,doc,tab,phase,unedited_import=False):
+    # Geometry alone permits an ABA race: proportional up/down returns to the
+    # previous coordinates while autosave still owes a new version/nonce. Observe
+    # the active pane's status, exact serialized native elements, and a quiet period
+    # exceeding the 650ms debounce without forcing an artificial write or switch.
+    quiet=.85
+    evidence=drive.r.runtime.setdefault('paneIsolation',{}).setdefault('barriers',{})
+    diagnostic=evidence.setdefault(phase,{'tab':tab,'minimumQuietMs':int(quiet*1000)})
+    stable=[None,0.0]
+    def probe():
+        pg_status=drive.ax.nodes()
+        active=any(n.get('role',{}).get('value')=='tab' and n.get('name',{}).get('value')==tab and
+            any(q['name']=='selected' and q['value']['value'] is True for q in n.get('properties',[])) for n in pg_status)
+        visible=[n.get('name',{}).get('value','') for n in pg_status if n.get('role',{}).get('value')=='button' and n.get('name',{}).get('value','').startswith('Save status: ')]
+        snap=pane_snapshot(h,target,doc)
+        disk_elements=json.loads(snap['raw']).get('elements',[]);full_match=disk_elements==snap['live']
+        # A freshly opened untouched synthetic fixture is intentionally never
+        # rewritten merely to normalize imported metadata (fractional IDs, etc.).
+        expected_import_ids=set(get(disk_elements))==set(get(snap['live']))
+        sig=(hashlib.sha256(snap['raw']).hexdigest(),snap['mtimeNs'])
+        diagnostic.update({'activeTabConfirmed':active,'saveStatus':visible,'nativeElementJSONExactlyMatchesDisk':full_match,'expectedImportedIDs':expected_import_ids,'readOnlyImportBarrier':unedited_import,'sha256':sig[0],'mtimeNs':sig[1]})
+        if not (active and 'Save status: Saved locally' in visible and (full_match or (unedited_import and expected_import_ids))):
+            stable[:]=[None,0.0];return None
+        now=time.monotonic()
+        if stable[0]!=sig:stable[:]=[sig,now]
+        diagnostic['observedQuietMs']=round(1000*(now-stable[1]))
+        return snap if now-stable[1]>=quiet else None
+    try:return h.eventually(probe,14)
+    except Exception as ex:raise AssertionError(('did not observe full native save barrier',phase,diagnostic)) from ex
+    finally:drive.r.flush()
+def isolation_delta(h,doc,prior,after):
+    a,b=prior['live'],after['live'];before=get(a);current=get(b)
+    scalar=[]
+    for eid,old in before.items():
+        if eid not in current:continue
+        new=current[eid]
+        for key in sorted(old.keys()|new.keys()):
+            if old.get(key)!=new.get(key) or (key in old)!=(key in new):
+                def detail(vals):
+                    if key not in vals:return '<missing>'
+                    value=vals[key]
+                    return value if isinstance(value,(int,float,bool)) or value is None else str(value)[:100]
+                scalar.append((eid,key,detail(old),detail(new)))
+    return {'exactNativeElements':a==b,'drawOrderUnchanged':list(before)==list(current),
+        'missingIDs':sorted(before.keys()-current.keys()),'extraIDs':sorted(current.keys()-before.keys()),'changedScalarFields':scalar[:18],
+        'disk':h.race_disk_delta({doc.name:prior['raw']},{doc.name:after['raw']})[doc.name],
+        'diskMtimeNs':[prior['mtimeNs'],after['mtimeNs']]}
 def reopen(h,drive,folder):
     pg,ax=drive.pg,drive.ax;ax.click('Split view','button')
     h.opened(pg,ax,folder,'Beta');h.opened(pg,ax,folder,'Routed map');doc=folder/'Routed map.excalidraw'
@@ -273,7 +323,11 @@ def main():
                     d.cases('primary_organize',lambda:organize(h,d,pg,folder/'Alpha.excalidraw'))
                     d.cases('organize_then_scale_routed_node',lambda:open_routed(h,d,folder))
                     d.cases('primary_resize',lambda:resize(h,d,pg,folder/'Alpha.excalidraw'))
-                    left=h.native_elements(pg);alpha=(folder/'Alpha.excalidraw').read_bytes()
+                    alpha=folder/'Alpha.excalidraw';beta=folder/'Beta.excalidraw'
+                    immediate_unsafely_timed=pane_snapshot(h,pg,alpha)
+                    pre_split=ready_saved_pane(h,d,pg,alpha,'Alpha','alphaBeforeOpeningSplit')
+                    report.runtime['paneIsolation']['afterPrimaryResizeBeforeAndAfterQuietBarrier']=isolation_delta(h,alpha,immediate_unsafely_timed,pre_split)
+                    report.flush()
                     ax.click('Split view','button');ax.find('Open in other pane','dialog');ax.click('Beta','button',18)
                     def secondary_frame():
                         # Pump synchronous Playwright's event transport before reading
@@ -283,12 +337,25 @@ def main():
                     right=h.eventually(secondary_frame,22);h.await_native(right)
                     h.eventually(lambda:set(get(h.native_elements(right)))==set(get(h.stand(folder/'Beta.excalidraw')['elements'])),14)
                     right.locator('canvas.interactive').first.click(position={'x':115,'y':110},force=True)
-                    d.cases('secondary_organize',lambda:organize(h,d,right,folder/'Beta.excalidraw','B-'))
-                    d.cases('secondary_resize',lambda:resize(h,d,right,folder/'Beta.excalidraw','B-'))
+                    ready_saved_pane(h,d,right,beta,'Beta','betaAfterOpeningSplit',unedited_import=True)
+                    before_right=pane_snapshot(h,pg,alpha)
+                    report.runtime['paneIsolation']['splitSetup']=isolation_delta(h,alpha,pre_split,before_right)
+                    report.flush()
+                    d.cases('secondary_organize',lambda:organize(h,d,right,beta,'B-'))
+                    d.cases('secondary_resize',lambda:resize(h,d,right,beta,'B-'))
                     def isolate():
-                        assert same_geom(h.native_elements(pg),left);assert alpha==(folder/'Alpha.excalidraw').read_bytes()
-                        for name in ['Alpha','Beta']:assert h.stand(folder/(name+'.excalidraw'))['appState']['mapQAVersion']=='retained-1'
-                        return {'primaryUnchangedDuringSecondaryEdits':True,'unknownSceneFieldPreserved':True}
+                        beta_done=ready_saved_pane(h,d,right,beta,'Beta','betaAfterSecondaryEdits')
+                        alpha_done=pane_snapshot(h,pg,alpha)
+                        info=report.runtime['paneIsolation']
+                        info['duringSecondaryEdits']=delta=isolation_delta(h,alpha,before_right,alpha_done)
+                        info['preservedUnknownAppState']={path.name:json.loads(snap['raw']).get('appState',{}).get('mapQAVersion') for path,snap in ((alpha,alpha_done),(beta,beta_done))}
+                        report.flush()
+                        split=info['splitSetup']
+                        assert split['exactNativeElements'] and split['disk']['exact'],('opening Split changed settled primary native content or disk bytes',split['changedScalarFields'][:3],split['disk'])
+                        assert delta['exactNativeElements'],('right-side edit changed left native scene/order',delta['changedScalarFields'][:4],delta['missingIDs'],delta['extraIDs'])
+                        assert delta['disk']['exact'] and before_right['mtimeNs']==alpha_done['mtimeNs'],('right-side edit caused unrelated physical primary write',delta['disk'],delta['diskMtimeNs'])
+                        assert all(v=='retained-1' for v in info['preservedUnknownAppState'].values()),('unknown appState fields lost',info['preservedUnknownAppState'])
+                        return {'primaryUnchangedDuringOpeningSplit':True,'primaryUnchangedDuringSecondaryEdits':True,'leftFileRawDigestAndMtimeExact':True,'unknownSceneFieldPreserved':True}
                     d.cases('panes_isolated',isolate)
                     d.cases('native_multipoint_reopen',lambda:reopen(h,d,folder))
                     d.cases('cancel_inflight_selection',lambda:stale(h,d,folder,'selection'))
