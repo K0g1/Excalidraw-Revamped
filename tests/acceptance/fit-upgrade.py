@@ -302,12 +302,15 @@ class Installed:
             toggle=mgmt.locator('#devMode');toggle.wait_for(state='visible');
             if toggle.get_attribute('aria-pressed')!='true' and toggle.get_attribute('aria-checked')!='true' and not toggle.evaluate('e=>!!e.checked'):
                 toggle.click()
-            item=mgmt.locator('extensions-item').filter(has_text='Excalidraw Revamped');eventually(lambda:card_id(mgmt)==old,9)
-            button=item.locator('#dev-reload-button');button.wait_for(state='visible');assert '0.1.0' in item.inner_text()
+            # chrome://extensions renders the version in a shadow-child span; innerText
+            # on <extensions-item> does not expose that value even when the card is visible.
+            item=mgmt.locator('extensions-item#'+old);item.wait_for(state='visible',timeout=12000);assert item.locator('#name').inner_text().strip()=='Excalidraw Revamped','unexpected extension card name'
+            version=item.locator('#version');version.wait_for(state='visible',timeout=9000);starting=version.inner_text().strip();assert starting=='0.1.0',('wrong pre-upgrade version',starting)
+            button=item.locator('#dev-reload-button');button.wait_for(state='visible');assert item.get_attribute('id')==old,'unexpected pre-upgrade card ID'
             # Replace only a validated, deliberately disposable extension-code directory.
             assert ext.name=='unpacked' and ext.parent.name.startswith('exr-independent-') and not ext.is_symlink()
             tmp=ext.parent/'validated-next';unpack(candidate,tmp,'0.2.0');backup=ext.parent/'old-extension';ext.rename(backup);tmp.rename(ext)
-            button.click();eventually(lambda:'0.2.0' in item.inner_text() and card_id(mgmt)==old,15)
+            button.click();eventually(lambda:version.inner_text(timeout=1500).strip()=='0.2.0' and item.get_attribute('id')==old,15)
             self.r.metadata['actual_upgrade_method']='chrome://extensions, Developer mode, Reload, same unpacked folder in one running browser/profile';self.r.flush()
             mgmt.close(); pg.bring_to_front();pg.reload(wait_until='domcontentloaded',timeout=90000);await_native(pg);pg.locator('#exr-shell').wait_for(state='attached',timeout=18000)
             return {'originalExtensionID':old,'upgradedExtensionID':old,'before':'0.1.0','after':'0.2.0','sameBrowserProcessAndProfile':True}
@@ -410,6 +413,10 @@ def main():
             try:
                 pg=c.pages[0];pg.set_default_timeout(10000);drive=Installed(pg,folder,report)
                 def failed(key):
+                    m=next((t for t in c.pages if t.url.startswith('chrome://extensions')),None)
+                    if m:
+                        m.screenshot(path=str(report.out/('chrome-extension-card-'+key+'.png')),timeout=3500)
+                        it=m.locator('extensions-item#'+(drive.extid or 'missing'));report.runtime['rendered_chrome_extension_card']={'count':it.count(),'name':it.locator('#name').all_text_contents(),'version':it.locator('#version').all_text_contents()};report.flush()
                     drive.capture('failure-'+key);return {'tabs':[urlsplit(p.url).scheme+':'+Path(urlsplit(p.url).path).name for p in c.pages], 'visibleButtons':drive.ax.names(['button'])[:26]}
                 report.onfailure=failed
                 if args.track=='geometry':drive.geometry()
