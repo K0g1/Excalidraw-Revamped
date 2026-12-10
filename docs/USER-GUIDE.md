@@ -52,7 +52,7 @@ Go to **Settings → Customize shortcuts** and search for a command. Activate it
 ## If a save doesn't finish
 
 - **Permission required:** use the offered reconnect action to grant access to the same folder. A directory may have moved, the **Workspace access** tab may have closed, or Chrome may have ended the session. Keep the unsaved drawing open, select the same folder, and approve the browser’s prompt.
-- **File changed elsewhere:** choose **Resolve disk change → Save a separate copy** to keep your canvas and leave the external edit alone. **Load disk version** discards the unsaved canvas changes; use it only when that is what you want. A conflict warning is not a merge.
+- **File changed elsewhere:** choose **Resolve disk change → Save a separate copy** to keep your canvas and leave the external edit alone. **Load disk version** discards the unsaved canvas changes; use it only when that is what you want. Avoid editing the same file in two apps at once. The warning checks for a conflict; it does not merge changes or lock the file across the operating system.
 - **Unsure what was saved?** Wait for the status to settle; then check the file’s modified time in your file manager. Use the original editor’s save/export function to keep an additional copy if you need to close the tab before the problem is resolved.
 - **The extension is missing after a site update:** check that it is enabled, reload the page, and use a normal standalone editor tab. If compatibility controls are unavailable, use the site's normal export rather than relying on autosave.
 

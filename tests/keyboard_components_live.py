@@ -3,21 +3,51 @@
 
 This is a focused harness, not a release installation. It uses a fresh Chrome
 profile and synthetic library files, and never opens an account or an actual
-workspace folder. It exercises the real file chooser entry point (CDP supplies
-the fixture file), extension storage, trusted keyboard events and host scene.
+workspace folder. The headed hosted job uses Chrome's real OS file chooser;
+portability mode uses Playwright's intercepted picker. Both use only the
+synthetic local library and trusted user-like inputs.
 """
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, str(Path(__file__).parent / 'acceptance'))
-from live import Ax, Report, URL, blank, eventually, rectangle
+from live import Ax, Report, URL, blank, eventually, rectangle, x_active
+
+
+def select_native_library(path, receipt, timeout=15):
+    """Respond to the genuine chooser inside the disposable CI X11 display. Never
+    send a fixture path to the webpage, another window, or a persistent profile.
+    """
+    assert os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('DISPLAY')
+    assert path.is_file() and path.parent.name.startswith('exr-keyboard-') and path.name=='shapes.excalidrawlib'
+    seen = receipt.setdefault('native_windows', [])
+
+    def picker():
+        current = x_active()
+        if current and current not in seen and len(seen)<16:
+            seen.append(current)
+        native_title = re.fullmatch(r'(?:Open|Open File|Select(?: a)? File|Choose(?: a)? File|Upload File)', current.get('title',''), re.I)
+        return current if native_title and (current.get('dialog') or current.get('transient')) and re.search(r'chrome|chromium|gtk|portal',current.get('class',''),re.I) else None
+
+    first = eventually(picker, timeout)
+    receipt['verified_picker']={'title':first['title'],'window_class':first['class']}
+    for cmd in [('key','ctrl+l'),('type','--clearmodifiers',str(path)),('key','Return')]:
+        assert picker(), 'The native file chooser is no longer the foreground window.'
+        subprocess.run(['xdotool',*cmd],check=True,timeout=6)
+        time.sleep(.28)
+    time.sleep(.35)
+    if picker():
+        subprocess.run(['xdotool','key','Return'],check=True,timeout=6)
 
 
 def run(args):
@@ -192,28 +222,69 @@ def run(args):
                 assert not any(r['name']==fixture_name for r in rows())
                 return {'renamed_to':name}
 
+            picker_details={}
+            report.runtime['component_import_picker']=picker_details
+            native_picker=(args.headed and os.environ.get('GITHUB_ACTIONS')=='true' and bool(os.environ.get('DISPLAY')))
+            report.onfailure=lambda key: {
+                'active_dom_role':p.evaluate("document.activeElement?.tagName||''"),
+                'document_focused':p.evaluate('document.hasFocus()'),
+                'open_dialogs':ax.names(['dialog']),
+                'native_foreground':x_active() if native_picker else {},
+            }
             def import_fixture():
+                p.bring_to_front()
+                assert eventually(lambda:p.evaluate('document.hasFocus()'), 5), 'The disposable Chromium tab was not focused.'
                 canvas('Control+Alt+Shift+l')
                 ax.find('Import component library','dialog')
                 assert p.evaluate("document.querySelector('[data-exr-key-dialog]').shadowRoot===null")
-                with p.expect_file_chooser() as fc:
-                    p.keyboard.press('Enter')
-                fc.value.set_files(lib)
+                picker_info=dom_file()
+                assert eventually(picker_info, 5), 'The native file input did not gain keyboard focus when the dialog opened.'
+                picker_details['entry']='Trusted Mod+Alt+Shift+L followed by native file input focus'
+                if native_picker:
+                    picker_details['driver']='OS Space; real X11 Chrome file chooser; choose only temporary synthetic library'
+                    subprocess.run(['xdotool','key','space'],check=True,timeout=6)
+                    select_native_library(lib,picker_details)
+                else:
+                    picker_details['driver']='Playwright file chooser intercepted after trusted native Space activation (no installed persistence claim in component mode)'
+                    with p.expect_file_chooser(timeout=8000) as fc:
+                        p.keyboard.press('Space')
+                    fc.value.set_files(lib)
                 hit=eventually(lambda: next((r for r in rows() if r['name']=='External example'),None))
                 assert hit['types']==['rectangle'] and not any(r['name'].startswith('Skip') for r in rows())
                 assert len(ev('RevEditor.getElements()'))==2
-                return {'imported_shapes':hit['types'],'unsafe_embed_omitted':True,'scene_unchanged':True}
+                return {'imported_shapes':hit['types'],'unsafe_embed_omitted':True,'scene_unchanged':True,'driver':picker_details['driver']}
+
+            def dom_file():
+                def has_focus():
+                    if not p.evaluate("document.activeElement?.matches('[data-exr-key-dialog]')"):
+                        return False
+                    field = ax.find(['Choose an Excalidraw library file','Choose File','Browse…'],timeout=2)
+                    node=c.send('DOM.describeNode',{'backendNodeId':field['backendDOMNodeId']})['node']
+                    attr=dict(zip(node.get('attributes',[])[::2],node.get('attributes',[])[1::2]))
+                    picker_details['focused_accessible_control']={
+                        'role':field.get('role',{}).get('value',''),
+                        'tag':node.get('localName',''),
+                        'type':attr.get('type',''),
+                        'ax_focused':next((q.get('value',{}).get('value',False) for q in field.get('properties',[]) if q.get('name')=='focused'),False),
+                    }
+                    if node.get('localName')=='input' and attr.get('type')=='file':
+                        resolved=c.send('DOM.resolveNode',{'backendNodeId':field['backendDOMNodeId']})['object']['objectId']
+                        proof=c.send('Runtime.callFunctionOn',{'objectId':resolved,'functionDeclaration':'function(){return this.getRootNode().activeElement===this;}','returnByValue':True})
+                        return bool(proof.get('result',{}).get('value'))
+                    return bool(picker_details['focused_accessible_control']['ax_focused'])
+                return has_focus
 
             def reload_verify():
                 # Reinitialize the keyboard controller. The release harness uses Chrome storage; component mode uses its explicit fixture.
                 before=rows()
-                assert {r['name'] for r in before}=={renamed,'External example'}
+                assert any(r['name']==renamed for r in before), 'The verified renamed component must survive reinitialization.'
                 ev('RevKeyboard.destroy()')
                 ev(init)
-                assert rows()==before
+                assert sorted(rows(),key=lambda r:r['name'])==sorted(before,key=lambda r:r['name'])
                 return {'persisted_items':len(before)}
 
             def delete():
+                untouched=sorted((r for r in rows() if r['name']!=renamed),key=lambda r:r['name'])
                 canvas('Control+Alt+m')
                 ax.find('Manage components','dialog')
                 p.keyboard.type('renamed 7n3')
@@ -228,14 +299,22 @@ def run(args):
                 p.keyboard.press('Enter')
                 ax.click('Remove component','button')
                 ax.click('Remove “'+renamed+'”','button')
-                remaining=eventually(lambda: (x if len(x:=rows())==1 else None))
-                assert remaining[0]['name']=='External example' and len(ev('RevEditor.getElements()'))==2
+                eventually(lambda:not any(r['name']==renamed for r in rows()))
+                assert sorted(rows(),key=lambda r:r['name'])==untouched and len(ev('RevEditor.getElements()'))==2
                 return {'cancel_protected':True,'confirmed_removed':True,'placed_instances_unaffected':True}
 
             for name,case in [('save_named_component',named_save),('search_and_stamp_component',insert),('rename_component',rename),
                               ('import_standard_library',import_fixture),('persistence_across_keyboard_controller_reinit',reload_verify),
                               ('remove_component_with_confirmation',delete)]:
-                report.run(name,case)
+                ok=report.run(name,case)
+                if not ok and name=='import_standard_library':
+                    # An import failure must not turn verified retention/removal
+                    # into cascading failures. Close only our own web dialog.
+                    try:
+                        if p.evaluate("document.activeElement?.matches('[data-exr-key-dialog]')"):
+                            p.keyboard.press('Escape')
+                    except Exception:
+                        pass
             b.close()
             if browser:
                 browser.close()

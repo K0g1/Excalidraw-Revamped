@@ -54,7 +54,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        track: [split, rich, conflict, permission, workspaces, organize, lifecycle, basic, tabs, performance, components]
+        track: [conflict, organize, workspaces, components, split, rich, permission, lifecycle, basic, tabs, performance]
     env:
       EXR_TRACK: ${{ matrix.track }}
       EXR_DIGEST: ${{ needs.build.outputs.digest }}

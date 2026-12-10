@@ -35,9 +35,20 @@ def locate(im,folder,which):
     title=next((l for l in rows if text(l)=='allowthissitetoeditfiles'),None)
     subtitle=next((l for l in rows if text(l)==norm('Excalidraw Revamped will be able to edit files in '+folder)),None)
     deny=next((l for l in rows if text(l)=='dontallow'),None)
-    if not(title and subtitle and deny):return None
-    ty,sy,dy=(min(v[2] for v in l) for l in (title,subtitle,deny))
-    if not(35<ty<sy<dy<min(h//2,350) and dy-ty<146):return None
+    if not(title and deny):return None
+    ty,dy=(min(v[2] for v in l) for l in (title,deny));title_left=min(x[1] for x in title);title_bottom=max(x[2]+x[4] for x in title)
+    if not(35<ty<title_bottom<dy<min(h//2,350) and dy-ty<146):return None
+    if not subtitle:
+        # Chromium wraps a literal hyphenated folder name (e.g. other-boards)
+        # onto two lines. Read the full body bounded between the two separately
+        # recognized native controls, then require the SAME exact sentence.
+        zone=im.crop((max(0,title_left-9),title_bottom+3,min(w,title_left+428),dy-18))
+        if zone.width<70 or zone.height<12:return None
+        zone=zone.resize((zone.width*2,zone.height*2));out=io.BytesIO();zone.save(out,format='PNG')
+        body=norm(command(['tesseract','stdin','stdout','--psm','6'],out.getvalue()).decode())
+        if body!=norm('Excalidraw Revamped will be able to edit files in '+folder):return None
+    else:
+        if not(ty<min(v[2] for v in subtitle)<dy):return None
     dl=min(v[1] for v in deny);dr=max(v[1]+v[3] for v in deny);db=max(v[2]+v[4] for v in deny);middle=(dy+db)//2
     if not(15<dr-dl<150):return None
     # Find a solid blue affirmative control to the right of Don't Allow at
