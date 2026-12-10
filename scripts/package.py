@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import hashlib
+from html.parser import HTMLParser
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -25,6 +26,14 @@ class InvalidPackage(ValueError):
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise InvalidPackage(message)
+
+class PageAssets(HTMLParser):
+    def __init__(self):
+        super().__init__();self.urls=[]
+    def handle_starttag(self, tag, attrs):
+        a=dict(attrs)
+        if tag=='script' and 'src' in a:self.urls.append(a['src'])
+        if tag=='link' and 'stylesheet' in str(a.get('rel','')).lower().split() and 'href' in a:self.urls.append(a['href'])
 
 @dataclass(frozen=True)
 class Result:
@@ -79,7 +88,11 @@ def validate(root: Path = EXT) -> Result:
         require(fp.is_file() and fp.suffix.lower() in allowed_extensions, f'unexpected file in extension: {rel}')
         data = fp.read_bytes(); require(bool(data), f'empty package file: {rel}')
         if fp.suffix == '.html':
-            require(not re.search(rb'<script\s[^>]*src\s*=\s*[\"\']\s*(?:https?:|//)', data,re.I), f'remote code not allowed: {rel}')
+            parser=PageAssets();parser.feed(data.decode('utf-8'))
+            for url in parser.urls:
+                require(isinstance(url,str) and url and ':' not in url and not url.startswith(('/', '.')) and '..' not in PurePosixPath(url).parts and '\\' not in url, f'remote code or unsafe local resource: {rel}')
+                ref=fp.parent/url
+                require(ref.is_file() and not ref.is_symlink(),f'missing HTML dependency: {rel} -> {url}')
         if fp.suffix in {'.js','.css','.html','.svg','.json'}: data.decode('utf-8')
         payload.append((rel,data))
     for size, name in icons.items():

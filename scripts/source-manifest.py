@@ -35,6 +35,7 @@ editor-deps/notices/LIBERATION-SANS-OFL.txt
 editor-deps/notices/OFL-1.1.txt
 extension/app.js
 extension/editor-core.js
+extension/editor-asset-path.js
 extension/editor-main.js
 extension/editor-pane.css
 extension/editor-pane.html
@@ -60,13 +61,16 @@ scripts/publish-release.sh
 scripts/release-gate.py
 scripts/source-manifest.py
 scripts/test_package.py
+scripts/test_gate.py
 tests/acceptance/README.md
 tests/acceptance/live.py
 tests/acceptance/native_component.py
+tests/acceptance/native_prompt.py
 tests/acceptance/visual_component.py
 tests/editor-live.py
 tests/keyboard.test.mjs
 tests/workspace.test.cjs
+tests/workspace-rpc.test.cjs
 tests/workspace-browser.cjs
 tests/ui_browser.py
 '''.split()
@@ -76,6 +80,12 @@ docs/media/workspace-light.png
 docs/media/workspace-dark.png
 docs/media/onboarding.png
 docs/VERIFICATION.md
+tests/editor-evidence.json
+tests/acceptance/evidence/first-installed-run.json
+tests/acceptance/evidence/native-components.json
+tests/acceptance/evidence/visual-components.json
+tests/acceptance/evidence/pre-fix-held-arrows.json
+tests/workspace-evidence.json
 tests/editor.test.cjs
 tests/editor.test.mjs
 tests/ui.test.cjs

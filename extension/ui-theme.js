@@ -1,6 +1,7 @@
 /* Extension interface styles. Kept in the isolated world; no remote fonts or assets. */
-(() => { 'use strict';
-window.RevTheme = `
+(() => {
+  "use strict";
+  window.RevTheme = `
 :host{all:initial;color-scheme:light;--bg:#fff;--canvas:#fbfafc;--ink:#1b1b1f;--sub:#606069;--line:#e7e6eb;--wash:#f3f2f5;--lav:#ece9ff;--brand:#6965db;--brandfg:#48439c;--danger:#a12a38;--ease:130ms;--shadow:0 8px 32px #17162319,0 1px 4px #17162314;position:fixed;inset:0;pointer-events:none;z-index:1100;font:14px/1.45 Assistant,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink)}
 :host([data-theme=dark]){color-scheme:dark;--bg:#242328;--canvas:#1f1e23;--ink:#f1eff5;--sub:#b5b2bb;--line:#403e47;--wash:#333238;--lav:#413d63;--brand:#a8a5ff;--brandfg:#d3d0ff;--danger:#ffb4c0;--shadow:0 8px 32px #0005,0 1px 4px #0003}
 *,*::before,*::after{box-sizing:border-box} [hidden]{display:none!important}

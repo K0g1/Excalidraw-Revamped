@@ -15,8 +15,8 @@
     def('create.'+dir,'Add a shape '+label,'Drawing',dir==='right'?'Mod+Enter':'');
     def('branch.'+dir,'Add a connected shape '+label,'Drawing','Mod+'+arrow);
     def('walk.'+dir,'Follow the diagram '+label,'Navigation','Alt+'+arrow);
-    for (const [prefix,text,mod] of [['move','Move',''],['coarse','Move by a larger step','Shift+']]) {
-      const id=prefix+'.'+dir;def(id,text+' '+dir,'Movement',mod+arrow);directionIds.set(id,{dir,coarse:prefix==='coarse'});
+    for (const [prefix,text,mod] of [['move','Move',''],['coarse','Move by a larger step','Shift+'],['fine','Move by a fine step','Mod+Alt+Shift+']]) {
+      const id=prefix+'.'+dir;def(id,text+' '+dir,'Movement',mod+arrow);directionIds.set(id,{dir,mode:prefix==='move'?'normal':prefix});
     }
   }
   [
@@ -60,10 +60,29 @@
     ['zoomSelection','Zoom to selection','Shift+3'],['find','Find canvas text','Mod+F'],['stats','Show element dimensions','Alt+/'],
     ['grid','Toggle grid',"Mod+'"],['zen','Toggle zen mode','Alt+Z'],['snap','Toggle snapping','Alt+S'],['view','Toggle view mode','Alt+R'],
   ];
+  // Confirmed against the live editor's Help dialog and toolbar tooltips.
+  // Each numeric alias gets its own row so changing one needn't change the other.
+  const toolsNative=[['hand','Hand','H'],['select','Selection','V','1'],['rect','Rectangle','R','2'],
+    ['diamond','Diamond','D','3'],['ellipse','Ellipse','O','4'],['arrow','Arrow','A','5'],
+    ['line','Line','L','6'],['draw','Freehand','P','7'],['text','Text','T','8'],
+    ['sticky','Sticky note','N'],['image','Insert an image','9'],['erase','Eraser','E','0'],
+    ['frame','Frame','F'],['laser','Laser pointer','K'],['bucket','Bucket fill','B'],
+    ['shapeDraw','Draw to shape','Shift+X'],['color','Pick color from the canvas','I']];
+  for(const [name,label,key,alt] of toolsNative){
+    def('tool.'+name,label,'Native tools',key,{native:key});nativeDefaults.set(key,'tool.'+name);
+    if(alt){def('tool.'+name+'.alternate',label+' (alternate)','Native tools',alt,{native:alt});nativeDefaults.set(alt,'tool.'+name+'.alternate');}
+  }
+  native.push(['strokePicker','Open stroke colour picker','S'],['fillPicker','Open background colour picker','G'],
+    ['fontPicker','Open font picker','Shift+F'],['colourStroke','Pick stroke colour on canvas','Shift+S'],['colourFill','Pick fill colour on canvas','Shift+G'],
+    ['wrap','Wrap or unwrap selection','W'],['textAuto','Toggle text auto-resizing','','Alt+W'],
+    ['theme','Switch native light/dark theme','Mod+Alt+T','Alt+Shift+D'],['nativePalette','Open native command palette','Mod+Shift+P'],
+    ['pageUp','Pan one page up','PageUp'],['pageDown','Pan one page down','PageDown'],
+    ['pageLeft','Pan one page left','Shift+PageUp'],['pageRight','Pan one page right','Shift+PageDown'],
+    ['plainPaste','Paste unformatted text','Mod+Shift+V'],['editPoints','Edit selected line or arrow points','','Mod+Enter']);
   for (const [id,title,key,host=key] of native){def('native.'+id,title,'Native editor',key,{native:host});nativeDefaults.set(key,'native.'+id);}
   let settings={...defaults}, overrides={}, records=[], byId=new Map(), keyMap=new Map(), options={}, mounted=false;
   let raf=0,motion=null,busy=Promise.resolve(), overlay=null, ring=null, syncVersion=0;
-  let loaded=false,typeBadge=null;
+  let loaded=false,typeBadge=null,activeRun=null;
   const triggers=new WeakSet(), states=new Map(), held=new Map();
   function state(p){if(!states.has(p))states.set(p,{focus:null,previous:null,marks:[],selectMode:false,view:null,box:null,raf:0,anim:0});return states.get(p);}
   const pane=()=>options.getPane?.()||'primary', ed=()=>W.RevEditor;
@@ -101,7 +120,7 @@
     records=[];byId=new Map();keyMap=new Map();
     for(const rec of [...base,...(options.appCommands||[])]){
       if(!rec||typeof rec.id!=='string'||byId.has(rec.id))continue;
-      const original=rec.id.startsWith('coarse.')?settings.coarseModifier+'+Arrow'+names[rec.id.split('.')[1]]:rec.defaultBinding; const r={...rec,defaultBinding:norm(original||'')};let explicit=Object.hasOwn(overrides,r.id);
+      const kind=rec.id.split('.')[0];const original=(kind==='coarse'||kind==='fine')?settings[kind+'Modifier']+'+Arrow'+names[rec.id.split('.')[1]]:rec.defaultBinding; const r={...rec,defaultBinding:norm(original||'')};let explicit=Object.hasOwn(overrides,r.id);
       try{r.binding=explicit?norm(overrides[r.id]):r.defaultBinding;}catch{r.binding=r.defaultBinding;}
       records.push(r);byId.set(r.id,r);
       if(r.binding&&!keyMap.has(r.binding))keyMap.set(r.binding,r);
@@ -127,7 +146,7 @@
     else{overrides={};settings={...defaults};}reindex();persist();signal();return {ok:true};}
   function configure(patch){try{const next=applySettings(patch,true);
     if(patch.coarseModifier||patch.fineModifier){for(const mod of [next.coarseModifier,next.fineModifier])for(const dir of Object.keys(dirs)){
-      const candidate=norm(mod+'+Arrow'+names[dir]),other=records.find(r=>r.binding===candidate&&!r.id.startsWith('coarse.'));
+      const candidate=norm(mod+'+Arrow'+names[dir]),other=records.find(r=>r.binding===candidate&&!r.id.startsWith('coarse.')&&!r.id.startsWith('fine.'));
       if(other)throw Error(display(candidate)+' is already used by '+other.label+'. Rebind it first.');}}
     settings=next;reindex();persist();signal();return {ok:true};}catch(e){return {ok:false,error:e.message};}}
   const storageChanged=(changes,area)=>{if(area==='local'&&changes[KEY])accept(changes[KEY].newValue||{});};
@@ -171,22 +190,13 @@
     if(modal&&modal.getClientRects().length&&!modal.closest('[hidden],[inert],[aria-hidden="true"]'))return false;
     return true;
   }
-  function modifiedMove(e,k){
-    if(!k||e.repeat)return null;const parts=k.split('+'), key=parts.pop(), modifiers=parts.join('+');
-    if(modifiers!==settings.fineModifier&&modifiers!==settings.coarseModifier)return null;
-    const mapped=keyMap.get(key);if(!mapped||!directionIds.has(mapped.id)||directionIds.get(mapped.id).coarse)return null;
-    return {id:mapped.id,mode:modifiers===settings.fineModifier?'fine':'coarse'};
-  }
   function keyDown(e){
     if(!canHandle(e))return;
     const k=chord(e);if(!k)return;
     if(typeBadge&&k!==byId.get('convert')?.binding){if(k==='Escape'){closeType();e.preventDefault();e.stopImmediatePropagation();return;}closeType();}
-    let r=keyMap.get(k),m=null;
-    // Explicit chords always win. Modified movement uses an unclaimed chord,
-    // so the default Alt+Shift+Arrow tab shortcuts and native commands survive.
-    if(!r&&e.code!==''){m=modifiedMove(e,k);if(m)r=byId.get(m.id);}
+    const r=keyMap.get(k);
     if(!r){
-      if(nativeDefaults.has(k)&&byId.get(nativeDefaults.get(k))?.binding!==k){e.preventDefault();e.stopImmediatePropagation();}
+      if(k&&nativeDefaults.has(k)&&byId.get(nativeDefaults.get(k))?.binding!==k){e.preventDefault();e.stopImmediatePropagation();}
       return;
     }
     const p=pane(),s=state(p);
@@ -198,7 +208,7 @@
     e.preventDefault();e.stopImmediatePropagation();
     if(directionIds.has(r.id)){
       if(e.repeat||held.has(e.code||e.key))return;
-      const d=directionIds.get(r.id);startMove(e.code||e.key,d.dir,p,m?.mode||(d.coarse?'coarse':'normal'));return;
+      const d=directionIds.get(r.id);startMove(e.code||e.key,d.dir,p,d.mode);return;
     }
     if(e.repeat)return;
     run(r.id,p).catch(err=>notice(err.message||String(err)));
@@ -212,15 +222,16 @@
     let a=ed()?.getElements?await ed().getElements(p):(await ed().getScene(p)).elements;
     const result=(a?.elements||a||[]).filter(e=>!e.isDeleted);
     if(forNavigation&&sceneUnsub&&generation===(s.generation||0))s.memo=result;return result;};
-  const cmd=(p,data)=>{if(data.type==='patch'||data.type==='translate'){const s=state(p);s.memo=null;s.generation=(s.generation||0)+1;}return Promise.resolve(ed()?.command(p,data)).then(result=>{if(result===false||result?.ok===false)throw Error(result?.error||'The editor could not apply the change.');return result;});};
+  const cmd=(p,data)=>{if(activeRun?.p===p&&activeRun.epoch!==(state(p).boardEpoch||0))return Promise.reject(Error('The board changed; the previous command was cancelled.'));
+    if(data.type==='patch'||data.type==='translate'){const s=state(p);s.memo=null;s.generation=(s.generation||0)+1;}return Promise.resolve(ed()?.command(p,data)).then(result=>{if(result===false||result?.ok===false)throw Error(result?.error||'The editor could not apply the change.');return result;});};
   function vector(values){let x=0,y=0;for(const t of values){const d=dirs[t.dir];x+=d[0];y+=d[1];}
     x=Math.sign(x);y=Math.sign(y);const n=Math.hypot(x,y);return n?[x/n,y/n]:[0,0];}
   function startMove(code,dir,p,mode){
     const now=performance.now();if(motion&&motion.p!==p)releaseAll();
     held.set(code,{dir,mode});const newGesture=!motion;
-    if(newGesture){motion={p,start:now,last:now,dx:0,dy:0,active:true,first:true,pending:false,wasTicked:false,ending:false,step:0};
+    if(newGesture){motion={p,epoch:state(p).boardEpoch||0,start:now,last:now,dx:0,dy:0,active:true,first:true,pending:false,wasTicked:false,ending:false,step:0};
       const m=motion;busy=busy.catch(()=>{}).then(async()=>{
-        const s=state(p),v=viewData(await ed().getView(p));s.view=v;
+        const s=state(p),v=viewData(await ed().getView(p));if((s.boardEpoch||0)!==m.epoch)return;s.view=v;
         if(v.editing||v.editingElementId||v.viewModeEnabled)return;
         m.ids=selection(v);if(!m.ids.length&&s.focus)m.ids=[s.focus];
         if(!m.ids.length)return;
@@ -245,7 +256,7 @@
     m.wasTicked=true;drain(m).catch(err=>{notice(err.message);releaseAll();});raf=rafFn(t2=>tick(t2,m));
   }
   async function drain(m){
-    if(!m.started||m.pending||m.ended)return m.flight;
+    if(m.epoch!==(state(m.p).boardEpoch||0)){m.ended=true;return;}if(!m.started||m.pending||m.ended)return m.flight;
     m.pending=true;m.flight=(async()=>{
       do{const dx=m.dx,dy=m.dy;m.dx=0;m.dy=0;
         if(dx||dy){await cmd(m.p,{type:'translate',ids:m.ids,dx,dy,phase:'move'});
@@ -379,7 +390,13 @@
   const readActions=new Set(['focus.first','focus.next','focus.previous','focus.part','focus.forward','focus.back','focus.islandNext','focus.islandPrevious','focus.clear','focus.properties']);
   function run(id,p=pane()){
     const r=byId.get(id);if(!r)return Promise.reject(Error('Unknown command.'));if(id!=='convert')closeType();
-    finishMotion();held.clear();const task=busy.catch(()=>{}).then(()=>perform(r,p));busy=task.catch(()=>{});return task;
+    finishMotion();held.clear();
+    // A workspace command may open a palette and call run() itself. It must
+    // not await that nested call while holding the serialized canvas queue.
+    if(!base.some(e=>e.id===id))return Promise.resolve().then(()=>options.onAppCommand?.(id,{pane:p}));
+    const epoch=state(p).boardEpoch||0;const task=busy.catch(()=>{}).then(async()=>{
+      if(epoch!==(state(p).boardEpoch||0))return false;activeRun={p,epoch};
+      try{return await perform(r,p);}finally{activeRun=null;}});busy=task.catch(()=>{});return task;
   }
   async function perform(r,p){
     const id=r.id;
@@ -440,7 +457,7 @@
     }
     if(kind==='components'){return arg==='add'?saveComponent(p,els,selection(v).length?selection(v):targets.map(e=>e.id)):pickComponent(p,v);}
     if(directionIds.has(id)){
-      const item=directionIds.get(id),delta=(item.coarse?settings.coarseStep:settings.step),[x,y]=dirs[item.dir],ids=targets.map(e=>e.id);
+      const item=directionIds.get(id),delta=(item.mode==='coarse'?settings.coarseStep:item.mode==='fine'?settings.fineStep:settings.step),[x,y]=dirs[item.dir],ids=targets.map(e=>e.id);
       if(!ids.length)return false;await cmd(p,{type:'translate',ids,dx:0,dy:0,phase:'start'});await cmd(p,{type:'translate',ids,dx:x*delta,dy:y*delta,phase:'move'});await cmd(p,{type:'translate',ids,dx:0,dy:0,phase:'end'});return true;
     }
     if(!targets.length)return false;
@@ -489,7 +506,8 @@
     const punc={',':'Comma','.':'Period','/':'Slash',';':'Semicolon',"'":'Quote','-':'Minus','=':'Equal','[':'BracketLeft',']':'BracketRight','\\':'Backslash','`':'Backquote'};
     const code=/^[A-Z]$/.test(key)?'Key'+key:/^\d$/.test(key)?'Digit'+key:(punc[key]||key);
     for(const type of ['keydown','keyup']){
-      const event=new KeyboardEvent(type,{key:parts.includes('Shift')&&lower.length===1?lower.toUpperCase():lower,code,bubbles:true,cancelable:true,composed:true,
+      const shifted={'1':'!','2':'@','3':'#','4':'$','5':'%','6':'^','7':'&','8':'*','9':'(','0':')',',':'<','.':'>','/':'?',';':':',"'":'"','-':'_','=':'+','[':'{',']':'}','\\':'|','`':'~'};
+      const event=new KeyboardEvent(type,{key:parts.includes('Shift')&&lower.length===1?(shifted[lower]||lower.toUpperCase()):lower,code,bubbles:true,cancelable:true,composed:true,
         altKey:parts.includes('Alt'),shiftKey:parts.includes('Shift'),metaKey:parts.includes('Meta')||(isMac()&&parts.includes('Mod')),ctrlKey:parts.includes('Ctrl')||(!isMac()&&parts.includes('Mod'))});
       triggers.add(event);t.dispatchEvent(event);
     }return true;
@@ -566,7 +584,7 @@
   }
   reindex();
   const API=Object.freeze({init,destroy,commands:()=>records.map(({id,label,category,binding,defaultBinding})=>({id,label,category,binding,defaultBinding})),bind,reset,configure,
-    prefs:()=>({...settings}),chord,display,run,clearFocus:(p=pane())=>{clearRing(p);const s=state(p);s.marks=[];s.selectMode=false;s.view=null;s.memo=null;s.generation=(s.generation||0)+1;},
+    prefs:()=>({...settings}),chord,display,run,clearFocus:(p=pane())=>{if(motion?.p===p)releaseAll();closeDialog();clearRing(p);const s=state(p);s.boardEpoch=(s.boardEpoch||0)+1;s.marks=[];s.selectMode=false;s.view=null;s.memo=null;s.generation=(s.generation||0)+1;},
     defaults:()=>({...defaults}),flush:()=>Promise.all([busy,persistence]),
     search:(q='')=>records.filter(r=>(r.label+' '+r.category+' '+r.binding).toLowerCase().includes(q.toLowerCase())).map(r=>r.id)});
   W.RevKeyboard=API;

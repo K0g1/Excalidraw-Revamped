@@ -7,14 +7,13 @@ const PAGE=chrome.runtime.getURL("workspace-picker.html");
 const EXPIRY=15*60*1000;
 let dbPromise;
 function database(){return dbPromise||(dbPromise=Database.open().catch(e=>{dbPromise=null;throw e;}));}
-const knownId = value=>typeof value==="string"&&/^[a-f0-9-]{36}$/i.test(value);
+const knownId = value=>typeof value==="string"&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value);
 function tabNumber(s){return Number.isInteger(s?.tab?.id)&&s.tab.id>=0;}
 function trustedSite(sender){
   if(sender?.id!==chrome.runtime.id||!tabNumber(sender)||sender.frameId!==0)return false;
   try {
     const u=new URL(sender.url);
-    return u.origin==="https://excalidraw.com" && u.pathname==="/" && !u.hash &&
-      ![...u.searchParams.keys()].some(k=>/^(?:room|url|json|scene|s|addLibrary|embed|library)$/i.test(k));
+    return u.origin==="https://excalidraw.com" && u.pathname==="/" && !u.hash && !u.search;
   }catch{return false;}
 }
 function trustedPicker(sender){
@@ -26,7 +25,7 @@ async function ping(r){
   const filter=r.sourceDoc?{documentId:r.sourceDoc}:{frameId:0};
   try{await chrome.tabs.sendMessage(r.sourceTab,{type:PICK,finished:true,ticket:r.ticket},filter);}catch{}
 }
-async function beginPick(db,source,id,[mode,ticket]) {
+async function startPicker(db,source,id,[mode,ticket]) {
   if(!["pick","permission"].includes(mode)||!knownId(ticket))throw fault("INVALID_PATH","Invalid folder request.");
   if(mode==="permission"&&(!knownId(id)||!await db.get("roots",id)))throw fault("NOT_FOUND","Unknown workspace.");
   // Only tickets tied to the initiating document can be retrieved. Store identifiers, never scenes or handles.
@@ -46,6 +45,13 @@ async function beginPick(db,source,id,[mode,ticket]) {
     r.pickerTab=t.id;await db.put("tickets",ticket,r);
   }catch(e){await db.del("tickets",ticket);throw e;}
   return {ticket};
+}
+const startingPickers=new Set();
+async function beginPick(db,source,id,args){
+  const key=source.tab.id+":"+String(source.documentId||"");
+  if(startingPickers.has(key))throw fault("BUSY","A folder picker is already opening.");
+  startingPickers.add(key);
+  try{return await startPicker(db,source,id,args);}finally{startingPickers.delete(key);}
 }
 const actions=new Set(["workspaces","list","search","read","save","changed","createFile","createFolder","rename","move","duplicate","remove","saveCopy","listTrash","restore","getMeta","setMeta"]);
 let sessionPromise;

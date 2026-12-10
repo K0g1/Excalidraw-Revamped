@@ -43,7 +43,7 @@ Open one board, then use **Split view** to pick a different board for the second
 
 On an open board, **Alt+Enter** focuses the first visible element. **Alt+Arrow** navigates spatially; **Cmd+Arrow** on macOS or **Ctrl+Arrow** on Windows/Linux creates a connected shape. Hold two perpendicular move arrows together for a diagonal. These are canvas commands, not text-editing commands; click or focus the drawing first. Some browser or OS shortcuts cannot be intercepted, so remap a conflict rather than depending on a reserved key.
 
-Go to **Settings → Customize shortcuts** and search for a command. Activate its current binding, press the replacement combination, then read the conflict message if another command uses it. Escape cancels recording. Reset an individual binding or use **Restore all defaults** for shortcuts and movement settings together. In **Settings**, tune move/resize increments, fine/coarse modifiers, hold delay, speed, acceleration, and transition duration. Turn off **Animate navigation** if you prefer immediate jumps.
+Go to **Settings → Customize shortcuts** and search for a command. Activate its current binding, press the replacement combination, then read the conflict message if another command uses it. Escape cancels recording. You can also type a chord or clear the assigned shortcut in the binding editor. Reset an individual binding or use **Restore all defaults** for shortcuts and movement settings together. In **Settings**, tune move/resize increments, fine/coarse modifiers, hold delay, speed, acceleration, and transition duration. Turn off **Animate navigation** if you prefer immediate jumps.
 
 ## If a save doesn't finish
 
@@ -52,7 +52,7 @@ Go to **Settings → Customize shortcuts** and search for a command. Activate it
 - **Unsure what was saved?** Wait for the status to settle; then check the file’s modified time in your file manager. Use the original editor’s save/export function to keep an additional copy if you need to close the tab before the problem is resolved.
 - **The extension is missing after a site update:** check that it is enabled, reload the page, and use a normal standalone editor tab. If compatibility controls are unavailable, use the site's normal export rather than relying on autosave.
 
-The workspace has a 192 MiB per-board safety limit. Leave a larger board in the ordinary Excalidraw editor rather than assuming this extension will save it. Deleting a board is not the same thing as closing its tab. Keep backups of important boards even with local autosave enabled. Other apps and sync tools can change the same files outside the extension.
+If clearing or importing a scene would replace the whole drawing, review the replacement prompt before proceeding. A complete replacement is treated differently from an ordinary edit; the existing board is not silently overwritten. The workspace has a 192 MiB per-board safety limit. Leave a larger board in the ordinary Excalidraw editor rather than assuming this extension will save it. Deleting a board is not the same thing as closing its tab. Keep backups of important boards even with local autosave enabled. Other apps and sync tools can change the same files outside the extension.
 
 ## What “local” means
 

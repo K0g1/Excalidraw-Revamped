@@ -5,7 +5,15 @@ import {fileURLToPath} from "node:url";
 
 const root=path.dirname(fileURLToPath(import.meta.url)),output=path.resolve(root,"../extension/editor-vendor"),vendor=await fs.mkdtemp(path.join(root,".editor-build-")),dist=path.join(root,"node_modules/@excalidraw/excalidraw/dist/prod");
 await fs.mkdir(vendor,{recursive:true});
-const out=await build({absWorkingDir:root,entryPoints:{pane:"pane.mjs"},bundle:true,platform:"browser",conditions:["production","browser","module"],format:"esm",splitting:true,target:["chrome119"],outdir:vendor,minify:true,treeShaking:true,metafile:true,
+// The upstream font loader always adds a remote esm.sh URL even if local fonts
+// are configured. Keep only the configured, packaged URLs in this offline pane.
+// Pin the source pattern and fail the build rather than silently regressing.
+const offlineFonts={name:"offline-fonts",setup(b){b.onLoad({filter:/[/\\]@excalidraw[/\\]excalidraw[/\\]dist[/\\]prod[/\\]index\.js$/},async({path:file})=>{
+  const js=await fs.readFile(file,"utf8"),remote="return r.push(new URL(o,rs.ASSETS_FALLBACK_URL)),r";
+  if(js.split(remote).length!==2)throw Error("Upstream font loader changed; review local font routing.");
+  return {contents:js.replace(remote,"return r"),loader:"js",resolveDir:path.dirname(file)};
+});}};
+const out=await build({plugins:[offlineFonts],absWorkingDir:root,entryPoints:{pane:"pane.mjs"},bundle:true,platform:"browser",conditions:["production","browser","module"],format:"esm",splitting:true,target:["chrome119"],outdir:vendor,minify:true,treeShaking:true,metafile:true,
   legalComments:"eof",chunkNames:"chunks/[name]-[hash]",assetNames:"assets/[name]-[hash]",loader:{".woff2":"file",".woff":"file",".ttf":"file",".svg":"dataurl",".png":"dataurl"},define:{"process.env.NODE_ENV":'"production"'}});
 await fs.cp(path.join(dist,"fonts"),path.join(vendor,"fonts"),{recursive:true});
 // Use the OFL-licensed Liberation Sans 2.1.5 fallback, not the legacy 1.05 binary.

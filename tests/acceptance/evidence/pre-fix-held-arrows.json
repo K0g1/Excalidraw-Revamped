@@ -1,0 +1,140 @@
+{
+  "metadata": {
+    "mode": "component-only: authentic live origin with isolated fixtures; no loaded MV3, disk picker or permissions",
+    "title": "Excalidraw Whiteboard",
+    "runtime": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.8127.0 Safari/537.36",
+    "source_files": [
+      "editor-core.js",
+      "editor-main.js",
+      "editor.js",
+      "keyboard.js"
+    ]
+  },
+  "runtime": {
+    "1500_element_motion": {
+      "load_ms": 314.0,
+      "sample_count": 44,
+      "p50_ms": 16.700000000000728,
+      "p95_ms": 16.700000000000728,
+      "over_33ms": 0,
+      "viewport": [
+        1250,
+        850
+      ],
+      "scope": "cloud software browser, active key held; not a hardware refresh-rate claim"
+    }
+  },
+  "cases": {
+    "preopt_scene_denied": {
+      "status": "pass",
+      "evidence": true,
+      "elapsed_ms": 0.9
+    },
+    "host_no_workspace_globals": {
+      "status": "pass",
+      "evidence": "undefined:undefined",
+      "elapsed_ms": 1.0
+    },
+    "activate_real_editor": {
+      "status": "pass",
+      "evidence": {
+        "available": true
+      },
+      "elapsed_ms": 2.2
+    },
+    "standard_scene_roundtrip": {
+      "status": "pass",
+      "evidence": {
+        "native_elements": 1,
+        "element_id": "qa-rect-1",
+        "canvas_layers": 2
+      },
+      "elapsed_ms": 5766.3
+    },
+    "keyboard_setup": {
+      "status": "pass",
+      "evidence": {
+        "commands": 96,
+        "selected": {
+          "qa-rect-1": true
+        }
+      },
+      "elapsed_ms": 38.0
+    },
+    "diagonal_Left_Up": {
+      "status": "fail",
+      "error": "(-1, -1)",
+      "elapsed_ms": 1017.4
+    },
+    "diagonal_Left_Down": {
+      "status": "fail",
+      "error": "(-1, 1)",
+      "elapsed_ms": 1001.1
+    },
+    "diagonal_Right_Up": {
+      "status": "fail",
+      "error": "(1, -1)",
+      "elapsed_ms": 999.8
+    },
+    "diagonal_Right_Down": {
+      "status": "fail",
+      "error": "(1, 1)",
+      "elapsed_ms": 1013.4
+    },
+    "native_text_edit_guard": {
+      "status": "pass",
+      "evidence": "abXc",
+      "elapsed_ms": 45.7
+    },
+    "connected_directional_creation": {
+      "status": "pass",
+      "evidence": {
+        "new_elements": 2,
+        "types": [
+          "rectangle",
+          "rectangle",
+          "arrow"
+        ]
+      },
+      "elapsed_ms": 250.1
+    },
+    "remap_conflict_reset": {
+      "status": "pass",
+      "evidence": {
+        "denied": {
+          "ok": false,
+          "conflict": "focus.next",
+          "error": "Already assigned to Focus the next element."
+        },
+        "ok": {
+          "ok": true
+        },
+        "back": {
+          "ok": true
+        }
+      },
+      "elapsed_ms": 2.7
+    },
+    "large_scene_motion": {
+      "status": "pass",
+      "evidence": {
+        "load_ms": 314.0,
+        "sample_count": 44,
+        "p50_ms": 16.700000000000728,
+        "p95_ms": 16.700000000000728,
+        "over_33ms": 0,
+        "viewport": [
+          1250,
+          850
+        ],
+        "scope": "cloud software browser, active key held; not a hardware refresh-rate claim"
+      },
+      "elapsed_ms": 1208.2
+    },
+    "shared_url_fails_closed": {
+      "status": "pass",
+      "evidence": "Refused scene access after nonlocal URL change (no room or real share contacted)",
+      "elapsed_ms": 255.9
+    }
+  }
+}

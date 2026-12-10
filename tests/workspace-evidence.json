@@ -1,0 +1,63 @@
+{
+  "kind": "storage component evidence, not a packaged-extension live-site or native OS picker gate",
+  "dateUTC": "2026-12-10T03:00:31.774986+00:00",
+  "testSources": [
+    "tests/workspace-browser.cjs",
+    "tests/workspace-rpc.test.cjs",
+    "tests/workspace.test.cjs"
+  ],
+  "sha256": {
+    "extension/workspace-core.js": "b396da02af7b9f88f07ed0e93c33431977ca8814c282f1b8da9cd23f8e353c78",
+    "extension/workspace-picker.css": "7b6789bc5d78b02758e55d81161378a77542258c824af33030eb7a11f79118e8",
+    "extension/workspace-picker.html": "11c2828588fa3b00f4cbe2bd0de56bed458201d6794ab299e0148f982fb251ad",
+    "extension/workspace-picker.js": "82b1254d04657716bf6aad13d30a29e59dd1ff63a582e6d9750cca2774dd2298",
+    "extension/workspace-worker.js": "ff86af4b577225ba0192fce2e346c8dedace6191dad97f7f0eb35282bb256de6",
+    "extension/workspace.js": "93c48f27643c98a4ef97af58e5c8a6dc7c59681aef4a081465b65060575b8330"
+  },
+  "unit": {
+    "passed": 17,
+    "failed": 0,
+    "checks": [
+      "accepts only the extension’s top-frame private canvas; rejects shared or other surfaces",
+      "picker tickets are scoped to the creating document and extension tab; unrelated route cannot complete",
+      "framing round-trips a multi-part Unicode scene and rejects incomplete payloads",
+      "native-format creation, read, direct save, conflict on missing baseline and untouched unrelated files",
+      "equal-length concurrent external change with preserved mtime is caught; retains both sides on demand",
+      "external write while staging aborts original replacement; detached path cannot be silently recreated",
+      "cross-tab competing saves serialize; stale write cannot override first writer",
+      "storage permission loss and disk-full abort; no incomplete original in either case",
+      "rename, move, duplicate, nested boards, soft delete, nonclobber restore and retained physical journal",
+      "an unrelated folder or hidden file is never deleted, relocated or recursively copied",
+      "concurrent new file survives source cleanup; all original boards present at verified destination",
+      "source remains intact on failed staged transfer; duplicate collision does not overwrite",
+      "unsafe paths, external directory aliases, unsupported extensions, malformed scenes are rejected",
+      "workspace IDs are persistent and metadata/disk writes stay bound to original root",
+      "large folder navigation/search: 2,000 disk files, capped results, cancellation, no scene body reads",
+      "surviving dirty drafts: persist despite revoked write grant, isolate live tabs; stale token cannot clear another edit",
+      "search uses a short-lived names-only index; create and rename invalidate it immediately"
+    ]
+  },
+  "browser": {
+    "engine": "real Chromium OPFS + IDB; not a native OS picker test",
+    "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.8127.0 Safari/537.36",
+    "nativeWrites": true,
+    "parallelExternalConflict": true,
+    "restore": true,
+    "reloadHandles": true,
+    "crashDraftReload": true,
+    "metaIsolation": true,
+    "visible": [
+      "Section",
+      "Board.excalidraw"
+    ],
+    "search": {
+      "count": 2000,
+      "coldResults": 100,
+      "warmResults": 10,
+      "seedMs": 259,
+      "listMs": 91,
+      "coldSearchMs": 113,
+      "warmSearchMs": 1
+    }
+  }
+}

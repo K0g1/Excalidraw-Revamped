@@ -1,0 +1,80 @@
+{
+  "metadata": {
+    "artifact_sha256": "537d264ec4a4782448ce05643d5461f94b1c6ecc72938bef9d84278976e0012a",
+    "extension": "Excalidraw Revamped",
+    "version": "0.1.0",
+    "target": "https://excalidraw.com/",
+    "artifact_type": "release ZIP",
+    "runtime": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+  },
+  "runtime": {},
+  "cases": {
+    "live_native_canvas": {
+      "status": "pass",
+      "evidence": {
+        "http": 200,
+        "title": "Excalidraw Whiteboard",
+        "canvas_layers": 2
+      },
+      "elapsed_ms": 653.2
+    },
+    "installed_mv3_onboarding": {
+      "status": "pass",
+      "evidence": "Real extension host and visible Choose folder button on a fresh profile",
+      "elapsed_ms": 99.0
+    },
+    "host_origin_boundary_initial": {
+      "status": "pass",
+      "evidence": {
+        "closed": true,
+        "globals": [
+          "undefined",
+          "undefined"
+        ],
+        "databases": [
+          "excalidraw-library-db",
+          "excalidraw-ttd-chats-db",
+          "files-db"
+        ],
+        "bodyLeak": false,
+        "htmlLeak": false
+      },
+      "elapsed_ms": 3.7
+    },
+    "onboarding_shortcuts_search": {
+      "status": "pass",
+      "evidence": {
+        "filter_fields": [
+          "Find a command"
+        ],
+        "button_count": 129
+      },
+      "elapsed_ms": 202.4
+    },
+    "real_extension_origin_folder_picker": {
+      "status": "fail",
+      "error": "Condition not observed within 12s",
+      "elapsed_ms": 12039.9
+    },
+    "disk_autosave": {
+      "status": "blocked",
+      "reason": "Could not grant a real synthetic disk folder; not substituting a fake handle"
+    },
+    "split_independence": {
+      "status": "blocked",
+      "reason": "Could not grant a real synthetic disk folder; not substituting a fake handle"
+    },
+    "external_changed": {
+      "status": "blocked",
+      "reason": "Could not grant a real synthetic disk folder; not substituting a fake handle"
+    },
+    "large_workspace": {
+      "status": "blocked",
+      "reason": "Could not grant a real synthetic disk folder; not substituting a fake handle"
+    },
+    "round_trip": {
+      "status": "blocked",
+      "reason": "Could not grant a real synthetic disk folder; not substituting a fake handle"
+    }
+  }
+}

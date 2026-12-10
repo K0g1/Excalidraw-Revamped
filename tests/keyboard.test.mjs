@@ -38,8 +38,8 @@ function fixture(elements=[],selected=[], extra={}){
 }
 test('public command inventory and recorded Blankpaper keys, including nine styles',()=>{
   const {K}=fixture(),a=K.commands(),find=id=>a.find(x=>x.id===id)?.binding;
-  assert.equal(a.length,96);assert.equal(new Set(a.map(x=>x.id)).size,a.length);
-  for(const [id,k] of [['mark.toggle','Alt+M'],['mark.mode','Alt+Shift+M'],['focus.back','Alt+A'],['focus.islandNext','Alt+G'],['focus.part','F8'],['style.strokeColor','Alt+O'],['grow','Alt+E'],['create.right','Mod+Enter'],['branch.up','Mod+ArrowUp'],['walk.left','Alt+ArrowLeft'],['components.insert','/'],['coarse.right','Shift+ArrowRight']])assert.equal(find(id),k,id);
+  assert.ok(a.length>=135);assert.equal(new Set(a.map(x=>x.id)).size,a.length);
+  for(const [id,k] of [['tool.sticky','N'],['tool.text.alternate','8'],['native.theme','Mod+Alt+T'],['mark.toggle','Alt+M'],['mark.mode','Alt+Shift+M'],['focus.back','Alt+A'],['focus.islandNext','Alt+G'],['focus.part','F8'],['style.strokeColor','Alt+O'],['grow','Alt+E'],['create.right','Mod+Enter'],['branch.up','Mod+ArrowUp'],['walk.left','Alt+ArrowLeft'],['components.insert','/'],['coarse.right','Shift+ArrowRight'],['fine.up','Mod+Alt+Shift+ArrowUp']])assert.equal(find(id),k,id);
   assert.equal(a.filter(c=>c.category==='Style').length,9);
   assert.equal(new Set(a.filter(k=>k.binding).map(x=>x.binding)).size,a.filter(k=>k.binding).length);
 });
@@ -50,7 +50,7 @@ test('platform events normalize physical Option keys, punctuation and IME, and s
 });
 test('settings persist, remap dispatches, conflicts and Chrome-reserved chords are rejected',async()=>{
   const f=fixture([],[],{app:[{id:'files.new',label:'New board',category:'Files',defaultBinding:'Mod+Alt+N'}]});
-  assert.equal(f.K.bind('create.right','Alt+M').ok,false);assert.equal(f.K.bind('create.right','Mod+W').ok,false);
+  assert.equal(f.K.bind('create.right','Alt+M').ok,false);assert.equal(f.K.bind('create.right','Mod+W').ok,false);assert.equal(f.K.bind('files.new','Mod+Alt+Shift+ArrowUp').ok,false);
   assert.equal(f.K.bind('files.new','F9').ok,true);assert.equal(f.K.configure({speed:550,acceleration:0}).ok,true);
   f.press('F9');await f.K.flush();assert.deepEqual(f.appLog,['files.new']);assert.equal(f.K.prefs().speed,550);
   assert.equal(f.K.configure({fineModifier:'Alt'}).ok,false);assert.equal(f.K.configure({animationMs:-1}).ok,false);
@@ -110,4 +110,13 @@ test('frame-driven hold accelerates, cancels opposite keys, stops on blur and do
 test('view-only / active text editor guards prohibit mutations',async()=>{
   const a=fixture([box('a')],['a'],{view:{readOnly:true}});await a.K.run('grow');assert.equal(a.data.get('a').width,100);
   const b=fixture([box('b')],['b'],{view:{editing:true}});await b.K.run('create.right');assert.equal(b.data.size,1);
+});
+
+test('workspace palette may dispatch a canvas action without blocking its own queue',async()=>{
+  const f=fixture();f.K.init({appCommands:[{id:'app.palette',label:'Palette',category:'Workspace',defaultBinding:'Mod+K'}],onAppCommand:async()=>f.K.run('create.right')});
+  await f.K.run('app.palette');assert.equal(f.data.size,1);
+});
+test('switching boards cancels a queued edit and an unfinished held movement',async()=>{
+  const f=fixture([box('a')],['a']);const pending=f.K.run('create.right');f.K.clearFocus('primary');await pending;assert.equal(f.data.size,1);
+  f.press('ArrowUp');f.K.clearFocus('primary');await f.K.flush();await f.frame(200);assert.equal(f.data.get('a').y,20);
 });

@@ -10,7 +10,7 @@
   const validId = id => typeof id === "string" && id.length > 0 && id.length <= 512 && !badKey(id);
   const persistent = ["gridSize","gridStep","gridModeEnabled","viewBackgroundColor","lockedMultiSelections"];
   const exportState = state => Object.fromEntries(persistent.filter(k => own(state,k)).map(k=>[k,state[k]]));
-  const types = new Set("rectangle diamond ellipse text line arrow freedraw image frame magicframe embeddable iframe custom selection".split(" "));
+  const types = new Set("rectangle stickynote diamond ellipse text line arrow freedraw image frame magicframe embeddable iframe custom selection".split(" "));
   function validateElement(e) {
     if (!dict(e) || !validId(e.id) || !types.has(e.type) ||
         ![e.x,e.y,e.width,e.height].every(finite)) fail("Invalid or unsupported Excalidraw element.");

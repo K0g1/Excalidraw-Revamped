@@ -1,392 +1,3365 @@
 /* Excalidraw Revamped — the top-frame workspace shell (Chrome isolated world). */
 (() => {
-  'use strict';
-  if (window !== window.top || document.querySelector('#exr-shell') || !window.RevEditor?.allowed()) return;
-  const E = window.RevEditor, K = window.RevKeyboard;
-  const parent = p => p.includes('/') ? p.slice(0,p.lastIndexOf('/')) : '';
-  const base = p => p?.split('/').at(-1) || '';
-  const label = p => base(p).replace(/\.excalidraw$/i,'');
-  const join = (dir,name) => dir ? dir+'/'+name : name;
-  const within = (p,dir) => p === dir || p.startsWith(dir+'/');
-  const blank = () => ({type:'excalidraw',version:2,source:'https://excalidraw.com',elements:[],appState:{viewBackgroundColor:'#ffffff'},files:{}});
-  const limit = (n,min,max) => Math.max(min,Math.min(n,max));
-  const uniq = v => [...new Set(v)];
-  const topPaths = paths => uniq(paths).filter(p=>!paths.some(other=>other!==p&&within(p,other)));
-  const icons={board:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 14 3-4 2 3 3-4 2 5"/>',desk:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16 M5 9h2 M5 12h2"/>',folder:'<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',star:'<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z"/>',clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/>',template:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18 M10 9v11"/>',plus:'<path d="M12 5v14M5 12h14"/>',search:'<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>',down:'<path d="m6 9 6 6 6-6"/>',right:'<path d="m9 5 7 7-7 7"/>',close:'<path d="m6 6 12 12 M18 6 6 18"/>',split:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',settings:'<path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10"/><circle cx="12" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>',sort:'<path d="M3 6h13M3 11h9M3 16h5m9-7v11m-3-3 3 3 3-3"/>',pin:'<path d="M8 4h8l-1 7 3 3H6l3-3Z M12 14v6"/>',keys:'<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1m3 0h.1m3 0h.1m3 0h.1m3 0h.1M7 12h.1m3 0h.1m3 0h.1m3 0h.1M8 15h8"/>',check:'<path d="m4 12 5 5L20 6"/>',dots:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',file:'<path d="M6 3h8l4 4v14H6z M14 3v5h4"/>',alert:'<path d="m12 3 10 17H2z M12 9v4m0 3h.01"/>',trash:'<path d="M4 6h16m-13 0 1 14h8l1-14M9 6V4h6v2"/>',help:'<circle cx="12" cy="12" r="9"/><path d="M9.3 9a3 3 0 0 1 5.5 1.2c0 2-2.7 2-2.7 4m0 2.5h.01"/>'};
-  const node=(tag,cls,txt)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(txt!=null)el.textContent=String(txt);return el;};
-  function ico(key){const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');for(const mt of (icons[key]||icons.file).matchAll(/<(path|rect|circle)([^>]*)\/>/g)){const part=document.createElementNS('http://www.w3.org/2000/svg',mt[1]);for(const a of mt[2].matchAll(/([a-z]+)="([^"]*)"/g))part.setAttribute(a[1],a[2]);s.append(part);}return s;}
-  function btn(text,fn,{icon,cls='',short=false}={}){const b=node('button',cls);b.type='button';b.setAttribute('aria-label',text);b.title=text;if(icon)b.append(ico(icon));if(!short)b.append(node('span','clip',text));b.addEventListener('click',ev=>{if(ev.isTrusted)void perform(()=>fn(ev,b));});return b;}
-  const iconBtn=(title,icon,fn)=>btn(title,fn,{icon,short:true,cls:'icon'});
-  const host=node('div');host.id='exr-shell';
+  "use strict";
+  if (
+    window !== window.top ||
+    document.querySelector("#exr-shell") ||
+    !window.RevEditor?.allowed()
+  )
+    return;
+  const E = window.RevEditor,
+    K = window.RevKeyboard;
+  const parent = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+  const base = (p) => p?.split("/").at(-1) || "";
+  const label = (p) => base(p).replace(/\.excalidraw$/i, "");
+  const join = (dir, name) => (dir ? dir + "/" + name : name);
+  const within = (p, dir) => p === dir || p.startsWith(dir + "/");
+  const blank = () => ({
+    type: "excalidraw",
+    version: 2,
+    source: "https://excalidraw.com",
+    elements: [],
+    appState: { viewBackgroundColor: "#ffffff" },
+    files: {},
+  });
+  const limit = (n, min, max) => Math.max(min, Math.min(n, max));
+  const uniq = (v) => [...new Set(v)];
+  const topPaths = (paths) =>
+    uniq(paths).filter(
+      (p) => !paths.some((other) => other !== p && within(p, other)),
+    );
+  const icons = {
+    board:
+      '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 14 3-4 2 3 3-4 2 5"/>',
+    desk: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16 M5 9h2 M5 12h2"/>',
+    folder:
+      '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+    star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/>',
+    template:
+      '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18 M10 9v11"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    search: '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>',
+    down: '<path d="m6 9 6 6 6-6"/>',
+    right: '<path d="m9 5 7 7-7 7"/>',
+    close: '<path d="m6 6 12 12 M18 6 6 18"/>',
+    split:
+      '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
+    settings:
+      '<path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10"/><circle cx="12" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>',
+    sort: '<path d="M3 6h13M3 11h9M3 16h5m9-7v11m-3-3 3 3 3-3"/>',
+    pin: '<path d="M8 4h8l-1 7 3 3H6l3-3Z M12 14v6"/>',
+    keys: '<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1m3 0h.1m3 0h.1m3 0h.1m3 0h.1M7 12h.1m3 0h.1m3 0h.1m3 0h.1M8 15h8"/>',
+    check: '<path d="m4 12 5 5L20 6"/>',
+    dots: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+    file: '<path d="M6 3h8l4 4v14H6z M14 3v5h4"/>',
+    alert: '<path d="m12 3 10 17H2z M12 9v4m0 3h.01"/>',
+    trash: '<path d="M4 6h16m-13 0 1 14h8l1-14M9 6V4h6v2"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.3 9a3 3 0 0 1 5.5 1.2c0 2-2.7 2-2.7 4m0 2.5h.01"/>',
+  };
+  const node = (tag, cls, txt) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (txt != null) el.textContent = String(txt);
+    return el;
+  };
+  function ico(key) {
+    const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    s.setAttribute("viewBox", "0 0 24 24");
+    s.setAttribute("aria-hidden", "true");
+    for (const mt of (icons[key] || icons.file).matchAll(
+      /<(path|rect|circle)([^>]*)\/>/g,
+    )) {
+      const part = document.createElementNS(
+        "http://www.w3.org/2000/svg",
+        mt[1],
+      );
+      for (const a of mt[2].matchAll(/([a-z]+)="([^"]*)"/g))
+        part.setAttribute(a[1], a[2]);
+      s.append(part);
+    }
+    return s;
+  }
+  function btn(text, fn, { icon, cls = "", short = false } = {}) {
+    const b = node("button", cls);
+    b.type = "button";
+    b.setAttribute("aria-label", text);
+    b.title = text;
+    if (icon) b.append(ico(icon));
+    if (!short) b.append(node("span", "clip", text));
+    b.addEventListener("click", (ev) => {
+      if (ev.isTrusted) void perform(() => fn(ev, b));
+    });
+    return b;
+  }
+  const iconBtn = (title, icon, fn) =>
+    btn(title, fn, { icon, short: true, cls: "icon" });
+  const host = node("div");
+  host.id = "exr-shell";
   // Directory names and inactive tabs should not be readable through the site's DOM.
-  const sh=host.attachShadow({mode:'closed'});const style=node('style');style.textContent=window.RevTheme||'';sh.append(style);
-  const launch=btn('Workspace',openShell,{icon:'desk',cls:'launch'});sh.append(launch);
-  const bar=node('header','bar'),side=node('aside','sidebar'),sideGrip=node('div','grip side-grip'),split=node('div','split'),splitGrip=node('div','grip split-grip'),toasts=node('div','toast');
-  bar.setAttribute('aria-label','Workspace toolbar');side.setAttribute('aria-label','Workspace explorer');
-  toasts.setAttribute('role','status');toasts.setAttribute('aria-live','polite');
-  sh.append(bar,side,sideGrip,split,splitGrip,toasts);for(const n of [bar,side,sideGrip,split,splitGrip])n.hidden=true;
+  const sh = host.attachShadow({ mode: "closed" });
+  const style = node("style");
+  style.textContent = window.RevTheme || "";
+  sh.append(style);
+  const launch = btn("Workspace", openShell, { icon: "desk", cls: "launch" });
+  sh.append(launch);
+  const bar = node("header", "bar"),
+    side = node("aside", "sidebar"),
+    sideGrip = node("div", "grip side-grip"),
+    split = node("div", "split"),
+    splitGrip = node("div", "grip split-grip"),
+    toasts = node("div", "toast");
+  bar.setAttribute("aria-label", "Workspace toolbar");
+  side.setAttribute("aria-label", "Workspace explorer");
+  toasts.setAttribute("role", "status");
+  toasts.setAttribute("aria-live", "polite");
+  sh.append(bar, side, sideGrip, split, splitGrip, toasts);
+  for (const n of [bar, side, sideGrip, split, splitGrip]) n.hidden = true;
   document.body.append(host);
-  const stopKeys=e=>{if(e.key!=='Tab')e.stopPropagation();}; // bubble only: native controls still receive their key events
-  sh.addEventListener('keydown',stopKeys);sh.addEventListener('keyup',e=>e.stopPropagation());
-  const panel={open:false,side:true,width:264,ratio:.5,split:false,active:'primary',view:'files',filter:'',sort:'az',folds:new Set(),cache:new Map(),rows:[],selected:new Set(),cursor:-1,anchor:-1,loading:false,session:{},tabs:[],pins:[],favs:[],recent:[],templates:[]};
-  const newPane=()=>({path:null,revision:null,edited:0,saved:0,timer:0,loading:false,saving:null,conflict:false,error:'',initial:true,draftToken:null,lastDraftEdit:-1,draftSerial:Promise.resolve()});
-  const panes={primary:newPane(),secondary:newPane()};
-  let ws=null, permission='prompt', modal=null, popup=null, epoch=0, lookupSeq=0, treeHeight=0, noticeTimer=0, opBusy=false, workspaces=[], changesOff=()=>{}, focusOff=()=>{}, searchTimer=0, refreshTimer=0, menuOwner=null, sessionWrite=Promise.resolve(), initComplete=false,blocked=false,sorter=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
-  let sidebarTitle,filter,tree,barTabs,statusA,statusB,nav,splitBtn,drag=null,tabDrag=null,dirSearch=null;
-  const rowObj=new WeakMap(), ids=new Map(); let idCounter=0;
-  function domId(p){if(!ids.has(p))ids.set(p,'exr-row-'+ ++idCounter);return ids.get(p);}
-  function showMessage(s){if(!s)return;toasts.textContent=s;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>toasts.textContent='',4800);}
-  function errorMessage(e){if(!e)return 'The operation could not be completed.';return e.message||String(e);}
-  async function perform(fn){try{return await fn();}catch(e){if(e.code!=='CANCELLED'&&e.name!=='AbortError')showMessage(errorMessage(e));return undefined;}}
-  async function exclusive(fn){if(opBusy){showMessage('Finish the current action first.');return;}opBusy=true;try{return await fn();}finally{opBusy=false;}}
-  const clean=()=>!blocked&&E.allowed();
-  function ensureWorkspace(){if(!clean())throw Error('Local workspaces are unavailable on shared links.');if(!ws?.activeId)throw Error('Choose a workspace folder first.');if(permission!=='granted')throw Error('Reconnect your workspace folder first.');}
-  function layout(){
-    const on=panel.open&&clean(),vw=innerWidth, top=on?43:0;
-    const sideWidth=on&&panel.side?Math.min(panel.width,Math.max(180,vw-180)):0;
-    const second=on&&panel.split?Math.round(Math.max(0,vw-sideWidth)*panel.ratio):0;
-    document.documentElement.toggleAttribute('data-exr-workspace',on);
-    for(const [k,v] of [['--exr-side',sideWidth],['--exr-head',top],['--exr-second',second]])document.documentElement.style.setProperty(k,v+'px');
-    launch.hidden=on||!clean();bar.hidden=!on;side.hidden=!on||!panel.side;sideGrip.hidden=side.hidden;split.hidden=!on||!panel.split;splitGrip.hidden=split.hidden;
-    for(const [g,value] of [[sideGrip,Math.round(panel.width)],[splitGrip,Math.round(panel.ratio*100)]])g.setAttribute('aria-valuenow',String(value));
+  const stopKeys = (e) => {
+    if (e.key !== "Tab") e.stopPropagation();
+  }; // bubble only: native controls still receive their key events
+  sh.addEventListener("keydown", stopKeys);
+  sh.addEventListener("keyup", (e) => e.stopPropagation());
+  const panel = {
+    open: false,
+    side: true,
+    width: 264,
+    ratio: 0.5,
+    split: false,
+    active: "primary",
+    view: "files",
+    filter: "",
+    sort: "az",
+    folds: new Set(),
+    cache: new Map(),
+    rows: [],
+    selected: new Set(),
+    cursor: -1,
+    anchor: -1,
+    loading: false,
+    session: {},
+    tabs: [],
+    pins: [],
+    favs: [],
+    recent: [],
+    templates: [],
+  };
+  const newPane = () => ({
+    path: null,
+    revision: null,
+    edited: 0,
+    saved: 0,
+    timer: 0,
+    loading: false,
+    saving: null,
+    conflict: false,
+    error: "",
+    initial: true,
+    ids: new Set(),
+    replaced: false,
+    allowReplace: false,
+    draftToken: null,
+    lastDraftEdit: -1,
+    draftSerial: Promise.resolve(),
+  });
+  const panes = { primary: newPane(), secondary: newPane() };
+  let ws = null,
+    permission = "prompt",
+    modal = null,
+    popup = null,
+    epoch = 0,
+    lookupSeq = 0,
+    treeHeight = 0,
+    noticeTimer = 0,
+    opBusy = false,
+    workspaces = [],
+    changesOff = () => {},
+    focusOff = () => {},
+    searchTimer = 0,
+    refreshTimer = 0,
+    menuOwner = null,
+    sessionWrite = Promise.resolve(),
+    initComplete = false,
+    blocked = false,
+    sorter = new Intl.Collator(undefined, {
+      numeric: true,
+      sensitivity: "base",
+    });
+  let editorLocks = 0;
+  const inertOwners = new WeakMap();
+  function reserve(el) {
+    if (!el) return;
+    let a = inertOwners.get(el);
+    if (!a) {
+      a = { count: 0, prior: el.inert };
+      inertOwners.set(el, a);
+    }
+    a.count++;
+    el.inert = true;
   }
-  const gstore=async(k,v)=>{try{if(v===undefined)return (await chrome.storage.local.get(k))[k];await chrome.storage.local.set({[k]:v});}catch{}};
-  function settingsChanged(){const prefs=K?.prefs?.()||{};host.style.setProperty('--ease',(prefs.animations===false?0:limit(Number(prefs.animationMs)||130,0,700))+'ms');}
-  function secondaryCfg(){return {theme:host.dataset.theme==='dark'?'dark':'light',appCommands:appDefs.map(([id,label,defaultBinding])=>({id,label,defaultBinding,category:'Workspace'}))};}
-  function syncTheme(){const dark=!!document.querySelector('.excalidraw.theme--dark,.excalidraw.theme--dark-background-none,html.dark,html.theme--dark,body.theme--dark');const next=dark?'dark':'light';if(host.dataset.theme!==next){host.dataset.theme=next;if(panel.split)void E.secondaryConfig(secondaryCfg()).catch(()=>{});}}
-  const promoCandidate='a[href],button,[role="menuitem"]';
-  function checkPromo(el){
-    if(!el.matches?.(promoCandidate)||!el.closest('.excalidraw'))return;
-    const href=el.getAttribute('href')||'',url=(()=>{try{return new URL(href,location.href);}catch{return null;}})();
-    const c=el.className?.toString?.()||'';
-    const text=[el.getAttribute('aria-label'),el.getAttribute('title'),el.textContent].filter(Boolean).join(' ').replace(/\s+/g,' ').trim();
-    const marketing=/(?:try|upgrade to|get|switch to|start (?:your |a )?|discover|explore)\s*(?:excalidraw\s*(?:\+|plus)|(?:an? |your )?(?:free )?trial)|(?:free|14.day) trial/i.test(text);
-    const learn=/docs|sdk|help|export|log\s?in|sign\s?in|dashboard|library|collab|share|open in|account/i.test(text);
-    const landing=url&&['plus.excalidraw.com','excalidraw.com'].includes(url.hostname)&&/^\/(?:pricing\/?|plus\/?|)$/.test(url.pathname);
-    const branded=/try[-_]?(?:plus|excalidraw)|excplus-promo|plus[-_]?(?:promo|trial)/i.test(c);
-    const hide=!learn&&(branded||marketing&&(landing||!href||url?.hostname==='app.excalidraw.com')||landing&&/^excalidraw\s*\+$/i.test(text));
-    if(hide&&el.getAttribute('data-exr-promo')!=='offer')el.setAttribute('data-exr-promo','offer');else if(!hide&&el.hasAttribute('data-exr-promo'))el.removeAttribute('data-exr-promo');
+  function release(el) {
+    const a = el && inertOwners.get(el);
+    if (!a) return;
+    if (--a.count === 0) {
+      el.inert = a.prior;
+      inertOwners.delete(el);
+    }
   }
-  function scanPromo(root){if(root.nodeType!==1)return;checkPromo(root);if(root.querySelectorAll)for(const el of root.querySelectorAll(promoCandidate))checkPromo(el);}
-  let themeRAF=0,promoRAF=0;const added=new Set();
-  function addPromoRoot(n){if(n?.nodeType===1&&n!==host){added.add(n);if(!promoRAF)promoRAF=requestAnimationFrame(()=>{promoRAF=0;const checked=new Set();for(const r of added){if(!r.isConnected||checked.has(r.parentElement))continue;scanPromo(r);checked.add(r);}added.clear();});}}
-  const nativeObserve=new MutationObserver(rs=>{for(const r of rs){if(r.type==='childList'){r.addedNodes.forEach(n=>{if(n.nodeType===1)addPromoRoot(n);else if(n.nodeType===3)addPromoRoot(n.parentElement?.closest(promoCandidate));});}
-     else if(r.attributeName==='class'){if(r.target===document.documentElement||r.target.matches('.excalidraw,[class*="theme--"]')){if(!themeRAF)themeRAF=requestAnimationFrame(()=>{themeRAF=0;syncTheme();});}else if(r.target.matches?.(promoCandidate))addPromoRoot(r.target);}
-     else addPromoRoot(r.target);}});
-  document.documentElement.setAttribute('data-exr-promos','');nativeObserve.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','href','aria-label','title']});nativeObserve.observe(document.documentElement,{attributes:true,attributeFilter:['class']});addPromoRoot(document.body);syncTheme();
-  function closeMenu(restore=false){if(popup){const old=menuOwner;popup.remove();popup=null;menuOwner=null;if(restore&&old?.isConnected)old.focus({preventScroll:true});}}
-  function menu(anchor,items,point){
-    closeMenu();menuOwner=sh.activeElement||anchor;const m=node('div','menu');m.setAttribute('role','menu');popup=m;
-    for(const it of items){if(!it){m.append(node('hr'));continue;}const [name,fn,opts={}]=it;const b=btn(name,()=>{closeMenu();return fn();},{icon:opts.icon,cls:opts.danger?'danger':''});b.disabled=!!opts.disabled;b.setAttribute('role',opts.checked==null?'menuitem':'menuitemcheckbox');if(opts.checked!=null)b.setAttribute('aria-checked',!!opts.checked);m.append(b);}
-    sh.append(m);const box=anchor?.getBoundingClientRect();m.style.left=limit(point?.x??box?.left??12,5,Math.max(5,innerWidth-m.offsetWidth-7))+'px';m.style.top=limit(point?.y??box?.bottom??42,5,Math.max(5,innerHeight-m.offsetHeight-7))+'px';m.querySelector('button:not(:disabled)')?.focus();
-    m.addEventListener('keydown',e=>{if(!e.isTrusted)return;const bs=[...m.querySelectorAll('button:not(:disabled)')],i=bs.indexOf(sh.activeElement);if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();closeMenu(true);}
-       else if(e.key==='ArrowDown'||e.key==='ArrowUp'||e.key==='Home'||e.key==='End'){e.preventDefault();bs[(e.key==='Home'?0:e.key==='End'?bs.length-1:(i+(e.key==='ArrowDown'?1:-1)+bs.length)%bs.length)]?.focus();}});
+  async function lockEditors(fn) {
+    const surfaces = [document.body.querySelector(":scope > #root"), split];
+    editorLocks++;
+    surfaces.forEach(reserve);
+    try {
+      return await fn();
+    } finally {
+      surfaces.forEach(release);
+      editorLocks--;
+    }
   }
-  sh.addEventListener('pointerdown',e=>{if(popup&&!e.composedPath().includes(popup))closeMenu();},true);
-  window.addEventListener('pointerdown',e=>{if(e.target!==host)closeMenu();},true);
-  function closeModal(value){if(modal)modal.finish(value);}
-  function dialog(title,build,{wide=false,full=false,welcome=false,esc=true}={}){
-    closeMenu();closeModal(null);
-    const prev=sh.activeElement,cover=node('div','cover'+(full?' full':'')),card=node('section','dialog'+(wide?' wide':'')+(welcome?' welcome':''));
-    card.setAttribute('role','dialog');card.setAttribute('aria-modal','true');card.setAttribute('aria-label',title);card.tabIndex=-1;cover.append(card);sh.append(cover);
-    const inerted=[];for(const n of [bar,side,split,launch,...[document.body.querySelector(':scope > #root')]]){if(n&&!n.inert){n.inert=true;inerted.push(n);}}
-    let ended=false;return new Promise(res=>{
-      const finish=v=>{if(ended)return;ended=true;cover.remove();inerted.forEach(n=>n.inert=false);modal=null;if(prev?.isConnected)prev.focus({preventScroll:true});res(v);};
-      modal={finish,card};const head=node('div','row heading');head.append(node(welcome?'h1':'h2','grow',title));if(!welcome)head.append(iconBtn('Close dialog','close',()=>finish(null)));card.append(head);
-      try{build(card,finish);}catch(e){finish(null);throw e;}
-      function targets(){return [...card.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex="0"]')].filter(el=>el.offsetWidth||el.offsetHeight);}
-      cover.addEventListener('keydown',e=>{if(!e.isTrusted)return;if(e.key==='Escape'&&esc&&!e.defaultPrevented){e.preventDefault();finish(null);}if(e.key==='Tab'){const all=targets(),i=all.indexOf(sh.activeElement);if(!all.length){e.preventDefault();card.focus();}else if(e.shiftKey&&i<=0){e.preventDefault();all.at(-1).focus();}else if(!e.shiftKey&&(i===all.length-1||i===-1)){e.preventDefault();all[0].focus();}}});
-      if(!full)cover.addEventListener('pointerdown',e=>{if(e.isTrusted&&e.target===cover)finish(null);});
-      queueMicrotask(()=>{if(!ended)(card.querySelector('[autofocus]')||targets()[0]||card).focus({preventScroll:true});});
+  let sidebarTitle,
+    filter,
+    tree,
+    barTabs,
+    statusA,
+    statusB,
+    nav,
+    splitBtn,
+    drag = null,
+    tabDrag = null,
+    dirSearch = null;
+  const rowObj = new WeakMap(),
+    ids = new Map();
+  let idCounter = 0;
+  function domId(p) {
+    if (!ids.has(p)) ids.set(p, "exr-row-" + ++idCounter);
+    return ids.get(p);
+  }
+  function showMessage(s) {
+    if (!s) return;
+    toasts.textContent = s;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => (toasts.textContent = ""), 4800);
+  }
+  function errorMessage(e) {
+    if (!e) return "The operation could not be completed.";
+    return e.message || String(e);
+  }
+  async function perform(fn) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e.code !== "CANCELLED" && e.name !== "AbortError")
+        showMessage(errorMessage(e));
+      return undefined;
+    }
+  }
+  async function exclusive(fn) {
+    if (opBusy) {
+      showMessage("Finish the current action first.");
+      return;
+    }
+    opBusy = true;
+    try {
+      return await fn();
+    } finally {
+      opBusy = false;
+    }
+  }
+  const clean = () => !blocked && E.allowed();
+  function ensureWorkspace() {
+    if (!clean())
+      throw Error("Local workspaces are unavailable on shared links.");
+    if (!ws?.activeId) throw Error("Choose a workspace folder first.");
+    if (permission !== "granted")
+      throw Error("Reconnect your workspace folder first.");
+  }
+  function layout() {
+    const on = panel.open && clean(),
+      vw = innerWidth,
+      top = on ? 43 : 0;
+    const sideWidth =
+      on && panel.side ? Math.min(panel.width, Math.max(180, vw - 180)) : 0;
+    const second =
+      on && panel.split
+        ? Math.round(Math.max(0, vw - sideWidth) * panel.ratio)
+        : 0;
+    document.documentElement.toggleAttribute("data-exr-workspace", on);
+    for (const [k, v] of [
+      ["--exr-side", sideWidth],
+      ["--exr-head", top],
+      ["--exr-second", second],
+    ])
+      document.documentElement.style.setProperty(k, v + "px");
+    launch.hidden = on || !clean();
+    bar.hidden = !on;
+    side.hidden = !on || !panel.side;
+    sideGrip.hidden = side.hidden;
+    split.hidden = !on || !panel.split;
+    splitGrip.hidden = split.hidden;
+    for (const [g, value] of [
+      [sideGrip, Math.round(panel.width)],
+      [splitGrip, Math.round(panel.ratio * 100)],
+    ])
+      g.setAttribute("aria-valuenow", String(value));
+  }
+  const gstore = async (k, v) => {
+    try {
+      if (v === undefined) return (await chrome.storage.local.get(k))[k];
+      await chrome.storage.local.set({ [k]: v });
+    } catch {}
+  };
+  function settingsChanged() {
+    const prefs = K?.prefs?.() || {};
+    host.style.setProperty(
+      "--ease",
+      (prefs.animations === false
+        ? 0
+        : limit(Number(prefs.animationMs) || 130, 0, 700)) + "ms",
+    );
+  }
+  function secondaryCfg() {
+    return {
+      theme: host.dataset.theme === "dark" ? "dark" : "light",
+      appCommands: appDefs.map(([id, label, defaultBinding]) => ({
+        id,
+        label,
+        defaultBinding,
+        category: "Workspace",
+      })),
+    };
+  }
+  function syncTheme() {
+    const dark = !!document.querySelector(
+      ".excalidraw.theme--dark,.excalidraw.theme--dark-background-none,html.dark,html.theme--dark,body.theme--dark",
+    );
+    const next = dark ? "dark" : "light";
+    if (host.dataset.theme !== next) {
+      host.dataset.theme = next;
+      if (panel.split) void E.secondaryConfig(secondaryCfg()).catch(() => {});
+    }
+  }
+  const promoCandidate = 'a[href],button,[role="menuitem"]';
+  function checkPromo(el) {
+    if (!el.matches?.(promoCandidate) || !el.closest(".excalidraw")) return;
+    const href = el.getAttribute("href") || "",
+      url = (() => {
+        try {
+          return new URL(href, location.href);
+        } catch {
+          return null;
+        }
+      })();
+    const c = el.className?.toString?.() || "";
+    const text = [
+      el.getAttribute("aria-label"),
+      el.getAttribute("title"),
+      el.textContent,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const marketing =
+      /(?:try|upgrade to|get|switch to|start (?:your |a )?|discover|explore)\s*(?:excalidraw\s*(?:\+|plus)|(?:an? |your )?(?:free )?trial)|(?:free|14.day) trial/i.test(
+        text,
+      );
+    const learn =
+      /docs|sdk|help|export|log\s?in|sign\s?in|dashboard|library|collab|share|open in|account/i.test(
+        text,
+      );
+    const landing =
+      url &&
+      ["plus.excalidraw.com", "excalidraw.com"].includes(url.hostname) &&
+      /^\/(?:pricing\/?|plus\/?|)$/.test(url.pathname);
+    const branded =
+      /try[-_]?(?:plus|excalidraw)|excplus-promo|plus[-_]?(?:promo|trial)/i.test(
+        c,
+      );
+    const hide =
+      !learn &&
+      (branded ||
+        (marketing &&
+          (landing || !href || url?.hostname === "app.excalidraw.com")) ||
+        (landing && /^excalidraw\s*\+$/i.test(text)));
+    if (hide && el.getAttribute("data-exr-promo") !== "offer")
+      el.setAttribute("data-exr-promo", "offer");
+    else if (!hide && el.hasAttribute("data-exr-promo"))
+      el.removeAttribute("data-exr-promo");
+  }
+  function scanPromo(root) {
+    if (root.nodeType !== 1) return;
+    if (root.matches(".excalidraw") || root.querySelector(".excalidraw"))
+      syncTheme();
+    checkPromo(root);
+    if (root.querySelectorAll)
+      for (const el of root.querySelectorAll(promoCandidate)) checkPromo(el);
+  }
+  let themeRAF = 0,
+    promoRAF = 0;
+  const added = new Set();
+  function addPromoRoot(n) {
+    if (n?.nodeType === 1 && n !== host) {
+      added.add(n);
+      if (!promoRAF)
+        promoRAF = requestAnimationFrame(() => {
+          promoRAF = 0;
+          const checked = new Set();
+          for (const r of added) {
+            if (!r.isConnected || checked.has(r.parentElement)) continue;
+            scanPromo(r);
+            checked.add(r);
+          }
+          added.clear();
+        });
+    }
+  }
+  const nativeObserve = new MutationObserver((rs) => {
+    for (const r of rs) {
+      if (r.type === "childList") {
+        r.addedNodes.forEach((n) => {
+          if (n.nodeType === 1) addPromoRoot(n);
+          else if (n.nodeType === 3)
+            addPromoRoot(n.parentElement?.closest(promoCandidate));
+        });
+      } else if (r.attributeName === "class") {
+        if (
+          r.target === document.documentElement ||
+          r.target.matches('.excalidraw,[class*="theme--"]')
+        ) {
+          if (!themeRAF)
+            themeRAF = requestAnimationFrame(() => {
+              themeRAF = 0;
+              syncTheme();
+            });
+        } else if (r.target.matches?.(promoCandidate)) addPromoRoot(r.target);
+      } else addPromoRoot(r.target);
+    }
+  });
+  document.documentElement.setAttribute("data-exr-promos", "");
+  nativeObserve.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["class", "href", "aria-label", "title"],
+  });
+  nativeObserve.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class"],
+  });
+  addPromoRoot(document.body);
+  syncTheme();
+  function closeMenu(restore = false) {
+    if (popup) {
+      const old = menuOwner;
+      popup.remove();
+      popup = null;
+      menuOwner = null;
+      if (restore && old?.isConnected) old.focus({ preventScroll: true });
+    }
+  }
+  function menu(anchor, items, point) {
+    closeMenu();
+    menuOwner = sh.activeElement || anchor;
+    const m = node("div", "menu");
+    m.setAttribute("role", "menu");
+    popup = m;
+    for (const it of items) {
+      if (!it) {
+        m.append(node("hr"));
+        continue;
+      }
+      const [name, fn, opts = {}] = it;
+      const b = btn(
+        name,
+        () => {
+          closeMenu();
+          return fn();
+        },
+        { icon: opts.icon, cls: opts.danger ? "danger" : "" },
+      );
+      b.disabled = !!opts.disabled;
+      b.setAttribute(
+        "role",
+        opts.checked == null ? "menuitem" : "menuitemcheckbox",
+      );
+      if (opts.checked != null) b.setAttribute("aria-checked", !!opts.checked);
+      m.append(b);
+    }
+    sh.append(m);
+    const box = anchor?.getBoundingClientRect();
+    m.style.left =
+      limit(
+        point?.x ?? box?.left ?? 12,
+        5,
+        Math.max(5, innerWidth - m.offsetWidth - 7),
+      ) + "px";
+    m.style.top =
+      limit(
+        point?.y ?? box?.bottom ?? 42,
+        5,
+        Math.max(5, innerHeight - m.offsetHeight - 7),
+      ) + "px";
+    m.querySelector("button:not(:disabled)")?.focus();
+    m.addEventListener("keydown", (e) => {
+      if (!e.isTrusted) return;
+      const bs = [...m.querySelectorAll("button:not(:disabled)")],
+        i = bs.indexOf(sh.activeElement);
+      if (e.key === "Escape" || e.key === "Tab") {
+        e.preventDefault();
+        closeMenu(true);
+      } else if (
+        e.key === "ArrowDown" ||
+        e.key === "ArrowUp" ||
+        e.key === "Home" ||
+        e.key === "End"
+      ) {
+        e.preventDefault();
+        bs[
+          e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? bs.length - 1
+              : (i + (e.key === "ArrowDown" ? 1 : -1) + bs.length) % bs.length
+        ]?.focus();
+      }
     });
   }
-  function choice(title,body,choices){return dialog(title,(c,end)=>{c.append(node('p','',body));const b=node('div','buttons');for(const [name,val,cls] of choices)b.append(btn(name,()=>end(val),{cls:cls||''}));c.append(b);});}
-  function getName(title,initial,submit='Create',text='Name'){
-    return dialog(title,(c,end)=>{const f=node('form');const l=node('label','',text),i=node('input','namebox');i.type='text';i.required=true;i.value=initial;i.maxLength=175;i.autocomplete='off';i.setAttribute('autofocus','');l.append(i);const bs=node('div','buttons');bs.append(btn('Cancel',()=>end(null)));const s=node('button','primary',submit);s.type='submit';bs.append(s);f.append(l,bs);c.append(f);
-      f.addEventListener('submit',e=>{e.preventDefault();if(!e.isTrusted)return;const v=i.value.trim();if(!v||v==='.'||v==='..'||/[\\/]/.test(v)){i.setCustomValidity('Use a name without a slash.');i.reportValidity();return;}end(v);});i.addEventListener('input',()=>i.setCustomValidity(''));queueMicrotask(()=>i.select());});
+  sh.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (popup && !e.composedPath().includes(popup)) closeMenu();
+    },
+    true,
+  );
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.target !== host) closeMenu();
+    },
+    true,
+  );
+  function closeModal(value) {
+    if (modal) modal.finish(value);
   }
-  function status(){
-    if(!statusA)return;const p=panes[panel.active];let t='Saved locally',issue=false;
-    if(!ws?.activeId){t='Choose a folder';issue=true;}
-    else if(permission!=='granted'){t='Reconnect folder';issue=true;}
-    else if(p.conflict){t='Resolve disk change';issue=true;}
-    else if(p.error){t='Save needs attention';issue=true;}
-    else if(p.saving||p.edited!==p.saved)t=p.saving?'Saving…':'Unsaved changes';
-    else if(!p.path)t='No file open';
-    for(const s of [statusA,statusB]){s.textContent=t;s.classList.toggle('issue',issue);s.title=t;s.setAttribute('aria-label','Save status: '+t);}
-    if(splitBtn){splitBtn.setAttribute('aria-pressed',panel.split);splitBtn.title=panel.split?'Close split view':'Split view';}
+  function dialog(
+    title,
+    build,
+    { wide = false, full = false, welcome = false, esc = true } = {},
+  ) {
+    closeMenu();
+    closeModal(null);
+    const prev = sh.activeElement,
+      cover = node("div", "cover" + (full ? " full" : "")),
+      card = node(
+        "section",
+        "dialog" + (wide ? " wide" : "") + (welcome ? " welcome" : ""),
+      );
+    launch.hidden = true;
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-modal", "true");
+    card.setAttribute("aria-label", title);
+    card.tabIndex = -1;
+    cover.append(card);
+    sh.append(cover);
+    const inerted = [];
+    for (const n of [
+      bar,
+      side,
+      split,
+      launch,
+      document.body.querySelector(":scope > #root"),
+    ]) {
+      if (n) {
+        reserve(n);
+        inerted.push(n);
+      }
+    }
+    let ended = false;
+    return new Promise((res) => {
+      const finish = (v) => {
+        if (ended) return;
+        ended = true;
+        cover.remove();
+        inerted.forEach(release);
+        modal = null;
+        launch.hidden = panel.open || !clean();
+        if (prev?.isConnected) prev.focus({ preventScroll: true });
+        res(v);
+      };
+      modal = { finish, card };
+      const head = node("div", "row heading");
+      head.append(node(welcome ? "h1" : "h2", "grow", title));
+      if (!welcome)
+        head.append(iconBtn("Close dialog", "close", () => finish(null)));
+      card.append(head);
+      try {
+        build(card, finish);
+      } catch (e) {
+        finish(null);
+        throw e;
+      }
+      function targets() {
+        return [
+          ...card.querySelectorAll(
+            'button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex="0"]',
+          ),
+        ].filter((el) => el.offsetWidth || el.offsetHeight);
+      }
+      cover.addEventListener("keydown", (e) => {
+        if (!e.isTrusted) return;
+        if (e.key === "Escape" && esc && !e.defaultPrevented) {
+          e.preventDefault();
+          finish(null);
+        }
+        if (e.key === "Tab") {
+          const all = targets(),
+            i = all.indexOf(sh.activeElement);
+          if (!all.length) {
+            e.preventDefault();
+            card.focus();
+          } else if (e.shiftKey && i <= 0) {
+            e.preventDefault();
+            all.at(-1).focus();
+          } else if (!e.shiftKey && (i === all.length - 1 || i === -1)) {
+            e.preventDefault();
+            all[0].focus();
+          }
+        }
+      });
+      if (!full)
+        cover.addEventListener("pointerdown", (e) => {
+          if (e.isTrusted && e.target === cover) finish(null);
+        });
+      queueMicrotask(() => {
+        if (!ended)
+          (card.querySelector("[autofocus]") || targets()[0] || card).focus({
+            preventScroll: true,
+          });
+      });
+    });
   }
-  async function statusAction(){const p=panes[panel.active];if(!ws?.activeId)return chooseFolder();if(permission!=='granted')return reconnect();if(p.conflict||p.error)return recover(panel.active);if(p.path){await flush(panel.active);showMessage('Saved to '+p.path+'.');}}
-  function initShell(){
-    const toggle=btn('Toggle explorer',()=>{panel.side=!panel.side;layout();record();if(panel.side)tree.focus();},{icon:'desk',short:true,cls:'icon'});bar.append(toggle,node('span','rule'));barTabs=node('div','tabs');barTabs.setAttribute('role','tablist');barTabs.setAttribute('aria-label','Open whiteboards');bar.append(barTabs);
-    bar.append(iconBtn('Open whiteboard','search',()=>quickOpen()));splitBtn=iconBtn('Split view','split',()=>toggleSplit());bar.append(splitBtn,iconBtn('Settings','settings',()=>settings()));
-    const shd=node('div','side-head');const workspaceBtn=btn('Workspace folders',(e,b)=>workspaceMenu(b),{icon:'folder',cls:'ws-name'});sidebarTitle=workspaceBtn.querySelector('span');shd.append(workspaceBtn,iconBtn('New…','plus',(e,b)=>newMenu(b)));side.append(shd);
-    nav=node('nav','tabs-mini');nav.setAttribute('aria-label','Explorer views');for(const [key,title,ic] of [['files','Files','folder'],['favorites','Favorites','star'],['recent','Recent','clock'],['templates','Templates','template']]){const b=iconBtn(title,ic,()=>view(key));b.dataset.view=key;nav.append(b);}side.append(nav);
-    const sr=node('div','search-wrap');filter=node('input');filter.type='search';filter.placeholder='Search files';filter.setAttribute('aria-label','Search files');filter.addEventListener('input',e=>{if(e.isTrusted){panel.filter=filter.value.trim();clearTimeout(searchTimer);searchTimer=setTimeout(()=>{void perform(()=>rebuild(true));},130);}});filter.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){e.preventDefault();tree.focus();setCursor(0,false);}else if(e.key==='Escape'){filter.value=panel.filter='';void perform(()=>rebuild(true));tree.focus();}});sr.append(filter,iconBtn('Sort files','sort',(e,b)=>menu(b,[['Name, A to Z',()=>setSort('az'),{checked:panel.sort==='az'}],['Name, Z to A',()=>setSort('za'),{checked:panel.sort==='za'}]])));side.append(sr);
-    tree=node('div','tree');tree.tabIndex=0;tree.setAttribute('role','tree');tree.setAttribute('aria-label','Files');tree.setAttribute('aria-multiselectable','true');side.append(tree);tree.addEventListener('scroll',()=>{if(!treeHeight)treeHeight=requestAnimationFrame(()=>{treeHeight=0;paintTree();});});tree.addEventListener('keydown',treeKey);
-    tree.addEventListener('click',ev=>{if(!ev.isTrusted)return;const r=ev.target.closest('.item');if(!r)return;const x=rowObj.get(r);tree.focus({preventScroll:true});selectRow(x.index,ev.shiftKey,ev.metaKey||ev.ctrlKey);
-       if(!ev.metaKey&&!ev.ctrlKey&&!ev.shiftKey&&x.entry.kind==='directory'&&ev.target.closest('.arrow'))void perform(()=>expand(x.entry.path));});
-    tree.addEventListener('dblclick',ev=>{if(!ev.isTrusted)return;const r=ev.target.closest('.item');if(r)void perform(()=>activate(rowObj.get(r).entry));});
-    tree.addEventListener('contextmenu',ev=>{if(!ev.isTrusted)return;ev.preventDefault();const r=ev.target.closest('.item');if(r){const x=rowObj.get(r);if(!panel.selected.has(x.entry.path))selectRow(x.index,false,false);fileMenu(tree,{x:ev.clientX,y:ev.clientY});}else newMenu(tree,{x:ev.clientX,y:ev.clientY});});
-    tree.addEventListener('dragstart',ev=>{if(!ev.isTrusted)return;const r=ev.target.closest('.item');if(!r)return;const x=rowObj.get(r);if(!panel.selected.has(x.entry.path))selectRow(x.index,false,false);drag=topPaths([...panel.selected]);ev.dataTransfer.setData('application/x-exr-workspace','items');ev.dataTransfer.effectAllowed='move';});
-    tree.addEventListener('dragover',ev=>{if(drag){ev.preventDefault();ev.dataTransfer.dropEffect='move';}});
-    tree.addEventListener('drop',ev=>{if(!ev.isTrusted||!drag)return;ev.preventDefault();const r=ev.target.closest('.item'),target=r?rowObj.get(r).entry:null,to=target?(target.kind==='directory'?target.path:parent(target.path)):'';const paths=drag;drag=null;void perform(()=>exclusive(()=>relocate(paths,to)));});tree.addEventListener('dragend',()=>drag=null);
-    const ft=node('div','foot');statusA=btn('Save status',statusAction,{cls:'status grow'});ft.append(statusA,iconBtn('Keyboard shortcuts','keys',()=>shortcutDialog()),iconBtn('Workspace options','dots',(e,b)=>workspaceMenu(b)));side.append(ft);statusB=btn('Save status',statusAction,{cls:'status'});bar.insertBefore(statusB,splitBtn);
-    function grip(g,sideResize){g.setAttribute('role','separator');g.setAttribute('aria-orientation','vertical');g.setAttribute('aria-label',sideResize?'Resize explorer':'Resize split views');g.setAttribute('aria-valuemin',sideResize?'180':'20');g.setAttribute('aria-valuemax',sideResize?'480':'80');g.tabIndex=0;const change=x=>{if(sideResize)panel.width=limit(x,180,480);else panel.ratio=limit((innerWidth-x)/Math.max(1,innerWidth-(panel.side?panel.width:0)),.20,.80);layout();};
-      g.addEventListener('pointerdown',e=>{if(!e.isTrusted||e.button!==0)return;e.preventDefault();g.setPointerCapture(e.pointerId);g.classList.add('drag');});g.addEventListener('pointermove',e=>{if(g.hasPointerCapture(e.pointerId))change(e.clientX);});g.addEventListener('pointerup',e=>{if(g.hasPointerCapture(e.pointerId)){g.releasePointerCapture(e.pointerId);g.classList.remove('drag');record();}});g.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const delta=e.key==='ArrowLeft'?-1:1;if(sideResize)panel.width=limit(e.key==='Home'?180:e.key==='End'?480:panel.width+delta*(e.shiftKey?36:12),180,480);else panel.ratio=limit(e.key==='Home'?.20:e.key==='End'?.80:panel.ratio-delta*(e.shiftKey?.10:.025),.20,.80);layout();record();});}
-    grip(sideGrip,true);grip(splitGrip,false);new ResizeObserver(()=>{if(panel.open&&!tree.hidden)paintTree();}).observe(tree);
+  function choice(title, body, choices) {
+    return dialog(title, (c, end) => {
+      c.append(node("p", "", body));
+      const b = node("div", "buttons");
+      for (const [name, val, cls] of choices)
+        b.append(btn(name, () => end(val), { cls: cls || "" }));
+      c.append(b);
+    });
   }
-  async function view(v){if(!panel.open||!ws?.activeId)return;panel.view=v;panel.filter='';filter.value='';panel.selected.clear();panel.cursor=-1;await rebuild(true);tree.focus({preventScroll:true});record();}
-  function setSort(x){panel.sort=x;void perform(()=>rebuild(true));record();}
-  const visibleFile=e=>e?.kind==='directory'||(e?.kind==='file'&&/\.excalidraw$/i.test(e.name));
-  async function listing(dir){if(!panel.cache.has(dir)){const source=epoch;const res=await ws.list(dir);if(source!==epoch)return [];panel.cache.set(dir,res.filter(visibleFile));}return panel.cache.get(dir);}
-  function sorted(entries){return entries.slice().sort((a,b)=>(a.kind===b.kind?0:a.kind==='directory'?-1:1)||(panel.sort==='za'?-1:1)*sorter.compare(a.name,b.name));}
-  async function rebuild(reset=false){
-    const seq=++lookupSeq,source=epoch;const rows=[];if(dirSearch)dirSearch.abort();dirSearch=new AbortController();
-    if(ws?.activeId&&permission==='granted'){
-      if(panel.filter&&panel.view==='files'){let found;try{found=await ws.search(panel.filter,{limit:750,signal:dirSearch.signal});}catch(e){if(e.name==='AbortError'||e.code==='CANCELLED')return;throw e;}for(const e of sorted(found.filter(visibleFile)))rows.push({...e,depth:0,hint:parent(e.path)});}
-      else if(panel.view!=='files'){
-        const entries=panel.view==='recent'?panel.recent:panel.view==='templates'?panel.templates:panel.favs;
-        for(const p of entries){if(panel.filter&&!p.toLocaleLowerCase().includes(panel.filter.toLocaleLowerCase()))continue;rows.push({path:p,name:base(p),kind:/\.excalidraw$/i.test(p)?'file':'directory',depth:0,hint:parent(p)});}
+  function getName(title, initial, submit = "Create", text = "Name") {
+    return dialog(title, (c, end) => {
+      const f = node("form");
+      const l = node("label", "", text),
+        i = node("input", "namebox");
+      i.type = "text";
+      i.required = true;
+      i.value = initial;
+      i.maxLength = 175;
+      i.autocomplete = "off";
+      i.setAttribute("autofocus", "");
+      l.append(i);
+      const bs = node("div", "buttons");
+      bs.append(btn("Cancel", () => end(null)));
+      const s = node("button", "primary", submit);
+      s.type = "submit";
+      bs.append(s);
+      f.append(l, bs);
+      c.append(f);
+      f.addEventListener("submit", (e) => {
+        e.preventDefault();
+        if (!e.isTrusted) return;
+        const v = i.value.trim();
+        if (!v || v === "." || v === ".." || /[\\/]/.test(v)) {
+          i.setCustomValidity("Use a name without a slash.");
+          i.reportValidity();
+          return;
+        }
+        end(v);
+      });
+      i.addEventListener("input", () => i.setCustomValidity(""));
+      queueMicrotask(() => i.select());
+    });
+  }
+  function status() {
+    if (!statusA) return;
+    const p = panes[panel.active];
+    let t = "Saved locally",
+      issue = false;
+    if (!ws?.activeId) {
+      t = "Choose a folder";
+      issue = true;
+    } else if (permission !== "granted") {
+      t = "Reconnect folder";
+      issue = true;
+    } else if (p.conflict) {
+      t = "Resolve disk change";
+      issue = true;
+    } else if (p.replaced) {
+      t = "Review replacement";
+      issue = true;
+    } else if (p.error) {
+      t = "Save needs attention";
+      issue = true;
+    } else if (p.saving || p.edited !== p.saved)
+      t = p.saving ? "Saving…" : "Unsaved changes";
+    else if (!p.path) t = "No file open";
+    for (const s of [statusA, statusB]) {
+      s.textContent = t;
+      s.classList.toggle("issue", issue);
+      s.title = t;
+      s.setAttribute("aria-label", "Save status: " + t);
+    }
+    if (splitBtn) {
+      splitBtn.setAttribute("aria-pressed", panel.split);
+      splitBtn.title = panel.split ? "Close split view" : "Split view";
+    }
+  }
+  async function statusAction() {
+    const p = panes[panel.active];
+    if (!ws?.activeId) return chooseFolder();
+    if (permission !== "granted") return reconnect();
+    if (p.conflict || p.error || p.replaced) return recover(panel.active);
+    if (p.path) {
+      await flush(panel.active);
+      showMessage("Saved to " + p.path + ".");
+    }
+  }
+  function initShell() {
+    const toggle = btn(
+      "Toggle explorer",
+      () => {
+        panel.side = !panel.side;
+        layout();
+        record();
+        if (panel.side) tree.focus();
+      },
+      { icon: "desk", short: true, cls: "icon" },
+    );
+    bar.append(toggle, node("span", "rule"));
+    barTabs = node("div", "tabs");
+    barTabs.setAttribute("role", "tablist");
+    barTabs.setAttribute("aria-label", "Open whiteboards");
+    bar.append(barTabs);
+    bar.append(iconBtn("Open whiteboard", "search", () => quickOpen()));
+    splitBtn = iconBtn("Split view", "split", () => toggleSplit());
+    bar.append(
+      splitBtn,
+      iconBtn("Settings", "settings", () => settings()),
+    );
+    const shd = node("div", "side-head");
+    const workspaceBtn = btn("Workspace folders", (e, b) => workspaceMenu(b), {
+      icon: "folder",
+      cls: "ws-name",
+    });
+    sidebarTitle = workspaceBtn.querySelector("span");
+    shd.append(
+      workspaceBtn,
+      iconBtn("New…", "plus", (e, b) => newMenu(b)),
+    );
+    side.append(shd);
+    nav = node("nav", "tabs-mini");
+    nav.setAttribute("aria-label", "Explorer views");
+    for (const [key, title, ic] of [
+      ["files", "Files", "folder"],
+      ["favorites", "Favorites", "star"],
+      ["recent", "Recent", "clock"],
+      ["templates", "Templates", "template"],
+    ]) {
+      const b = iconBtn(title, ic, () => view(key));
+      b.dataset.view = key;
+      nav.append(b);
+    }
+    side.append(nav);
+    const sr = node("div", "search-wrap");
+    filter = node("input");
+    filter.type = "search";
+    filter.placeholder = "Search files";
+    filter.setAttribute("aria-label", "Search files");
+    filter.addEventListener("input", (e) => {
+      if (e.isTrusted) {
+        panel.filter = filter.value.trim();
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
+          void perform(() => rebuild(true));
+        }, 130);
+      }
+    });
+    filter.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        tree.focus();
+        setCursor(0, false);
+      } else if (e.key === "Escape") {
+        filter.value = panel.filter = "";
+        void perform(() => rebuild(true));
+        tree.focus();
+      }
+    });
+    sr.append(
+      filter,
+      iconBtn("Sort files", "sort", (e, b) =>
+        menu(b, [
+          [
+            "Name, A to Z",
+            () => setSort("az"),
+            { checked: panel.sort === "az" },
+          ],
+          [
+            "Name, Z to A",
+            () => setSort("za"),
+            { checked: panel.sort === "za" },
+          ],
+        ]),
+      ),
+    );
+    side.append(sr);
+    tree = node("div", "tree");
+    tree.tabIndex = 0;
+    tree.setAttribute("role", "tree");
+    tree.setAttribute("aria-label", "Files");
+    tree.setAttribute("aria-multiselectable", "true");
+    side.append(tree);
+    tree.addEventListener("scroll", () => {
+      if (!treeHeight)
+        treeHeight = requestAnimationFrame(() => {
+          treeHeight = 0;
+          paintTree();
+        });
+    });
+    tree.addEventListener("keydown", treeKey);
+    tree.addEventListener("click", (ev) => {
+      if (!ev.isTrusted) return;
+      const r = ev.target.closest(".item");
+      if (!r) return;
+      const x = rowObj.get(r);
+      tree.focus({ preventScroll: true });
+      selectRow(x.index, ev.shiftKey, ev.metaKey || ev.ctrlKey);
+      if (
+        !ev.metaKey &&
+        !ev.ctrlKey &&
+        !ev.shiftKey &&
+        x.entry.kind === "directory" &&
+        ev.target.closest(".arrow")
+      )
+        void perform(() => expand(x.entry.path));
+    });
+    tree.addEventListener("dblclick", (ev) => {
+      if (!ev.isTrusted) return;
+      const r = ev.target.closest(".item");
+      if (r) void perform(() => activate(rowObj.get(r).entry));
+    });
+    tree.addEventListener("contextmenu", (ev) => {
+      if (!ev.isTrusted) return;
+      ev.preventDefault();
+      const r = ev.target.closest(".item");
+      if (r) {
+        const x = rowObj.get(r);
+        if (!panel.selected.has(x.entry.path)) selectRow(x.index, false, false);
+        fileMenu(tree, { x: ev.clientX, y: ev.clientY });
+      } else newMenu(tree, { x: ev.clientX, y: ev.clientY });
+    });
+    tree.addEventListener("dragstart", (ev) => {
+      if (!ev.isTrusted) return;
+      const r = ev.target.closest(".item");
+      if (!r) return;
+      const x = rowObj.get(r);
+      if (!panel.selected.has(x.entry.path)) selectRow(x.index, false, false);
+      drag = topPaths([...panel.selected]);
+      ev.dataTransfer.setData("application/x-exr-workspace", "items");
+      ev.dataTransfer.effectAllowed = "move";
+    });
+    tree.addEventListener("dragover", (ev) => {
+      if (drag) {
+        ev.preventDefault();
+        ev.dataTransfer.dropEffect = "move";
+      }
+    });
+    tree.addEventListener("drop", (ev) => {
+      if (!ev.isTrusted || !drag) return;
+      ev.preventDefault();
+      const r = ev.target.closest(".item"),
+        target = r ? rowObj.get(r).entry : null,
+        to = target
+          ? target.kind === "directory"
+            ? target.path
+            : parent(target.path)
+          : "";
+      const paths = drag;
+      drag = null;
+      void perform(() => exclusive(() => relocate(paths, to)));
+    });
+    tree.addEventListener("dragend", () => (drag = null));
+    const ft = node("div", "foot");
+    statusA = btn("Save status", statusAction, { cls: "status grow" });
+    ft.append(
+      statusA,
+      iconBtn("Keyboard shortcuts", "keys", () => shortcutDialog()),
+      iconBtn("Workspace options", "dots", (e, b) => workspaceMenu(b)),
+    );
+    side.append(ft);
+    statusB = btn("Save status", statusAction, { cls: "status" });
+    bar.insertBefore(statusB, splitBtn);
+    function grip(g, sideResize) {
+      g.setAttribute("role", "separator");
+      g.setAttribute("aria-orientation", "vertical");
+      g.setAttribute(
+        "aria-label",
+        sideResize ? "Resize explorer" : "Resize split views",
+      );
+      g.setAttribute("aria-valuemin", sideResize ? "180" : "20");
+      g.setAttribute("aria-valuemax", sideResize ? "480" : "80");
+      g.tabIndex = 0;
+      const change = (x) => {
+        if (sideResize) panel.width = limit(x, 180, 480);
+        else
+          panel.ratio = limit(
+            (innerWidth - x) /
+              Math.max(1, innerWidth - (panel.side ? panel.width : 0)),
+            0.2,
+            0.8,
+          );
+        layout();
+      };
+      g.addEventListener("pointerdown", (e) => {
+        if (!e.isTrusted || e.button !== 0) return;
+        e.preventDefault();
+        g.setPointerCapture(e.pointerId);
+        g.classList.add("drag");
+      });
+      g.addEventListener("pointermove", (e) => {
+        if (g.hasPointerCapture(e.pointerId)) change(e.clientX);
+      });
+      g.addEventListener("pointerup", (e) => {
+        if (g.hasPointerCapture(e.pointerId)) {
+          g.releasePointerCapture(e.pointerId);
+          g.classList.remove("drag");
+          record();
+        }
+      });
+      g.addEventListener("keydown", (e) => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+        e.preventDefault();
+        const delta = e.key === "ArrowLeft" ? -1 : 1;
+        if (sideResize)
+          panel.width = limit(
+            e.key === "Home"
+              ? 180
+              : e.key === "End"
+                ? 480
+                : panel.width + delta * (e.shiftKey ? 36 : 12),
+            180,
+            480,
+          );
+        else
+          panel.ratio = limit(
+            e.key === "Home"
+              ? 0.2
+              : e.key === "End"
+                ? 0.8
+                : panel.ratio - delta * (e.shiftKey ? 0.1 : 0.025),
+            0.2,
+            0.8,
+          );
+        layout();
+        record();
+      });
+    }
+    grip(sideGrip, true);
+    grip(splitGrip, false);
+    new ResizeObserver(() => {
+      if (panel.open && !tree.hidden) paintTree();
+    }).observe(tree);
+  }
+  async function view(v) {
+    if (!panel.open || !ws?.activeId) return;
+    panel.view = v;
+    panel.filter = "";
+    filter.value = "";
+    panel.selected.clear();
+    panel.cursor = -1;
+    await rebuild(true);
+    tree.focus({ preventScroll: true });
+    record();
+  }
+  function setSort(x) {
+    panel.sort = x;
+    void perform(() => rebuild(true));
+    record();
+  }
+  const visibleFile = (e) =>
+    e?.kind === "directory" ||
+    (e?.kind === "file" && /\.excalidraw$/i.test(e.name));
+  async function listing(dir) {
+    if (!panel.cache.has(dir)) {
+      const source = epoch;
+      const res = await ws.list(dir);
+      if (source !== epoch) return [];
+      panel.cache.set(dir, res.filter(visibleFile));
+    }
+    return panel.cache.get(dir);
+  }
+  function sorted(entries) {
+    return entries
+      .slice()
+      .sort(
+        (a, b) =>
+          (a.kind === b.kind ? 0 : a.kind === "directory" ? -1 : 1) ||
+          (panel.sort === "za" ? -1 : 1) * sorter.compare(a.name, b.name),
+      );
+  }
+  async function rebuild(reset = false) {
+    const seq = ++lookupSeq,
+      source = epoch;
+    const rows = [];
+    if (dirSearch) dirSearch.abort();
+    dirSearch = new AbortController();
+    if (ws?.activeId && permission === "granted") {
+      if (panel.filter && panel.view === "files") {
+        let found;
+        try {
+          found = await ws.search(panel.filter, {
+            limit: 750,
+            signal: dirSearch.signal,
+          });
+        } catch (e) {
+          if (e.name === "AbortError" || e.code === "CANCELLED") return;
+          throw e;
+        }
+        for (const e of sorted(found.filter(visibleFile)))
+          rows.push({ ...e, depth: 0, hint: parent(e.path) });
+      } else if (panel.view !== "files") {
+        const entries =
+          panel.view === "recent"
+            ? panel.recent
+            : panel.view === "templates"
+              ? panel.templates
+              : panel.favs;
+        for (const p of entries) {
+          if (
+            panel.filter &&
+            !p.toLocaleLowerCase().includes(panel.filter.toLocaleLowerCase())
+          )
+            continue;
+          rows.push({
+            path: p,
+            name: base(p),
+            kind: /\.excalidraw$/i.test(p) ? "file" : "directory",
+            depth: 0,
+            hint: parent(p),
+          });
+        }
       } else {
-        async function branch(dir,depth){const entries=await listing(dir);if(seq!==lookupSeq||source!==epoch)return;for(const e of sorted(entries)){rows.push({...e,depth});if(e.kind==='directory'&&panel.folds.has(e.path))await branch(e.path,depth+1);}}
-        await branch('',0);
+        async function branch(dir, depth) {
+          const entries = await listing(dir);
+          if (seq !== lookupSeq || source !== epoch) return;
+          for (const e of sorted(entries)) {
+            rows.push({ ...e, depth });
+            if (e.kind === "directory" && panel.folds.has(e.path))
+              await branch(e.path, depth + 1);
+          }
+        }
+        await branch("", 0);
       }
     }
-    if(seq!==lookupSeq||source!==epoch)return;panel.rows=rows;if(reset){panel.cursor=rows.length?0:-1;panel.anchor=panel.cursor;tree.scrollTop=0;}else panel.cursor=Math.min(rows.length-1,Math.max(0,panel.cursor));
-    const names=new Set(rows.map(r=>r.path));for(const p of panel.selected)if(!names.has(p))panel.selected.delete(p);
-    tree.setAttribute('aria-label',panel.view==='files'?'Files':panel.view[0].toUpperCase()+panel.view.slice(1));paintTree();renderNav();
+    if (seq !== lookupSeq || source !== epoch) return;
+    panel.rows = rows;
+    if (reset) {
+      panel.cursor = rows.length ? 0 : -1;
+      panel.anchor = panel.cursor;
+      tree.scrollTop = 0;
+    } else panel.cursor = Math.min(rows.length - 1, Math.max(0, panel.cursor));
+    const names = new Set(rows.map((r) => r.path));
+    for (const p of panel.selected) if (!names.has(p)) panel.selected.delete(p);
+    tree.setAttribute(
+      "aria-label",
+      panel.view === "files"
+        ? "Files"
+        : panel.view[0].toUpperCase() + panel.view.slice(1),
+    );
+    paintTree();
+    renderNav();
   }
-  function renderNav(){if(!sidebarTitle)return;sidebarTitle.textContent=ws?.activeName||'Choose folder';for(const b of nav.children)b.setAttribute('aria-pressed',String(b.dataset.view===panel.view));}
-  function paintTree(){
-    if(!tree)return;const n=panel.rows.length;if(!n){const empty=node('div','empty',permission!=='granted'&&ws?.activeId?'Reconnect your folder to open files.':panel.filter?'No matching files.':panel.view==='files'?'No whiteboards here yet.':'No '+panel.view+' yet.');tree.replaceChildren(empty);tree.removeAttribute('aria-activedescendant');return;}
-    const rowH=30,start=Math.max(0,Math.floor(tree.scrollTop/rowH)-6),end=Math.min(n,start+Math.ceil((tree.clientHeight||450)/rowH)+15);const frag=document.createDocumentFragment();
-    if(start){const spacer=node('div');spacer.style.height=(start*rowH)+'px';spacer.setAttribute('aria-hidden','true');frag.append(spacer);}
-    for(let i=start;i<end;i++){const e=panel.rows[i],dir=e.kind==='directory',r=node('div','item');rowObj.set(r,{entry:e,index:i});r.id=domId(e.path);r.setAttribute('role','treeitem');r.setAttribute('aria-level',e.depth+1);r.setAttribute('aria-selected',String(panel.selected.has(e.path)));r.classList.toggle('focused',tree===sh.activeElement&&i===panel.cursor);r.classList.toggle('current',Object.values(panes).some(p=>p.path===e.path));r.draggable=true;r.style.paddingLeft=(5+Math.min(15,e.depth)*13)+'px';if(dir)r.setAttribute('aria-expanded',String(panel.folds.has(e.path)));
-      const arrow=node('span','arrow');if(dir)arrow.append(ico(panel.folds.has(e.path)?'down':'right'));r.append(arrow,ico(dir?'folder':'board'),node('span','clip name',dir?e.name:label(e.path)));if(e.hint)r.append(node('small','clip muted',e.hint));if(panel.favs.includes(e.path)){const s=node('span','star');s.append(ico('star'));r.append(s);}frag.append(r);}
-    if(end<n){const sp=node('div');sp.style.height=(n-end)*rowH+'px';sp.setAttribute('aria-hidden','true');frag.append(sp);}
-    tree.replaceChildren(frag);if(panel.cursor>=start&&panel.cursor<end)tree.setAttribute('aria-activedescendant',domId(panel.rows[panel.cursor].path));else tree.removeAttribute('aria-activedescendant');
+  function renderNav() {
+    if (!sidebarTitle) return;
+    sidebarTitle.textContent = ws?.activeName || "Choose folder";
+    for (const b of nav.children)
+      b.setAttribute("aria-pressed", String(b.dataset.view === panel.view));
   }
-  function setCursor(i,select=false){panel.cursor=limit(i,0,panel.rows.length-1);if(!panel.rows.length)return;if(select)panel.selected=new Set([panel.rows[panel.cursor].path]);const y=panel.cursor*30;if(y<tree.scrollTop)tree.scrollTop=y;else if(y+30>tree.scrollTop+tree.clientHeight)tree.scrollTop=y+30-tree.clientHeight;paintTree();}
-  function selectRow(i,shift,add){const r=panel.rows[i];if(!r)return;if(shift&&panel.anchor>=0){if(!add)panel.selected.clear();for(const x of panel.rows.slice(Math.min(i,panel.anchor),Math.max(i,panel.anchor)+1))panel.selected.add(x.path);}else if(add){if(panel.selected.has(r.path))panel.selected.delete(r.path);else panel.selected.add(r.path);panel.anchor=i;}else {panel.selected=new Set([r.path]);panel.anchor=i;}setCursor(i);}
-  async function expand(path){if(panel.folds.has(path))panel.folds.delete(path);else panel.folds.add(path);await rebuild();record();}
-  function activate(e){if(e.kind==='directory'){if(panel.view!=='files'||panel.filter)return reveal(e.path);return expand(e.path);}return panel.view==='templates'?createBoard(e.path):openDoc(e.path);}
-  async function reveal(path){panel.view='files';panel.filter=filter.value='';let d=path;while(d){panel.folds.add(d);d=parent(d);}await rebuild();const i=panel.rows.findIndex(x=>x.path===path);if(i>=0)selectRow(i,false,false);}
-  function treeKey(ev){
-    if(!ev.isTrusted)return;const r=panel.rows[panel.cursor],k=ev.key;
-    if(k==='ArrowDown'||k==='ArrowUp'||k==='Home'||k==='End'||k==='PageUp'||k==='PageDown'){ev.preventDefault();if(!panel.rows.length)return;const n=k==='Home'?0:k==='End'?panel.rows.length-1:limit(panel.cursor+(k==='ArrowUp'?-1:k==='ArrowDown'?1:(k==='PageUp'?-1:1)*Math.max(1,Math.floor(tree.clientHeight/30))),0,panel.rows.length-1);selectRow(n,ev.shiftKey,ev.metaKey||ev.ctrlKey);}
-    else if(k==='ArrowRight'&&r){ev.preventDefault();if(r.kind==='directory'&&!panel.folds.has(r.path))void perform(()=>expand(r.path));else if(r.kind==='directory'&&panel.rows[panel.cursor+1]?.depth>r.depth)selectRow(panel.cursor+1,false,false);}
-    else if(k==='ArrowLeft'&&r){ev.preventDefault();if(r.kind==='directory'&&panel.folds.has(r.path))void perform(()=>expand(r.path));else{const i=panel.rows.findIndex(x=>x.path===parent(r.path));if(i>=0)selectRow(i,false,false);}}
-    else if(k==='Enter'&&r){ev.preventDefault();void perform(()=>activate(r));}else if(k===' '&&r){ev.preventDefault();selectRow(panel.cursor,false,true);}
-    else if((k==='ContextMenu'||k==='F10'&&ev.shiftKey)&&r){ev.preventDefault();if(!panel.selected.size)selectRow(panel.cursor,false,false);fileMenu(tree);}
-    else if((ev.ctrlKey||ev.metaKey)&&k.toLowerCase()==='a'){ev.preventDefault();panel.selected=new Set(panel.rows.map(x=>x.path));paintTree();}
-    else if(k==='F2'&&r&&K.commands().some(c=>c.id==='app.rename'&&c.binding==='F2')){ev.preventDefault();void perform(()=>renameEntry(r.path));}else if((k==='Delete'||k==='Backspace')&&r){ev.preventDefault();void perform(()=>removeEntries(chosen()));}
-    else if(k==='Escape'){ev.preventDefault();panel.selected.clear();paintTree();E.focus(panel.active);}
+  function paintTree() {
+    if (!tree) return;
+    const n = panel.rows.length;
+    if (!n) {
+      const empty = node(
+        "div",
+        "empty",
+        permission !== "granted" && ws?.activeId
+          ? "Reconnect your folder to open files."
+          : panel.filter
+            ? "No matching files."
+            : panel.view === "files"
+              ? "No whiteboards here yet."
+              : "No " + panel.view + " yet.",
+      );
+      tree.replaceChildren(empty);
+      tree.removeAttribute("aria-activedescendant");
+      return;
+    }
+    const rowH = 30,
+      start = Math.max(0, Math.floor(tree.scrollTop / rowH) - 6),
+      end = Math.min(
+        n,
+        start + Math.ceil((tree.clientHeight || 450) / rowH) + 15,
+      );
+    const frag = document.createDocumentFragment();
+    if (start) {
+      const spacer = node("div");
+      spacer.style.height = start * rowH + "px";
+      spacer.setAttribute("aria-hidden", "true");
+      frag.append(spacer);
+    }
+    for (let i = start; i < end; i++) {
+      const e = panel.rows[i],
+        dir = e.kind === "directory",
+        r = node("div", "item");
+      rowObj.set(r, { entry: e, index: i });
+      r.id = domId(e.path);
+      r.setAttribute("role", "treeitem");
+      r.setAttribute("aria-level", e.depth + 1);
+      r.setAttribute("aria-selected", String(panel.selected.has(e.path)));
+      r.classList.toggle(
+        "focused",
+        tree === sh.activeElement && i === panel.cursor,
+      );
+      r.classList.toggle(
+        "current",
+        Object.values(panes).some((p) => p.path === e.path),
+      );
+      r.draggable = true;
+      r.style.paddingLeft = 5 + Math.min(15, e.depth) * 13 + "px";
+      if (dir) r.setAttribute("aria-expanded", String(panel.folds.has(e.path)));
+      const arrow = node("span", "arrow");
+      if (dir) arrow.append(ico(panel.folds.has(e.path) ? "down" : "right"));
+      r.append(
+        arrow,
+        ico(dir ? "folder" : "board"),
+        node("span", "clip name", dir ? e.name : label(e.path)),
+      );
+      if (e.hint) r.append(node("small", "clip muted", e.hint));
+      if (panel.favs.includes(e.path)) {
+        const s = node("span", "star");
+        s.append(ico("star"));
+        r.append(s);
+      }
+      frag.append(r);
+    }
+    if (end < n) {
+      const sp = node("div");
+      sp.style.height = (n - end) * rowH + "px";
+      sp.setAttribute("aria-hidden", "true");
+      frag.append(sp);
+    }
+    tree.replaceChildren(frag);
+    if (panel.cursor >= start && panel.cursor < end)
+      tree.setAttribute(
+        "aria-activedescendant",
+        domId(panel.rows[panel.cursor].path),
+      );
+    else tree.removeAttribute("aria-activedescendant");
   }
-  function record(){if(!ws?.activeId)return;const id=ws.activeId;const state={tabs:[...panel.tabs],pins:[...panel.pins],favs:[...panel.favs],recent:[...panel.recent],templates:[...panel.templates],folds:[...panel.folds],side:panel.side,width:panel.width,ratio:panel.ratio,split:panel.split,active:panel.active,primary:panes.primary.path,secondary:panes.secondary.path,sort:panel.sort,view:panel.view};
+  function treeIndicators() {
+    if (!tree) return;
+    let live = false;
+    for (const r of tree.querySelectorAll(".item")) {
+      const x = rowObj.get(r);
+      if (!x) continue;
+      const p = x.entry.path;
+      r.setAttribute("aria-selected", String(panel.selected.has(p)));
+      r.classList.toggle(
+        "current",
+        Object.values(panes).some((q) => q.path === p),
+      );
+      const cursor = x.index === panel.cursor;
+      r.classList.toggle("focused", tree === sh.activeElement && cursor);
+      if (cursor) {
+        tree.setAttribute("aria-activedescendant", r.id);
+        live = true;
+      }
+    }
+    if (!live) tree.removeAttribute("aria-activedescendant");
+  }
+  function setCursor(i, select = false) {
+    panel.cursor = limit(i, 0, panel.rows.length - 1);
+    if (!panel.rows.length) return;
+    if (select) panel.selected = new Set([panel.rows[panel.cursor].path]);
+    const y = panel.cursor * 30;
+    if (y < tree.scrollTop) tree.scrollTop = y;
+    else if (y + 30 > tree.scrollTop + tree.clientHeight)
+      tree.scrollTop = y + 30 - tree.clientHeight;
+    if (sh.getElementById(domId(panel.rows[panel.cursor].path)))
+      treeIndicators();
+    else paintTree();
+  }
+  function selectRow(i, shift, add) {
+    const r = panel.rows[i];
+    if (!r) return;
+    if (shift && panel.anchor >= 0) {
+      if (!add) panel.selected.clear();
+      for (const x of panel.rows.slice(
+        Math.min(i, panel.anchor),
+        Math.max(i, panel.anchor) + 1,
+      ))
+        panel.selected.add(x.path);
+    } else if (add) {
+      if (panel.selected.has(r.path)) panel.selected.delete(r.path);
+      else panel.selected.add(r.path);
+      panel.anchor = i;
+    } else {
+      panel.selected = new Set([r.path]);
+      panel.anchor = i;
+    }
+    setCursor(i);
+  }
+  async function expand(path) {
+    if (panel.folds.has(path)) panel.folds.delete(path);
+    else panel.folds.add(path);
+    await rebuild();
+    record();
+  }
+  function activate(e) {
+    if (e.kind === "directory") {
+      if (panel.view !== "files" || panel.filter) return reveal(e.path);
+      return expand(e.path);
+    }
+    return panel.view === "templates" ? createBoard(e.path) : openDoc(e.path);
+  }
+  async function reveal(path) {
+    panel.view = "files";
+    panel.filter = filter.value = "";
+    let d = path;
+    while (d) {
+      panel.folds.add(d);
+      d = parent(d);
+    }
+    await rebuild();
+    const i = panel.rows.findIndex((x) => x.path === path);
+    if (i >= 0) selectRow(i, false, false);
+  }
+  function treeKey(ev) {
+    if (!ev.isTrusted) return;
+    const r = panel.rows[panel.cursor],
+      k = ev.key;
+    if (
+      k === "ArrowDown" ||
+      k === "ArrowUp" ||
+      k === "Home" ||
+      k === "End" ||
+      k === "PageUp" ||
+      k === "PageDown"
+    ) {
+      ev.preventDefault();
+      if (!panel.rows.length) return;
+      const n =
+        k === "Home"
+          ? 0
+          : k === "End"
+            ? panel.rows.length - 1
+            : limit(
+                panel.cursor +
+                  (k === "ArrowUp"
+                    ? -1
+                    : k === "ArrowDown"
+                      ? 1
+                      : (k === "PageUp" ? -1 : 1) *
+                        Math.max(1, Math.floor(tree.clientHeight / 30))),
+                0,
+                panel.rows.length - 1,
+              );
+      selectRow(n, ev.shiftKey, ev.metaKey || ev.ctrlKey);
+    } else if (k === "ArrowRight" && r) {
+      ev.preventDefault();
+      if (r.kind === "directory" && !panel.folds.has(r.path))
+        void perform(() => expand(r.path));
+      else if (
+        r.kind === "directory" &&
+        panel.rows[panel.cursor + 1]?.depth > r.depth
+      )
+        selectRow(panel.cursor + 1, false, false);
+    } else if (k === "ArrowLeft" && r) {
+      ev.preventDefault();
+      if (r.kind === "directory" && panel.folds.has(r.path))
+        void perform(() => expand(r.path));
+      else {
+        const i = panel.rows.findIndex((x) => x.path === parent(r.path));
+        if (i >= 0) selectRow(i, false, false);
+      }
+    } else if (k === "Enter" && r) {
+      ev.preventDefault();
+      void perform(() => activate(r));
+    } else if (k === " " && r) {
+      ev.preventDefault();
+      selectRow(panel.cursor, false, true);
+    } else if ((k === "ContextMenu" || (k === "F10" && ev.shiftKey)) && r) {
+      ev.preventDefault();
+      if (!panel.selected.size) selectRow(panel.cursor, false, false);
+      fileMenu(tree);
+    } else if ((ev.ctrlKey || ev.metaKey) && k.toLowerCase() === "a") {
+      ev.preventDefault();
+      panel.selected = new Set(panel.rows.map((x) => x.path));
+      paintTree();
+    } else if (
+      k === "F2" &&
+      r &&
+      K.commands().some((c) => c.id === "app.rename" && c.binding === "F2")
+    ) {
+      ev.preventDefault();
+      void perform(() => renameEntry(r.path));
+    } else if ((k === "Delete" || k === "Backspace") && r) {
+      ev.preventDefault();
+      void perform(() => removeEntries(chosen()));
+    } else if (k === "Escape") {
+      ev.preventDefault();
+      panel.selected.clear();
+      paintTree();
+      E.focus(panel.active);
+    }
+  }
+  function record() {
+    if (!ws?.activeId) return;
+    const id = ws.activeId;
+    const state = {
+      tabs: [...panel.tabs],
+      pins: [...panel.pins],
+      favs: [...panel.favs],
+      recent: [...panel.recent],
+      templates: [...panel.templates],
+      folds: [...panel.folds],
+      side: panel.side,
+      width: panel.width,
+      ratio: panel.ratio,
+      split: panel.split,
+      active: panel.active,
+      primary: panes.primary.path,
+      secondary: panes.secondary.path,
+      sort: panel.sort,
+      view: panel.view,
+    };
     // Call now so the public storage facade captures the correct workspace ID.
-    const task=ws.setMeta('workspace-ui-v1',state);sessionWrite=Promise.allSettled([sessionWrite,task]);task.catch(e=>showMessage('Could not remember this session: '+errorMessage(e)));}
-  async function persistNow(){record();await sessionWrite;}
-  async function readSavedSession(){const s=await ws.getMeta('workspace-ui-v1',{}),paths=k=>Array.isArray(s?.[k])?uniq(s[k].filter(v=>typeof v==='string'&&v&&!v.startsWith('/')&&!v.split('/').includes('..'))):[];for(const k of ['tabs','pins','favs','recent','templates'])panel[k]=paths(k);panel.folds=new Set(paths('folds'));panel.side=s?.side??(innerWidth>650);panel.width=limit(+s?.width||264,180,480);panel.ratio=limit(+s?.ratio||.5,.2,.8);panel.sort=s?.sort==='za'?'za':'az';panel.view=['files','recent','templates','favorites'].includes(s?.view)?s.view:'files';panel.session=s||{};}
-  function renderTabs(){if(!barTabs)return;const frag=document.createDocumentFragment();for(const path of panel.tabs){
-    const t=node('div','tab');const name=label(path);t.setAttribute('aria-current',String(panes[panel.active].path===path));const b=btn(name,()=>openDoc(path),{icon:panel.pins.includes(path)?'pin':'board'});b.setAttribute('role','tab');b.setAttribute('aria-selected',String(panes[panel.active].path===path));b.title=path;
-    const cl=btn('Close '+name,()=>closeTab(path),{icon:'close',short:true,cls:'close'});t.append(b,cl);t.draggable=true;t.addEventListener('dragstart',ev=>{if(!ev.isTrusted)return;tabDrag=path;ev.dataTransfer.setData('application/x-exr-tab','tab');ev.dataTransfer.effectAllowed='move';});t.addEventListener('dragover',ev=>{if(tabDrag)ev.preventDefault();});t.addEventListener('drop',ev=>{if(!ev.isTrusted||!tabDrag)return;ev.preventDefault();reorder(tabDrag,panel.tabs.indexOf(path));tabDrag=null;});t.addEventListener('dragend',()=>tabDrag=null);
-    const tm=()=>menu(t,[[(panel.pins.includes(path)?'Unpin tab':'Pin tab'),()=>toggleFlag('pins',path),{icon:'pin'}],['Move tab left',()=>reorder(path,panel.tabs.indexOf(path)-1)],['Move tab right',()=>reorder(path,panel.tabs.indexOf(path)+1)],['Open in other pane',()=>toggleSplit(path)],['Close tab',()=>closeTab(path)]]);
-    t.addEventListener('contextmenu',e=>{if(e.isTrusted){e.preventDefault();tm();}});b.addEventListener('keydown',e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();tm();}else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();const bs=[...barTabs.querySelectorAll('[role=tab]')],i=bs.indexOf(b);bs[(i+(e.key==='ArrowLeft'?-1:1)+bs.length)%bs.length]?.focus();}});frag.append(t);}
-    barTabs.replaceChildren(frag);status();}
-  function reorder(path,index){const a=panel.tabs,i=a.indexOf(path);if(i<0)return;const to=limit(index,0,a.length-1);if(to===i)return;a.splice(i,1);a.splice(to,0,path);renderTabs();record();}
-  function toggleFlag(key,path){if(!path)return;const set=new Set(panel[key]);set.has(path)?set.delete(path):set.add(path);panel[key]=[...set];if(key==='pins'){panel.tabs=[...panel.tabs.filter(x=>set.has(x)),...panel.tabs.filter(x=>!set.has(x))];renderTabs();}void perform(()=>rebuild());record();}
-  function markActive(id){if(!['primary','secondary'].includes(id)||(id==='secondary'&&!panel.split))return;if(panel.active!==id){panel.active=id;renderTabs();paintTree();record();}}
-  const other=id=>id==='primary'?'secondary':'primary';
-  function cancelTimer(p){clearTimeout(p.timer);p.timer=0;}
-  async function checkpointDraft(p,path,scene,n,revision) {
-    if(!ws.keepDraft||p.path!==path)return;
-    const wsId=ws.activeId,after=p.draftSerial.catch(()=>{}).then(async()=>{if(p.path!==path||ws.activeId!==wsId||n<p.lastDraftEdit)return;const receipt=await ws.keepDraft(path,scene,revision);if(ws.activeId===wsId&&p.path===path){p.draftToken=receipt.token;p.lastDraftEdit=n;}});
-    p.draftSerial=after;await after;
+    sessionWrite = sessionWrite
+      .catch(() => {})
+      .then(() => {
+        if (ws.activeId === id) return ws.setMeta("workspace-ui-v1", state);
+      })
+      .catch((e) =>
+        showMessage("Could not remember this session: " + errorMessage(e)),
+      );
   }
-  async function clearCheckpoint(p,path){await p.draftSerial.catch(()=>{});const token=p.draftToken;if(token&&ws.clearDraft){try {await ws.clearDraft(path,token);if(p.draftToken===token){p.draftToken=null;p.lastDraftEdit=-1;}}catch{/* Redundant draft remains recoverable. */}}}
-  async function preserveDirty(id){const p=panes[id],path=p.path,n=p.edited;if(!clean()||!path||p.loading||n===p.saved||p.lastDraftEdit===n)return;await checkpointDraft(p,path,await E.getScene(id),n,p.revision);}
-  function changed(id){const p=panes[id];if(!p?.path||p.loading||!clean()||!panel.open)return;p.edited++;cancelTimer(p);p.timer=setTimeout(()=>void perform(()=>p.conflict||p.error?preserveDirty(id):flush(id)),650);status();}
-  async function flush(id){
-    const p=panes[id];cancelTimer(p);if(p.saving){await p.saving;if(p.edited!==p.saved&&!p.conflict&&!p.error)return flush(id);return;}
-    if(!p.path||p.loading)return;if(p.conflict||p.error){await preserveDirty(id);throw Error('Resolve the save issue before leaving this whiteboard.');}if(p.edited===p.saved)return;
-    if(!clean()||!ws?.activeId)throw Error('This workspace is unavailable.');const path=p.path,wsId=ws.activeId;
-    p.saving=(async()=>{let rounds=0;while(p.path===path&&ws.activeId===wsId&&p.edited!==p.saved){
-      if(++rounds>8)break;const rev=p.revision,n=p.edited,scene=await E.getScene(id);if(!clean()||ws.activeId!==wsId||p.path!==path)throw Error('The active whiteboard changed before saving.');
-      // Write-ahead recovery is on the extension origin, not the host website. A full IDB quota must not block a valid disk save.
-      let backupError='';try{await checkpointDraft(p,path,scene,n,rev);}catch(e){backupError=errorMessage(e);}
-      let result;try{result=await ws.save(path,scene,rev);}catch(e){if(backupError)showMessage('Neither the file nor its recovery draft could be saved. Keep this tab open.');throw e;}p.revision=result.revision;p.saved=n;if(n===p.edited)await clearCheckpoint(p,path);
-    }})().catch(e=>{if(e.code==='CONFLICT'||e.code==='NOT_FOUND')p.conflict=true;else p.error=errorMessage(e);throw e;}).finally(()=>{p.saving=null;status();if(p.edited!==p.saved&&!p.conflict&&!p.error&&p.path===path){cancelTimer(p);p.timer=setTimeout(()=>void perform(()=>flush(id)),250);}});status();await p.saving;
+  async function persistNow() {
+    record();
+    await sessionWrite;
   }
-  async function protect(ids=['primary','secondary']){
-    for(const id of ids){const p=panes[id];if(!p.path)continue;await flush(id);if(p.conflict||p.error||p.edited!==p.saved)throw Error('Save or recover the open whiteboard before continuing.');}
+  async function readSavedSession() {
+    const s = await ws.getMeta("workspace-ui-v1", {}),
+      paths = (k) =>
+        Array.isArray(s?.[k])
+          ? uniq(
+              s[k].filter(
+                (v) =>
+                  typeof v === "string" &&
+                  v &&
+                  !v.startsWith("/") &&
+                  !v.split("/").includes(".."),
+              ),
+            )
+          : [];
+    for (const k of ["tabs", "pins", "favs", "recent", "templates"])
+      panel[k] = paths(k);
+    panel.folds = new Set(paths("folds"));
+    panel.side = s?.side ?? innerWidth > 650;
+    panel.width = limit(+s?.width || 264, 180, 480);
+    panel.ratio = limit(+s?.ratio || 0.5, 0.2, 0.8);
+    panel.sort = s?.sort === "za" ? "za" : "az";
+    panel.view = ["files", "recent", "templates", "favorites"].includes(s?.view)
+      ? s.view
+      : "files";
+    panel.session = s || {};
   }
-  async function protectedOpen(path,id,automatic=false){
-    ensureWorkspace();const p=panes[id];if(p.path===path){markActive(id);E.focus(id);return true;}
-    if(!automatic&&panes[other(id)].path===path){markActive(other(id));E.focus(other(id));return true;}
-    const original=ws.activeId,source=epoch;
-    const draft=ws.getDraft?await ws.getDraft(path):null;
-    if(draft){if(automatic){showMessage('A recovery draft is available for '+base(path)+'. Open its tab to review.');return false;}
-      const how=await choice('Recover previous changes?','A local draft of '+base(path)+' was not confirmed saved. Keep it as a separate whiteboard or open the disk version.',[['Cancel',null],['Discard draft and open disk','discard'],['Open recovered copy','copy','primary']]);if(!how)return false;
-      if(how==='copy'){const recovered=await ws.saveCopy(path,draft.scene);await ws.clearDraft(path,draft.token);path=recovered.path;panel.cache.clear();await rebuild();}else if(how==='discard')await ws.clearDraft(path,draft.token);
+  function renderTabs() {
+    if (!barTabs) return;
+    const frag = document.createDocumentFragment();
+    for (const path of panel.tabs) {
+      const t = node("div", "tab");
+      const name = label(path);
+      t.setAttribute("aria-current", String(panes[panel.active].path === path));
+      const b = btn(name, () => openDoc(path), {
+        icon: panel.pins.includes(path) ? "pin" : "board",
+      });
+      b.setAttribute("role", "tab");
+      b.setAttribute(
+        "aria-selected",
+        String(panes[panel.active].path === path),
+      );
+      b.title = path;
+      const cl = btn("Close " + name, () => closeTab(path), {
+        icon: "close",
+        short: true,
+        cls: "close",
+      });
+      t.append(b, cl);
+      t.draggable = true;
+      t.addEventListener("dragstart", (ev) => {
+        if (!ev.isTrusted) return;
+        tabDrag = path;
+        ev.dataTransfer.setData("application/x-exr-tab", "tab");
+        ev.dataTransfer.effectAllowed = "move";
+      });
+      t.addEventListener("dragover", (ev) => {
+        if (tabDrag) ev.preventDefault();
+      });
+      t.addEventListener("drop", (ev) => {
+        if (!ev.isTrusted || !tabDrag) return;
+        ev.preventDefault();
+        reorder(tabDrag, panel.tabs.indexOf(path));
+        tabDrag = null;
+      });
+      t.addEventListener("dragend", () => (tabDrag = null));
+      const tm = () =>
+        menu(t, [
+          [
+            panel.pins.includes(path) ? "Unpin tab" : "Pin tab",
+            () => toggleFlag("pins", path),
+            { icon: "pin" },
+          ],
+          ["Move tab left", () => reorder(path, panel.tabs.indexOf(path) - 1)],
+          ["Move tab right", () => reorder(path, panel.tabs.indexOf(path) + 1)],
+          ["Open in other pane", () => toggleSplit(path)],
+          ["Close tab", () => closeTab(path)],
+        ]);
+      t.addEventListener("contextmenu", (e) => {
+        if (e.isTrusted) {
+          e.preventDefault();
+          tm();
+        }
+      });
+      b.addEventListener("keydown", (e) => {
+        if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+          e.preventDefault();
+          tm();
+        } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          const bs = [...barTabs.querySelectorAll("[role=tab]")],
+            i = bs.indexOf(b);
+          bs[
+            (i + (e.key === "ArrowLeft" ? -1 : 1) + bs.length) % bs.length
+          ]?.focus();
+        }
+      });
+      frag.append(t);
     }
-    const file=await ws.read(path);if(original!==ws.activeId||source!==epoch)return false;
-    await E.ready(id);await protect([id]);
-    if(id==='primary'&&!p.path&&p.initial&&await E.hasUnsavedNativeScene()){
-      const scene=await E.getScene(id);
-      function sameElements(a,b){const x=(a.elements||[]).filter(v=>!v.isDeleted),y=(b.elements||[]).filter(v=>!v.isDeleted);return x.length===y.length&&x.every((v,i)=>v.id===y[i].id&&v.version===y[i].version&&v.versionNonce===y[i].versionNonce)&&JSON.stringify(Object.keys(a.files||{}).sort())===JSON.stringify(Object.keys(b.files||{}).sort())&&a.appState?.viewBackgroundColor===b.appState?.viewBackgroundColor;}
-      if(!sameElements(scene,file.scene)){
-        if(automatic){showMessage('Your current canvas was kept. Select a tab to resume.');return false;}
-        const c=await choice('Keep the current drawing?','This Excalidraw canvas is not linked to a workspace file. Save a copy before opening '+base(path)+'.',[['Cancel',null],['Open without saving','discard'],['Save a copy','copy','primary']]);if(!c)return false;
-        if(c==='copy'){const nm=await getName('Save the current drawing','Current drawing','Save');if(!nm)return false;await ws.createFile(join('',nm),scene);panel.cache.clear();}
+    barTabs.replaceChildren(frag);
+    status();
+  }
+  function reorder(path, index) {
+    const a = panel.tabs,
+      i = a.indexOf(path);
+    if (i < 0) return;
+    const to = limit(index, 0, a.length - 1);
+    if (to === i) return;
+    a.splice(i, 1);
+    a.splice(to, 0, path);
+    renderTabs();
+    record();
+  }
+  function toggleFlag(key, path) {
+    if (!path) return;
+    const set = new Set(panel[key]);
+    set.has(path) ? set.delete(path) : set.add(path);
+    panel[key] = [...set];
+    if (key === "pins") {
+      panel.tabs = [
+        ...panel.tabs.filter((x) => set.has(x)),
+        ...panel.tabs.filter((x) => !set.has(x)),
+      ];
+      renderTabs();
+    }
+    void perform(() => rebuild());
+    record();
+  }
+  function markActive(id) {
+    if (
+      !["primary", "secondary"].includes(id) ||
+      (id === "secondary" && !panel.split)
+    )
+      return;
+    if (panel.active !== id) {
+      panel.active = id;
+      renderTabs();
+      paintTree();
+      record();
+    }
+  }
+  const other = (id) => (id === "primary" ? "secondary" : "primary");
+  function cancelTimer(p) {
+    clearTimeout(p.timer);
+    p.timer = 0;
+  }
+  async function checkpointDraft(p, path, scene, n, revision) {
+    if (!ws.keepDraft || p.path !== path) return;
+    const wsId = ws.activeId,
+      after = p.draftSerial
+        .catch(() => {})
+        .then(async () => {
+          if (p.path !== path || ws.activeId !== wsId || n < p.lastDraftEdit)
+            return;
+          const receipt = await ws.keepDraft(path, scene, revision);
+          if (ws.activeId === wsId && p.path === path) {
+            p.draftToken = receipt.token;
+            p.lastDraftEdit = n;
+          }
+        });
+    p.draftSerial = after;
+    await after;
+  }
+  async function clearCheckpoint(p, path) {
+    await p.draftSerial.catch(() => {});
+    const token = p.draftToken;
+    if (token && ws.clearDraft) {
+      try {
+        await ws.clearDraft(path, token);
+        if (p.draftToken === token) {
+          p.draftToken = null;
+          p.lastDraftEdit = -1;
+        }
+      } catch {
+        /* Redundant draft remains recoverable. */
       }
     }
-    if(!clean()||ws.activeId!==original||source!==epoch)return false;
-    p.loading=true;try{await E.loadScene(id,file.scene);p.path=path;p.revision=file.revision;p.saved=p.edited=0;p.error='';p.conflict=false;p.initial=false;p.draftToken=null;p.lastDraftEdit=-1;K.clearFocus?.(id);}
-    finally{p.loading=false;}if(!panel.tabs.includes(path))panel.tabs.push(path);panel.recent=[path,...panel.recent.filter(x=>x!==path)].slice(0,100);markActive(id);renderTabs();paintTree();if(!automatic)E.focus(id);record();return true;
   }
-  const openDoc=(p,id=panel.active)=>exclusive(()=>protectedOpen(p,id));
-  async function closeTab(path){return exclusive(async()=>{if(panel.pins.includes(path)){const yes=await choice('Close pinned tab?','Close '+base(path)+' and remove its pin?',[['Cancel',false],['Close tab',true,'primary']]);if(!yes)return;}
-    const id=['primary','secondary'].find(k=>panes[k].path===path);
-    if(id){await protect([id]);const next=panel.tabs.filter(x=>x!==path&&x!==panes[other(id)].path).at(-1);
-      if(next){if(!await protectedOpen(next,id))return;}else if(id==='secondary'){await closeSplit();}else{const p=panes[id];p.loading=true;try{await E.loadScene(id,blank());Object.assign(p,newPane(),{initial:false});}finally{p.loading=false;}}}
-    panel.tabs=panel.tabs.filter(x=>x!==path);panel.pins=panel.pins.filter(x=>x!==path);renderTabs();paintTree();record();});}
-  async function recover(id){return exclusive(async()=>{const p=panes[id];if(!p.path)return;const isConflict=p.conflict;
-    const c=await choice(isConflict?'File changed on disk':'Recover unsaved changes',isConflict?'The disk version was not overwritten. Save your canvas as a separate file, or load the version on disk and discard unsaved canvas changes.':p.error||'This whiteboard has unsaved changes.',[['Cancel',null],...(isConflict?[['Load disk version','disk']]:[['Retry save','retry']]),['Save a separate copy','copy','primary']]);
-    if(!c)return;if(c==='retry'){permission=await ws.permission(true);if(permission!=='granted')throw Error('Folder access was not granted.');p.error='';await flush(id);return;}
-    if(c==='copy'){const copy=await ws.saveCopy(p.path,await E.getScene(id));const version=await ws.read(copy.path);await clearCheckpoint(p,p.path);p.path=copy.path;p.revision=version.revision;p.saved=p.edited;p.conflict=false;p.error='';panel.tabs.push(copy.path);panel.cache.clear();await rebuild();showMessage('Saved '+base(copy.path)+'.');}
-    else{const file=await ws.read(p.path);p.loading=true;try{await E.loadScene(id,file.scene);await clearCheckpoint(p,p.path);p.revision=file.revision;p.saved=p.edited;p.conflict=false;p.error='';}finally{p.loading=false;}}
-    renderTabs();record();});}
-  let polling=false;
-  async function checkDisk(){if(polling||opBusy||!clean()||!panel.open||!ws?.activeId||document.visibilityState==='hidden')return;polling=true;try{
-    const id=ws.activeId;permission=await ws.permission(false);if(permission!=='granted'){status();return;}
-    for(const [pane,p] of Object.entries(panes)){if(!p.path||p.loading||p.saving||p.conflict||p.error||p.saved!==p.edited)continue;const path=p.path,rev=p.revision;const ext=await ws.changed(path,rev);if(ext&&id===ws.activeId&&p.path===path&&p.revision===rev&&!p.saving){p.conflict=true;status();if(pane===panel.active)showMessage(base(path)+' changed on disk. Use Save status to review.');}}
-  }catch(e){if(e.code==='PERMISSION'){permission='prompt';status();}}finally{polling=false;}}
-  async function hideShell(){await protect();await persistNow();if(panel.split)await closeSplit(false);panel.open=false;await E.setEnabled(false);layout();launch.focus();}
-  async function closeSplit(save=true){if(!panel.split)return;await protect(['secondary']);cancelTimer(panes.secondary);await E.unmountSecondary();panes.secondary=newPane();panel.split=false;panel.active='primary';layout();renderTabs();if(save)record();}
-  async function toggleSplit(path){return exclusive(async()=>{ensureWorkspace();if(typeof path!=='string'&&panel.split){await closeSplit();E.focus('primary');return;}
-    const id=panel.split?other(panel.active):'secondary';if(typeof path==='string'&&path===panes[other(id)].path){showMessage('The same file can only be open in one pane. Choose a different whiteboard.');path=null;}
-    if(!path)path=await pickFile('Open in other pane',p=>p!==panes[other(id)].path);if(!path)return;
-    if(!panel.split){panel.split=true;layout();try{await E.mountSecondary(split);await E.ready('secondary');await E.secondaryConfig(secondaryCfg());}catch(e){try{await E.unmountSecondary();}catch{}panel.split=false;layout();throw e;}}
-    if(!await protectedOpen(path,id)){if(!panes.secondary.path)await closeSplit();return;}renderTabs();record();});}
-  async function chooseFolder(){
-    if(!ws)throw Error('Workspace storage is not ready yet.');if(opBusy)return showMessage('Finish the current action first.');
-    return exclusive(async()=>{await protect();await persistNow();const prev=ws.activeId;await ws.pick();if(!ws.activeId)return;if(prev!==ws.activeId||!panel.open){await activateWorkspace(false);}else{permission=await ws.permission(false);await refresh();}closeModal(true);});
+  async function preserveDirty(id) {
+    const p = panes[id],
+      path = p.path,
+      n = p.edited;
+    if (
+      !clean() ||
+      !path ||
+      p.loading ||
+      n === p.saved ||
+      p.lastDraftEdit === n
+    )
+      return;
+    await checkpointDraft(p, path, await E.getScene(id), n, p.revision);
   }
-  async function switchWS(id){if(id===ws.activeId)return;return exclusive(async()=>{await protect();await persistNow();await ws.use(id);await activateWorkspace(false);});}
-  async function reconnect(){if(!ws?.activeId)return chooseFolder();permission=await ws.permission(true);if(permission!=='granted')throw Error('Folder access was not granted.');panel.cache.clear();await rebuild(true);status();showMessage('Workspace reconnected.');}
-  async function activateWorkspace(restore){
-    ++epoch;++lookupSeq;const savedOldPrimary=panes.primary;for(const p of Object.values(panes))cancelTimer(p);if(panel.split){await E.unmountSecondary();panel.split=false;}
-    panel.active='primary';panes.primary=newPane();panes.secondary=newPane();
-    // On a deliberate workspace switch the outgoing board has already been saved; do not treat it as an unowned native drawing.
-    if(savedOldPrimary.path&&!restore)panes.primary.initial=false;
-    panel.cache.clear();panel.selected.clear();panel.filter=filter.value='';ids.clear();idCounter=0;
-    await readSavedSession();permission=await ws.permission(false);panel.open=true;await E.setEnabled(true);layout();renderNav();renderTabs();await rebuild(true);
-    if(permission!=='granted'){showMessage('Reconnect your folder to load these whiteboards.');return;}
-    const s={...panel.session};if(s.primary&&panel.tabs.includes(s.primary)){
-      let loaded=false;try{loaded=await protectedOpen(s.primary,'primary',true);}catch(e){showMessage('Could not restore the last whiteboard. '+errorMessage(e));}
-      if(loaded&&s.split&&s.secondary&&s.secondary!==s.primary&&panel.tabs.includes(s.secondary)){panel.split=true;layout();try{await E.mountSecondary(split);await E.ready('secondary');await E.secondaryConfig(secondaryCfg());await protectedOpen(s.secondary,'secondary',true);markActive(s.active==='secondary'?'secondary':'primary');}catch(e){try{await closeSplit(false);}catch{}showMessage('Could not restore the split view. '+errorMessage(e));}}
+  function changed(id) {
+    const p = panes[id];
+    if (!p?.path || p.loading || !clean() || !panel.open) return;
+    p.edited++;
+    cancelTimer(p);
+    p.timer = setTimeout(
+      () =>
+        void perform(() =>
+          p.conflict || p.error || p.replaced ? preserveDirty(id) : flush(id),
+        ),
+      650,
+    );
+    status();
+  }
+  async function flush(id) {
+    const p = panes[id];
+    cancelTimer(p);
+    if (p.saving) {
+      await p.saving;
+      if (p.edited !== p.saved && !p.conflict && !p.error && !p.replaced)
+        return flush(id);
+      return;
+    }
+    if (!p.path || p.loading) return;
+    if (p.conflict || p.error || p.replaced) {
+      await preserveDirty(id);
+      throw Error("Resolve the save issue before leaving this whiteboard.");
+    }
+    if (p.edited === p.saved) return;
+    if (!clean() || !ws?.activeId)
+      throw Error("This workspace is unavailable.");
+    const path = p.path,
+      wsId = ws.activeId;
+    p.saving = (async () => {
+      let rounds = 0;
+      while (p.path === path && ws.activeId === wsId && p.edited !== p.saved) {
+        if (++rounds > 8) break;
+        const rev = p.revision,
+          n = p.edited,
+          scene = await E.getScene(id);
+        if (!clean() || ws.activeId !== wsId || p.path !== path)
+          throw Error("The active whiteboard changed before saving.");
+        // Write-ahead recovery is on the extension origin, not the host website. A full IDB quota must not block a valid disk save.
+        let backupError = "";
+        try {
+          await checkpointDraft(p, path, scene, n, rev);
+        } catch (e) {
+          backupError = errorMessage(e);
+        }
+        const nextIDs = new Set(
+          (scene.elements || []).filter((e) => !e.isDeleted).map((e) => e.id),
+        );
+        // Native Open/Import/New can swap every element without changing our linked filename.
+        // Pause rather than silently overwriting that file. Also covers wholesale deletion.
+        if (
+          p.ids.size &&
+          !p.allowReplace &&
+          ![...p.ids].some((id) => nextIDs.has(id))
+        ) {
+          p.replaced = true;
+          throw Object.assign(
+            Error(
+              "The entire drawing changed. Review the replacement before saving.",
+            ),
+            { code: "REPLACED" },
+          );
+        }
+        let result;
+        try {
+          result = await ws.save(path, scene, rev);
+        } catch (e) {
+          if (backupError)
+            showMessage(
+              "Neither the file nor its recovery draft could be saved. Keep this tab open.",
+            );
+          throw e;
+        }
+        p.revision = result.revision;
+        p.saved = n;
+        p.ids = nextIDs;
+        p.allowReplace = false;
+        if (n === p.edited) await clearCheckpoint(p, path);
+      }
+    })()
+      .catch((e) => {
+        if (e.code === "CONFLICT" || e.code === "NOT_FOUND") p.conflict = true;
+        else if (e.code !== "REPLACED") p.error = errorMessage(e);
+        throw e;
+      })
+      .finally(() => {
+        p.saving = null;
+        status();
+        if (
+          p.edited !== p.saved &&
+          !p.conflict &&
+          !p.error &&
+          !p.replaced &&
+          p.path === path
+        ) {
+          cancelTimer(p);
+          p.timer = setTimeout(() => void perform(() => flush(id)), 250);
+        }
+      });
+    status();
+    await p.saving;
+  }
+  async function protect(ids = ["primary", "secondary"]) {
+    for (const id of ids) {
+      const p = panes[id];
+      if (!p.path) continue;
+      await flush(id);
+      if (p.conflict || p.error || p.edited !== p.saved)
+        throw Error("Save or recover the open whiteboard before continuing.");
+    }
+  }
+  async function protectedOpen(path, id, automatic = false) {
+    const opened = await lockEditors(() => openLocked(path, id, automatic));
+    if (opened && !automatic) await E.focus(panel.active);
+    return opened;
+  }
+  async function openLocked(path, id, automatic = false) {
+    ensureWorkspace();
+    const p = panes[id];
+    if (p.path === path) {
+      markActive(id);
+      return true;
+    }
+    if (!automatic && panes[other(id)].path === path) {
+      markActive(other(id));
+      return true;
+    }
+    const original = ws.activeId,
+      source = epoch;
+    const draft = ws.getDraft ? await ws.getDraft(path) : null;
+    if (draft) {
+      if (automatic) {
+        showMessage(
+          "A recovery draft is available for " +
+            base(path) +
+            ". Open its tab to review.",
+        );
+        return false;
+      }
+      const how = await choice(
+        "Recover previous changes?",
+        "A local draft of " +
+          base(path) +
+          " was not confirmed saved. Keep it as a separate whiteboard or open the disk version.",
+        [
+          ["Cancel", null],
+          ["Discard draft and open disk", "discard"],
+          ["Open recovered copy", "copy", "primary"],
+        ],
+      );
+      if (!how) return false;
+      if (how === "copy") {
+        const recovered = await ws.saveCopy(path, draft.scene);
+        await ws.clearDraft(path, draft.token);
+        path = recovered.path;
+        panel.cache.clear();
+        await rebuild();
+      } else if (how === "discard") await ws.clearDraft(path, draft.token);
+    }
+    const file = await ws.read(path);
+    if (original !== ws.activeId || source !== epoch) return false;
+    await E.ready(id);
+    await protect([id]);
+    if (id === "primary" && !p.path && (await E.hasUnsavedNativeScene())) {
+      const scene = await E.getScene(id);
+      function sameElements(a, b) {
+        const x = (a.elements || []).filter((v) => !v.isDeleted),
+          y = (b.elements || []).filter((v) => !v.isDeleted);
+        if (
+          x.length !== y.length ||
+          x.length > 1000 ||
+          Object.values(a.files || {}).reduce(
+            (n, f) => n + String(f.dataURL || "").length,
+            0,
+          ) > 2_000_000
+        )
+          return false;
+        function equal(l, r) {
+          if (l === r) return true;
+          if (
+            !l ||
+            !r ||
+            typeof l !== "object" ||
+            typeof r !== "object" ||
+            Array.isArray(l) !== Array.isArray(r)
+          )
+            return false;
+          const keys = Object.keys(l);
+          return (
+            keys.length === Object.keys(r).length &&
+            keys.every((k) => Object.hasOwn(r, k) && equal(l[k], r[k]))
+          );
+        }
+        return (
+          equal(x, y) &&
+          equal(a.files || {}, b.files || {}) &&
+          equal(a.appState || {}, b.appState || {})
+        );
+      }
+      if (!sameElements(scene, file.scene)) {
+        if (automatic) {
+          showMessage("Your current canvas was kept. Select a tab to resume.");
+          return false;
+        }
+        const c = await choice(
+          "Keep the current drawing?",
+          "This Excalidraw canvas is not linked to a workspace file. Save a copy before opening " +
+            base(path) +
+            ".",
+          [
+            ["Cancel", null],
+            ["Open without saving", "discard"],
+            ["Save a copy", "copy", "primary"],
+          ],
+        );
+        if (!c) return false;
+        if (c === "copy") {
+          const nm = await getName(
+            "Save the current drawing",
+            "Current drawing",
+            "Save",
+          );
+          if (!nm) return false;
+          await ws.createFile(join("", nm), scene);
+          panel.cache.clear();
+        }
+      }
+    }
+    if (!clean() || ws.activeId !== original || source !== epoch) return false;
+    p.loading = true;
+    try {
+      await E.loadScene(id, file.scene);
+      p.path = path;
+      p.revision = file.revision;
+      p.saved = p.edited = 0;
+      p.error = "";
+      p.conflict = false;
+      p.replaced = false;
+      p.allowReplace = false;
+      p.ids = new Set(
+        (file.scene.elements || [])
+          .filter((e) => !e.isDeleted)
+          .map((e) => e.id),
+      );
+      p.initial = false;
+      p.draftToken = null;
+      p.lastDraftEdit = -1;
+      K.clearFocus?.(id);
+    } finally {
+      p.loading = false;
+    }
+    if (!panel.tabs.includes(path)) panel.tabs.push(path);
+    panel.recent = [path, ...panel.recent.filter((x) => x !== path)].slice(
+      0,
+      100,
+    );
+    markActive(id);
+    renderTabs();
+    paintTree();
+    record();
+    return true;
+  }
+  const openDoc = (p, id = panel.active) =>
+    exclusive(() => protectedOpen(p, id));
+  async function closeTab(path) {
+    return exclusive(async () => {
+      if (panel.pins.includes(path)) {
+        const yes = await choice(
+          "Close pinned tab?",
+          "Close " + base(path) + " and remove its pin?",
+          [
+            ["Cancel", false],
+            ["Close tab", true, "primary"],
+          ],
+        );
+        if (!yes) return;
+      }
+      const id = ["primary", "secondary"].find((k) => panes[k].path === path);
+      if (id) {
+        await protect([id]);
+        const next = panel.tabs
+          .filter((x) => x !== path && x !== panes[other(id)].path)
+          .at(-1);
+        if (next) {
+          if (!(await protectedOpen(next, id))) return;
+        } else if (id === "secondary") {
+          await closeSplit();
+        } else {
+          const p = panes[id];
+          p.loading = true;
+          try {
+            await E.loadScene(id, blank());
+            Object.assign(p, newPane(), { initial: false });
+          } finally {
+            p.loading = false;
+          }
+        }
+      }
+      panel.tabs = panel.tabs.filter((x) => x !== path);
+      panel.pins = panel.pins.filter((x) => x !== path);
+      renderTabs();
+      paintTree();
+      record();
+    });
+  }
+  async function recover(id) {
+    return exclusive(() =>
+      lockEditors(async () => {
+        const p = panes[id];
+        if (!p.path) return;
+        const isConflict = p.conflict;
+        const c =
+          p.replaced && !isConflict
+            ? await choice(
+                "Replace this whiteboard?",
+                "Every element on the canvas was removed or replaced. The original file is still on disk.",
+                [
+                  ["Cancel", null],
+                  ["Open disk version", "disk"],
+                  ["Replace after backup", "replace"],
+                  ["Save a separate copy", "copy", "primary"],
+                ],
+              )
+            : await choice(
+                isConflict ? "File changed on disk" : "Recover unsaved changes",
+                isConflict
+                  ? "The disk version was not overwritten. Save your canvas as a separate file, or load the version on disk and discard unsaved canvas changes."
+                  : p.error || "This whiteboard has unsaved changes.",
+                [
+                  ["Cancel", null],
+                  ...(isConflict
+                    ? [["Load disk version", "disk"]]
+                    : [["Retry save", "retry"]]),
+                  ["Save a separate copy", "copy", "primary"],
+                ],
+              );
+        if (!c) return;
+        if (c === "replace") {
+          const orig = await ws.read(p.path);
+          if (orig.revision !== p.revision) {
+            p.conflict = true;
+            status();
+            throw Error(
+              "The disk file also changed. Review it before continuing.",
+            );
+          }
+          const backup = await ws.saveCopy(p.path, orig.scene);
+          panel.cache.clear();
+          await rebuild();
+          p.replaced = false;
+          p.allowReplace = true;
+          try {
+            await flush(id);
+            showMessage("Saved. Original kept as " + base(backup.path) + ".");
+          } finally {
+            p.allowReplace = false;
+          }
+          return;
+        }
+        if (c === "retry") {
+          permission = await ws.permission(true);
+          if (permission !== "granted")
+            throw Error("Folder access was not granted.");
+          p.error = "";
+          await flush(id);
+          return;
+        }
+        if (c === "copy") {
+          const copy = await ws.saveCopy(p.path, await E.getScene(id));
+          const version = await ws.read(copy.path);
+          await clearCheckpoint(p, p.path);
+          p.path = copy.path;
+          p.revision = version.revision;
+          p.saved = p.edited;
+          p.conflict = false;
+          p.replaced = false;
+          p.ids = new Set(
+            (version.scene.elements || [])
+              .filter((e) => !e.isDeleted)
+              .map((e) => e.id),
+          );
+          p.error = "";
+          panel.tabs.push(copy.path);
+          panel.cache.clear();
+          await rebuild();
+          showMessage("Saved " + base(copy.path) + ".");
+        } else {
+          const file = await ws.read(p.path);
+          p.loading = true;
+          try {
+            await E.loadScene(id, file.scene);
+            await clearCheckpoint(p, p.path);
+            p.revision = file.revision;
+            p.saved = p.edited;
+            p.conflict = false;
+            p.replaced = false;
+            p.ids = new Set(
+              (file.scene.elements || [])
+                .filter((e) => !e.isDeleted)
+                .map((e) => e.id),
+            );
+            p.error = "";
+          } finally {
+            p.loading = false;
+          }
+        }
+        renderTabs();
+        record();
+      }),
+    );
+  }
+  let polling = false;
+  async function checkDisk() {
+    if (
+      polling ||
+      opBusy ||
+      !clean() ||
+      !panel.open ||
+      !ws?.activeId ||
+      document.visibilityState === "hidden"
+    )
+      return;
+    polling = true;
+    try {
+      const id = ws.activeId;
+      permission = await ws.permission(false);
+      if (permission !== "granted") {
+        status();
+        return;
+      }
+      for (const [pane, p] of Object.entries(panes)) {
+        if (
+          !p.path ||
+          p.loading ||
+          p.saving ||
+          p.conflict ||
+          p.error ||
+          p.saved !== p.edited
+        )
+          continue;
+        const path = p.path,
+          rev = p.revision;
+        const ext = await ws.changed(path, rev);
+        if (
+          ext &&
+          id === ws.activeId &&
+          p.path === path &&
+          p.revision === rev &&
+          !p.saving
+        ) {
+          p.conflict = true;
+          status();
+          if (pane === panel.active)
+            showMessage(
+              base(path) + " changed on disk. Use Save status to review.",
+            );
+        }
+      }
+    } catch (e) {
+      if (e.code === "PERMISSION") {
+        permission = "prompt";
+        status();
+      }
+    } finally {
+      polling = false;
+    }
+  }
+  async function hideShell() {
+    await protect();
+    await persistNow();
+    if (panel.split) await closeSplit(false);
+    panel.open = false;
+    await E.setEnabled(false);
+    layout();
+    launch.focus();
+  }
+  async function closeSplit(save = true) {
+    if (!panel.split) return;
+    await protect(["secondary"]);
+    cancelTimer(panes.secondary);
+    await E.unmountSecondary();
+    panes.secondary = newPane();
+    panel.split = false;
+    panel.active = "primary";
+    layout();
+    renderTabs();
+    if (save) record();
+  }
+  async function toggleSplit(path) {
+    return exclusive(async () => {
+      ensureWorkspace();
+      if (typeof path !== "string" && panel.split) {
+        await closeSplit();
+        E.focus("primary");
+        return;
+      }
+      const id = panel.split ? other(panel.active) : "secondary";
+      if (typeof path === "string" && path === panes[other(id)].path) {
+        showMessage(
+          "The same file can only be open in one pane. Choose a different whiteboard.",
+        );
+        path = null;
+      }
+      if (!path)
+        path = await pickFile(
+          "Open in other pane",
+          (p) => p !== panes[other(id)].path,
+        );
+      if (!path) return;
+      if (!panel.split) {
+        panel.split = true;
+        layout();
+        try {
+          await E.mountSecondary(split);
+          await E.ready("secondary");
+          await E.secondaryConfig(secondaryCfg());
+        } catch (e) {
+          try {
+            await E.unmountSecondary();
+          } catch {}
+          panel.split = false;
+          layout();
+          throw e;
+        }
+      }
+      if (!(await protectedOpen(path, id))) {
+        if (!panes.secondary.path) await closeSplit();
+        return;
+      }
+      renderTabs();
+      record();
+    });
+  }
+  async function chooseFolder() {
+    if (!ws) throw Error("Workspace storage is not ready yet.");
+    if (opBusy) return showMessage("Finish the current action first.");
+    return exclusive(() =>
+      lockEditors(async () => {
+        await protect();
+        await persistNow();
+        const prev = ws.activeId;
+        await ws.pick();
+        if (!ws.activeId) return;
+        if (prev !== ws.activeId || !panel.open) {
+          await activateWorkspace(false);
+        } else {
+          permission = await ws.permission(false);
+          await refresh();
+        }
+        workspaces = await ws.workspaces();
+        closeModal(true);
+      }),
+    );
+  }
+  async function switchWS(id) {
+    if (id === ws.activeId) return;
+    return exclusive(() =>
+      lockEditors(async () => {
+        await protect();
+        await persistNow();
+        await ws.use(id);
+        await activateWorkspace(false);
+      }),
+    );
+  }
+  async function reconnect() {
+    if (!ws?.activeId) return chooseFolder();
+    permission = await ws.permission(true);
+    if (permission !== "granted") throw Error("Folder access was not granted.");
+    panel.cache.clear();
+    await rebuild(true);
+    status();
+    showMessage("Workspace reconnected.");
+  }
+  async function activateWorkspace(restore) {
+    ++epoch;
+    ++lookupSeq;
+    for (const p of Object.values(panes)) cancelTimer(p);
+    if (panel.split) {
+      await E.unmountSecondary();
+      panel.split = false;
+    }
+    panel.active = "primary";
+    panes.primary = newPane();
+    panes.secondary = newPane();
+    panel.cache.clear();
+    panel.selected.clear();
+    panel.filter = filter.value = "";
+    ids.clear();
+    idCounter = 0;
+    await readSavedSession();
+    permission = await ws.permission(false);
+    try {
+      await E.setEnabled(true);
+    } catch (e) {
+      panel.open = false;
+      layout();
+      throw e;
+    }
+    panel.open = true;
+    layout();
+    renderNav();
+    renderTabs();
+    await rebuild(true);
+    if (permission !== "granted") {
+      showMessage("Reconnect your folder to load these whiteboards.");
+      return;
+    }
+    const s = { ...panel.session };
+    if (s.primary && panel.tabs.includes(s.primary)) {
+      let loaded = false;
+      try {
+        loaded = await protectedOpen(s.primary, "primary", true);
+      } catch (e) {
+        showMessage(
+          "Could not restore the last whiteboard. " + errorMessage(e),
+        );
+      }
+      if (
+        loaded &&
+        s.split &&
+        s.secondary &&
+        s.secondary !== s.primary &&
+        panel.tabs.includes(s.secondary)
+      ) {
+        panel.split = true;
+        layout();
+        try {
+          await E.mountSecondary(split);
+          await E.ready("secondary");
+          await E.secondaryConfig(secondaryCfg());
+          await protectedOpen(s.secondary, "secondary", true);
+          markActive(s.active === "secondary" ? "secondary" : "primary");
+        } catch (e) {
+          try {
+            await closeSplit(false);
+          } catch {}
+          showMessage("Could not restore the split view. " + errorMessage(e));
+        }
+      }
     }
     status();
   }
-  async function refresh(){if(!ws?.activeId)return;permission=await ws.permission(false);panel.cache.clear();await rebuild();await checkDisk();}
-  async function openShell(){if(!clean())return;if(!initComplete){showMessage('Workspace is starting…');return;}if(!ws?.activeId){void welcome();return;}await activateWorkspace(true);}
-  function workspaceMenu(anchor){const items=workspaces.map(w=>[w.name,()=>switchWS(w.id),{checked:w.id===ws?.activeId,icon:'folder'}]);items.push(null,['Add workspace folder',chooseFolder,{icon:'plus'}],['Reconnect folder',reconnect,{disabled:!ws?.activeId}],['Refresh files',refresh,{disabled:!ws?.activeId}],['Workspace trash',trash,{icon:'trash',disabled:!ws?.activeId}],null,['Keyboard shortcuts',()=>shortcutDialog(),{icon:'keys'}],['Settings',settings,{icon:'settings'}],['Hide workspace',hideShell]);menu(anchor,items);void perform(async()=>{workspaces=await ws.workspaces();});}
-  const chosen=()=>panel.selected.size?[...panel.selected]:(panel.rows[panel.cursor]?[panel.rows[panel.cursor].path]:[]);
-  const targetDir=()=>{const ps=chosen();if(ps.length===1){const e=panel.rows.find(r=>r.path===ps[0]);if(e)return e.kind==='directory'?e.path:parent(e.path);}return '';}
-  function remap(path,to){const transform=p=>!within(p,path)?p:to==null?null:to+p.slice(path.length);
-    for(const k of ['tabs','pins','favs','recent','templates'])panel[k]=uniq(panel[k].map(transform).filter(Boolean));panel.folds=new Set([...panel.folds].map(transform).filter(Boolean));panel.selected=new Set([...panel.selected].map(transform).filter(Boolean));
-    if(to!=null)for(const p of Object.values(panes))if(p.path&&within(p.path,path))p.path=transform(p.path);panel.cache.clear();renderTabs();record();}
-  function newMenu(anchor,point){menu(anchor,[['New whiteboard',()=>createBoard(),{icon:'board'}],['New folder',()=>createFolder(),{icon:'folder'}],['From template',()=>fromTemplate(),{disabled:!panel.templates.length,icon:'template'}]],point);}
-  function fileMenu(anchor,point){
-    const paths=chosen(),one=paths.length===1?paths[0]:null,entry=panel.rows.find(r=>r.path===one),isFile=entry?.kind==='file';const items=[];
-    if(one){items.push([isFile?'Open whiteboard':'Open folder',()=>activate(entry),{icon:isFile?'board':'folder'}]);if(isFile)items.push(['Open in other pane',()=>toggleSplit(one),{icon:'split'}]);items.push(null);}
-    items.push(['New whiteboard',()=>createBoard(),{icon:'plus'}],['New folder',()=>createFolder(),{icon:'folder'}],null);
-    if(one)items.push(['Rename',()=>renameEntry(one)],[(panel.favs.includes(one)?'Remove from':'Add to')+' favorites',()=>toggleFlag('favs',one),{icon:'star'}]);
-    if(isFile)items.push([panel.templates.includes(one)?'Remove from templates':'Use as template',()=>toggleFlag('templates',one),{icon:'template'}]);
-    items.push(['Duplicate',()=>duplicateEntries(paths),{disabled:!paths.length}],['Move to…',()=>moveDialog(paths),{disabled:!paths.length}],null,['Move to trash',()=>removeEntries(paths),{disabled:!paths.length,danger:true,icon:'trash'}]);menu(anchor,items,point);
+  async function refresh() {
+    if (!ws?.activeId) return;
+    permission = await ws.permission(false);
+    panel.cache.clear();
+    await rebuild();
+    await checkDisk();
   }
-  async function createBoard(template){return exclusive(async()=>{ensureWorkspace();const dir=targetDir(),n=await getName(template?'New from template':'New whiteboard',template?label(template)+' copy':'Untitled');if(!n)return;const doc=template?(await ws.read(template)).scene:blank();const e=await ws.createFile(join(dir,n),doc);panel.cache.clear();if(dir)panel.folds.add(dir);await rebuild();await protectedOpen(e.path,panel.active);});}
-  async function createFolder(){return exclusive(async()=>{ensureWorkspace();const dir=targetDir(),n=await getName('New folder','New folder');if(!n)return;const e=await ws.createFolder(join(dir,n));panel.cache.clear();await reveal(e.path);showMessage('Created '+e.name+'.');});}
-  async function fromTemplate(){const p=await selectFrom('Choose a template',panel.templates);if(p)await createBoard(p);}
-  async function renameEntry(p){if(!p)return;return exclusive(async()=>{ensureWorkspace();const n=await getName('Rename',base(p),'Rename');if(!n||n===base(p))return;await protect();const e=await ws.rename(p,n);remap(p,e.path);await rebaseOpen(e.path);await rebuild();showMessage('Renamed to '+e.name+'.');});}
-  async function rebaseOpen(dst){for(const p of Object.values(panes))if(p.path&&within(p.path,dst)){const file=await ws.read(p.path);p.revision=file.revision;}}
-  async function duplicateEntries(paths){if(!paths.length)return;return exclusive(async()=>{ensureWorkspace();await protect();const copies=[];try{for(const p of topPaths(paths)){const copy=await ws.duplicate(p);copies.push(copy.path);}}finally{panel.cache.clear();await rebuild();}showMessage('Duplicated '+copies.length+' item'+(copies.length===1?'':'s')+'.');});}
-  async function relocate(paths,to){ensureWorkspace();await protect();const selected=topPaths(paths);if(selected.some(p=>within(to,p)))throw Error('A folder cannot be moved into itself.');let count=0;try{for(const p of selected){if(parent(p)===to)continue;const r=await ws.move(p,to);remap(p,r.path);await rebaseOpen(r.path);count++;}}catch(e){throw Error((count?'Moved '+count+' item(s). ':'')+errorMessage(e));}finally{panel.cache.clear();await rebuild();}showMessage('Moved '+count+' item'+(count===1?'':'s')+'.');}
-  async function moveDialog(paths){if(!paths.length)return;return exclusive(async()=>{const dest=await pickPath('Move to folder','directory',p=>!topPaths(paths).some(x=>within(p,x)),true);if(dest!==null)await relocate(paths,dest);});}
-  async function removeEntries(paths){if(!paths.length)return;return exclusive(async()=>{ensureWorkspace();const selected=topPaths(paths);const msg=selected.length===1?'Move “'+base(selected[0])+'” to the workspace trash?':'Move '+selected.length+' selected items to the workspace trash?';const ok=await choice('Move to trash?',msg+' The originals can be recovered from your workspace folder.',[['Cancel',false],['Move to trash',true,'danger']]);if(!ok)return;await protect();
-    for(const p of Object.values(panes))if(p.path&&selected.some(path=>within(p.path,path)))throw Error('Close the open whiteboard before moving it to trash.');
-    let count=0;try{for(const path of selected){await ws.remove(path);remap(path,null);count++;}}catch(e){throw Error((count?'Moved '+count+' item(s) to trash. ':'')+errorMessage(e));}finally{panel.cache.clear();await rebuild();}showMessage('Moved '+count+' item'+(count===1?'':'s')+' to trash.');});}
-  function pickerContents(card,title){
-    const input=node('input','namebox');input.type='search';input.placeholder=title;input.setAttribute('aria-label',title);input.setAttribute('autofocus','');const list=node('div','list');list.setAttribute('aria-label','Matches');card.append(input,list);return {input,list};
+  async function openShell() {
+    if (!clean()) return;
+    if (!initComplete) {
+      showMessage("Workspace is starting…");
+      return;
+    }
+    if (!ws?.activeId) {
+      void welcome();
+      return;
+    }
+    await activateWorkspace(true);
   }
-  function listKeys(input,list){const focusDir=delta=>{const buttons=[...list.querySelectorAll('button:not(:disabled)')];if(!buttons.length)return;const i=buttons.indexOf(sh.activeElement);buttons[(i<0?delta>0?0:buttons.length-1:(i+delta+buttons.length)%buttons.length)]?.focus();};
-    input.addEventListener('keydown',e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();focusDir(e.key==='ArrowDown'?1:-1);}else if(e.key==='Enter'){const b=list.querySelector('button:not(:disabled)');if(b&&typeof b._choose==='function'){e.preventDefault();if(e.isTrusted)b._choose();}}});list.addEventListener('keydown',e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();focusDir(e.key==='ArrowDown'?1:-1);}else if(e.key==='Backspace'){input.focus();}});}
-  function option(name,fn,detail,icon='board'){const b=btn(name,fn,{icon,cls:'pick'});b._choose=fn;if(detail)b.append(node('small','clip',detail));return b;}
-  function selectFrom(title,paths){return dialog(title,(c,end)=>{const {input,list}=pickerContents(c,'Search');const paint=()=>{const found=paths.filter(x=>x.toLocaleLowerCase().includes(input.value.toLocaleLowerCase()));list.replaceChildren(...found.map(p=>option(label(p),()=>end(p),parent(p))));if(!found.length)list.append(node('div','empty','No matches.'));};input.addEventListener('input',paint);listKeys(input,list);paint();});}
-  function pickPath(title,kind,include=()=>true,allowRoot=false){
-    ensureWorkspace();let ctrl=null;const promise=dialog(title,(c,end)=>{const {input,list}=pickerContents(c,kind==='file'?'Search whiteboards':'Search folders');let gen=0;let debounce=0,folder='';
-      const draw=async()=>{ctrl?.abort();ctrl=new AbortController();const id=++gen,q=input.value.trim();list.replaceChildren(node('div','empty','Searching…'));try{
-        const results=q?await ws.search(q,{limit:1000,signal:ctrl.signal}):await ws.list(folder);if(id!==gen||!c.isConnected)return;
-        const matches=results.filter(e=>e.kind===kind&&(kind!=='file'||visibleFile(e))&&include(e.path));const opts=[];if(!q&&folder)opts.push(option('Up one folder',()=>{folder=parent(folder);void draw();},folder,'folder'));if(!q&&kind==='file'){for(const d of results.filter(e=>e.kind==='directory'))opts.push(option(d.name,()=>{folder=d.path;void draw();},'Open folder','folder'));}if(!q&&kind==='directory'){for(const d of results.filter(e=>e.kind==='directory'&&include(e.path)))opts.push(option('Browse '+d.name,()=>{folder=d.path;void draw();},'Open folder','folder'));if(folder&&include(folder))opts.push(option('Move here',()=>end(folder),folder,'folder'));}if(allowRoot&&include('')&&(!q||'workspace root'.includes(q.toLowerCase())))opts.push(option('Workspace root',()=>end(''),'', 'folder'));
-        for(const x of matches.slice(0,150))opts.push(option(kind==='file'?label(x.path):x.name,()=>end(x.path),parent(x.path),kind==='file'?'board':'folder'));list.replaceChildren(...opts);if(!opts.length)list.append(node('div','empty','No matches.'));if(matches.length>150)list.append(node('div','empty','Showing 150. Type to narrow the results.'));
-      }catch(e){if(c.isConnected&&id===gen&&e.name!=='AbortError'&&e.code!=='CANCELLED')list.replaceChildren(node('div','empty',errorMessage(e)));}};
-      input.addEventListener('input',()=>{clearTimeout(debounce);debounce=setTimeout(draw,100);});listKeys(input,list);void draw();
-    });promise.finally(()=>ctrl?.abort());return promise;
+  async function workspaceMenu(anchor) {
+    workspaces = await ws.workspaces();
+    const items = workspaces.map((w) => [
+      w.name,
+      () => switchWS(w.id),
+      { checked: w.id === ws?.activeId, icon: "folder" },
+    ]);
+    items.push(
+      null,
+      ["Add workspace folder", chooseFolder, { icon: "plus" }],
+      ["Reconnect folder", reconnect, { disabled: !ws?.activeId }],
+      ["Refresh files", refresh, { disabled: !ws?.activeId }],
+      ["Workspace trash", trash, { icon: "trash", disabled: !ws?.activeId }],
+      null,
+      ["Keyboard shortcuts", () => shortcutDialog(), { icon: "keys" }],
+      ["Settings", settings, { icon: "settings" }],
+      ["Hide workspace", hideShell],
+    );
+    menu(anchor, items);
   }
-  const pickFile=(title,inc)=>pickPath(title,'file',inc);
-  async function quickOpen(){const p=await pickFile('Open whiteboard');if(p)await openDoc(p);}
-  async function welcome(){
-    while(clean()&&!panel.open){
-      const a=await dialog('A workspace for your canvas',(c,end)=>{const badge=node('div','badge');badge.append(ico('desk'));c.prepend(badge);c.append(node('p','','Choose a local folder for your whiteboards. Only the drawing you open is shown to Excalidraw; the site can keep its usual browser copy.'));
-        const bs=node('div','buttons');const choose=btn('Choose folder',()=>{end('choose');},{icon:'folder',cls:'primary'});choose.setAttribute('autofocus','');bs.append(choose);c.append(bs);const ex=node('div','welcome-extra');ex.append(btn('Try the keys',()=>end('tour'),{icon:'keys'}),btn('Keyboard shortcuts',()=>end('keys')),btn('Continue without a folder',()=>end('skip')));c.append(ex);},{welcome:true,full:true,esc:false});
-      if(a==='choose'){try{await chooseFolder();if(panel.open){workspaces=await ws.workspaces();return;}}catch(e){if(!['CANCELLED','AbortError'].includes(e.code)&&e.name!=='AbortError')showMessage(errorMessage(e));}}
-      else if(a==='tour')await tour();else if(a==='keys')await shortcutDialog();else {await gstore('exr-dismissed-v1',true);launch.focus();return;}
+  const chosen = () =>
+    panel.selected.size
+      ? [...panel.selected]
+      : panel.rows[panel.cursor]
+        ? [panel.rows[panel.cursor].path]
+        : [];
+  const targetDir = () => {
+    const ps = chosen();
+    if (ps.length === 1) {
+      const e = panel.rows.find((r) => r.path === ps[0]);
+      if (e) return e.kind === "directory" ? e.path : parent(e.path);
+    }
+    return "";
+  };
+  function remap(path, to) {
+    const transform = (p) =>
+      !within(p, path) ? p : to == null ? null : to + p.slice(path.length);
+    for (const k of ["tabs", "pins", "favs", "recent", "templates"])
+      panel[k] = uniq(panel[k].map(transform).filter(Boolean));
+    panel.folds = new Set([...panel.folds].map(transform).filter(Boolean));
+    panel.selected = new Set(
+      [...panel.selected].map(transform).filter(Boolean),
+    );
+    if (to != null)
+      for (const p of Object.values(panes))
+        if (p.path && within(p.path, path)) p.path = transform(p.path);
+    panel.cache.clear();
+    renderTabs();
+    record();
+  }
+  function newMenu(anchor, point) {
+    menu(
+      anchor,
+      [
+        ["New whiteboard", () => createBoard(), { icon: "board" }],
+        ["New folder", () => createFolder(), { icon: "folder" }],
+        [
+          "From template",
+          () => fromTemplate(),
+          { disabled: !panel.templates.length, icon: "template" },
+        ],
+      ],
+      point,
+    );
+  }
+  function fileMenu(anchor, point) {
+    const paths = chosen(),
+      one = paths.length === 1 ? paths[0] : null,
+      entry = panel.rows.find((r) => r.path === one),
+      isFile = entry?.kind === "file";
+    const items = [];
+    if (one) {
+      items.push([
+        isFile ? "Open whiteboard" : "Open folder",
+        () => activate(entry),
+        { icon: isFile ? "board" : "folder" },
+      ]);
+      if (isFile)
+        items.push([
+          "Open in other pane",
+          () => toggleSplit(one),
+          { icon: "split" },
+        ]);
+      items.push(null);
+    }
+    items.push(
+      ["New whiteboard", () => createBoard(), { icon: "plus" }],
+      ["New folder", () => createFolder(), { icon: "folder" }],
+      null,
+    );
+    if (one)
+      items.push(
+        ["Rename", () => renameEntry(one)],
+        [
+          (panel.favs.includes(one) ? "Remove from" : "Add to") + " favorites",
+          () => toggleFlag("favs", one),
+          { icon: "star" },
+        ],
+      );
+    if (isFile)
+      items.push([
+        panel.templates.includes(one)
+          ? "Remove from templates"
+          : "Use as template",
+        () => toggleFlag("templates", one),
+        { icon: "template" },
+      ]);
+    items.push(
+      ["Duplicate", () => duplicateEntries(paths), { disabled: !paths.length }],
+      ["Move to…", () => moveDialog(paths), { disabled: !paths.length }],
+      null,
+      [
+        "Move to trash",
+        () => removeEntries(paths),
+        { disabled: !paths.length, danger: true, icon: "trash" },
+      ],
+    );
+    menu(anchor, items, point);
+  }
+  async function createBoard(template) {
+    return exclusive(async () => {
+      ensureWorkspace();
+      const dir = targetDir(),
+        n = await getName(
+          template ? "New from template" : "New whiteboard",
+          template ? label(template) + " copy" : "Untitled",
+        );
+      if (!n) return;
+      const doc = template ? (await ws.read(template)).scene : blank();
+      const e = await ws.createFile(join(dir, n), doc);
+      panel.cache.clear();
+      if (dir) panel.folds.add(dir);
+      await rebuild();
+      await protectedOpen(e.path, panel.active);
+    });
+  }
+  async function createFolder() {
+    return exclusive(async () => {
+      ensureWorkspace();
+      const dir = targetDir(),
+        n = await getName("New folder", "New folder");
+      if (!n) return;
+      const e = await ws.createFolder(join(dir, n));
+      panel.cache.clear();
+      await reveal(e.path);
+      showMessage("Created " + e.name + ".");
+    });
+  }
+  async function fromTemplate() {
+    const p = await selectFrom("Choose a template", panel.templates);
+    if (p) await createBoard(p);
+  }
+  async function renameEntry(p) {
+    if (!p) return;
+    return exclusive(async () => {
+      ensureWorkspace();
+      const n = await getName("Rename", base(p), "Rename");
+      if (!n || n === base(p)) return;
+      await protect();
+      const e = await ws.rename(p, n);
+      remap(p, e.path);
+      await rebaseOpen(e.path);
+      await rebuild();
+      showMessage("Renamed to " + e.name + ".");
+    });
+  }
+  async function rebaseOpen(dst) {
+    for (const p of Object.values(panes))
+      if (p.path && within(p.path, dst)) {
+        const file = await ws.read(p.path);
+        p.revision = file.revision;
+      }
+  }
+  async function duplicateEntries(paths) {
+    if (!paths.length) return;
+    return exclusive(async () => {
+      ensureWorkspace();
+      await protect();
+      const copies = [];
+      try {
+        for (const p of topPaths(paths)) {
+          const copy = await ws.duplicate(p);
+          copies.push(copy.path);
+        }
+      } finally {
+        panel.cache.clear();
+        await rebuild();
+      }
+      showMessage(
+        "Duplicated " +
+          copies.length +
+          " item" +
+          (copies.length === 1 ? "" : "s") +
+          ".",
+      );
+    });
+  }
+  async function relocate(paths, to) {
+    ensureWorkspace();
+    await protect();
+    const selected = topPaths(paths);
+    if (selected.some((p) => within(to, p)))
+      throw Error("A folder cannot be moved into itself.");
+    let count = 0;
+    try {
+      for (const p of selected) {
+        if (parent(p) === to) continue;
+        const r = await ws.move(p, to);
+        remap(p, r.path);
+        await rebaseOpen(r.path);
+        count++;
+      }
+    } catch (e) {
+      throw Error(
+        (count ? "Moved " + count + " item(s). " : "") + errorMessage(e),
+      );
+    } finally {
+      panel.cache.clear();
+      await rebuild();
+    }
+    showMessage("Moved " + count + " item" + (count === 1 ? "" : "s") + ".");
+  }
+  async function moveDialog(paths) {
+    if (!paths.length) return;
+    return exclusive(async () => {
+      const dest = await pickPath(
+        "Move to folder",
+        "directory",
+        (p) => !topPaths(paths).some((x) => within(p, x)),
+        true,
+      );
+      if (dest !== null) await relocate(paths, dest);
+    });
+  }
+  async function removeEntries(paths) {
+    if (!paths.length) return;
+    return exclusive(async () => {
+      ensureWorkspace();
+      const selected = topPaths(paths);
+      const msg =
+        selected.length === 1
+          ? "Move “" + base(selected[0]) + "” to the workspace trash?"
+          : "Move " +
+            selected.length +
+            " selected items to the workspace trash?";
+      const ok = await choice(
+        "Move to trash?",
+        msg + " The originals can be recovered from your workspace folder.",
+        [
+          ["Cancel", false],
+          ["Move to trash", true, "danger"],
+        ],
+      );
+      if (!ok) return;
+      await protect();
+      for (const p of Object.values(panes))
+        if (p.path && selected.some((path) => within(p.path, path)))
+          throw Error("Close the open whiteboard before moving it to trash.");
+      let count = 0;
+      try {
+        for (const path of selected) {
+          await ws.remove(path);
+          remap(path, null);
+          count++;
+        }
+      } catch (e) {
+        throw Error(
+          (count ? "Moved " + count + " item(s) to trash. " : "") +
+            errorMessage(e),
+        );
+      } finally {
+        panel.cache.clear();
+        await rebuild();
+      }
+      showMessage(
+        "Moved " + count + " item" + (count === 1 ? "" : "s") + " to trash.",
+      );
+    });
+  }
+  function pickerContents(card, title) {
+    const input = node("input", "namebox");
+    input.type = "search";
+    input.placeholder = title;
+    input.setAttribute("aria-label", title);
+    input.setAttribute("autofocus", "");
+    const list = node("div", "list");
+    list.setAttribute("aria-label", "Matches");
+    card.append(input, list);
+    return { input, list };
+  }
+  function listKeys(input, list) {
+    const focusDir = (delta) => {
+      const buttons = [...list.querySelectorAll("button:not(:disabled)")];
+      if (!buttons.length) return;
+      const i = buttons.indexOf(sh.activeElement);
+      buttons[
+        i < 0
+          ? delta > 0
+            ? 0
+            : buttons.length - 1
+          : (i + delta + buttons.length) % buttons.length
+      ]?.focus();
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        focusDir(e.key === "ArrowDown" ? 1 : -1);
+      } else if (e.key === "Enter") {
+        const b = list.querySelector("button:not(:disabled)");
+        if (b && typeof b._choose === "function") {
+          e.preventDefault();
+          if (e.isTrusted) b._choose();
+        }
+      }
+    });
+    list.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        focusDir(e.key === "ArrowDown" ? 1 : -1);
+      } else if (e.key === "Backspace") {
+        input.focus();
+      }
+    });
+  }
+  function option(name, fn, detail, icon = "board") {
+    const b = btn(name, fn, { icon, cls: "pick" });
+    b._choose = fn;
+    if (detail) b.append(node("small", "clip", detail));
+    return b;
+  }
+  function selectFrom(title, paths) {
+    return dialog(title, (c, end) => {
+      const { input, list } = pickerContents(c, "Search");
+      const paint = () => {
+        const found = paths.filter((x) =>
+          x.toLocaleLowerCase().includes(input.value.toLocaleLowerCase()),
+        );
+        list.replaceChildren(
+          ...found.map((p) => option(label(p), () => end(p), parent(p))),
+        );
+        if (!found.length) list.append(node("div", "empty", "No matches."));
+      };
+      input.addEventListener("input", paint);
+      listKeys(input, list);
+      paint();
+    });
+  }
+  function pickPath(title, kind, include = () => true, allowRoot = false) {
+    ensureWorkspace();
+    let ctrl = null;
+    const promise = dialog(title, (c, end) => {
+      const { input, list } = pickerContents(
+        c,
+        kind === "file" ? "Search whiteboards" : "Search folders",
+      );
+      let gen = 0;
+      let debounce = 0,
+        folder = "";
+      const draw = async () => {
+        ctrl?.abort();
+        ctrl = new AbortController();
+        const id = ++gen,
+          q = input.value.trim();
+        list.replaceChildren(node("div", "empty", "Searching…"));
+        try {
+          const results = q
+            ? await ws.search(q, { limit: 1000, signal: ctrl.signal })
+            : await ws.list(folder);
+          if (id !== gen || !c.isConnected) return;
+          const matches = results.filter(
+            (e) =>
+              e.kind === kind &&
+              (kind !== "file" || visibleFile(e)) &&
+              include(e.path),
+          );
+          const opts = [];
+          if (!q && folder)
+            opts.push(
+              option(
+                "Up one folder",
+                () => {
+                  folder = parent(folder);
+                  void draw();
+                },
+                folder,
+                "folder",
+              ),
+            );
+          if (!q && kind === "file") {
+            for (const d of results.filter((e) => e.kind === "directory"))
+              opts.push(
+                option(
+                  d.name,
+                  () => {
+                    folder = d.path;
+                    void draw();
+                  },
+                  "Open folder",
+                  "folder",
+                ),
+              );
+          }
+          if (!q && kind === "directory") {
+            for (const d of results.filter(
+              (e) => e.kind === "directory" && include(e.path),
+            ))
+              opts.push(
+                option(
+                  "Browse " + d.name,
+                  () => {
+                    folder = d.path;
+                    void draw();
+                  },
+                  "Open folder",
+                  "folder",
+                ),
+              );
+            if (folder && include(folder))
+              opts.push(
+                option("Move here", () => end(folder), folder, "folder"),
+              );
+          }
+          if (
+            allowRoot &&
+            include("") &&
+            (!q || "workspace root".includes(q.toLowerCase()))
+          )
+            opts.push(option("Workspace root", () => end(""), "", "folder"));
+          for (const x of matches.slice(0, 150))
+            opts.push(
+              option(
+                kind === "file" ? label(x.path) : x.name,
+                () => end(x.path),
+                parent(x.path),
+                kind === "file" ? "board" : "folder",
+              ),
+            );
+          list.replaceChildren(...opts);
+          if (!opts.length) list.append(node("div", "empty", "No matches."));
+          if (matches.length > 150)
+            list.append(
+              node("div", "empty", "Showing 150. Type to narrow the results."),
+            );
+        } catch (e) {
+          if (
+            c.isConnected &&
+            id === gen &&
+            e.name !== "AbortError" &&
+            e.code !== "CANCELLED"
+          )
+            list.replaceChildren(node("div", "empty", errorMessage(e)));
+        }
+      };
+      input.addEventListener("input", () => {
+        clearTimeout(debounce);
+        debounce = setTimeout(draw, 100);
+      });
+      listKeys(input, list);
+      void draw();
+    });
+    promise.finally(() => ctrl?.abort());
+    return promise;
+  }
+  const pickFile = (title, inc) => pickPath(title, "file", inc);
+  async function quickOpen() {
+    const p = await pickFile("Open whiteboard");
+    if (p) await openDoc(p);
+  }
+  async function welcome() {
+    while (clean() && !panel.open) {
+      const a = await dialog(
+        "A workspace for your canvas",
+        (c, end) => {
+          const badge = node("div", "badge");
+          badge.append(ico("desk"));
+          c.prepend(badge);
+          c.append(
+            node(
+              "p",
+              "",
+              "Choose a local folder for your whiteboards. Only the drawing you open is shown to Excalidraw; the site can keep its usual browser copy.",
+            ),
+          );
+          const bs = node("div", "buttons");
+          const choose = btn(
+            "Choose folder",
+            () => {
+              end("choose");
+            },
+            { icon: "folder", cls: "primary" },
+          );
+          choose.setAttribute("autofocus", "");
+          bs.append(choose);
+          c.append(bs);
+          const ex = node("div", "welcome-extra");
+          ex.append(
+            btn("Try the keys", () => end("tour"), { icon: "keys" }),
+            btn("Keyboard shortcuts", () => end("keys")),
+            btn("Continue without a folder", () => end("skip")),
+          );
+          c.append(ex);
+        },
+        { welcome: true, full: true, esc: false },
+      );
+      if (a === "choose") {
+        try {
+          await chooseFolder();
+          if (panel.open) {
+            workspaces = await ws.workspaces();
+            return;
+          }
+        } catch (e) {
+          if (
+            !["CANCELLED", "AbortError"].includes(e.code) &&
+            e.name !== "AbortError"
+          )
+            showMessage(errorMessage(e));
+        }
+      } else if (a === "tour") await tour();
+      else if (a === "keys") await shortcutDialog();
+      else {
+        await gstore("exr-dismissed-v1", true);
+        launch.focus();
+        return;
+      }
     }
   }
-  function tour(){return dialog('Try the arrow keys',(c,end)=>{c.append(node('p','','Move the focus through this practice grid. Your drawing stays unchanged.'));const grid=node('div','demo');grid.tabIndex=0;grid.setAttribute('autofocus','');grid.setAttribute('aria-label','Arrow key practice grid');const tiles=[];for(const txt of ['Idea','Detail','Example','Question','Start','Link','Topic','Source','Next']){const t=node('span','',txt);tiles.push(t);grid.append(t);}let p=4;const update=()=>{tiles.forEach((t,i)=>t.classList.toggle('on',p===i));grid.setAttribute('aria-label','Arrow key practice: '+tiles[p].textContent);};update();grid.addEventListener('keydown',e=>{const d={ArrowUp:-3,ArrowDown:3,ArrowLeft:-1,ArrowRight:1}[e.key];if(d){e.preventDefault();p=limit(p+d,0,8);update();}});const bs=node('div','buttons');bs.append(btn('Done',()=>end(true),{cls:'primary'}));c.append(grid,bs);});}
-  async function trash(){ensureWorkspace();const rows=await ws.listTrash();const tok=await dialog('Workspace trash',(c,end)=>{const list=node('div','list');for(const x of rows){const b=option('Restore '+base(x.originalPath),()=>end(x.token),x.originalPath,x.kind==='directory'?'folder':'file');if(x.state!=='removed'){b.disabled=true;b.title='An earlier operation was interrupted; inspect the workspace recovery folder.';}list.append(b);}if(!rows.length)list.append(node('div','empty','Trash is empty.'));c.append(list);});if(!tok)return;const result=await ws.restore(tok);panel.cache.clear();await rebuild();showMessage('Restored '+base(result.path)+'.');}
-  function shortcutDialog(){return dialog('Keyboard shortcuts',(c,end)=>{
-    const {input,list}=pickerContents(c,'Find a command');let recording=null;const helper=node('div','form-error');helper.setAttribute('role','status');c.insertBefore(helper,list);
-    const paint=()=>{recording=null;const q=input.value.trim().toLocaleLowerCase(),data=(K?.commands?.()||[]).filter(r=>(r.label+' '+r.category+' '+r.binding+' '+K.display(r.binding)).toLocaleLowerCase().includes(q));list.replaceChildren();
-      const cats=new Map();for(const r of data){if(!cats.has(r.category))cats.set(r.category,[]);cats.get(r.category).push(r);}
-      for(const [cat,items] of cats){list.append(node('h3','section',cat));for(const r of items){const row=node('div','command'),rec=node('button');rec.type='button';rec.setAttribute('aria-label','Remap '+r.label);const key=node('kbd','',K.display(r.binding));rec.append(key);rec.addEventListener('click',e=>{if(!e.isTrusted)return;recording={r,key,rec};helper.textContent='Press a shortcut for '+r.label+'. Escape cancels.';key.textContent='Press keys…';rec.focus();});row.append(node('span','grow',r.label),rec);if(r.binding!==r.defaultBinding){row.append(btn('Reset',()=>{const out=K.reset(r.id);helper.textContent=out.ok?'Default restored.':out.error;paint();}));}list.append(row);}}
-      if(!data.length)list.append(node('div','empty','No matching commands.'));};
-    c.addEventListener('keydown',e=>{if(!recording||!e.isTrusted)return;if(sh.activeElement!==recording.rec){recording=null;paint();return;}e.preventDefault();e.stopPropagation();const {r}=recording;if(e.key==='Escape'){helper.textContent='No change.';paint();return;}const k=K.chord(e);if(!k)return;const out=K.bind(r.id,k);helper.textContent=out.ok?'Assigned '+K.display(k)+' to '+r.label+'.':out.error;if(out.ok){paint();input.focus();}},true);
-    input.addEventListener('input',paint);paint();const f=node('div','buttons');f.append(btn('Restore all defaults',async()=>{const ok=await choice('Restore defaults?','Reset all shortcuts and movement settings to their defaults?',[['Cancel',false],['Restore defaults',true,'primary']]);if(ok)K.reset();await shortcutDialog();}),btn('Done',()=>end(true),{cls:'primary'}));c.append(f);
-  },{wide:true});}
-  const motionFields=[['step','Move increment (px)',.1],['fineStep','Fine increment (px)',.05],['coarseStep','Coarse increment (px)',1],['resizeStep','Resize increment (px)',1],['speed','Movement speed (px/s)',10],['acceleration','Acceleration (px/s²)',10],['holdDelay','Hold delay (ms)',5],['animationMs','Transition duration (ms)',10]];
-  function settings(){return dialog('Workspace settings',(c,end)=>{const current=K.prefs(),body=node('div','list');const feedback=node('div','form-error');feedback.setAttribute('role','status');const update=(k,value,el)=>{const r=K.configure({[k]:value});feedback.textContent=r.ok?'':r.error;if(!r.ok){if(el.type==='checkbox')el.checked=K.prefs()[k];else el.value=K.prefs()[k];}else settingsChanged();};
-    const top=node('div','field');top.append(node('span','','Keyboard shortcuts'),btn('Customize shortcuts',()=>{end(true);return shortcutDialog();},{icon:'keys'}));body.append(top);
-    const row=(name,control)=>{const l=node('label','field');l.append(node('span','grow',name),control);body.append(l);};
-    const a=node('input');a.type='checkbox';a.checked=current.animations;a.addEventListener('change',e=>e.isTrusted&&update('animations',a.checked,a));row('Animate navigation',a);
-    for(const [k,name,step] of motionFields){const i=node('input');i.type='number';i.step=step;i.value=current[k];i.addEventListener('change',e=>e.isTrusted&&update(k,i.value,i));row(name,i);}
-    const mods=['Shift','Alt','Mod','Alt+Shift','Mod+Shift','Mod+Alt','Mod+Alt+Shift'];for(const [k,title] of [['coarseModifier','Coarse adjustment modifier'],['fineModifier','Fine adjustment modifier']]){const s=node('select');for(const m of mods){const o=node('option','',K.display(m));o.value=m;s.append(o);}s.value=current[k];s.addEventListener('change',e=>e.isTrusted&&update(k,s.value,s));row(title,s);}
-    c.append(body,feedback);const f=node('div','buttons');f.append(btn('Done',()=>end(true),{cls:'primary'}));c.append(f);
-  },{wide:true});}
-  const appDefs=[
-    ['app.palette','Command palette','Mod+K',()=>palette()],['app.overview','Workspace folders','Mod+Alt+W',()=>workspaceMenu(side.querySelector('button'))],['app.boards','Browse whiteboards','Mod+Alt+A',()=>browse('files')],['app.favorites','Show favorites','Mod+Alt+Q',()=>browse('favorites')],['app.recent','Show recent files','',()=>browse('recent')],['app.templates','Show templates','',()=>browse('templates')],['app.trash','Workspace trash','Mod+Alt+X',trash],['app.settings','Workspace settings','Mod+Shift+B',settings],['app.add','Add workspace','Mod+Alt+Shift+W',chooseFolder],['app.open','Open whiteboard','Mod+Alt+O',quickOpen],['app.new','New whiteboard','Mod+Alt+N',()=>createBoard()],['app.folder','New folder','Mod+Shift+F',createFolder],['app.duplicate','Duplicate whiteboard','Mod+Alt+D',()=>duplicateEntries(currentPaths())],['app.move','Move whiteboard','Mod+Shift+M',()=>moveDialog(currentPaths())],['app.keys','Keyboard shortcuts','Mod+/',shortcutDialog],['app.help','Shortcut reference (alternate)','Shift+/',shortcutDialog],['app.next','Next tab','Alt+Shift+ArrowDown',()=>cycle(1)],['app.prev','Previous tab','Alt+Shift+ArrowUp',()=>cycle(-1)],['app.newTab','New whiteboard tab','Alt+Shift+N',()=>createBoard()],['app.duplicateTab','Duplicate tab','Alt+Shift+D',async()=>{const p=panes[panel.active].path;if(!p)return;await exclusive(async()=>{await protect();const x=await ws.duplicate(p);panel.cache.clear();await rebuild();await protectedOpen(x.path,panel.active);});}],['app.close','Close tab','Alt+Shift+Backspace',()=>{const p=panes[panel.active].path;if(p)return closeTab(p);}],['app.rename','Rename whiteboard','F2',()=>renameEntry(currentPaths()[0])],['app.tabLeft','Move tab left','Alt+Shift+ArrowLeft',()=>tabStep(-1)],['app.tabRight','Move tab right','Alt+Shift+ArrowRight',()=>tabStep(1)],['app.pin','Pin or unpin tab','',()=>toggleFlag('pins',panes[panel.active].path)],['app.explorer','Toggle file explorer','Mod+B',()=>{panel.side=!panel.side;layout();record();if(panel.side)tree.focus();}],['app.split','Toggle split view','',()=>toggleSplit()],['app.pane','Focus other pane','Alt+Shift+P',()=>{if(!panel.split){showMessage('Open a split view first.');return;}markActive(other(panel.active));return E.focus(panel.active);}],['app.refresh','Refresh files','',refresh],['app.conflict','Review save status','',statusAction]
-  ];
-  const appMap=new Map(appDefs.map(r=>[r[0],r[3]]));
-  function currentPaths(){return tree===sh.activeElement&&chosen().length?chosen():panes[panel.active].path?[panes[panel.active].path]:chosen();}
-  async function browse(viewName){if(!panel.side){panel.side=true;layout();}await view(viewName);}
-  function cycle(d){if(!panel.tabs.length)return;const i=panel.tabs.indexOf(panes[panel.active].path);return openDoc(panel.tabs[(i+d+panel.tabs.length)%panel.tabs.length]);}
-  function tabStep(d){const path=panes[panel.active].path;if(path)reorder(path,panel.tabs.indexOf(path)+d);}
-  function palette(){return dialog('Command palette',(c,end)=>{const {input,list}=pickerContents(c,'Find a command');const render=()=>{const q=input.value.toLocaleLowerCase().trim(),records=K.commands().filter(r=>(r.label+' '+r.category+' '+r.binding).toLocaleLowerCase().includes(q)).sort((a,b)=>(a.category==='Workspace'?-1:0)-(b.category==='Workspace'?-1:0)||sorter.compare(a.label,b.label));list.replaceChildren(...records.map(r=>option(r.label,()=>end(r.id),r.binding?K.display(r.binding):'',r.category==='Workspace'?'desk':'keys')));if(!records.length)list.append(node('div','empty','No matching commands.'));};input.addEventListener('input',render);listKeys(input,list);render();}).then(id=>id&&id!=='app.palette'&&(appMap.has(id)?perform(appMap.get(id)):perform(()=>K.run(id))));}
-  sh.addEventListener('keydown',e=>{if(!e.isTrusted||modal||popup||!panel.open||e.target.closest?.('input,textarea,select,[contenteditable]'))return;const r=K.commands().find(c=>appMap.has(c.id)&&c.binding&&c.binding===K.chord(e));if(r&&e.key!=='F2'){e.preventDefault();e.stopPropagation();void perform(appMap.get(r.id));}},true);
-  function freeze(){if(E.allowed()&&clean())return;blocked=true;for(const p of Object.values(panes))cancelTimer(p);closeMenu();closeModal(null);panel.open=false;layout();launch.hidden=true;host.hidden=true;document.documentElement.removeAttribute('data-exr-promos');}
-  async function start(){
-    initShell();K.init({getPane:()=>panel.active,isActive:()=>panel.open&&clean()&&!modal&&!popup,onAppCommand:id=>perform(appMap.get(id)||(()=>{})),notify:showMessage,appCommands:appDefs.map(([id,label,defaultBinding])=>({id,label,defaultBinding,category:'Workspace'}))});settingsChanged();
-    window.addEventListener('exr-keymap-change',()=>{settingsChanged();if(panel.split)void E.secondaryConfig?.(secondaryCfg()).catch(()=>{});});
-    changesOff=E.onChange(changed);focusOff=E.onFocus(markActive);E.onAppCommand?.(id=>{if(!panel.split||!clean()||!appMap.has(id))return;void perform(appMap.get(id));});
-    window.addEventListener('resize',layout);window.addEventListener('focus',()=>void checkDisk());window.addEventListener('hashchange',freeze,true);window.addEventListener('popstate',freeze,true);
-    window.navigation?.addEventListener('navigate',ev=>{try{const u=new URL(ev.destination.url);if(u.origin!==location.origin||u.pathname!=='/'||u.hash||u.search){blocked=true;freeze();}}catch{}});
-    window.addEventListener('beforeunload',e=>{if(Object.values(panes).some(p=>p.path&&(p.edited!==p.saved||p.saving||p.error))){e.preventDefault();e.returnValue='';}});
-    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){for(const id of Object.keys(panes))void perform(()=>flush(id));}else{void checkDisk();syncTheme();}});
-    window.addEventListener('pagehide',()=>{for(const p of Object.values(panes))cancelTimer(p);});
-    refreshTimer=setInterval(checkDisk,12000);tree.addEventListener('focus',paintTree);tree.addEventListener('blur',paintTree);
-    ws=await window.RevWorkspace.open();if(!clean())return;workspaces=await ws.workspaces();initComplete=true;
-    if(ws.activeId){await activateWorkspace(true);}else{layout();if(!(await gstore('exr-dismissed-v1')))void welcome();}
+  function tour() {
+    return dialog("Try the arrow keys", (c, end) => {
+      c.append(
+        node(
+          "p",
+          "",
+          "Move the focus through this practice grid. Your drawing stays unchanged.",
+        ),
+      );
+      const grid = node("div", "demo");
+      grid.tabIndex = 0;
+      grid.setAttribute("autofocus", "");
+      grid.setAttribute("aria-label", "Arrow key practice grid");
+      const tiles = [];
+      for (const txt of [
+        "Idea",
+        "Detail",
+        "Example",
+        "Question",
+        "Start",
+        "Link",
+        "Topic",
+        "Source",
+        "Next",
+      ]) {
+        const t = node("span", "", txt);
+        tiles.push(t);
+        grid.append(t);
+      }
+      let p = 4;
+      const update = () => {
+        tiles.forEach((t, i) => t.classList.toggle("on", p === i));
+        grid.setAttribute(
+          "aria-label",
+          "Arrow key practice: " + tiles[p].textContent,
+        );
+      };
+      update();
+      grid.addEventListener("keydown", (e) => {
+        const d = { ArrowUp: -3, ArrowDown: 3, ArrowLeft: -1, ArrowRight: 1 }[
+          e.key
+        ];
+        if (d) {
+          e.preventDefault();
+          p = limit(p + d, 0, 8);
+          update();
+        }
+      });
+      const bs = node("div", "buttons");
+      bs.append(btn("Done", () => end(true), { cls: "primary" }));
+      c.append(grid, bs);
+    });
   }
-  void start().catch(e=>{layout();showMessage('Workspace could not start. '+errorMessage(e));});
+  async function trash() {
+    ensureWorkspace();
+    const rows = await ws.listTrash();
+    const tok = await dialog("Workspace trash", (c, end) => {
+      const list = node("div", "list");
+      for (const x of rows) {
+        const b = option(
+          "Restore " + base(x.originalPath),
+          () => end(x.token),
+          x.originalPath,
+          x.kind === "directory" ? "folder" : "file",
+        );
+        if (x.state !== "removed") {
+          b.disabled = true;
+          b.title =
+            "An earlier operation was interrupted; inspect the workspace recovery folder.";
+        }
+        list.append(b);
+      }
+      if (!rows.length) list.append(node("div", "empty", "Trash is empty."));
+      c.append(list);
+    });
+    if (!tok) return;
+    const result = await ws.restore(tok);
+    panel.cache.clear();
+    await rebuild();
+    showMessage("Restored " + base(result.path) + ".");
+  }
+  function shortcutDialog() {
+    return dialog(
+      "Keyboard shortcuts",
+      (c, end) => {
+        const { input, list } = pickerContents(c, "Find a command");
+        let recording = null;
+        const helper = node("div", "form-error");
+        helper.setAttribute("role", "status");
+        c.insertBefore(helper, list);
+        const editTools = node("div", "row"),
+          typed = node("input", "grow");
+        typed.type = "text";
+        typed.setAttribute("aria-label", "Type a shortcut");
+        typed.placeholder = "e.g. Mod+Shift+P";
+        editTools.hidden = true;
+        const setManual = (k) => {
+          if (!recording) return;
+          const out = K.bind(recording.r.id, k);
+          helper.textContent = out.ok
+            ? k
+              ? "Shortcut assigned."
+              : "Shortcut cleared."
+            : out.error;
+          if (out.ok) {
+            paint();
+            input.focus();
+          }
+        };
+        editTools.append(
+          typed,
+          btn("Assign", () => setManual(typed.value.trim())),
+          btn("Clear", () => setManual("")),
+        );
+        c.insertBefore(editTools, list);
+        typed.addEventListener("keydown", (e) => {
+          if (e.isTrusted && e.key === "Enter") {
+            e.preventDefault();
+            setManual(typed.value.trim());
+          }
+        });
+        const paint = () => {
+          recording = null;
+          editTools.hidden = true;
+          const q = input.value.trim().toLocaleLowerCase(),
+            data = (K?.commands?.() || []).filter((r) =>
+              (
+                r.label +
+                " " +
+                r.category +
+                " " +
+                r.binding +
+                " " +
+                K.display(r.binding)
+              )
+                .toLocaleLowerCase()
+                .includes(q),
+            );
+          list.replaceChildren();
+          const cats = new Map();
+          for (const r of data) {
+            if (!cats.has(r.category)) cats.set(r.category, []);
+            cats.get(r.category).push(r);
+          }
+          for (const [cat, items] of cats) {
+            list.append(node("h3", "section", cat));
+            for (const r of items) {
+              const row = node("div", "command"),
+                rec = node("button");
+              rec.type = "button";
+              rec.setAttribute("aria-label", "Remap " + r.label);
+              const key = node("kbd", "", K.display(r.binding));
+              rec.append(key);
+              rec.addEventListener("click", (e) => {
+                if (!e.isTrusted) return;
+                recording = { r, key, rec };
+                typed.value = r.binding || "";
+                editTools.hidden = false;
+                helper.textContent =
+                  "Press a shortcut for " + r.label + ". Escape cancels.";
+                key.textContent = "Press keys…";
+                rec.focus();
+              });
+              row.append(node("span", "grow", r.label), rec);
+              if (r.binding !== r.defaultBinding) {
+                row.append(
+                  btn("Reset", () => {
+                    const out = K.reset(r.id);
+                    helper.textContent = out.ok
+                      ? "Default restored."
+                      : out.error;
+                    paint();
+                  }),
+                );
+              }
+              list.append(row);
+            }
+          }
+          if (!data.length)
+            list.append(node("div", "empty", "No matching commands."));
+        };
+        c.addEventListener(
+          "keydown",
+          (e) => {
+            if (!recording || !e.isTrusted) return;
+            if (sh.activeElement !== recording.rec) return;
+            if (e.key === "Tab") {
+              e.preventDefault();
+              typed.focus();
+              return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            const { r } = recording;
+            if (e.key === "Escape") {
+              helper.textContent = "No change.";
+              paint();
+              return;
+            }
+            const k = K.chord(e);
+            if (!k) return;
+            const out = K.bind(r.id, k);
+            helper.textContent = out.ok
+              ? "Assigned " + K.display(k) + " to " + r.label + "."
+              : out.error;
+            if (out.ok) {
+              paint();
+              input.focus();
+            }
+          },
+          true,
+        );
+        input.addEventListener("input", paint);
+        paint();
+        const f = node("div", "buttons");
+        f.append(
+          btn("Restore all defaults", async () => {
+            const ok = await choice(
+              "Restore defaults?",
+              "Reset all shortcuts and movement settings to their defaults?",
+              [
+                ["Cancel", false],
+                ["Restore defaults", true, "primary"],
+              ],
+            );
+            if (ok) K.reset();
+            await shortcutDialog();
+          }),
+          btn("Done", () => end(true), { cls: "primary" }),
+        );
+        c.append(f);
+      },
+      { wide: true },
+    );
+  }
+  const motionFields = [
+    ["step", "Move increment (px)", 0.1],
+    ["fineStep", "Fine increment (px)", 0.05],
+    ["coarseStep", "Coarse increment (px)", 1],
+    ["resizeStep", "Resize increment (px)", 1],
+    ["speed", "Movement speed (px/s)", 10],
+    ["acceleration", "Acceleration (px/s²)", 10],
+    ["holdDelay", "Hold delay (ms)", 5],
+    ["animationMs", "Transition duration (ms)", 10],
+  ];
+  function settings() {
+    return dialog(
+      "Workspace settings",
+      (c, end) => {
+        const current = K.prefs(),
+          body = node("div", "list");
+        const feedback = node("div", "form-error");
+        feedback.setAttribute("role", "status");
+        const update = (k, value, el) => {
+          const r = K.configure({ [k]: value });
+          feedback.textContent = r.ok ? "" : r.error;
+          if (!r.ok) {
+            if (el.type === "checkbox") el.checked = K.prefs()[k];
+            else el.value = K.prefs()[k];
+          } else settingsChanged();
+        };
+        const top = node("div", "field");
+        top.append(
+          node("span", "", "Keyboard shortcuts"),
+          btn(
+            "Customize shortcuts",
+            () => {
+              end(true);
+              return shortcutDialog();
+            },
+            { icon: "keys" },
+          ),
+        );
+        body.append(top);
+        const row = (name, control) => {
+          const l = node("label", "field");
+          l.append(node("span", "grow", name), control);
+          body.append(l);
+        };
+        const a = node("input");
+        a.type = "checkbox";
+        a.checked = current.animations;
+        a.addEventListener(
+          "change",
+          (e) => e.isTrusted && update("animations", a.checked, a),
+        );
+        row("Animate navigation", a);
+        for (const [k, name, step] of motionFields) {
+          const i = node("input");
+          i.type = "number";
+          i.step = step;
+          i.value = current[k];
+          i.addEventListener(
+            "change",
+            (e) => e.isTrusted && update(k, i.value, i),
+          );
+          row(name, i);
+        }
+        const mods = [
+          "Shift",
+          "Alt",
+          "Mod",
+          "Alt+Shift",
+          "Mod+Shift",
+          "Mod+Alt",
+          "Mod+Alt+Shift",
+        ];
+        for (const [k, title] of [
+          ["coarseModifier", "Coarse adjustment modifier"],
+          ["fineModifier", "Fine adjustment modifier"],
+        ]) {
+          const s = node("select");
+          for (const m of mods) {
+            const o = node("option", "", K.display(m));
+            o.value = m;
+            s.append(o);
+          }
+          s.value = current[k];
+          s.addEventListener(
+            "change",
+            (e) => e.isTrusted && update(k, s.value, s),
+          );
+          row(title, s);
+        }
+        c.append(body, feedback);
+        const f = node("div", "buttons");
+        f.append(btn("Done", () => end(true), { cls: "primary" }));
+        c.append(f);
+      },
+      { wide: true },
+    );
+  }
+  const appDefs = [
+    ["app.palette", "Command palette", "Mod+K", () => palette()],
+    [
+      "app.overview",
+      "Workspace folders",
+      "Mod+Alt+W",
+      () => workspaceMenu(side.querySelector("button")),
+    ],
+    ["app.boards", "Browse whiteboards", "Mod+Alt+A", () => browse("files")],
+    ["app.favorites", "Show favorites", "Mod+Alt+Q", () => browse("favorites")],
+    ["app.recent", "Show recent files", "", () => browse("recent")],
+    ["app.templates", "Show templates", "", () => browse("templates")],
+    ["app.trash", "Workspace trash", "Mod+Alt+X", trash],
+    ["app.settings", "Workspace settings", "Mod+Shift+B", settings],
+    ["app.add", "Add workspace", "Mod+Alt+Shift+W", chooseFolder],
+    ["app.open", "Open whiteboard", "Mod+Alt+O", quickOpen],
+    ["app.new", "New whiteboard", "Mod+Alt+N", () => createBoard()],
+    ["app.folder", "New folder", "Mod+Shift+F", createFolder],
+    [
+      "app.duplicate",
+      "Duplicate whiteboard",
+      "Mod+Alt+D",
+      () => duplicateEntries(currentPaths()),
+    ],
+    [
+      "app.move",
+      "Move whiteboard",
+      "Mod+Shift+M",
+      () => moveDialog(currentPaths()),
+    ],
+    ["app.keys", "Keyboard shortcuts", "Mod+/", shortcutDialog],
+    ["app.help", "Shortcut reference (alternate)", "Shift+/", shortcutDialog],
+    ["app.next", "Next tab", "Alt+Shift+ArrowDown", () => cycle(1)],
+    ["app.prev", "Previous tab", "Alt+Shift+ArrowUp", () => cycle(-1)],
+    ["app.newTab", "New whiteboard tab", "Alt+Shift+N", () => createBoard()],
+    [
+      "app.duplicateTab",
+      "Duplicate tab",
+      "Alt+Shift+D",
+      async () => {
+        const p = panes[panel.active].path;
+        if (!p) return;
+        await exclusive(async () => {
+          await protect();
+          const x = await ws.duplicate(p);
+          panel.cache.clear();
+          await rebuild();
+          await protectedOpen(x.path, panel.active);
+        });
+      },
+    ],
+    [
+      "app.close",
+      "Close tab",
+      "Alt+Shift+Backspace",
+      () => {
+        const p = panes[panel.active].path;
+        if (p) return closeTab(p);
+      },
+    ],
+    [
+      "app.rename",
+      "Rename whiteboard",
+      "F2",
+      () => renameEntry(currentPaths()[0]),
+    ],
+    ["app.tabLeft", "Move tab left", "Alt+Shift+ArrowLeft", () => tabStep(-1)],
+    [
+      "app.tabRight",
+      "Move tab right",
+      "Alt+Shift+ArrowRight",
+      () => tabStep(1),
+    ],
+    [
+      "app.pin",
+      "Pin or unpin tab",
+      "",
+      () => toggleFlag("pins", panes[panel.active].path),
+    ],
+    [
+      "app.explorer",
+      "Toggle file explorer",
+      "Mod+B",
+      () => {
+        panel.side = !panel.side;
+        layout();
+        record();
+        if (panel.side) tree.focus();
+      },
+    ],
+    ["app.split", "Toggle split view", "", () => toggleSplit()],
+    [
+      "app.pane",
+      "Focus other pane",
+      "Alt+Shift+P",
+      () => {
+        if (!panel.split) {
+          showMessage("Open a split view first.");
+          return;
+        }
+        markActive(other(panel.active));
+        return E.focus(panel.active);
+      },
+    ],
+    ["app.refresh", "Refresh files", "", refresh],
+    ["app.conflict", "Review save status", "", statusAction],
+  ];
+  const appMap = new Map(appDefs.map((r) => [r[0], r[3]]));
+  function currentPaths() {
+    return tree === sh.activeElement && chosen().length
+      ? chosen()
+      : panes[panel.active].path
+        ? [panes[panel.active].path]
+        : chosen();
+  }
+  async function browse(viewName) {
+    if (!panel.side) {
+      panel.side = true;
+      layout();
+    }
+    await view(viewName);
+  }
+  function cycle(d) {
+    if (!panel.tabs.length) return;
+    const i = panel.tabs.indexOf(panes[panel.active].path);
+    return openDoc(panel.tabs[(i + d + panel.tabs.length) % panel.tabs.length]);
+  }
+  function tabStep(d) {
+    const path = panes[panel.active].path;
+    if (path) reorder(path, panel.tabs.indexOf(path) + d);
+  }
+  function palette() {
+    return dialog("Command palette", (c, end) => {
+      const { input, list } = pickerContents(c, "Find a command");
+      const render = () => {
+        const q = input.value.toLocaleLowerCase().trim(),
+          records = K.commands()
+            .filter((r) =>
+              (r.label + " " + r.category + " " + r.binding)
+                .toLocaleLowerCase()
+                .includes(q),
+            )
+            .sort(
+              (a, b) =>
+                (a.category === "Workspace" ? -1 : 0) -
+                  (b.category === "Workspace" ? -1 : 0) ||
+                sorter.compare(a.label, b.label),
+            );
+        list.replaceChildren(
+          ...records.map((r) =>
+            option(
+              r.label,
+              () => end(r.id),
+              r.binding ? K.display(r.binding) : "",
+              r.category === "Workspace" ? "desk" : "keys",
+            ),
+          ),
+        );
+        if (!records.length)
+          list.append(node("div", "empty", "No matching commands."));
+      };
+      input.addEventListener("input", render);
+      listKeys(input, list);
+      render();
+    }).then(
+      (id) =>
+        id &&
+        id !== "app.palette" &&
+        (appMap.has(id) ? perform(appMap.get(id)) : perform(() => K.run(id))),
+    );
+  }
+  sh.addEventListener(
+    "keydown",
+    (e) => {
+      if (
+        !e.isTrusted ||
+        modal ||
+        popup ||
+        !panel.open ||
+        e.target.closest?.("input,textarea,select,[contenteditable]")
+      )
+        return;
+      const r = K.commands().find(
+        (c) => appMap.has(c.id) && c.binding && c.binding === K.chord(e),
+      );
+      if (r && e.key !== "F2") {
+        e.preventDefault();
+        e.stopPropagation();
+        void perform(appMap.get(r.id));
+      }
+    },
+    true,
+  );
+  function freeze() {
+    if (E.allowed() && clean()) return;
+    blocked = true;
+    for (const p of Object.values(panes)) cancelTimer(p);
+    closeMenu();
+    closeModal(null);
+    panel.open = false;
+    layout();
+    launch.hidden = true;
+    host.hidden = true;
+    document.documentElement.removeAttribute("data-exr-promos");
+  }
+  async function start() {
+    initShell();
+    K.init({
+      getPane: () => panel.active,
+      isActive: () => panel.open && clean() && !editorLocks && !modal && !popup,
+      onAppCommand: (id) => perform(appMap.get(id) || (() => {})),
+      notify: showMessage,
+      appCommands: appDefs.map(([id, label, defaultBinding]) => ({
+        id,
+        label,
+        defaultBinding,
+        category: "Workspace",
+      })),
+    });
+    settingsChanged();
+    window.addEventListener("exr-keymap-change", () => {
+      settingsChanged();
+      if (panel.split) void E.secondaryConfig?.(secondaryCfg()).catch(() => {});
+    });
+    changesOff = E.onChange(changed);
+    focusOff = E.onFocus(markActive);
+    E.onAppCommand?.((id) => {
+      if (!panel.split || !clean() || !appMap.has(id)) return;
+      void perform(appMap.get(id));
+    });
+    window.addEventListener("resize", layout);
+    window.addEventListener("focus", () => void checkDisk());
+    window.addEventListener("hashchange", freeze, true);
+    window.addEventListener("popstate", freeze, true);
+    window.navigation?.addEventListener("navigate", (ev) => {
+      try {
+        const u = new URL(ev.destination.url);
+        if (
+          u.origin !== location.origin ||
+          u.pathname !== "/" ||
+          u.hash ||
+          u.search
+        ) {
+          blocked = true;
+          freeze();
+        }
+      } catch {}
+    });
+    window.addEventListener("beforeunload", (e) => {
+      if (
+        Object.values(panes).some(
+          (p) => p.path && (p.edited !== p.saved || p.saving || p.error),
+        )
+      ) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        for (const id of Object.keys(panes)) void perform(() => flush(id));
+      } else {
+        void checkDisk();
+        syncTheme();
+      }
+    });
+    window.addEventListener("pagehide", () => {
+      for (const p of Object.values(panes)) cancelTimer(p);
+    });
+    refreshTimer = setInterval(checkDisk, 12000);
+    tree.addEventListener("focus", treeIndicators);
+    tree.addEventListener("blur", treeIndicators);
+    ws = await window.RevWorkspace.open();
+    if (!clean()) return;
+    workspaces = await ws.workspaces();
+    initComplete = true;
+    if (ws.activeId) {
+      await activateWorkspace(true);
+    } else {
+      layout();
+      if (!(await gstore("exr-dismissed-v1"))) void welcome();
+    }
+  }
+  void start().catch((e) => {
+    layout();
+    showMessage("Workspace could not start. " + errorMessage(e));
+  });
 })();

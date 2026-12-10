@@ -22,16 +22,29 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
    let caught=false;try{await m.save(p,next,saved.revision);}catch(e){caught=e.code==='CONFLICT';}
    await m.createFolder('Section');await m.duplicate(p,'Section');const moved=await m.rename('Section/Board.excalidraw','Other');
    const rec=await m.remove(moved.path),restored=await m.restore(rec.token);
-   await m.setMeta('session',{open:p});return {browser:navigator.userAgent,actual:raw.elements[0].id,caught,recovery:(await m.read(restored.path)).scene.elements[0].id,id:m.activeId};
+   await m.setMeta('session',{open:p});
+   await m.keepDraft(p,next,(await m.read(p)).revision,'synthetic-tab');
+   return {browser:navigator.userAgent,actual:raw.elements[0].id,caught,recovery:(await m.read(restored.path)).scene.elements[0].id,id:m.activeId};
   });
   assert.equal(verified.actual,'disk-roundtrip');assert.equal(verified.caught,true);assert.equal(verified.recovery,'separate-writer');
   await page.reload();await page.addScriptTag({path:core});
   const persisted=await page.evaluate(async()=>{
    const m=await RevWorkspaceCore.Manager.open(await RevWorkspaceCore.Database.open());
    const entries=await m.list(), board=await m.read('Board.excalidraw');
-   return {id:m.activeId,sameFile:board.scene.elements[0].id,meta:await m.getMeta('session'),visible:entries.map(x=>x.name),containsInactiveRoot:entries.some(x=>x.name.startsWith('.'))};
+   const draft=await m.getDraft('Board.excalidraw','synthetic-tab');
+   return {id:m.activeId,sameFile:board.scene.elements[0].id,draftId:draft.scene.elements[0].id,meta:await m.getMeta('session'),visible:entries.map(x=>x.name),containsInactiveRoot:entries.some(x=>x.name.startsWith('.'))};
   });
-  assert.equal(persisted.id,verified.id);assert.equal(persisted.sameFile,'separate-writer');assert.equal(persisted.meta.open,'Board.excalidraw');assert.equal(persisted.containsInactiveRoot,false);
-  console.log(JSON.stringify({engine:'real Chromium OPFS + IDB; not a native OS picker test',browser:verified.browser,nativeWrites:true,parallelExternalConflict:true,restore:true,reloadHandles:true,metaIsolation:true,visible:persisted.visible},null,2));
+  assert.equal(persisted.draftId,'disk-roundtrip');assert.equal(persisted.id,verified.id);assert.equal(persisted.sameFile,'separate-writer');assert.equal(persisted.meta.open,'Board.excalidraw');assert.equal(persisted.containsInactiveRoot,false);
+  let search=null;
+  if(process.argv.includes('--stress')){
+    search=await page.evaluate(async()=>{
+      const db=await RevWorkspaceCore.Database.open(),m=await RevWorkspaceCore.Manager.open(db);
+      const root=m.root(),dir=await root.getDirectoryHandle('Many',{create:true});const t=performance.now();
+      for(let i=0;i<2000;i+=25)await Promise.all(Array.from({length:25},(_,j)=>dir.getFileHandle('Board-'+String(i+j).padStart(4,'0')+'.excalidraw',{create:true})));
+      const t0=performance.now(),list=await m.list('Many'),t1=performance.now(),one=await m.search('Board-19',{limit:200}),t2=performance.now(),two=await m.search('Board-199',{limit:200}),t3=performance.now();
+      return {count:list.length,coldResults:one.length,warmResults:two.length,seedMs:Math.round(t0-t),listMs:Math.round(t1-t0),coldSearchMs:Math.round(t2-t1),warmSearchMs:Math.round(t3-t2)};
+    });assert.equal(search.count,2000);assert.equal(search.coldResults,100);assert.equal(search.warmResults,10);
+  }
+  console.log(JSON.stringify({engine:'real Chromium OPFS + IDB; not a native OS picker test',browser:verified.browser,nativeWrites:true,parallelExternalConflict:true,restore:true,reloadHandles:true,crashDraftReload:true,metaIsolation:true,visible:persisted.visible,search},null,2));
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

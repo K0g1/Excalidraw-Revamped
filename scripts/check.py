@@ -10,7 +10,7 @@ def run(*args):
     print('+',' '.join(map(str,args)),flush=True)
     subprocess.run(list(map(str,args)),cwd=root,check=True)
 run(sys.executable, 'scripts/package.py', '--check')
-run(sys.executable, '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_package.py')
+run(sys.executable, '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py')
 for path in sorted((root/'extension').glob('*.js')):
     run('node', '--check', path.relative_to(root))
 tests=[]

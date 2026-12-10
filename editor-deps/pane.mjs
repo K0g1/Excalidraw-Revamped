@@ -3,7 +3,7 @@ import {createRoot} from "react-dom/client";
 import {Excalidraw} from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 
-window.EXCALIDRAW_ASSET_PATH = new URL("editor-vendor/",location.href).href;
+
 const container=document.getElementById("board"),app=createRoot(container);
 let editor=null,api=null,port=null,enabled=false,theme=matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light",keyboardInstalled=false,workspaceCommands=[],toastTimer=0;
 const connected=()=>enabled&&!!port;
@@ -21,7 +21,7 @@ function gotApi(a){if(!a||a===api)return;api=a;editor?.close();
   editor=RevEditorCore.adapter(a,container,(t,v)=>{send(t,v);if(t==="change")for(const f of changeListeners)f("secondary");if(t==="view")for(const f of listeners)f({pane:"secondary",view:v});},connected);
   safeKeyboard();}
 function draw(){app.render(React.createElement(Excalidraw,{
-  excalidrawAPI:gotApi,theme,name:"Workspace drawing",handleKeyboardGlobally:false,detectScroll:true,
+  onExcalidrawAPI:gotApi,theme,name:"Workspace drawing",handleKeyboardGlobally:false,detectScroll:true,
   autoFocus:false,validateEmbeddable:false,UIOptions:{canvasActions:{export:false,saveAsImage:false,loadScene:false,saveToActiveFile:false,toggleTheme:false}},
   onLinkOpen:(_e,ev)=>ev.preventDefault(),
 }));}

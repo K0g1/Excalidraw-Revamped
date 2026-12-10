@@ -81,6 +81,17 @@ def run():
         second={**scene,'elements':[el('fixture-b','ellipse')],'files':{}}
         evaluate('RevEditor.loadScene("secondary",'+json.dumps(second)+')')
         assert_check('two_independent_scenes',evaluate('''(async()=>{const a=await RevEditor.getElements("primary"),b=await RevEditor.getElements("secondary");return a.length===2&&a[0].id==="fixture-a"&&b.length===1&&b[0].id==="fixture-b";})()'''))
+        # Real element shape on current production: the native N tool creates a stickynote
+        # container and a separately bound text. Check both survive each actual renderer.
+        sticky_el=el('fixture-sticky','stickynote');sticky_el.update(baseHeight=64,boundElements=[{'type':'text','id':'fixture-label'}],backgroundColor='#ffec99')
+        label=el('fixture-label','text',5,5);label.update(containerId=sticky_el['id'],text='Two panes',originalText='Two panes',fontSize=18,fontFamily=1,textAlign='left',verticalAlign='middle',lineHeight=1.25,autoResize=True)
+        sticky={'type':'excalidraw','version':2,'elements':[sticky_el,label],'appState':{},'files':{}}
+        for pane in ['primary','secondary']:
+            evaluate('RevEditor.loadScene('+json.dumps(pane)+','+json.dumps(sticky)+')')
+            check=evaluate('RevEditor.getScene('+json.dumps(pane)+')')
+            assert_check('bound_sticky_note_roundtrip_'+pane,check['elements'][0]['type']=='stickynote' and check['elements'][1]['containerId']=='fixture-sticky' and check['elements'][1]['text']=='Two panes')
+        evaluate('RevEditor.loadScene("primary",'+json.dumps(scene)+')');evaluate('RevEditor.command("primary",{type:"translate",ids:["fixture-a"],dx:3,dy:7})')
+        evaluate('RevEditor.loadScene("secondary",'+json.dumps(second)+')')
         assert_check('secondary_edit_does_not_change_primary',evaluate('''(async()=>{await RevEditor.command("secondary",{type:"translate",ids:["fixture-b"],dx:19,dy:23});return (await RevEditor.getElements("secondary"))[0].x===19&&(await RevEditor.getElements("primary"))[0].x===3;})()'''))
         evaluate('RevEditor.unmountSecondary()');assert_check('secondary_teardown',evaluate('!document.querySelector("#rev-qa-split iframe")'))
         (pathlib.Path(tmp)/'roundtrip.excalidraw').write_text(json.dumps(out))

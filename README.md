@@ -4,6 +4,13 @@
 
 [Download the Chrome extension](https://github.com/K0g1/Excalidraw-Revamped/releases/latest) · [User guide](docs/USER-GUIDE.md) · [Keyboard reference](docs/shortcut-reference.md) · [Privacy](docs/PRIVACY.md)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/workspace-dark.png">
+  <img src="docs/media/workspace-light.png" width="960" alt="Revamped file explorer and tabs next to a sample research map on the Excalidraw canvas">
+</picture>
+
+*Revamped on Excalidraw with a sample workspace. [What was tested →](docs/VERIFICATION.md)*
+
 ### Install
 
 1. In **Releases → Assets**, download `excalidraw-revamped-v….zip` (not GitHub’s *Source code* archive). Unzip it somewhere permanent.

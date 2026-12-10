@@ -45,6 +45,10 @@ The dashed outline is **focus**: the next keyboard target. Moving it need not ch
 - In **Settings**, adjust tap distances, initial speed, acceleration, delay before a hold starts, resize steps, and the fine/coarse modifiers. Conflicting modifier choices are rejected. A remapped direction works for continuous movement too.
 - Viewport panning is interruptible; animation respects reduced-motion preferences. To disable it entirely, turn off **Animate navigation**. Holding a key does not require the system’s key-repeat setting.
 
+### Native drawing tools
+
+The **Native tools** section lists the host's letter and number bindings separately, so you can rebind a letter without losing the number. Selection is **V / 1**, rectangle **R / 2**, diamond **D / 3**, ellipse **O / 4**, arrow **A / 5**, line **L / 6**, freehand **P / 7**, text **T / 8**, image **9**, and eraser **E / 0**. Other tools include **N** sticky note, **H** hand, **F** frame, **K** laser, and **B** bucket fill. **S**, **G** and **Shift + F** open the native stroke, background and font pickers. You can reach native commands such as *edit line points* and *toggle text auto-resizing* from the palette without taking a key away from a Blankpaper action.
+
 ## Workspace shortcuts
 
 | Keys | Action |
