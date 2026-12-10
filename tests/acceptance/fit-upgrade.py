@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 import zipfile
 from urllib.parse import urlsplit
@@ -61,6 +62,11 @@ def select_native(target,ids):
 
 
 def geom_values(elements):return {k:(F.geom(v),v.get('text'),v.get('originalText'),v.get('points'),v.get('startBinding'),v.get('endBinding'),v.get('baseHeight')) for k,v in F.index(elements).items()}
+
+def font_status(target):
+    # FontFaceSet.check() and iteration only *observe*. Do not preload or replace anything.
+    return target.evaluate("""()=>({ready:document.fonts.check('16px Cascadia','Offscreen label'),faces:[...document.fonts].filter(f=>/Cascadia/i.test(f.family)).map(f=>({family:f.family,status:f.status}))})""")
+
 
 def fit_ids(prefix):return [prefix+v[0]+('-label' if prefix and v[0]=='ellipse' else '') for v in F.CASES]+[prefix+'unbound']
 
@@ -191,14 +197,16 @@ class Installed:
     def capture(self,name):self.pg.screenshot(path=str(self.r.out/(name+'.png')),timeout=8500)
     def scene_after_fit(self,target,prefix,doc):
         ids=fit_ids(prefix)
-        before=native_elements(target);select_native(target,ids);self.pg.keyboard.press(KEY)
+        before=native_elements(target);select_native(target,ids);cold=font_status(target);self.pg.keyboard.press(KEY)
         def changed():
             got=native_elements(target);a,b=F.index(before),F.index(got)
             return got if set(a)==set(b) and any(F.geom(a[prefix+s])!=F.geom(b[prefix+s]) for s in F.REQUIRED) else None
         after=eventually(changed,12)
         # Autosave must persist the exact native result before we move on to undo.
         eventually(lambda:geom_values(stand(doc)['elements'])==geom_values(after),20)
-        checks=F.diff_checks(before,after,prefix,target)
+        checks=F.diff_checks(before,after,prefix,target);warm=font_status(target)
+        assert cold['faces'] and warm['ready'],('native Cascadia availability',cold,warm)
+        checks['nativeFontFaceBeforeFirstShortcut']=cold;checks['nativeFontFaceAfterFirstShortcut']=warm
         named='secondary' if prefix else 'primary';self.capture(named+'-autofit')
         # Save closeups of actual native ink & outlines, not reconstructed HTML.
         for short in ('ellipse','diamond','undersize','rounded-center'):
@@ -268,6 +276,57 @@ class Installed:
             ax.click('Split view','button'); opened(pg,ax,f,'Beta');assert geom_values(native_elements(pg))==native_before['Beta'];opened(pg,ax,f,'Alpha');assert geom_values(native_elements(pg))==native_before['Alpha']
             return {'onDiskAndReopenedNativePrimary':list(native_before),'untouchedPrimaryDuringSecondaryFit':True,'legacyFieldsRetained':True}
         self.cases('native_roundtrip_and_pane_isolation',roundtrip)
+        def race():
+            # Run through the user's own workspace and still-open file tabs. A brand-new
+            # document FontFaceSet is needed because the first successful test loaded Cascadia.
+            # Holding the original HTTPS font request only changes scheduling, never its bytes.
+            source='Font wait source';target='Font wait target';a=f/(source+'.excalidraw');b=f/(target+'.excalidraw')
+            opened(pg,ax,f,source);opened(pg,ax,f,target);old_files={str(x.name):sha(x) for x in (a,b)}
+            known_source=stand(a)['elements'];known_target=stand(b)['elements']
+            pg.reload(wait_until='domcontentloaded',timeout=90000);await_native(pg);pg.locator('#exr-shell').wait_for(state='attached',timeout=20000)
+            if 'Workspace' in ax.names(['button']) and target not in ax.names(['tab']):ax.click('Workspace','button')
+            ax.find(target,'tab',20);eventually(lambda:set(F.index(native_elements(pg)))==set(F.index(known_target)),15)
+            asset='https://excalidraw.nyc3.cdn.digitaloceanspaces.com/oss/fonts/CascadiaCode/CascadiaCode-Regular.woff2'
+            held=[];responses=[];allowed=[False];detail=self.r.runtime['native_font_wait_board_switch']={}
+            def hold(rt):
+                if rt.request.resource_type=='font' and rt.request.url==asset and not allowed[0]:held.append(rt)
+                else:rt.continue_()
+            def responded(response):
+                if response.url==asset:responses.append(response.status)
+            def release():
+                if allowed[0]:return
+                allowed[0]=True
+                for route in held:
+                    try:route.continue_()
+                    except Exception:pass
+            pg.on('response',responded);pg.route(asset,hold)
+            try:
+                ax.click(source,'tab');eventually(lambda:set(F.index(native_elements(pg)))==set(F.index(known_source)),9)
+                selected=['font-source-0','font-source-1'];select_native(pg,selected)
+                before=native_elements(pg);cold=font_status(pg);detail.update(before=cold,preKeyRequests=len(held));self.r.flush()
+                assert cold['faces'] and not cold['ready'] and not held,('expected a cold, genuinely offscreen registered font',detail)
+                start=time.monotonic();pg.keyboard.press(KEY)
+                def inflight():pg.wait_for_timeout(25);return bool(held)
+                eventually(inflight,1.9);assert native_elements(pg)==before,'partial mutation while font was still loading'
+                ax.click(target,'tab',2)
+                def changed_board():
+                    pg.wait_for_timeout(25);return set(F.index(native_elements(pg)))==set(F.index(known_target))
+                eventually(changed_board,2.0);switched_ms=(time.monotonic()-start)*1000
+                assert switched_ms<2300,('did not switch before the actual production font deadline',switched_ms)
+                expected=native_elements(pg);release()
+                def complete():pg.wait_for_timeout(50);return responses and font_status(pg)['ready']
+                eventually(complete,14);pg.wait_for_timeout(1200)
+                assert responses==[200] and len(held)==1,('actual selected font request',responses,len(held))
+                assert native_elements(pg)==expected and geom_values(expected)==geom_values(known_target),'stale fit mutated destination'
+                assert {x.name:sha(x) for x in (a,b)}==old_files,'stale fit changed physical files'
+                ax.click(source,'tab');eventually(lambda:set(F.index(native_elements(pg)))==set(F.index(known_source)),8)
+                assert geom_values(native_elements(pg))==geom_values(known_source),'stale fit changed source after switching back'
+                assert {x.name:sha(x) for x in (a,b)}==old_files,'stale fit changed physical files on return'
+                detail.update(switchedBeforeDeadlineMs=round(switched_ms),fontNetworkRequests=len(held),actualStatus=responses,originalAssetBytesNotReplaced=True,oldAndNewFilesByteIdentical=True,nativeDestinationAndSourceUnchanged=True);self.r.flush()
+            finally:
+                release();pg.unroute(asset,hold);pg.remove_listener('response',responded)
+            opened(pg,ax,f,'Alpha');return detail
+        self.cases('cold_font_board_switch_protects_both_files',race)
         def protected():
             # Read-only synthetic local drawing: native view-only is set only to arrange the case.
             prior=geom_values(native_elements(pg));select_native(pg,['large']);pg.evaluate('()=>'+NATIVE+'.updateScene({appState:{viewModeEnabled:true},captureUpdate:"NEVER"})');pg.wait_for_timeout(280);pg.keyboard.press(KEY);pg.wait_for_timeout(500);assert geom_values(native_elements(pg))==prior
@@ -319,28 +378,45 @@ class Installed:
             before=state['legacy'];oldkeeper=next((p for p in pg.context.pages if urlsplit(p.url).hostname==self.extid and p.url.endswith('#companion')),None)
             # Chrome may close a reloaded build's companion. Inspect the retained DB read-only
             # via the same real extension-owned page, with no credentials or permission overrides.
-            keeper=oldkeeper or pg.context.new_page();keeper.goto('chrome-extension://'+self.extid+'/workspace-picker.html#companion');keeper.wait_for_load_state();after=snapshot_legacy(keeper)
+            keeper=oldkeeper or pg.context.new_page()
+            if not oldkeeper:keeper.goto('chrome-extension://'+self.extid+'/workspace-picker.html#companion')
+            try:keeper.wait_for_load_state();after=snapshot_legacy(keeper)
+            finally:
+                if not oldkeeper:keeper.close()  # A read-only inspection page is not the user's keeper.
             assert before['workspace']==after['workspace'] and before['active']==after['active'],('workspace identity lost',before['workspace'],after['workspace'])
             for k in before['session']:
                 assert before['session'].get(k)==after['session'].get(k),('session mismatch',k,before['session'].get(k),after['session'].get(k))
             for k, v in before['keyboard']['overrides'].items():assert after['keyboard']['overrides'].get(k)==v,('lost remap',k)
             for k, v in before['keyboard']['settings'].items():assert after['keyboard']['settings'].get(k)==v,('setting lost',k)
             assert files(f)==state['disk'] and files(f.parent/'other-boards')==state['other'],'physical file bytes changed during extension upgrade'
-            pg.bring_to_front();state['keeper']=keeper
+            pg.bring_to_front();state['keptExistingCompanion']=oldkeeper is not None
             return {'matchedAllSeededFileDigests':len(state['disk'])+len(state['other']),'retainedRootIDs':True,'sessionKeysCompared':sorted(before['session']),'legacyPreferenceCount':len(before['keyboard']['settings']),'readPermissionAfterReload':after['read']}
         self.cases('legacy_metadata_and_file_bytes_preserved',saved_data)
         def use_old():
             pg.bring_to_front()
             if 'Save status: Reconnect folder' in ax.names(['button']):
-                ax.click('Save status: Reconnect folder','button')
+                ax.click('Workspace folders','button');ax.click('Reconnect folder',['menuitem','button'])
                 def reconnect_tab():
                     pg.wait_for_timeout(50);return next((p for p in pg.context.pages if urlsplit(p.url).hostname==self.extid and 'workspace-picker.html' in p.url and not p.url.endswith('#companion')),None)
-                q=eventually(reconnect_tab,15);q.bring_to_front();q.get_by_role('button',name='Reconnect folder',exact=True).click(timeout=14000)
+                q=eventually(reconnect_tab,15);q.bring_to_front()
+                assert 'boards' in q.locator('#description').inner_text() and '“boards”' in q.locator('#description').inner_text(),'reconnect is not for the original workspace'
+                q.get_by_role('button',name='Reconnect folder',exact=True).click(timeout=14000)
+                attempts=self.r.runtime['native_upgrade_reauthorization']={'existingCompanion':state.get('keptExistingCompanion'),'confirmed':False,'results':[]}
+                dest=self.r.out/'native-upgrade-reconnect.png'
                 def available():
+                    pg.wait_for_timeout(90)
                     if any('Alpha' in n for n in ax.names(['treeitem'])):return True
-                    subprocess.run(['/usr/bin/python3',str(HERE/'native_file_consent.py'),f.name,'--decision','Allow'],capture_output=True,text=True,timeout=9)
-                    return False
-                eventually(available,26);pg.bring_to_front()
+                    if not attempts['confirmed']:
+                        if not dest.exists() and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('DISPLAY') and shutil.which('import'):
+                            subprocess.run(['import','-window','root',str(dest)],capture_output=True,timeout=6)
+                        for name,extra in (('native_file_consent.py',[f.name,'--decision','Allow']),('fit-upgrade-restore-consent.py',[])):
+                            job=subprocess.run(['/usr/bin/python3',str(HERE/name),*extra],capture_output=True,text=True,timeout=10)
+                            attempts['results'].append({'driver':name,'code':job.returncode,'message':job.stdout.strip()[:180]});attempts['results']=attempts['results'][-12:]
+                            if job.returncode==0:attempts['confirmed']=True;break
+                    try:attempts.update(focus=x_active().get('title',''),pageStatus=q.locator('#status').inner_text(timeout=1000),mode=urlsplit(q.url).fragment=='companion')
+                    except Exception:pass
+                    self.r.flush();return False
+                eventually(available,36);pg.bring_to_front()
             opened(pg,ax,f,'Alpha');arr=stand(f/'Alpha.excalidraw')['elements'];assert set(F.index(native_elements(pg)))==set(F.index(arr))
             ax.click('Favorites','button');ax.find('Beta','treeitem',10,True);ax.click('Templates','button');ax.find('Alpha','treeitem',10,True);ax.click('Files','button')
             ax.click('Keyboard shortcuts','button');ax.click('Find a command',['textbox','searchbox']);pg.keyboard.type(label);assert label_text(ax,ctrl,'button')==state['bound'];ax.click('Done','button')
@@ -406,6 +482,18 @@ def main():
         with tempfile.TemporaryDirectory(prefix='exr-independent-') as d, sync_playwright() as playwright:
             t=Path(d);ext=t/'unpacked';folder=t/'boards';folder.mkdir();other=t/'other-boards';other.mkdir();render(other/'Other board.excalidraw',blank());unpack(args.old_zip if args.track=='upgrade' else args.zip,ext,'0.1.0' if args.track=='upgrade' else '0.2.0')
             render(folder/'Alpha.excalidraw',F.drawing());render(folder/'Beta.excalidraw',F.drawing('B-'));(folder/'readme.txt').write_text('legacy fixture, do not modify.\n')
+            if args.track=='geometry':
+                for label,prefix,family in [('Font wait source','font-source-',3),('Font wait target','font-target-',2)]:
+                    scene=blank()
+                    for i,size in enumerate((16,30)):
+                        pair=F.drawing()['elements'][:2];shape,txt=pair;key=prefix+str(i);text='Offscreen label '+str(i)
+                        # Moving the label outside the initial viewport is material: a visible
+                        # label may have been rendered/fetched by the editor prior to the shortcut.
+                        x=7600+i*500;y=5900+i*300
+                        shape.update(id=key,x=x,y=y,width=450,height=260,boundElements=[{'id':key+'-label','type':'text'}])
+                        txt.update(id=key+'-label',containerId=key,x=x+135,y=y+105,fontFamily=family,fontSize=size,height=size*1.25,width=180,text=text,originalText=text)
+                        scene['elements'].extend(pair)
+                    render(folder/(label+'.excalidraw'),scene)
             opts={'headless':False,'ignore_default_args':['--disable-extensions'],'args':['--disable-dev-shm-usage','--no-first-run','--force-renderer-accessibility','--disable-extensions-except='+str(ext),'--load-extension='+str(ext)],'viewport':{'width':1440,'height':940},'device_scale_factor':1,'locale':'en-US'}
             if args.browser:opts['executable_path']=args.browser
             else:opts['channel']='chromium'

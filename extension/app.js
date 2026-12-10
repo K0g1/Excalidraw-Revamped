@@ -211,6 +211,13 @@
     editorLocks++;
     surfaces.forEach(reserve);
     try {
+      // A requested pane/board transition must not race a Fit that is
+      // waiting for a native font. Cancel across both editor realms before
+      // protecting or replacing their scenes.
+      if (panel.open && E.allowed()) {
+        const targets = panel.split ? ["primary", "secondary"] : ["primary"];
+        await Promise.allSettled(targets.map(id => E.command(id, {type:"cancelFit"})));
+      }
       return await fn();
     } finally {
       surfaces.forEach(release);

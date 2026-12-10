@@ -159,3 +159,91 @@ test("twelve 12px corner-aligned lines are not fitted through a 32px rounded cur
  const small=pair("OK","rectangle",{box:{...box},label:{fontFamily:2,fontSize:12,lineHeight:1.25,textAlign:"left",verticalAlign:"top"}});
  assert.equal(plan(small,["shape"],{},measured).result.changed,1);
 });
+
+function fontHarness(list=pair("Unseen Cascadia","ellipse",{label:{fontFamily:3}})){
+ let loaded=false,requests=[],history=[],selection={shape:true},inert=false,available=true,finish,error;
+ const fonts={
+  [Symbol.iterator]:function*(){yield {family:"Cascadia"};},
+  check:css=>!css.includes("Cascadia")||loaded,
+  load:(css,text)=>{requests.push({css,text});return new Promise((resolve,reject)=>{
+   finish=()=>{loaded=true;resolve([{family:"Cascadia"}]);};error=()=>reject(Error("face request failed"));
+  });}
+ };
+ const doc={fonts,createElement:()=>({getContext:()=>({font:"",measureText(s){return {width:widthFor(parseFloat(this.font))(s)};}})})};
+ let scene=list; const state={selectedElementIds:selection,activeTool:{type:"selection"}};
+ const root={ownerDocument:doc,querySelector:()=>null,closest:()=>inert?root:null};
+ const api={getAppState:()=>state,getSceneElements:()=>scene,getSceneElementsIncludingDeleted:()=>scene,getFiles:()=>({}),
+  addFiles(){},updateScene(d){history.push(d);if(d.elements)scene=d.elements;if(d.appState)Object.assign(state,d.appState);},onChange(){return ()=>{};}};
+ return {fonts,doc,state,requests,history,setInert:v=>inert=v,setAvailable:v=>available=v,scene:()=>scene,replace:s=>{scene=s;},
+  resolve:()=>finish(),reject:()=>error(),editor:RevEditorCore.adapter(api,root,()=>{},()=>available)};
+}
+function additional(ids,source,font,size){
+ const [b,l]=pair(source,"rectangle",{label:{fontFamily:font,fontSize:size}});
+ return [{...b,id:ids[0],boundElements:[{id:ids[1],type:"text"}]},{...l,id:ids[1],containerId:ids[0]}];
+}
+test("first Fit loads only selected registered font faces, deduplicates by family with both texts, then commits once",async()=>{
+ const first=pair("Lead line résumé","ellipse",{label:{fontFamily:3,fontSize:16}});
+ const second=additional(["second","secondLabel"],"東京 – second",3,28),ready=additional(["ready","readyLabel"],"Helvetica",2,20);
+ const notSelected=additional(["unselected","unselectedLabel"],"never requested",3,20);
+ const h=fontHarness([...first,...second,...ready,...notSelected]);h.state.selectedElementIds={shape:true,secondLabel:true,ready:true};
+ const pending=h.editor.command({type:"fitText"});
+ assert.ok(pending instanceof Promise);
+ assert.equal(h.history.length,0);
+ await Promise.resolve();assert.equal(h.requests.length,1);
+ assert.match(h.requests[0].css,/Cascadia/);
+ assert.deepEqual(h.requests[0].text.split("\n"),["Lead line résumé","東京 – second"]);
+ h.resolve();const result=await pending;
+ assert.equal(result.changed,3);assert.equal(result.skipped,0);assert.equal(h.history.length,1);
+ assert.equal(h.history[0].captureUpdate,"IMMEDIATELY");
+ assert.equal(h.scene()[1].originalText,"Lead line résumé");
+ assert.equal(h.scene()[3].originalText,"東京 – second");
+ assert.equal(h.scene()[5].fontFamily,2);
+ assert.equal(h.scene()[7],notSelected[1]);
+ const secondFit=h.editor.command({type:"fitText"});
+ assert.equal(secondFit.unchanged,3);assert.equal(h.requests.length,1);
+ assert.equal(h.history.length,1);
+});
+test("unregistered fonts are not loaded and a failed face doesn't block ready labels",async()=>{
+ const [b,l]=pair("Missing configured font","ellipse",{label:{fontFamily:7}});
+ const h=fontHarness([b,l]);const result=h.editor.command({type:"fitText"});
+ assert.deepEqual(result.reasons,{fontUnavailable:1});
+ assert.equal(h.requests.length,0);assert.equal(h.history.length,0);
+ const first=pair("Font network failure","ellipse",{label:{fontFamily:3}}),second=additional(["works","textOK"],"Helvetica",2,20);
+ const k=fontHarness([...first,...second]);k.state.selectedElementIds={shape:true,works:true};
+ const pending=k.editor.command({type:"fitText"});
+ await Promise.resolve();assert.equal(k.requests.length,1);k.reject();
+ const got=await pending;
+ assert.deepEqual(got,{changed:1,unchanged:0,skipped:1,reasons:{fontLoading:1}});
+ assert.equal(k.history.length,1);assert.equal(k.scene()[0],first[0]);assert.equal(k.scene()[1],first[1]);
+});
+test("browser font wait has a deadline, starts no retry, and late fonts can be used only by another intentional Fit",async()=>{
+ const h=fontHarness();
+ const measured=makeMeasurer(h.doc),label=h.scene()[1];
+ assert.throws(()=>measured(label,label.originalText),/fontLoading/);
+ await measured.waitForFonts(18);
+ assert.equal(h.requests.length,1);
+ assert.ok(!h.fonts.check("18px Cascadia"));
+ assert.equal(measured.waitForFonts(18),null);
+ h.resolve();await Promise.resolve();
+ assert.ok(measured(label,label.originalText)("M")>0);
+ assert.deepEqual(h.history,[]);
+});
+test("in-flight font waits abort safely on changed text/revision, selection, edit mode, lock, or pane/workspace lifecycle",async()=>{
+ for(const [reason,advance] of [
+  ["same ID, different source board",h=>h.replace(structuredClone(h.scene()))],
+  ["in-place edit",h=>{h.scene()[1].version++;h.scene()[1].width+=4;}],
+  ["in-place source without geometry",h=>{h.scene()[1].originalText="Different then while waiting";}],
+  ["selection",h=>{h.state.selectedElementIds={};}],
+  ["editor drag",h=>{h.state.draggingElement=h.scene()[0];}],
+  ["board opening lock",h=>h.setInert(true)],
+  ["cross-pane lock message",h=>h.editor.command({type:"cancelFit"})],
+  ["read-only",h=>{h.state.viewModeEnabled=true;}],
+  ["unmounted pane or shared page",h=>h.setAvailable(false)]
+ ]){
+  const h=fontHarness(),pending=h.editor.command({type:"fitText"});
+  await Promise.resolve();assert.equal(h.requests.length,1,reason);
+  advance(h);const board=h.scene();h.resolve();
+  await assert.rejects(pending,/canceled|read-only/,reason);
+  assert.equal(h.history.length,0,reason);assert.equal(h.scene(),board,reason);
+ }
+});

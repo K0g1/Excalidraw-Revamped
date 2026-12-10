@@ -43,6 +43,8 @@
     if(!guarded())throw Error("Shared and non-local boards are protected.");
     if(m.op==="info"){const s=discover();return {available:!!s,nonempty:s?RevEditorCore.hasNativeContent(s.api.getSceneElements(),s.api.getAppState()):true,readonly:s?!!s.api.getAppState().viewModeEnabled:true};}
     if(!enabled)throw Error("Workspace mode is off.");
+    // Cancellation should not discover or initialize a new native renderer.
+    if(m.op==="command"&&m.value?.type==="cancelFit"&&(!current||!root?.isConnected))return true;
     let ed=current&&root?.isConnected?current:await obtain();
     if(m.op==="ready")return {available:true};
     if(m.op==="view")return ed.getView();

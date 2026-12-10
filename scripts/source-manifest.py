@@ -81,6 +81,7 @@ scripts/test_gate.py
 scripts/test_publish.py
 tests/acceptance/README.md
 tests/acceptance/fit-upgrade.py
+tests/acceptance/fit-upgrade-restore-consent.py
 tests/acceptance/fit-upgrade-fixtures.py
 tests/acceptance/fit-upgrade-contract.json
 tests/acceptance/live.py

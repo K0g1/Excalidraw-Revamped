@@ -77,9 +77,9 @@ def main():
   go('Settings');go('Customize shortcuts');named('Find a command').fill('Chrome handles this clipboard');assert pg.evaluate("""[...testShell().querySelectorAll('.command')].length===7&&[...testShell().querySelectorAll('.command')].every(row=>!!row.querySelector('kbd')&&!row.querySelector('button')&&!!row.querySelector('.browser-managed'))""")
   named('Find a command').fill('Insert an image');assert pg.evaluate("""[...testShell().querySelectorAll('.command')].some(row=>row.textContent.includes('user gesture')&&row.querySelector('kbd').textContent==='9'&&!row.querySelector('button'))""")
   go('Done');pg.keyboard.press('Control+k');named('Find a command').fill('Paste unformatted text');assert 'No matching commands' in get('.list').inner_text();pg.keyboard.press('Escape');testok('clipboard and native file-picker keys shown read-only and not invoked by the palette')
-  go('Settings');increment=get('.dialog input[type=number]');increment.fill('12');increment.press('Tab');go('Done')
+  go('Settings');increment=get('.dialog input[aria-label="Move increment (px)"]');increment.fill('12');increment.press('Tab');go('Done')
   pg.wait_for_function("""JSON.parse(sessionStorage.getItem('fixture:setting:exr.keyboard.v1'))?.settings?.step===12""")
-  pg.reload();inject();go('Choose folder');go('Settings');assert get('.dialog input[type=number]').input_value()=='12'
+  pg.reload();inject();go('Choose folder');go('Settings');assert get('.dialog input[aria-label="Move increment (px)"]').input_value()=='12'
   go('Customize shortcuts');named('Find a command').fill('Toggle file explorer');assert 'F9' in named('Remap Toggle file explorer').inner_text();go('Done');testok('shortcut remap and movement settings survive a document reload')
   pg.locator('canvas').focus();pg.keyboard.press('Control+o');named('Import whiteboard')
   src={'type':'excalidraw','version':2,'source':'https://excalidraw.com','elements':[{'type':'rectangle','id':'copy-only','x':100,'y':100,'width':80,'height':50}],'appState':{},'files':{}}

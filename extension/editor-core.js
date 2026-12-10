@@ -69,7 +69,7 @@
   }
   function adapter(api,root,emit,canEdit=()=>true) {
     if(!api||!["getSceneElements","getAppState","getFiles","addFiles","updateScene","onChange"].every(k=>typeof api[k]==="function"))fail("This editor version is not supported.");
-    let closed=false,suppress=0,changeRaf=0,viewRaf=0,motion=null,lastEls=api.getSceneElements(),lastFiles=api.getFiles(),lastState="",lastView="",extraState={},sequence=0;
+    let closed=false,suppress=0,changeRaf=0,viewRaf=0,motion=null,lastEls=api.getSceneElements(),lastFiles=api.getFiles(),lastState="",lastView="",extraState={},sequence=0,fitRevision=0;
     let imageBindings=new Map, nativeImageIds=new Map, hasAliases=false;
     const recentAliases=new Map;
     const editable=()=>{if(closed||!canEdit()||api.getAppState().viewModeEnabled)fail("This board is read-only or no longer available.");};
@@ -182,25 +182,54 @@
       }finally{suppress--;}return true;}
     function afterPaint(){return new Promise(r=>{const timer=setTimeout(r,90);requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(timer);r();}));});}
     const focus=()=>{const target=root.matches(".excalidraw")?root:root.querySelector(".excalidraw")||root;target.focus({preventScroll:true});return true;};
+    const elementsNow=()=>api.getSceneElementsIncludingDeleted?.()||api.getSceneElements();
+    const fitStateBusy=a=>suppress||getView().editing||a.isResizing||a.isRotating||a.draggingElement||a.newElement||root.closest?.("[inert]");
+    const trueKeys=obj=>Object.keys(obj||{}).filter(id=>obj[id]);
+    const keyStamp=obj=>JSON.stringify(trueKeys(obj).sort());
+    const cancelFitMessage="The drawing or selection changed while fonts loaded. Fit was canceled.";
+    function fitText(c) {
+      const fit=globalThis.RevEditorFit,a=api.getAppState(),revision=fitRevision,board=sequence;
+      if(!fit)fail("Fit to text is unavailable in this editor build.");
+      if(fitStateBusy(a))fail("Finish editing or dragging before fitting a shape.");
+      const ids=[...safeIds(c.ids===undefined?trueKeys(a.selectedElementIds):c.ids)];
+      if(!ids.length)return {changed:0,skipped:0,unchanged:0,reasons:{}};
+      if(ids.length>1000)fail("Fit up to 1,000 selected elements at a time.");
+      const opts=fit.settings(c.settings),doc=root.ownerDocument||globalThis.document;
+      const old=elementsNow(),measure=fit.makeMeasurer(doc);
+      const plan=fit.plan(old,ids,opts,measure,a.lockedMultiSelections);
+      const waiting=measure.waitForFonts();
+      function commit(els,{patches,result}) {
+        // One native history transaction, even if some labels needed fonts.
+        // No-op and excluded selections add no undo entries or autosaves.
+        if(patches.size)api.updateScene({elements:els.map(e=>patches.has(e.id)?bump(e,patches.get(e.id)):e),captureUpdate:"IMMEDIATELY"});
+        return result;
+      }
+      if(!waiting)return commit(old,plan);
+      const selected=keyStamp(a.selectedElementIds),locked=keyStamp(a.lockedMultiSelections);
+      // Native elements may be mutated in place. Capture revision primitives
+      // as well as identities and original source while waiting for a font.
+      const snapshot=old.map(e=>[e,e.id,e.version,e.versionNonce,e.updated,e.originalText]);
+      return waiting.then(()=>{
+        editable();
+        const fresh=api.getAppState(),els=elementsNow();
+        if(revision!==fitRevision||board!==sequence||fitStateBusy(fresh)||
+           selected!==keyStamp(fresh.selectedElementIds)||locked!==keyStamp(fresh.lockedMultiSelections)||
+           els.length!==snapshot.length||!els.every((e,i)=>{
+             const [prior,id,ver,nonce,updated,source]=snapshot[i];
+             return e===prior&&e.id===id&&e.version===ver&&e.versionNonce===nonce&&e.updated===updated&&e.originalText===source;
+           }))fail(cancelFitMessage);
+        // Re-measure only after readiness. A timed-out/unavailable font is
+        // still skipped; there is no retry or delayed write from its promise.
+        return commit(els,fit.plan(els,ids,opts,fit.makeMeasurer(doc),fresh.lockedMultiSelections));
+      });
+    }
     function command(c) {
       editable();if(!dict(c)||typeof c.type!=="string")fail("Invalid editor command.");
+      if(["fitText","cancelFit","select","patch","translate","editText","undo","redo","penMode"].includes(c.type))fitRevision++;
       switch(c.type){
         case "focus": return focus();
-        case "fitText": {
-          const a=api.getAppState(),fit=globalThis.RevEditorFit;
-          if(!fit)fail("Fit to text is unavailable in this editor build.");
-          if(getView().editing || a.isResizing || a.isRotating || a.draggingElement || a.newElement)
-            fail("Finish editing or dragging before fitting a shape.");
-          const ids=safeIds(c.ids===undefined?Object.keys(a.selectedElementIds||{}).filter(id=>a.selectedElementIds[id]):c.ids);
-          if(!ids.length)return {changed:0,skipped:0,unchanged:0,reasons:{}};
-          if(ids.length>1000)fail("Fit up to 1,000 selected elements at a time.");
-          const old=api.getSceneElementsIncludingDeleted?.()||api.getSceneElements();
-          const {patches,result}=fit.plan(old,ids,c.settings,fit.makeMeasurer(root.ownerDocument||globalThis.document),a.lockedMultiSelections);
-          // Single explicit history checkpoint, including connector endpoints.
-          // No-op and excluded selections do not add undo entries or autosaves.
-          if(patches.size)api.updateScene({elements:old.map(e=>patches.has(e.id)?bump(e,patches.get(e.id)):e),captureUpdate:"IMMEDIATELY"});
-          return result;
-        }
+        case "fitText": return fitText(c);
+        case "cancelFit": return true; // invalidation happens before dispatch
         case "penMode":{const a=api.getAppState();if(typeof a.penMode!=="boolean")return false;api.updateScene({appState:{penMode:typeof c.value==="boolean"?c.value:!a.penMode},captureUpdate:"NEVER"});return true;}
         case "select":api.updateScene({appState:{selectedElementIds:selection(c.ids),selectedGroupIds:{},editingGroupId:null},captureUpdate:"NEVER"});return true;
         case "viewport":{const v={};for(const k of ["scrollX","scrollY"])if(finite(c[k]))v[k]=Math.max(-1e9,Math.min(1e9,c[k]));

@@ -10,7 +10,7 @@ Download the extension ZIP from the [release page](https://github.com/K0g1/Excal
 
 1. Finish saving in every open board and pane. Resolve any errors or export a copy of the affected board; don't reload a tab with unsaved work. Back up your drawings and keep a separate copy of the old extension folder or old release ZIP.
 2. Download the install ZIP, not the source archive. Extract it elsewhere first, then **replace the contents of the same installed extension directory**. There should still be a `manifest.json` immediately inside that directory, not inside a second version-named folder. Change the extension files, not your workspace.
-3. On `chrome://extensions`, click **Reload** on the existing Revamped card. Reopen the drawing site. If Chrome asks for access again, reconnect the **same** drawing folder. A renewed permission prompt is not a request to import or copy your boards.
+3. On `chrome://extensions`, click **Reload** on the existing Revamped card. Reopen the drawing site. If the status says **Reconnect folder**, use **Workspace folders → Reconnect folder** and approve access to the **same** folder in Chrome. Keep **Workspace access** open again. Chrome can reset the temporary grant on reload even though your workspace, settings and drawing files are still there. It isn't asking you to import or copy your boards.
 
 Already on v0.2.0? **Settings → Extension updates** helps you compare a published GitHub tag with your installed version. You can also opt in to compare the releases shown on the project's release list when you click Revamped on that tab. There is no background GitHub check. An unpacked copy cannot install a GitHub ZIP by itself. v0.1.0 has no in-app update checker, so use the manual steps above for the first upgrade. [Update details →](UPDATES.md)
 
@@ -59,7 +59,7 @@ Go to **Settings → Customize shortcuts** and search for a command. Activate it
 
 ### Fit a shape to its text
 
-Finish editing the label, then select its shape on the canvas. Press **Alt+Shift+E** on Windows/Linux or **Option+Shift+E** on Mac. You can also choose **Fit shape to text** from the command palette. The command changes the container, not the type size. It runs only when you invoke it; opening an old board does not reformat the drawing. To change the keys, search **Fit shape to text** in **Customize shortcuts**.
+Finish editing the label, then select its shape on the canvas. Press **Alt+Shift+E** on Windows/Linux or **Option+Shift+E** on Mac. You can also choose **Fit shape to text** from the command palette. The command changes the container, not the type size. It runs only when you invoke it; opening an old board does not reformat the drawing. The first run can pause briefly to load the label’s actual font. If it still isn’t available, the shape stays unchanged rather than being fitted to a substitute font. To change the keys, search **Fit shape to text** in **Customize shortcuts**.
 
 In **Settings → Fit shape to text**, the three controls affect the next fit:
 

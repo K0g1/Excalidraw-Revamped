@@ -4,6 +4,7 @@
   "use strict";
   const defaults = Object.freeze({ paddingEm: 0.55, maxWidthEm: 24, aspectRatio: 1.8 });
   const EPS = 0.0001;
+  const FONT_WAIT_MS = 2300;
   const fontNames = new Map([[1,"Virgil"],[2,"Helvetica"],[3,"Cascadia"],[5,"Excalifont"],[6,"Nunito"],[7,"Lilita One"],[8,"Comic Shanns"],[9,"Liberation Sans"],[10,"Assistant"]]);
   const shapes = new Set(["rectangle","ellipse","diamond"]);
   const finite = Number.isFinite;
@@ -76,14 +77,30 @@
     if("textRendering" in ctx)ctx.textRendering="optimizeLegibility";
     ctx.textAlign="left";
     ctx.textBaseline="alphabetic";
-    const caches=new Map();
-    return (el,source) => {
+    const fonts=doc?.fonts, caches=new Map(), pending=new Map();
+    const registered=fonts&&typeof fonts[Symbol.iterator]==="function"?new Set(Array.from(fonts,face=>
+      String(face.family).trim().replace(/^['"]|['"]$/g,"").toLowerCase())):null;
+    function measureFor(el,source) {
       if(!finite(el.fontSize)||el.fontSize<1||el.fontSize>1024)fail("unsupportedMetrics");
       const fallback=cssFont(el),native=globalThis.RevFitMetrics;
       const css=native?native.font(el):fallback;
-      if(doc.fonts && !doc.fonts.check(css,source))fail("fontLoading");
+      // Helvetica is intentionally a system family in Excalidraw. The other
+      // supported built-ins are native web fonts; check() alone would return
+      // true for a missing family and silently measure the fallback.
+      if(el.fontFamily!==2&&registered&&!registered.has(fontNames.get(el.fontFamily).toLowerCase()))fail("fontUnavailable");
+      if(fonts&&!fonts.check(css,source)){
+        // A face already registered in this pane may still be cold if its
+        // label is offscreen. Only the known font descriptor and selected
+        // text reach the browser's existing registry; no URLs are supplied.
+        if(typeof fonts.load==="function"){
+          let request=pending.get(el.fontFamily);
+          if(!request){request={css,text:[]};pending.set(el.fontFamily,request);}
+          request.text.push(source);
+        }
+        fail("fontLoading");
+      }
       ctx.font=css;
-      const direction=native?.isRTL(source)?"rtl":"ltr";
+      const direction=native?.isRTL?.(source)?"rtl":"ltr";
       ctx.direction=direction;
       const cacheKey=css+";"+direction;
       let cache=caches.get(cacheKey);
@@ -106,10 +123,21 @@
       measure.ink=ink;
       if(native){
         measure.wrap=max=>native.wrap(el,max);
-        measure.baseline=lineHeight=>native.baseline(el,lineHeight);
+        if(native.baseline)measure.baseline=lineHeight=>native.baseline(el,lineHeight);
       }
       return measure;
+    }
+    measureFor.waitForFonts = (timeout=FONT_WAIT_MS) => {
+      if(!pending.size)return null;
+      const queued=[...pending.values()];pending.clear();
+      // Each family's actual text covers all registered Unicode-range faces
+      // it needs. No generic document readiness wait or font discovery.
+      const work=queued.map(request=>Promise.resolve().then(()=>fonts.load(request.css,request.text.join("\n"))));
+      let clock;
+      const timedOut=new Promise(resolve=>{clock=setTimeout(resolve,Math.max(0,Math.min(FONT_WAIT_MS,timeout)));});
+      return Promise.race([Promise.allSettled(work),timedOut]).finally(()=>clearTimeout(clock));
     };
+    return measureFor;
   }
   // Native sharp/rounded rectangles share the same fixed label anchor, so
   // even a large box can put left/top-aligned text into the rounded corner.

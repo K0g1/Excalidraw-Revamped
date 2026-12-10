@@ -426,7 +426,8 @@
     complexConnector:'A connected arrow is locked, bent, rotated or labeled. Its layout was left alone.',
     roundedTextEdge:'The label would cross a rounded corner. Center the label or use square corners, then try again.',
     textTooLong:'The text exceeds the fit limit. Try fewer or shorter labels.',unsupportedFont:'The label uses a font that cannot be measured safely.',
-    fontLoading:'The label’s font has not loaded. Try again after the text appears.',unsupportedMetrics:'The label could not be measured safely.',
+    fontLoading:'The label’s font has not loaded yet. Let it load, then try again.',
+    fontUnavailable:'The label’s font isn’t available here. Choose an available font to fit the shape.',unsupportedMetrics:'The label could not be measured safely.',
     noTextMeasurer:'Font measurements are unavailable in this editor.'
   };
   function fitNotice({changed,skipped,unchanged,reasons}){
