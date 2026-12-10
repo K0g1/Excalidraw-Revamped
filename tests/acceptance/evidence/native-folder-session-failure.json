@@ -1,0 +1,13 @@
+{
+  "scope": "Private GitHub-hosted headed Chromium 141 on the live https://excalidraw.com/ with the packaged MV3, dedicated temporary folder only",
+  "run": "https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48464271035",
+  "commit": "1baf1f2133fffe57477471b9f0879e64a0ee9c8e",
+  "package_sha256": "7aac38828887831c5407beae1aed7b3a987d52fa7b971c895f5f422a37cc1b3e",
+  "observed": [
+    "The Chrome-native folder chooser selected the synthetic directory.",
+    "The dedicated picker page closed; the original Excalidraw page showed the selected folder name.",
+    "The sidebar immediately displayed \u201cReconnect your folder to open files.\u201d No directory entries were available."
+  ],
+  "result": "Failed initial workspace read after closing the extension origin. Disk, split, recovery and unmodified-import gates were not reached.",
+  "controls": "Separate installed shortcuts UI accepted a replacement binding, survived page reload and reset to default."
+}

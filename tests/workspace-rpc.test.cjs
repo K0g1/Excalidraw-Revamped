@@ -5,22 +5,23 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),vm=requir
 const crypto=require('node:crypto').webcrypto,dir=path.resolve(__dirname,'../extension');
 const listeners=()=>({list:[],addListener(fn){this.list.push(fn);}});
 function harness(){
- const id='test-extension-id',ext='chrome-extension://'+id+'/',tabsCreated=[],notices=[],vals=new Map();
+ const id='test-extension-id',ext='chrome-extension://'+id+'/',tabsCreated=[],tabUpdates=[],notices=[],vals=new Map(),session={},contexts=[];
  const db={
   get:async(t,k)=>vals.get(t+JSON.stringify(k)),
   put:async(t,k,v)=>{vals.set(t+JSON.stringify(k),structuredClone(v));},del:async(t,k)=>vals.delete(t+JSON.stringify(k)),
   all:async(t)=>[...vals].filter(([k])=>k.startsWith(t)).map(([,v])=>structuredClone(v))
  };
  const chrome={
-  runtime:{id,getURL:p=>ext+p,onConnect:listeners(),onMessage:listeners()},storage:{session:{get:async()=>({}),set:async()=>{}}},
-  tabs:{onRemoved:listeners(),create:async o=>{tabsCreated.push(o);return {id:200+tabsCreated.length};},update:async()=>{},sendMessage:async(...args)=>{notices.push(args);},get:async i=>({id:i})}
+  runtime:{id,getURL:p=>ext+p,onConnect:listeners(),onMessage:listeners(),getContexts:async()=>contexts},storage:{session:{get:async k=>({[k]:session[k]}),set:async v=>Object.assign(session,v)}},
+  windows:{update:async()=>{}},
+  tabs:{onRemoved:listeners(),create:async o=>{tabsCreated.push(o);return {id:200+tabsCreated.length};},update:async(id,update)=>{tabUpdates.push({id,update});return {id,windowId:1};},sendMessage:async(...args)=>{notices.push(args);},get:async i=>({id:i})}
  };
  const ctx=vm.createContext({chrome,crypto,Blob,TextDecoder,URL,AbortController,Intl,setTimeout,clearTimeout,navigator:{},console});
  const load=n=>vm.runInContext(fs.readFileSync(path.join(dir,n),'utf8'),ctx,{filename:n});
  ctx.importScripts=(...names)=>{for(const n of names){load(n);if(n==='workspace-core.js')ctx.RevWorkspaceCore.Database.open=async()=>db;}};
  load('workspace-worker.js');
  const sender={id,url:'https://excalidraw.com/',frameId:0,documentId:'doc-1',tab:{id:7,windowId:1}};
- return {ctx,chrome,db,ext,tabsCreated,notices,sender,call:(op,args=[],workspace=null,src=sender)=>ctx.handle(src,{op,id:workspace,args},new AbortController())};
+ return {ctx,chrome,db,ext,tabsCreated,tabUpdates,notices,sender,contexts,call:(op,args=[],workspace=null,src=sender)=>ctx.handle(src,{op,id:workspace,args},new AbortController())};
 }
 test('accepts only the extension’s top-frame private canvas; rejects shared or other surfaces',async()=>{
  const h=harness();assert.equal(h.ctx.trustedSite(h.sender),true);
@@ -53,4 +54,27 @@ test('framing round-trips a multi-part Unicode scene and rejects incomplete payl
  assert.equal(err,undefined);assert.equal(value.elements[0].text,v.elements[0].text);
  let bad;const parse=wire.receiver(()=>assert.fail('should not dispatch incomplete request'),e=>{bad=e;});parse({t:'start',n:10});parse({t:'part',s:'123'});parse({t:'end'});assert.equal(bad.code,'PROTOCOL');
  const invalid=wire.receiver(()=>assert.fail('invalid request dispatched'),e=>{bad=e;});invalid({t:'start',n:1024**4});assert.equal(bad.code,'PROTOCOL');
+});
+
+test('closing a successful picker no longer retires the session document; active keeper is reused',async()=>{
+ const h=harness(),t1=crypto.randomUUID(),workspaceId=crypto.randomUUID();
+ await h.call('beginPick',['pick',t1]);
+ await h.db.put('roots',workspaceId,{id:workspaceId,name:'Fixture'});
+ const select={...h.sender,url:h.ext+'workspace-picker.html#'+t1,tab:{id:201,windowId:1}};
+ const ask=(source,ticket,action,extra={})=>new Promise(resolve=>assert.equal(h.chrome.runtime.onMessage.list[0]({type:'revamped-picker-v1',action,ticket,...extra},source,resolve),true));
+ const finished=await ask(select,t1,'finish',{workspaceId});assert.equal(finished.result.keep,true);
+ assert.equal((await h.call('pickerStatus',[t1])).state,'done');
+ assert.deepEqual(h.tabUpdates.map(x=>[x.id,x.update.url||null,x.update.active||null]),[[201,h.ext+'workspace-picker.html#companion',null],[7,null,true]]);
+ h.contexts.push({tabId:201,frameId:0,documentUrl:h.ext+'workspace-picker.html#companion'});
+ const t2=crypto.randomUUID(),alternate={...h.sender,tab:{id:17,windowId:1}};
+ await h.call('beginPick',['permission',t2],workspaceId,alternate);
+ assert.equal(h.tabsCreated.length,1);assert.equal(h.tabUpdates.at(-1).id,201);assert.equal(h.tabUpdates.at(-1).update.url,h.ext+'workspace-picker.html#'+t2);
+ const second={...select,url:h.ext+'workspace-picker.html#'+t2};
+ assert.equal((await ask(second,t2,'prepare')).result.reused,true);
+ assert.equal((await ask(second,t2,'cancel')).result.keep,true);
+ assert.equal(h.tabUpdates.at(-1).id,17);
+ const keeper={...select,url:h.ext+'workspace-picker.html#companion'};
+ assert.equal((await ask(keeper,'','return')).ok,true);
+ const third=crypto.randomUUID();h.contexts.length=0;await h.call('beginPick',['pick',third]);
+ assert.equal(h.tabsCreated.length,2,'a user-navigated or closed tab must not be hijacked');
 });

@@ -1,6 +1,6 @@
 {
   "kind": "storage component evidence, not a packaged-extension live-site or native OS picker gate",
-  "dateUTC": "2026-12-10T03:00:31.774986+00:00",
+  "dateUTC": "2026-12-10T03:30:00.295251+00:00",
   "testSources": [
     "tests/workspace-browser.cjs",
     "tests/workspace-rpc.test.cjs",
@@ -10,17 +10,18 @@
     "extension/workspace-core.js": "b396da02af7b9f88f07ed0e93c33431977ca8814c282f1b8da9cd23f8e353c78",
     "extension/workspace-picker.css": "7b6789bc5d78b02758e55d81161378a77542258c824af33030eb7a11f79118e8",
     "extension/workspace-picker.html": "11c2828588fa3b00f4cbe2bd0de56bed458201d6794ab299e0148f982fb251ad",
-    "extension/workspace-picker.js": "82b1254d04657716bf6aad13d30a29e59dd1ff63a582e6d9750cca2774dd2298",
-    "extension/workspace-worker.js": "ff86af4b577225ba0192fce2e346c8dedace6191dad97f7f0eb35282bb256de6",
+    "extension/workspace-picker.js": "aa4eba717193155f96e7101e3ccd22357bc4fabf0a116ef114fd143bd136483f",
+    "extension/workspace-worker.js": "08298acaa465060292e6c4695584a12bf4ecf3330e626c79dd50b8dfaab14d4c",
     "extension/workspace.js": "93c48f27643c98a4ef97af58e5c8a6dc7c59681aef4a081465b65060575b8330"
   },
   "unit": {
-    "passed": 17,
+    "passed": 18,
     "failed": 0,
     "checks": [
       "accepts only the extension’s top-frame private canvas; rejects shared or other surfaces",
       "picker tickets are scoped to the creating document and extension tab; unrelated route cannot complete",
       "framing round-trips a multi-part Unicode scene and rejects incomplete payloads",
+      "closing a successful picker no longer retires the session document; active keeper is reused",
       "native-format creation, read, direct save, conflict on missing baseline and untouched unrelated files",
       "equal-length concurrent external change with preserved mtime is caught; retains both sides on demand",
       "external write while staging aborts original replacement; detached path cannot be silently recreated",
@@ -54,9 +55,9 @@
       "count": 2000,
       "coldResults": 100,
       "warmResults": 10,
-      "seedMs": 259,
-      "listMs": 91,
-      "coldSearchMs": 113,
+      "seedMs": 195,
+      "listMs": 88,
+      "coldSearchMs": 95,
       "warmSearchMs": 1
     }
   }

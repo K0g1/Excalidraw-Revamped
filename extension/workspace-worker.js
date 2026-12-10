@@ -5,6 +5,7 @@ const {Manager,Database,translate,fault}=globalThis.RevWorkspaceCore;
 const {PORT,PICK,receiver,transmit}=globalThis.RevWorkspaceWire;
 const PAGE=chrome.runtime.getURL("workspace-picker.html");
 const EXPIRY=15*60*1000;
+const COMPANION_KEY="revamped-access-companion-v1";
 let dbPromise;
 function database(){return dbPromise||(dbPromise=Database.open().catch(e=>{dbPromise=null;throw e;}));}
 const knownId = value=>typeof value==="string"&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value);
@@ -25,33 +26,57 @@ async function ping(r){
   const filter=r.sourceDoc?{documentId:r.sourceDoc}:{frameId:0};
   try{await chrome.tabs.sendMessage(r.sourceTab,{type:PICK,finished:true,ticket:r.ticket},filter);}catch{}
 }
+async function focusTab(id) {
+  if (!Number.isInteger(id)) return false;
+  try {
+    const tab=await chrome.tabs.update(id,{active:true});
+    if(Number.isInteger(tab?.windowId))await chrome.windows.update(tab.windowId,{focused:true}).catch(()=>{});
+    return Boolean(tab);
+  } catch { return false; }
+}
+async function keeperRecord(){
+  return (await chrome.storage.session.get(COMPANION_KEY))[COMPANION_KEY];
+}
+async function keeperTab(){
+  // getContexts is scoped to this extension by Chrome. Never select/hijack a tab
+  // merely from a remembered numeric ID: the user could have navigated it elsewhere.
+  const rec=await keeperRecord();
+  const pages=await chrome.runtime.getContexts({contextTypes:["TAB"]}).catch(()=>[]);
+  const safe=pages.find(c=>c.frameId===0&&Number.isInteger(c.tabId)&&
+    (c.documentUrl===PAGE+"#companion" || (c.tabId===rec?.tabId&&(c.documentUrl===PAGE||c.documentUrl?.startsWith(PAGE+"#")))));
+  return safe?.tabId ?? null;
+}
 async function startPicker(db,source,id,[mode,ticket]) {
   if(!["pick","permission"].includes(mode)||!knownId(ticket))throw fault("INVALID_PATH","Invalid folder request.");
   if(mode==="permission"&&(!knownId(id)||!await db.get("roots",id)))throw fault("NOT_FOUND","Unknown workspace.");
-  // Only tickets tied to the initiating document can be retrieved. Store identifiers, never scenes or handles.
   const now=Date.now();
   for(const old of await db.all("tickets")) {
     if(old.expires<now)await db.del("tickets",old.ticket);
-    else if(old.sourceTab===source.tab.id && old.sourceDoc===(source.documentId||null) && old.state==="pending") {
-      // Do not strand a user who accidentally invoked the picker twice.
-      if(Number.isInteger(old.pickerTab)){try{await chrome.tabs.update(old.pickerTab,{active:true});}catch{}}
-      throw fault("BUSY","A folder picker is already open. Finish or cancel it first.");
+    else if(old.state==="pending") {
+      if(Number.isInteger(old.pickerTab)&&await focusTab(old.pickerTab))throw fault("BUSY","A folder picker is already open. Finish or cancel it first.");
+      await db.del("tickets",old.ticket);
     }
   }
-  const r={ticket,mode,workspaceId:id||null,sourceTab:source.tab.id,sourceDoc:source.documentId||null,pickerTab:null,expires:now+EXPIRY,state:"pending"};
+  const keeper=await keeperTab();
+  const r={ticket,mode,workspaceId:id||null,sourceTab:source.tab.id,sourceDoc:source.documentId||null,pickerTab:keeper,reused:keeper!==null,expires:now+EXPIRY,state:"pending"};
   await db.put("tickets",ticket,r);
   try {
-    const t=await chrome.tabs.create({url:PAGE+"#"+ticket,windowId:source.tab.windowId,active:true});
-    r.pickerTab=t.id;await db.put("tickets",ticket,r);
+    if(r.reused){
+      // The fragment changes without leaving the permission-owning origin.
+      const t=await chrome.tabs.update(keeper,{url:PAGE+"#"+ticket,active:true});
+      if(Number.isInteger(t?.windowId))await chrome.windows.update(t.windowId,{focused:true}).catch(()=>{});
+    }else{
+      const t=await chrome.tabs.create({url:PAGE+"#"+ticket,windowId:source.tab.windowId,active:true});
+      r.pickerTab=t.id;await db.put("tickets",ticket,r);
+    }
   }catch(e){await db.del("tickets",ticket);throw e;}
   return {ticket};
 }
-const startingPickers=new Set();
+let startingPicker=false;
 async function beginPick(db,source,id,args){
-  const key=source.tab.id+":"+String(source.documentId||"");
-  if(startingPickers.has(key))throw fault("BUSY","A folder picker is already opening.");
-  startingPickers.add(key);
-  try{return await startPicker(db,source,id,args);}finally{startingPickers.delete(key);}
+  if(startingPicker)throw fault("BUSY","A folder picker is already opening.");
+  startingPicker=true;
+  try{return await startPicker(db,source,id,args);}finally{startingPicker=false;}
 }
 const actions=new Set(["workspaces","list","search","read","save","changed","createFile","createFolder","rename","move","duplicate","remove","saveCopy","listTrash","restore","getMeta","setMeta"]);
 let sessionPromise;
@@ -113,17 +138,28 @@ chrome.runtime.onConnect.addListener(port=>{
 chrome.runtime.onMessage.addListener((msg,sender,sendResponse)=>{
   if(msg?.type!==PICK || !trustedPicker(sender))return false;
   (async()=>{
+    if(msg.action==="return"){
+      const rec=await keeperRecord();
+      if(rec?.tabId!==sender.tab.id||!await focusTab(rec.sourceTab))throw fault("NOT_FOUND","Go back to your Excalidraw tab to continue.");
+      return {};
+    }
     if(!knownId(msg.ticket)||!["prepare","finish","cancel"].includes(msg.action))throw fault("INVALID_PATH","Invalid picker request.");
     const db=await database();let r=await db.get("tickets",msg.ticket);
     // A newly created tab can load before tabs.create() + subsequent IDB commit complete.
     for(let i=0;r?.pickerTab===null&&i<15;i++){await new Promise(x=>setTimeout(x,30));r=await db.get("tickets",msg.ticket);}
     if(!r||r.pickerTab!==sender.tab.id||r.expires<Date.now()||r.state!=="pending")throw fault("CANCELLED","This picker is closed or expired. Reopen it from Excalidraw.");
-    if(msg.action==="prepare")return {mode:r.mode,workspaceId:r.workspaceId};
+    if(msg.action==="prepare")return {mode:r.mode,workspaceId:r.workspaceId,reused:r.reused};
+    let keep=r.reused;
     if(msg.action==="finish"){
       if(!knownId(msg.workspaceId)||!await db.get("roots",msg.workspaceId)||(r.mode==="permission"&&msg.workspaceId!==r.workspaceId))throw fault("PERMISSION","Folder access could not be verified.");
-      r.workspaceId=msg.workspaceId;r.state="done";
+      r.workspaceId=msg.workspaceId;r.state="done";keep=true;
     }else{r.state="cancel";r.message="Folder selection canceled.";r.code="CANCELLED";}
-    await db.put("tickets",r.ticket,r);await ping(r);return {ok:true};
+    if(keep)await chrome.storage.session.set({[COMPANION_KEY]:{tabId:r.pickerTab,sourceTab:r.sourceTab}});
+    await db.put("tickets",r.ticket,r);
+    if(keep)try{await chrome.tabs.update(r.pickerTab,{url:PAGE+"#companion"});}catch{}
+    await focusTab(r.sourceTab);
+    await ping(r);
+    return {keep};
   })().then(result=>sendResponse({ok:true,result}),e=>sendResponse({ok:false,error:packed(e)}));
   return true;
 });

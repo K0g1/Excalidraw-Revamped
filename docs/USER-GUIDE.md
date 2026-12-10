@@ -12,7 +12,7 @@ Download the extension ZIP from the [release page](https://github.com/K0g1/Excal
 
 1. Make a dedicated folder, e.g. `Drawing notes`. Avoid choosing your whole home folder or a directory shared with people who shouldn't see your notes.
 2. Go to [excalidraw.com](https://excalidraw.com/). On the introduction screen, choose **Try the keys** or **Keyboard shortcuts** to explore first. Use **Choose folder** when ready. Choosing **Continue without a folder** leaves the site usable without granting access.
-3. In the extension’s folder-picking tab, choose your folder and approve the read/write request. Return to the editor. Chrome can ask again later; always check the directory name before approving.
+3. In the extension’s folder-picking tab, choose your folder and approve the read/write request. Chrome returns you to the editor and leaves a tab named **Workspace access** open. Keep that tab open while you draw: it holds the browser’s temporary folder-access session. It has **Return to Excalidraw** and **Close access tab** controls. Adding another folder reuses the same tab. Chrome may prompt again after you close it or restart; always check the directory name before approving.
 4. Create a board, add a shape, then wait for the save indicator. Find its `.excalidraw` file in Finder or your file manager. To verify portability, open a **copy** in an ordinary Excalidraw tab with the extension disabled. Avoid editing the same board in two places while you're getting started.
 
 **Import a file you already have:** choose **New… → Import whiteboard…** or press Cmd+O (Ctrl+O on Windows/Linux). Pick a standard `.excalidraw` file and give its new workspace copy a name. A name collision asks again instead of replacing the existing board. To download a separate copy of the active board, choose **Workspace options → Export a copy** or press Cmd+Shift+E / Ctrl+Shift+E. Resolve a save conflict first. Exporting a copy does not change the working file.
@@ -49,7 +49,7 @@ Go to **Settings → Customize shortcuts** and search for a command. Activate it
 
 ## If a save doesn't finish
 
-- **Permission required:** use the offered reconnect action to grant access to the same folder. A directory may have moved or Chrome may have forgotten the permission. Keep the unsaved tab open.
+- **Permission required:** use the offered reconnect action to grant access to the same folder. A directory may have moved, the **Workspace access** tab may have closed, or Chrome may have ended the session. Keep the unsaved drawing open, select the same folder, and approve the browser’s prompt.
 - **File changed elsewhere:** choose **Resolve disk change → Save a separate copy** to keep your canvas and leave the external edit alone. **Load disk version** discards the unsaved canvas changes; use it only when that is what you want. A conflict warning is not a merge.
 - **Unsure what was saved?** Wait for the status to settle; then check the file’s modified time in your file manager. Use the original editor’s save/export function to keep an additional copy if you need to close the tab before the problem is resolved.
 - **The extension is missing after a site update:** check that it is enabled, reload the page, and use a normal standalone editor tab. If compatibility controls are unavailable, use the site's normal export rather than relying on autosave.

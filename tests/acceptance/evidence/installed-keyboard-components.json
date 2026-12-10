@@ -1,0 +1,65 @@
+{
+  "metadata": {
+    "scope": "exact module MV3 harness with Chrome storage and live excalidraw.com, not complete release package",
+    "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+    "source_sha256": {
+      "editor-core.js": "e4f21c61d2f8844d99e4ca975e5267ca1ea163557cbae9e6fb356d7207c30c6c",
+      "editor-main.js": "d73c44d72d7a3050e2a95448ae8101d85a8cde6237022d7f215560a0d6cdbd88",
+      "editor.js": "4eb2587c13533d5b8ca70213c69a7354b003691cdd02cb1e01a39ec854e740c4",
+      "keyboard.js": "c9b238cb3c9c75c5b855ad46dc8f5451f6ab70c78b831e319b183e728eca34f8"
+    },
+    "private_repo_run": "https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48464271035"
+  },
+  "runtime": {},
+  "cases": {
+    "save_named_component": {
+      "status": "pass",
+      "evidence": {
+        "stored_items": 1
+      },
+      "elapsed_ms": 285.6
+    },
+    "search_and_stamp_component": {
+      "status": "pass",
+      "evidence": {
+        "drawing_count": 2,
+        "new_object_id": true
+      },
+      "elapsed_ms": 1430.4
+    },
+    "rename_component": {
+      "status": "pass",
+      "evidence": {
+        "renamed_to": "Keyboard QA renamed 7n3"
+      },
+      "elapsed_ms": 999.3
+    },
+    "import_standard_library": {
+      "status": "pass",
+      "evidence": {
+        "imported_shapes": [
+          "rectangle"
+        ],
+        "unsafe_embed_omitted": true,
+        "scene_unchanged": true
+      },
+      "elapsed_ms": 205.1
+    },
+    "persistence_across_keyboard_controller_reinit": {
+      "status": "pass",
+      "evidence": {
+        "persisted_items": 2
+      },
+      "elapsed_ms": 12.0
+    },
+    "remove_component_with_confirmation": {
+      "status": "pass",
+      "evidence": {
+        "cancel_protected": true,
+        "confirmed_removed": true,
+        "placed_instances_unaffected": true
+      },
+      "elapsed_ms": 570.0
+    }
+  }
+}

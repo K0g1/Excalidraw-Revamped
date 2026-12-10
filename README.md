@@ -17,7 +17,7 @@
 
 1. In **Releases → Assets**, download `excalidraw-revamped-v….zip` (not GitHub’s *Source code* archive). Unzip it somewhere permanent.
 2. Open `chrome://extensions` in desktop Chrome. Turn on **Developer mode**, select **Load unpacked**, and choose the extracted folder that directly contains `manifest.json`.
-3. Open or reload [excalidraw.com](https://excalidraw.com/). Select **Choose folder** and start with an empty folder or a copy of your drawings. Prefer to look first? Select **Continue without a folder**.
+3. Open or reload [excalidraw.com](https://excalidraw.com/). Select **Choose folder** and start with an empty folder or a copy of your drawings. Keep the **Workspace access** tab open while drawing. Prefer to look first? Select **Continue without a folder**.
 
 No Node.js, Excalidraw account, or API key is needed to use a release ZIP. A private GitHub download still requires repository access. A managed browser may disable unpacked extensions. [Installing, updating, and uninstalling →](docs/USER-GUIDE.md#install-or-update)
 

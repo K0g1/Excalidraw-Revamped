@@ -88,6 +88,8 @@ docs/media/onboarding.png
 docs/VERIFICATION.md
 tests/editor-evidence.json
 tests/acceptance/evidence/first-installed-run.json
+tests/acceptance/evidence/installed-keyboard-components.json
+tests/acceptance/evidence/native-folder-session-failure.json
 tests/acceptance/evidence/live-keyboard-components.json
 tests/acceptance/evidence/native-components.json
 tests/acceptance/evidence/visual-components.json

@@ -45,12 +45,16 @@ class Ax:
     def names(self,roles): return [n.get('name',{}).get('value','') for n in self.nodes() if n.get('role',{}).get('value') in roles]
 
 class Report:
-    def __init__(self,out): self.out=out;self.cases={};self.metadata={}; self.runtime={}
+    def __init__(self,out): self.out=out;self.cases={};self.metadata={}; self.runtime={};self.onfailure=None
     def flush(self): (self.out/'observations.json').write_text(json.dumps({'metadata':self.metadata,'runtime':self.runtime,'cases':self.cases},indent=2)+'\n')
     def run(self,key,fn):
         start=time.perf_counter()
         try: evidence=fn(); self.cases[key]={'status':'pass','evidence':evidence}
-        except Exception as e: self.cases[key]={'status':'fail','error':str(e).split('Call log:')[0][:300]}
+        except Exception as e:
+            self.cases[key]={'status':'fail','error':str(e).split('Call log:')[0][:300]}
+            if self.onfailure:
+                try:self.cases[key]['diagnostic']=self.onfailure(key)
+                except Exception:pass
         self.cases[key]['elapsed_ms']=round((time.perf_counter()-start)*1000,1);self.flush();print(key,self.cases[key]['status'],flush=True);return self.cases[key]['status']=='pass'
     def blocked(self,keys,why):
         for key in keys: self.cases.setdefault(key,{'status':'blocked','reason':why})
@@ -155,6 +159,17 @@ def run(args):
                 if v.username:opts['proxy'].update(username=v.username,password=v.password or '')
             c=p.chromium.launch_persistent_context(str(top/'profile'),**opts); pg=c.pages[0];ax=Ax(pg);pg.set_default_timeout(9000)
             report.metadata['runtime']=pg.evaluate('navigator.userAgent');report.flush()
+            def fail_snapshot(key):
+                info={'synthetic_workspace_tabs':ax.names(['tab'])[:18],'dialogs':ax.names(['dialog'])[:4],
+                      'visible_saving_buttons':[i for i in ax.names(['button']) if i.startswith('Save status')][:2],
+                      'recovery_messages':[i for i in ax.names(['StaticText']) if 'reconnect your folder' in i.lower() or 'current drawing' in i.lower() or 'externally' in i.lower()][:5],
+                      'fixture_file_counts':{f.name:len(material(f)) for f in workspace.glob('*.excalidraw') if f.name in ('Alpha.excalidraw','Beta.excalidraw','Figures.excalidraw','Permissions.excalidraw')}}
+                pg.screenshot(path=str(out/('failure-'+key+'.png')),timeout=3500)
+                if any(word in key for word in ('permission','keeper','workspace')) and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('DISPLAY') and shutil.which('import'):
+                    try:subprocess.run(['import','-window','root',str(out/('desktop-'+key+'.png'))],capture_output=True,timeout=5)
+                    except (OSError,subprocess.TimeoutExpired):pass
+                return info
+            report.onfailure=fail_snapshot
             def native():
                 r=pg.goto(URL,wait_until='domcontentloaded',timeout=90000);assert r and r.status==200 and pg.url.startswith(URL); pg.locator('.excalidraw canvas').first.wait_for(state='visible',timeout=90000);return {'http':r.status,'title':pg.title(),'canvas_layers':pg.locator('.excalidraw canvas').count()}
             if not report.run('live_native_canvas',native): report.blocked(['extension_onboarding'],'Native host did not mount');c.close();return False
@@ -177,10 +192,21 @@ def run(args):
                 # Playwright's fresh page event must be pumped; time.sleep around
                 # context.pages alone can starve callbacks and hide a real popup.
                 if menu:ax.click('Workspace folders','button')
-                with c.expect_page(timeout=18000) as opened:
+                old_keeper=next((t for t in c.pages if t.url.startswith('chrome-extension://') and urlsplit(t.url).fragment=='companion'),None)
+                def start():
                     if menu:ax.click('Add workspace folder',['menuitem','button'])
                     else:ax.click('Choose folder','button')
-                q=opened.value;q.wait_for_url(re.compile(r'^chrome-extension://[^/]+/workspace-picker\.html'),timeout=12000);q.wait_for_load_state('domcontentloaded');a=Ax(q);choices=a.names(['button']);print('Picker actions:',choices,flush=True);q.bring_to_front()
+                if old_keeper:
+                    start()
+                    def picker_now():
+                        for t in c.pages:
+                            if t.url.startswith('chrome-extension://') and 'workspace-picker.html' in t.url and urlsplit(t.url).fragment!='companion':return t
+                        pg.wait_for_timeout(70)
+                    q=eventually(picker_now,17)
+                else:
+                    with c.expect_page(timeout=18000) as opened:start()
+                    q=opened.value
+                q.wait_for_url(re.compile(r'^chrome-extension://[^/]+/workspace-picker\.html'),timeout=12000);q.wait_for_load_state('domcontentloaded');a=Ax(q);choices=a.names(['button']);print('Picker actions:',choices,flush=True);q.bring_to_front()
                 # This button is deliberately disabled during ticket and extension
                 # database setup. A raw coordinate click can silently be discarded.
                 q.get_by_role('button',name='Choose folder',exact=True).click(timeout=15000)
@@ -193,7 +219,8 @@ def run(args):
                     if decision=='Allow' and any(expected in n for n in ax.names(['treeitem'])):return True
                     if os.environ.get('GITHUB_ACTIONS')=='true' and not native_result:
                         visual=Path(__file__).with_name('native_file_consent.py');job=subprocess.run(['/usr/bin/python3',str(visual),which.name,'--decision',decision],capture_output=True,text=True,timeout=9)
-                        if job.returncode==0:native_result.append(job.stdout.strip())
+                        if job.returncode==0:
+                            native_result.append(job.stdout.strip());info['native_folder_confirmation']=list(native_result);report.flush();print('Browser UI decision:',native_result[0],flush=True)
                     if decision=='Deny' and native_result and not q.is_closed():
                         try:return q.locator('#status').inner_text(timeout=750).strip() and q.locator('#select').is_enabled()
                         except Exception:return False
@@ -201,7 +228,17 @@ def run(args):
                 eventually(ready_or_native_permission,28);info['native_folder_confirmation']=native_result or ['not required/observed']
                 if decision=='Deny':
                     assert len(native_result)==1 and not any(expected in name for name in ax.names(['treeitem']))
-                    q.locator('#cancel').click(timeout=6000);eventually(lambda:q.is_closed() or (pg.wait_for_timeout(80) and False),7)
+                    q.locator('#cancel').click(timeout=6000);eventually(lambda:q.is_closed() or urlsplit(q.url).fragment=='companion' or (pg.wait_for_timeout(80) and False),7)
+                if decision=='Allow':
+                    def find_keeper():
+                        hits=[t for t in c.pages if t.url.startswith('chrome-extension://') and urlsplit(t.url).fragment=='companion']
+                        if len(hits)==1:return hits[0]
+                        pg.wait_for_timeout(60)
+                    companion=eventually(find_keeper,7);assert companion.get_by_role('button',name='Return to Excalidraw').count()==1
+                    info['retained_extension_documents']=[Path(urlsplit(t.url).path).name for t in c.pages if t.url.startswith('chrome-extension://')]
+                    info['keeper_title']=companion.title();info['source_visible_and_keeper_in_background']=pg.evaluate("document.visibilityState==='visible'") and companion.evaluate("document.visibilityState==='hidden'")
+                    assert info['source_visible_and_keeper_in_background'],'Permission companion should return focus to the drawing'
+                    info['original_document_focus']=pg.evaluate('document.hasFocus()')
                 return {'expected_filename':expected+'.excalidraw','synthetic_directory_name':which.name,'chooser':info}
             if not report.run('real_extension_origin_folder_picker',select):
                 report.runtime['picker_diagnostics']={'page_surfaces':[(urlsplit(t.url).scheme,Path(urlsplit(t.url).path).name) for t in c.pages], 'host_status_labels':ax.names(['status','alert'])[:5]};report.flush()
@@ -216,6 +253,12 @@ def run(args):
                     if shutil.which('import'):
                         try:subprocess.run(['import','-window','root',str(out/'synthetic-desktop-blocker.png')],capture_output=True,timeout=5)
                         except (OSError,subprocess.TimeoutExpired):pass
+                read_grant='''async()=>{const m=await RevWorkspaceCore.Manager.open(await RevWorkspaceCore.Database.open());return m.activeName==='boards'?{fixtureRegistered:true,read:await m.root().queryPermission({mode:'read'}),write:await m.permission(false)}:{fixtureRegistered:false};}'''
+                for label,targets in [('worker',c.service_workers),('companion',c.pages)]:
+                    for t in targets:
+                        if t.url.startswith('chrome-extension://'):
+                            try:report.runtime['picker_diagnostics'][label+'_synthetic_grant']=t.evaluate(read_grant)
+                            except Exception:pass
                 pg.screenshot(path=str(out/'picker-blocker.png'));report.blocked(['disk_autosave','split_independence','external_changed','large_workspace','round_trip'],'Could not grant a real synthetic disk folder; not substituting a fake handle');c.close();return False
             report.run('host_origin_boundary_mounted',lambda:root_bridge_audit(pg));
             def visible(label):
@@ -325,6 +368,33 @@ def run(args):
                     vp.screenshot(path=str(out/'unmodified-import.png'));return {'native_rectangles':z['rectangles'],'actual_png_retained':True,'sticky_bound_text':z['label']}
                 finally:v.close()
             report.run('unmodified_excalidraw_import',vanilla)
+            def keeper_lifecycle():
+                keeper=next(t for t in c.pages if t.url.startswith('chrome-extension://') and urlsplit(t.url).fragment=='companion')
+                if not any('Figures' in n for n in ax.names(['treeitem'])):
+                    ax.click('Workspace folders','button');ax.click('boards',['menuitem','menuitemcheckbox','menuitemradio','button'],8);ax.find('Figures','treeitem',8,True)
+                f=workspace/'Permissions.excalidraw';other=(workspace/'Figures.excalidraw').read_bytes()
+                keeper.bring_to_front();keeper.get_by_role('button',name='Close access tab').click();eventually(lambda:keeper.is_closed() or (pg.wait_for_timeout(100) and False),7);pg.bring_to_front()
+                revoked=False
+                for i in range(3):
+                    pg.wait_for_timeout(1800);ax.click('Workspace folders','button');ax.click('Refresh files',['menuitem','button']);pg.wait_for_timeout(400)
+                    if any('Reconnect folder' in n for n in ax.names(['button'])):revoked=True;break
+                evidence={'companion_closed_by_real_control':True,'chrome_revoked_session':revoked}
+                if revoked:
+                    assert (workspace/'Figures.excalidraw').read_bytes()==other
+                    with c.expect_page(timeout=15000) as pb:
+                        ax.click('Workspace folders','button');ax.click('Reconnect folder',['menuitem','button'])
+                    q=pb.value;q.wait_for_url(re.compile(r'^chrome-extension://[^/]+/workspace-picker\.html'));q.get_by_role('button',name='Reconnect folder').click(timeout=13000)
+                    helper=str(Path(__file__).with_name('native_file_consent.py'));answers=[]
+                    def again():
+                        if any('Figures' in n for n in ax.names(['treeitem'])):return True
+                        if not answers:
+                            job=subprocess.run(['/usr/bin/python3',helper,'boards','--decision','Allow'],capture_output=True,text=True,timeout=9)
+                            if job.returncode==0:answers.append(job.stdout.strip());report.runtime['native_reconnection_confirmation']=answers;report.flush()
+                        return False
+                    eventually(again,20);evidence['reconnected_via_extension']=True
+                open_file('Permissions');start=len(material(f));draw(pg,lo=(800,581),hi=(887,637));end=eventually(lambda:(n if(n:=len(material(f)))>start else False),20)
+                assert (workspace/'Figures.excalidraw').read_bytes()==other;evidence.update(real_disk_count_delta=end-start,original_rich_file_unchanged=True);return evidence
+            report.run('keeper_close_and_real_permission_recovery',keeper_lifecycle)
             c.close();report.flush();return all(x['status']=='pass' for x in report.cases.values())
 
 if __name__=='__main__':
