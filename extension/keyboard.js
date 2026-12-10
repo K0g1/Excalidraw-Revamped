@@ -6,8 +6,10 @@
   const KEY = 'exr.keyboard.v1', COMPONENTS = 'exr.components.v1', ITEM = 'exr.component.v2:';
   const dirs = {up:[0,-1],right:[1,0],down:[0,1],left:[-1,0]};
   const names = {up:'Up',right:'Right',down:'Down',left:'Left'};
-  const defaults = Object.freeze({step:1,coarseStep:5,fineStep:0.25,resizeStep:20,speed:260,acceleration:700,holdDelay:155,animationMs:140,animations:true,coarseModifier:'Shift',fineModifier:'Mod+Alt+Shift'});
-  const limits = {step:[0.1,200],coarseStep:[0.1,1000],fineStep:[0.01,100],resizeStep:[1,500],speed:[5,5000],acceleration:[0,10000],holdDelay:[50,1000],animationMs:[0,1000]};
+  const defaults = Object.freeze({step:1,coarseStep:5,fineStep:0.25,resizeStep:20,fitPaddingEm:0.55,fitMaxWidthEm:24,fitAspectRatio:1.8,speed:260,acceleration:700,holdDelay:155,animationMs:140,animations:true,coarseModifier:'Shift',fineModifier:'Mod+Alt+Shift'});
+  const limits = {step:[0.1,200],coarseStep:[0.1,1000],fineStep:[0.01,100],resizeStep:[1,500],fitPaddingEm:[0.25,2],fitMaxWidthEm:[8,64],fitAspectRatio:[1,4],speed:[5,5000],acceleration:[0,10000],holdDelay:[50,1000],animationMs:[0,1000]};
+  const fitFieldNames={fitPaddingEm:'Label padding (em)',fitMaxWidthEm:'Maximum line width (em)',fitAspectRatio:'Preferred width / height'};
+  const fitNumber=v=>typeof v==='number'||(typeof v==='string'&&v.trim()!=='')?Number(v):NaN;
   const base=[], directionIds=new Map(), nativeDefaults=new Map();
   const clipboard='Chrome handles this clipboard shortcut. Use its shown keys or the editor’s clipboard menu; Revamped does not request clipboard access.';
   const imagePicker='Use 9 or the editor’s Insert image button. The native picker requires a user gesture.';
@@ -34,6 +36,7 @@
     ['mark.toggle','Mark or unmark the focused element','Alt+M'],['mark.mode','Add elements to the selection while navigating','Alt+Shift+M'],
     ['connect','Connect marked elements in order','Alt+K'],['remove','Delete the focused element','Alt+Backspace'],
     ['grow','Enlarge the selection','Alt+E'],['shrink','Shrink the selection','Alt+C'],
+    ['fitText','Fit shape to text','Alt+Shift+E'],
     ['convert','Cycle the shape or connector type','Tab'],['mermaid','Open Mermaid diagram insertion','Mod+Alt+Shift+T'],
     ['ink','Convert selected ink to a shape','Mod+Alt+Shift+O'],['pen','Toggle pen mode','Mod+Alt+Shift+Y'],
   ].forEach(([i,l,k])=>def(i,l,'Drawing',k));
@@ -88,7 +91,8 @@
   for (const [id,title,key,host=key] of native){def('native.'+id,title,'Native editor',key,{native:host});nativeDefaults.set(key,'native.'+id);}
   let settings={...defaults}, overrides={}, records=[], byId=new Map(), keyMap=new Map(), options={}, mounted=false;
   let raf=0,motion=null,busy=Promise.resolve(), overlay=null, ring=null, syncVersion=0;
-  let loaded=false,typeBadge=null,activeRun=null;
+  let loaded=false,profileState='loading',typeBadge=null,activeRun=null;
+  const profileNotice=()=>profileState==='failed'?'Saved shortcuts could not be read. Reload the tab and try again.':'Your saved shortcuts are loading. Try again in a moment.';
   const triggers=new WeakSet(), states=new Map(), held=new Map();
   function state(p){if(!states.has(p))states.set(p,{focus:null,previous:null,marks:[],selectMode:false,view:null,box:null,raf:0,anim:0});return states.get(p);}
   const pane=()=>options.getPane?.()||'primary', ed=()=>W.RevEditor;
@@ -130,29 +134,46 @@
       let explicit=r.remappable!==false&&Object.hasOwn(overrides,r.id);
       try{r.binding=explicit?norm(overrides[r.id]):r.defaultBinding;}catch{r.binding=r.defaultBinding;}
       records.push(r);byId.set(r.id,r);
-      if(r.binding&&!keyMap.has(r.binding))keyMap.set(r.binding,r);
     }
+    // An upgrade must not steal a chord already assigned to another command, even
+    // a workspace command registered after drawing commands. Do not write a migration.
+    const fit=byId.get('fitText');
+    if(fit?.binding&&!Object.hasOwn(overrides,'fitText')&&records.some(r=>r!==fit&&r.binding===fit.binding))fit.binding='';
+    for(const r of records)if(r.binding&&!keyMap.has(r.binding))keyMap.set(r.binding,r);
   }
   const signal=()=>{try{W.dispatchEvent(new CustomEvent('exr-keymap-change'));}catch{}};
   const store=()=>W.chrome?.storage?.local;
   let persistence=Promise.resolve();
   function persist(){const payload={overrides:{...overrides},settings:{...settings}};persistence=persistence.catch(()=>{}).then(()=>store()?.set({[KEY]:payload})).catch(()=>notice('Could not save keyboard settings.'));return persistence;}
   function applySettings(input,partial=false){const next=partial?{...settings}:{...defaults};for(const [key,value] of Object.entries(input||{})){
-    if(key in limits){const [lo,hi]=limits[key],v=Number(value);if(!Number.isFinite(v)||v<lo||v>hi)throw Error(key+' must be between '+lo+' and '+hi+'.');next[key]=v;}
+    if(key in limits){const [lo,hi]=limits[key],fit=Object.hasOwn(fitFieldNames,key),v=fit?fitNumber(value):Number(value);if(!Number.isFinite(v)||v<lo||v>hi)throw Error((fit?fitFieldNames[key]:key)+' must be between '+lo+' and '+hi+'.');next[key]=v;}
     else if(key==='animations')next[key]=!!value;
     else if(key==='coarseModifier'||key==='fineModifier'){if(!['Shift','Alt','Mod','Alt+Shift','Mod+Shift','Mod+Alt','Mod+Alt+Shift'].includes(value))throw Error('Choose a valid modifier combination.');next[key]=value;}
   } if(next.coarseModifier===next.fineModifier)throw Error('Choose different fine and coarse modifiers.');return next;}
-  function accept(value){if(value===undefined)return;overrides={...value?.overrides};try{settings=applySettings(value?.settings);}catch{settings={...defaults};}reindex();signal();}
+  function accept(value){
+    profileState='ready';if(value===undefined)return;
+    overrides={...value?.overrides};
+    const saved={...value?.settings};
+    // Bad new fit preferences must never reset the user's pre-existing movement settings.
+    for(const k of Object.keys(fitFieldNames)){
+      const [lo,hi]=limits[k],v=fitNumber(saved[k]);
+      if(!Number.isFinite(v)||v<lo||v>hi)delete saved[k];
+    }
+    try{settings=applySettings(saved);}catch{settings={...defaults};}reindex();signal();
+  }
   function bind(id,k){try{
     const row=byId.get(id);if(!row)throw Error('Unknown command.');
+    if(id==='fitText'&&profileState!=='ready')throw Error(profileNotice());
     if(row.remappable===false)throw Error(row.limitation||'This binding is managed by Chrome.');
     k=norm(k);const other=records.find(r=>r.id!==id&&r.binding===k&&k);if(other)return {ok:false,conflict:other.id,error:'Already assigned to '+other.label+'.'};
     if(/^(Mod\+(?:T|W|N|L|R|Shift\+T)|Alt\+F4|F5|F11|F12)$/.test(k))throw Error('Chrome reserves this shortcut. Choose another.');
     overrides={...overrides,[id]:k};reindex();persist();signal();return {ok:true};
   }catch(e){return {ok:false,error:e.message};}}
-  function reset(id){if(id){const r=byId.get(id);if(!r)return {ok:false,error:'Unknown command.'};if(r.remappable===false)return {ok:false,error:r.limitation||'This binding is managed by Chrome.'};const conflict=records.find(o=>o.id!==id&&o.binding&&o.binding===r.defaultBinding);if(conflict)return {ok:false,error:'Default key is in use by '+conflict.label+'.',conflict:conflict.id};delete overrides[id];}
+  function reset(id){if(id==='fitText'&&profileState!=='ready')return {ok:false,error:profileNotice()};if(id){const r=byId.get(id);if(!r)return {ok:false,error:'Unknown command.'};if(r.remappable===false)return {ok:false,error:r.limitation||'This binding is managed by Chrome.'};const conflict=records.find(o=>o.id!==id&&o.binding&&o.binding===r.defaultBinding);if(conflict)return {ok:false,error:'Default key is in use by '+conflict.label+'.',conflict:conflict.id};delete overrides[id];}
     else{overrides={};settings={...defaults};}reindex();persist();signal();return {ok:true};}
-  function configure(patch){try{const next=applySettings(patch,true);
+  function configure(patch){try{
+    if(profileState!=='ready'&&Object.keys(patch||{}).some(k=>Object.hasOwn(fitFieldNames,k)))throw Error(profileNotice());
+    const next=applySettings(patch,true);
     if(patch.coarseModifier||patch.fineModifier){for(const mod of [next.coarseModifier,next.fineModifier])for(const dir of Object.keys(dirs)){
       const candidate=norm(mod+'+Arrow'+names[dir]),other=records.find(r=>r.binding===candidate&&!r.id.startsWith('coarse.')&&!r.id.startsWith('fine.'));
       if(other)throw Error(display(candidate)+' is already used by '+other.label+'. Rebind it first.');}}
@@ -164,7 +185,7 @@
     reindex();
     if(!mounted){
       mounted=true;const v=++syncVersion;
-      if(!loaded){loaded=true;Promise.resolve(store()?.get(KEY)).then(x=>{if(v===syncVersion)accept(x?.[KEY]);}).catch(()=>{});}
+      if(!loaded){loaded=true;profileState='loading';Promise.resolve().then(()=>store()?.get(KEY)).then(x=>{if(v===syncVersion)accept(x?.[KEY]);}).catch(()=>{if(v===syncVersion&&profileState!=='ready')profileState='failed';});}
       W.chrome?.storage?.onChanged?.addListener(storageChanged);
       W.addEventListener?.('keydown',keyDown,true);W.addEventListener?.('keyup',keyUp,true);
       W.addEventListener?.('blur',releaseAll);W.addEventListener?.('pagehide',releaseAll);
@@ -175,7 +196,7 @@
     }return API;
   }
   let optUnsub=null,sceneUnsub=null;
-  function destroy(){mounted=false;syncVersion++;releaseAll();for(const s of states.values())if(s.anim)cancel(s.anim);optUnsub?.();optUnsub=null;sceneUnsub?.();sceneUnsub=null;
+  function destroy(){mounted=false;syncVersion++;if(profileState!=='ready')loaded=false;releaseAll();for(const s of states.values())if(s.anim)cancel(s.anim);optUnsub?.();optUnsub=null;sceneUnsub?.();sceneUnsub=null;
     W.chrome?.storage?.onChanged?.removeListener(storageChanged);W.removeEventListener?.('keydown',keyDown,true);W.removeEventListener?.('keyup',keyUp,true);W.removeEventListener?.('blur',releaseAll);W.removeEventListener?.('pagehide',releaseAll);W.removeEventListener?.('pointerdown',pointer,true);W.removeEventListener?.('wheel',interruptPan,true);doc()?.removeEventListener('visibilitychange',visibility);ring?.remove();ring=null;closeDialog();}
   function visibility(){if(doc()?.hidden)releaseAll();}
   const ctl='input,textarea,select,button,a[href],[role="textbox"],[role="combobox"],[role="menu"],[role="dialog"],[role="listbox"],[role="button"],[role="tree"],[role="slider"],[role="tablist"],[aria-modal="true"],[contenteditable]:not([contenteditable="false"]),#exr-shell,[data-exr-ui],[data-exr-key-dialog]';
@@ -207,6 +228,8 @@
       if(k&&nativeDefaults.has(k)&&byId.get(nativeDefaults.get(k))?.binding!==k){e.preventDefault();e.stopImmediatePropagation();}
       return;
     }
+    // A cold-start read may still reveal a legacy owner of the new default.
+    if(r.id==='fitText'&&profileState!=='ready')return;
     const p=pane(),s=state(p);
     const editFocused=r.id==='native.label'&&s.focus&&!s.marks.length&&s.view&&!s.view.selectedElementIds?.[s.focus]&&(!s.view.activeTool||s.view.activeTool==='selection');
     if(r.remappable===false||(r.native&&k===norm(r.native)&&!editFocused))return;
@@ -231,7 +254,7 @@
     const result=(a?.elements||a||[]).filter(e=>!e.isDeleted);
     if(forNavigation&&sceneUnsub&&generation===(s.generation||0))s.memo=result;return result;};
   const cmd=(p,data)=>{if(activeRun?.p===p&&activeRun.epoch!==(state(p).boardEpoch||0))return Promise.reject(Error('The board changed; the previous command was cancelled.'));
-    if(data.type==='patch'||data.type==='translate'){const s=state(p);s.memo=null;s.generation=(s.generation||0)+1;}return Promise.resolve(ed()?.command(p,data)).then(result=>{if(result===false||result?.ok===false)throw Error(result?.error||'The editor could not apply the change.');return result;});};
+    if(data.type==='fitText'||data.type==='patch'||data.type==='translate'){const s=state(p);s.memo=null;s.generation=(s.generation||0)+1;}return Promise.resolve(ed()?.command(p,data)).then(result=>{if(result===false||result?.ok===false)throw Error(result?.error||'The editor could not apply the change.');return result;});};
   function vector(values){let x=0,y=0;for(const t of values){const d=dirs[t.dir];x+=d[0];y+=d[1];}
     x=Math.sign(x);y=Math.sign(y);const n=Math.hypot(x,y);return n?[x/n,y/n]:[0,0];}
   function startMove(code,dir,p,mode){
@@ -395,6 +418,22 @@
     }
     return [...patches.values()];
   }
+  const fitSkipHelp={
+    missing:'The selected item is no longer on this board.',unsupportedShape:'Select a rectangle, ellipse or diamond with a bound label.',
+    unsupportedGeometry:'The shape’s dimensions cannot be fitted safely.',locked:'A selected shape, label or group is locked.',
+    incompleteBinding:'A label or connector has an incomplete binding; its shape was left alone.',noBoundText:'The shape has no bound label. Double-click inside the shape to add one.',
+    emptyText:'The bound label is empty.',missingOriginalText:'The original label text is unavailable; its existing line breaks were left alone.',
+    complexConnector:'A connected arrow is locked, bent, rotated or labeled. Its layout was left alone.',
+    textTooLong:'The text exceeds the fit limit. Try fewer or shorter labels.',unsupportedFont:'The label uses a font that cannot be measured safely.',
+    fontLoading:'The label’s font has not loaded. Try again after the text appears.',unsupportedMetrics:'The label could not be measured safely.',
+    noTextMeasurer:'Font measurements are unavailable in this editor.'
+  };
+  function fitNotice({changed,skipped,unchanged,reasons}){
+    const summary=changed?'Fitted '+changed+' shape'+(changed===1?'':'s')+'.':unchanged?'Already fits.':'';
+    if(!skipped)return summary||'No bound label to fit.';
+    const reason=Object.entries(reasons||{}).filter(([k,n])=>Object.hasOwn(fitSkipHelp,k)&&n>0).sort((a,b)=>b[1]-a[1])[0]?.[0];
+    return [summary,skipped+' skipped.',reason?fitSkipHelp[reason]:!summary?'Use an unlocked rectangle, ellipse or diamond with a bound label.':''].filter(Boolean).join(' ');
+  }
   const readActions=new Set(['focus.first','focus.next','focus.previous','focus.part','focus.forward','focus.back','focus.islandNext','focus.islandPrevious','focus.clear','focus.properties']);
   function run(id,p=pane()){
     const r=byId.get(id);if(!r)return Promise.reject(Error('Unknown command.'));
@@ -418,6 +457,23 @@
     }
     const s=state(p),v=s.view=viewData(await ed().getView(p));if(v.editing||v.editingElementId)return false;
     if(v.viewModeEnabled&&!readActions.has(id)&&!id.startsWith('walk.')){notice('Leave view mode to edit the drawing.');return false;}
+    if(id==='fitText'){
+      if(profileState!=='ready'){notice(profileNotice());return false;}
+      const ids=s.marks.length?[...s.marks]:s.focus?[s.focus]:selection(v);
+      if(!ids.length){notice('Select a rectangle, ellipse or diamond with a bound label.');return false;}
+      // Fit is one native history transaction. Never replace labels with new text,
+      // change the native selection, or issue a second command to rewrap a label.
+      const result=await cmd(p,{type:'fitText',ids,settings:{paddingEm:settings.fitPaddingEm,maxWidthEm:settings.fitMaxWidthEm,aspectRatio:settings.fitAspectRatio}});
+      if(!result||!Number.isInteger(result.changed))throw Error('The editor could not confirm the text fit.');
+      const {changed}=result;
+      if(changed&&s.focus){
+        // Only a visible keyboard focus ring needs fresh geometry after the fit.
+        const target=(await sceneEls(p,true)).find(e=>e.id===s.focus);
+        if(target){s.box=bounds(target);drawRing(p);}
+      }
+      notice(fitNotice(result));
+      return changed>0;
+    }
     if(id==='focus.clear'){clearRing(p);return true;}
     if(id==='mark.mode'){s.selectMode=!s.selectMode;if(!s.selectMode){s.marks=[];}notice(s.selectMode?'Select mode on.':'Select mode off.');return true;}
     if(id==='mermaid')return nativeFeature('mermaid',p);

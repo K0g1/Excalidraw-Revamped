@@ -726,6 +726,30 @@
       showMessage("Saved to " + p.path + ".");
     }
   }
+  let updateNotice;
+  async function openUpdates() {
+    const r = await chrome.runtime.sendMessage({type:"exr-updates-v1", op:"open"});
+    if (!r?.ok) showMessage("Could not open Extension updates. Try the Chrome toolbar icon instead.");
+  }
+  function paintUpdateNotice(s) {
+    if (!updateNotice) return;
+    const v = s?.staged || s?.observed;
+    updateNotice.hidden = !v;
+    if (!v) return;
+    const notice = s.staged ? "Chrome update " + v + " is ready" : "GitHub release " + v + " is newer";
+    updateNotice.querySelector("span").textContent = "Update: " + v;
+    updateNotice.title = notice;
+    updateNotice.setAttribute("aria-label", notice);
+  }
+  function watchUpdates() {
+    if (!globalThis.chrome?.runtime?.onMessage || !chrome.runtime.sendMessage) return;
+    chrome.runtime.onMessage.addListener((m, sender) => {
+      if (sender.id === chrome.runtime.id && !sender.tab && m?.type === "exr-updates-v1" && m.op === "notice")
+        paintUpdateNotice(m.state);
+    });
+    void chrome.runtime.sendMessage({type:"exr-updates-v1", op:"hello"})
+      .then(r => { if (r?.ok) paintUpdateNotice(r.data); }).catch(() => {});
+  }
   function initShell() {
     const toggle = btn(
       "Toggle explorer",
@@ -744,9 +768,12 @@
     bar.append(barTabs);
     bar.append(iconBtn("Open whiteboard", "search", () => quickOpen()));
     splitBtn = iconBtn("Split view", "split", () => toggleSplit());
+    updateNotice = btn("Extension update available", openUpdates, {icon:"down"});
+    updateNotice.hidden = true;
     bar.append(
       splitBtn,
       iconBtn("Settings", "settings", () => settings()),
+      updateNotice,
     );
     const shd = node("div", "side-head");
     const workspaceBtn = btn("Workspace folders", (e, b) => workspaceMenu(b), {
@@ -3091,7 +3118,7 @@
           btn("Restore all defaults", async () => {
             const ok = await choice(
               "Restore defaults?",
-              "Reset all shortcuts and movement settings to their defaults?",
+              "Reset all shortcuts, movement settings and text-fit settings to their defaults?",
               [
                 ["Cancel", false],
                 ["Restore defaults", true, "primary"],
@@ -3146,11 +3173,36 @@
           ),
         );
         body.append(top);
+        const updates = node("div", "field");
+        updates.append(node("span", "", "Extension version"), btn("Extension updates", openUpdates, { icon:"down" }));
+        body.append(updates);
         const row = (name, control) => {
           const l = node("label", "field");
           l.append(node("span", "grow", name), control);
           body.append(l);
         };
+        const fitHeading = node("h3", "section", "Fit shape to text");
+        const fitHelp = node("p", "muted", "1 em equals the label’s font size. Increase padding for more space around the text, or increase the preferred width / height for wider shapes.");
+        fitHelp.id = "exr-fit-help";
+        body.append(fitHeading, fitHelp);
+        for (const [key, label, min, max, step] of [
+          ["fitPaddingEm", "Label padding (em)", 0.25, 2, 0.05],
+          ["fitMaxWidthEm", "Maximum line width (em)", 8, 64, 1],
+          ["fitAspectRatio", "Preferred width / height", 1, 4, 0.1],
+        ]) {
+          const input = node("input");
+          input.type = "number";
+          input.min = min;
+          input.max = max;
+          input.step = step;
+          input.value = current[key];
+          input.setAttribute("aria-describedby", fitHelp.id);
+          input.addEventListener("change", (event) => {
+            if (event.isTrusted) update(key, input.valueAsNumber, input);
+          });
+          row(label, input);
+        }
+        body.append(node("h3", "section", "Movement and navigation"));
         const a = node("input");
         a.type = "checkbox";
         a.checked = current.animations;
@@ -3415,6 +3467,7 @@
   }
   async function start() {
     initShell();
+    watchUpdates();
     K.init({
       getPane: () => panel.active,
       isActive: () => panel.open && clean() && !editorLocks && !modal && !popup,

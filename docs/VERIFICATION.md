@@ -1,5 +1,11 @@
 # Verification notes
 
+## v0.2.0: fit, updates, and upgrade compatibility
+
+The [fourteen-track workflow](../.github/workflows/check.yml) retains all eleven v0.1.0 tracks. Its three new tracks have an explicit [case inventory](../tests/acceptance/fit-upgrade-contract.json). The installed geometry test exercises both native canvases, real disk saves, settings and Undo. The upgrade test starts with the published v0.1.0 ZIP, not v0.2.0 fixtures, and reloads the new program from the same installed folder. The update test distinguishes the private ZIP workflow from a Chrome-managed update. These are test requirements, not a blanket claim that all platforms or release channels were exercised. See the [Actions runs](https://github.com/K0g1/Excalidraw-Revamped/actions/workflows/check.yml) for exact commits and outcomes.
+
+The repository ships an unpacked private ZIP. The suite cannot demonstrate one-click installation of an unpacked ZIP, nor does it represent a Chrome Web Store install, a native Windows or Mac test, or a guarantee that Chrome will remember a folder permission indefinitely. The older release evidence below applies only to its own archive.
+
 ## Working beta: v0.1.0
 
 [Download the per-feature evidence (JSON)](../tests/acceptance/evidence/release-0.1.0.json). It lists the tested archive, individual GitHub jobs, and their exact scope.
@@ -25,7 +31,7 @@ The reviewed installation ZIP is **21,331,582 bytes**. Its SHA-256 is `94ba3b6ee
 
 ## Lower-level evidence and limits
 
-A source test, a component mounted in a real browser, and a real installation are different things. Only the last tests Chrome's extension permissions and native folder picker together. The [command matrix](keyboard-coverage.csv) has 206 entries: 175 extension/host commands, 21 reference-only commands and 10 browser/OS reservations. A listed or remappable command is not necessarily a separately tested command. Here is what the evidence below covers.
+A source test, a component mounted in a real browser, and a real installation are different things. Only the last tests Chrome's extension permissions and native folder picker together. The [command matrix](keyboard-coverage.csv) now has 207 entries: 176 extension/host commands (including Fit), 21 reference-only commands, and 10 browser/OS reservations. The v0.1.0 matrix had 206 entries. A listed or remappable command is not necessarily a separately tested command. Here is what the evidence below covers.
 
 | Evidence | What it establishes | What it does not establish |
 | :--- | :--- | :--- |

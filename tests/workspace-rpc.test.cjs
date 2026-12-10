@@ -12,7 +12,8 @@ function harness(){
   all:async(t)=>[...vals].filter(([k])=>k.startsWith(t)).map(([,v])=>structuredClone(v))
  };
  const chrome={
-  runtime:{id,getURL:p=>ext+p,onConnect:listeners(),onMessage:listeners(),getContexts:async()=>contexts},storage:{session:{get:async k=>({[k]:session[k]}),set:async v=>Object.assign(session,v)}},
+  action:{onClicked:listeners()},
+  runtime:{id,getURL:p=>ext+p,onConnect:listeners(),onMessage:listeners(),onInstalled:listeners(),onStartup:listeners(),onUpdateAvailable:listeners(),getContexts:async()=>contexts},storage:{session:{get:async k=>({[k]:session[k]}),set:async v=>Object.assign(session,v)}},
   windows:{update:async()=>{}},
   tabs:{onRemoved:listeners(),create:async o=>{tabsCreated.push(o);return {id:200+tabsCreated.length};},update:async(id,update)=>{tabUpdates.push({id,update});return {id,windowId:1};},sendMessage:async(...args)=>{notices.push(args);},get:async i=>({id:i})}
  };

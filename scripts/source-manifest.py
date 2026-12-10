@@ -21,12 +21,17 @@ README.md
 docs/DEVELOPMENT.md
 docs/PRIVACY.md
 docs/USER-GUIDE.md
+docs/UPDATES.md
 docs/shortcut-reference.md
+docs/SHORTCUTS-MAC.md
+docs/SHORTCUTS-WINDOWS.md
 docs/keyboard-coverage.csv
 docs/examples/field-notes.excalidraw
 docs/media/wordmark.svg
 docs/releases/0.1.0.md
+docs/releases/0.2.0.md
 editor-deps/build.mjs
+editor-deps/fit-metrics.mjs
 editor-deps/assets/LiberationSans-Regular.woff2
 editor-deps/package-lock.json
 editor-deps/package.json
@@ -37,6 +42,7 @@ editor-deps/notices/LIBERATION-SANS-OFL.txt
 editor-deps/notices/OFL-1.1.txt
 extension/app.js
 extension/editor-core.js
+extension/editor-fit.js
 extension/editor-asset-path.js
 extension/editor-main.js
 extension/editor-pane.css
@@ -50,6 +56,11 @@ extension/keyboard.js
 extension/manifest.json
 extension/styles.css
 extension/ui-theme.js
+extension/update-core.js
+extension/update-worker.js
+extension/updates.html
+extension/updates.css
+extension/updates-page.js
 extension/workspace-core.js
 extension/workspace-picker.css
 extension/workspace-picker.html
@@ -69,6 +80,9 @@ scripts/test_aggregate.py
 scripts/test_gate.py
 scripts/test_publish.py
 tests/acceptance/README.md
+tests/acceptance/fit-upgrade.py
+tests/acceptance/fit-upgrade-fixtures.py
+tests/acceptance/fit-upgrade-contract.json
 tests/acceptance/live.py
 tests/acceptance/gestures.py
 tests/acceptance/tracks.py
@@ -77,6 +91,9 @@ tests/acceptance/native_file_consent.py
 tests/acceptance/visual_component.py
 tests/editor-live.py
 tests/keyboard.test.mjs
+tests/fit-keysettings.test.mjs
+tests/editor-fit.test.cjs
+tests/update.test.cjs
 tests/keyboard_components_live.py
 tests/workspace.test.cjs
 tests/workspace-rpc.test.cjs

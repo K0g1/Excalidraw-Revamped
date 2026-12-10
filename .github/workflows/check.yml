@@ -32,6 +32,7 @@ jobs:
       - name: Check and package
         id: check
         run: |
+          python3 scripts/source-manifest.py > /dev/null
           python3 scripts/check.py
           python3 scripts/package.py
           (cd dist && sha256sum -c SHA256SUMS.txt)
@@ -75,6 +76,16 @@ jobs:
           test "$(cut -d' ' -f1 dist/SHA256SUMS.txt)" = "$EXR_DIGEST"
           mkdir -p "$RUNNER_TEMP/revamped-evidence"
           cp dist/SHA256SUMS.txt "$RUNNER_TEMP/revamped-evidence/"
+      - name: Fetch the previously published, pinned install for the upgrade VM only
+        if: matrix.track == 'fit-upgrade'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = K0g1/Excalidraw-Revamped
+          mkdir -p "$RUNNER_TEMP/old-release"
+          gh release download v0.1.0 --repo "$GITHUB_REPOSITORY" --pattern 'excalidraw-revamped-v0.1.0.zip' --dir "$RUNNER_TEMP/old-release"
+          printf '%s  %s\n' '94ba3b6ee72f2be35f060b7308adbc0c9a760c7d76ce1e8da8e6e3a31aa5581d' "$RUNNER_TEMP/old-release/excalidraw-revamped-v0.1.0.zip" | sha256sum -c -
       - name: Prepare dedicated Linux desktop
         run: |
           python3 -m venv "$RUNNER_TEMP/rev-py"
@@ -94,6 +105,10 @@ jobs:
             openbox >"$RUNNER_TEMP/rev-openbox.log" 2>&1 &
             if [ "$EXR_TRACK" = components ]; then
               exec "$EXR_PY" tests/keyboard_components_live.py --extension "$RUNNER_TEMP/checked-extension" --browser "$EXR_BROWSER" --output "$RUNNER_TEMP/revamped-evidence" --headed
+            elif [[ "$EXR_TRACK" == fit-* ]]; then
+              old=()
+              if [ "$EXR_TRACK" = fit-upgrade ]; then old=(--old-zip "$RUNNER_TEMP/old-release/excalidraw-revamped-v0.1.0.zip"); fi
+              exec "$EXR_PY" tests/acceptance/fit-upgrade.py --track "${EXR_TRACK#fit-}" "${old[@]}" --zip dist/*.zip --evidence "$RUNNER_TEMP/revamped-evidence"
             else
               exec "$EXR_PY" tests/acceptance/live.py --track "$EXR_TRACK" --extension dist/*.zip --browser "$EXR_BROWSER" --output "$RUNNER_TEMP/revamped-evidence" --headed
             fi'

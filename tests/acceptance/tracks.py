@@ -1,4 +1,6 @@
-"""Independent test groups. Each receives a new profile, a new real OS folder, and its own grant."""
+"""Independent test groups. Each receives a new profile and disposable test data."""
+import json
+from pathlib import Path
 COMMON={'live_native_canvas','installed_mv3_onboarding','host_origin_boundary_initial','real_extension_origin_folder_picker','host_origin_boundary_mounted','automatic_return_to_drawing_boards'}
 TRACKS={
  'basic':{'onboarding_shortcuts_search','installed_shortcut_conflict_remap_reload_reset','native_share_and_promo','settings_persist_after_reload','theme_rerender_and_controls'},
@@ -12,3 +14,9 @@ TRACKS={
  'workspaces':{'two_user_selected_disk_workspaces','native_folder_permission_denial_preserves_original','automatic_return_to_drawing_other-boards'},
  'lifecycle':{'keeper_close_and_real_permission_recovery'},
 }
+# The baseline is an immutable, previously published installation archive, not source.
+BASELINE_SHA256='94ba3b6ee72f2be35f060b7308adbc0c9a760c7d76ce1e8da8e6e3a31aa5581d'
+_fit=json.loads(Path(__file__).with_name('fit-upgrade-contract.json').read_text())
+if set(_fit)!={'fit-geometry','fit-updates','fit-upgrade'} or any(not isinstance(v,list) or not v or len(v)!=len(set(v)) or not all(isinstance(k,str) and k for k in v) for v in _fit.values()):
+    raise ValueError('Invalid v0.2.0 acceptance case contract')
+FIT_TRACKS={k:set(v) for k,v in _fit.items()}

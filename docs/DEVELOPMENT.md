@@ -24,6 +24,8 @@ The packager enumerates regular runtime files under `extension/` in a fixed orde
 | Files | Responsibility |
 | :--- | :--- |
 | `extension/editor-core.js`, `editor-main.js`, `editor.js` | The narrow compatibility adapter for the live editor. Scene data crosses the boundary; filesystem handles do not. |
+| `extension/editor-fit.js` | Measures bound labels using their own font, handles wrapping and plans one scene edit. Shared by both panes with the pinned renderer’s bundled native text metrics, so ordinary Undo/Redo can reproduce the layout. The helper is local and adds no dependency or network permission. |
+| `extension/update-core.js`, `update-worker.js`, `updates-page.js`, `updates.html` | Compare an explicitly viewed private release tag locally. Only a package already staged by Chrome can enter the native update path. |
 | `extension/workspace*.js`, `workspace-picker.*` | User-initiated folder selection, persistent extension-owned handles, local file operations, revision checks, and recovery. |
 | `extension/keyboard.js` | Context-sensitive command routing and motion. Default bindings and exceptions are in the [Windows](SHORTCUTS-WINDOWS.md) and [Mac](SHORTCUTS-MAC.md) references; per-command evidence is in the [coverage CSV](keyboard-coverage.csv). |
 | `extension/app.js`, `ui-theme.js`, `styles.css` | Workspace layout, onboarding, accessible controls, and carefully scoped page styling. |
@@ -34,7 +36,7 @@ The packager enumerates regular runtime files under `extension/` in a fixed orde
 
 Run the project’s [browser suite](../tests/acceptance/README.md) against a **temporary profile and an empty temporary folder**. Do not use your normal Chrome profile, existing drawings, or a live collaboration room. The suite loads the unpacked contents of the actual ZIP into headed Chromium and opens the production website. Acceptance evidence must distinguish a real pass, a fixture-only result, and an unavailable check. Software-rendered cloud frame times do not establish performance on a particular laptop display.
 
-The **Validate extension** GitHub Actions workflow runs on `main` and `candidate/**` branches. It has read-only repository access and attaches only the allowed JSON, screenshots, and checksum. It doesn't upload browser profiles, traces, network captures, or credentials.
+The **Validate extension** GitHub Actions workflow runs on `main` and `candidate/**` branches. It has read-only repository access, and its **browser evidence** contains only the allowlisted JSON, screenshots and checksum. The build also uploads its exact installation ZIP for the other jobs. It doesn't upload browser profiles, traces, network captures, or credentials. Only the upgrade job's old-asset fetch receives a read token, not the browser test.
 
 ## Release procedure
 
@@ -49,6 +51,8 @@ The distribution includes `editor-vendor/THIRD-PARTY-NOTICES.txt` and separate n
 
 **Early test builds:** An unreleased candidate could misplace the dot in generated duplicate or recovery filenames, making a present file invisible to the board explorer. Current builds keep the entire `.excalidraw` suffix and never rename old files automatically. If you ran that candidate and see a file ending `)excalidraw`, back it up and give it an unused name ending `.excalidraw` in your file manager. Do not overwrite the original board.
 
-**Installed tests in CI:** The build job produces one ZIP and checks its digest. Ten separate Linux VMs each download those bytes and run one native Chrome scenario on live Excalidraw, using their own desktop, browser profile, OS picker and temporary files. An eleventh VM checks the reusable keyboard components with real extension storage. At most three VMs run these checks at once. The final step compares all reported hashes and expected checks; a skipped, blocked or missing case does not count as a pass.
+**Installed tests in CI:** The build job produces one ZIP. All fourteen tracks verify that archive before testing. Ten tracks exercise the original installed workspace, one tests reusable keyboard components, and three cover the new features: `fit-geometry`, `fit-upgrade`, and `fit-updates`. The VMs receive their own browser profile and disposable data; at most three run simultaneously. The final step compares all expected cases with the written receipts. Skipped, blocked, or missing cases do not pass.
+
+**Upgrade contract:** `fit-upgrade` downloads the actual published v0.1.0 install ZIP and checks its pinned SHA-256 (`94ba3b6e…5581d`, full value in [the v0.1.0 release](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.1.0)). It loads the old unpacked folder, creates disposable workspace state and draws against real disk files, replaces only the extension files at the *same absolute path*, and reloads the installed extension. A fresh profile, a fixture initialized directly in v0.2.0, a different extension ID, or a changed old archive is not an upgrade pass. `fit-updates` tests the private-unpacked distribution; it cannot certify Chrome Web Store signing or delivery.
 
 Normal `main`, pull-request, and `candidate/*` validation runs request every track. A dedicated diagnostic branch such as `proof/organize` runs **only** the named track; multiple known tracks can be joined with `+`. Its receipt says `full_matrix: false`. A focused recheck is not a full-suite pass. Compare an identical ZIP digest and cite both commits/runs when combining prior evidence with a corrected test.

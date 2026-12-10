@@ -173,3 +173,4 @@ chrome.tabs.onRemoved.addListener(tabId=>{
     }
   })().catch(()=>{});
 });
+importScripts("update-core.js","update-worker.js");

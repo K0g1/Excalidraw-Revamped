@@ -29,10 +29,10 @@ def require(condition: bool, message: str) -> None:
 
 class PageAssets(HTMLParser):
     def __init__(self):
-        super().__init__();self.urls=[]
+        super().__init__();self.urls=[];self.scripts=[]
     def handle_starttag(self, tag, attrs):
         a=dict(attrs)
-        if tag=='script' and 'src' in a:self.urls.append(a['src'])
+        if tag=='script' and 'src' in a:self.urls.append(a['src']);self.scripts.append(a['src'])
         if tag=='link' and 'stylesheet' in str(a.get('rel','')).lower().split() and 'href' in a:self.urls.append(a['href'])
 
 @dataclass(frozen=True)
@@ -49,11 +49,13 @@ def validate(root: Path = EXT) -> Result:
     version = m.get('version', '')
     require(isinstance(version, str) and bool(re.fullmatch(r'(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)', version)), 'expected numeric x.y.z version')
     require(all(int(p) <= 65535 for p in version.split('.')) and any(int(p) for p in version.split('.')), 'invalid Chrome version')
-    require(set(m.get('permissions', [])).issubset({'storage'}), 'undeclared permission expansion')
-    require(not m.get('host_permissions') and not m.get('optional_host_permissions') and not m.get('optional_permissions'), 'unexpected broad host or optional permissions')
-    require(not m.get('externally_connectable') and not m.get('update_url'), 'no external messaging/update URL expected')
+    require(set(m.get('permissions', [])) == {'storage', 'activeTab'}, 'undeclared permission expansion or missing toolbar consent scope')
+    require(not m.get('host_permissions') and not m.get('optional_host_permissions') and m.get('optional_permissions') == ['scripting'], 'unexpected host/optional scope or missing opt-in release-list capability')
+    require(not any(k in m for k in ('externally_connectable','update_url','key')), 'no external messaging, update URL, or new install identity expected')
+    require(m.get('action') == {'default_title':'Excalidraw Revamped updates'}, 'unexpected toolbar action; only a user-invoked click is allowed')
     require(isinstance(m.get('description'), str) and 0 < len(m['description']) <= 132, 'invalid manifest description length')
-    paths = {'manifest.json'}
+    # Worker imports and the toolbar's extension page aren't referenced by a content script.
+    paths = {'manifest.json','update-core.js','update-worker.js','updates.html','updates-page.js','updates.css'}
     scripts = m.get('content_scripts', [])
     require(isinstance(scripts, list) and len(scripts) >= 2, 'missing content scripts')
     for cs in scripts:
@@ -61,7 +63,7 @@ def validate(root: Path = EXT) -> Result:
         require(cs.get('world', 'ISOLATED') in {'MAIN', 'ISOLATED'}, 'unknown content script world')
         require(not cs.get('match_about_blank') and not cs.get('match_origin_as_fallback'), 'unexpected fallback origins')
         if cs.get('world') == 'MAIN':
-            require(cs.get('js') == ['editor-core.js', 'editor-main.js'] and not cs.get('css'), 'only the editor bridge runs in MAIN')
+            require(cs.get('js') == ['editor-vendor/fit-metrics.js','editor-fit.js','editor-core.js', 'editor-main.js'] and not cs.get('css'), 'only the editor geometry and bridge run in MAIN')
         paths.update(cs.get('js', [])); paths.update(cs.get('css', []))
     exposed=m.get('web_accessible_resources', [])
     require(len(exposed)==1 and exposed[0].get('resources')==['editor-pane.html'], 'only the split editor may be web-accessible')
@@ -96,6 +98,10 @@ def validate(root: Path = EXT) -> Result:
                 require(isinstance(url,str) and url and ':' not in url and not url.startswith(('/', '.')) and '..' not in PurePosixPath(url).parts and '\\' not in url, f'remote code or unsafe local resource: {rel}')
                 ref=fp.parent/url
                 require(ref.is_file() and not ref.is_symlink(),f'missing HTML dependency: {rel} -> {url}')
+            if rel=='editor-pane.html':
+                for module in ('editor-vendor/fit-metrics.js','editor-fit.js','editor-core.js'):
+                    require(parser.scripts.count(module)==1, 'split editor is missing or duplicating a geometry/bridge script')
+                require(parser.scripts.index('editor-vendor/fit-metrics.js') < parser.scripts.index('editor-fit.js') < parser.scripts.index('editor-core.js'), 'split geometry must run after native metrics and before the editor bridge')
         if fp.suffix in {'.js','.css','.html','.svg','.json'}: data.decode('utf-8')
         payload.append((rel,data))
     for size, name in icons.items():

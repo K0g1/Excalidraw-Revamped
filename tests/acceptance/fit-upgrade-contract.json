@@ -1,0 +1,5 @@
+{
+  "fit-geometry": ["installed_candidate_and_native_workspace", "primary_shortcut_readability", "primary_undo_repeat_and_disk", "fit_settings_change_output", "secondary_shortcut_readability", "secondary_undo_repeat_and_disk", "native_roundtrip_and_pane_isolation", "protected_board_without_fit"],
+  "fit-upgrade": ["installed_baseline_and_real_workspace", "legacy_preferences_files_tabs_seeded", "chrome_ordinary_reload_same_id", "legacy_metadata_and_file_bytes_preserved", "retained_workspace_reopens_and_remap_works"],
+  "fit-updates": ["installed_candidate_update_surface", "private_unpacked_status_honest", "release_action_uses_fixed_trusted_destination", "no_update_action_changes_drawings"]
+}

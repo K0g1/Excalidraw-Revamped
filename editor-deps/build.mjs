@@ -15,12 +15,21 @@ const offlineFonts={name:"offline-fonts",setup(b){b.onLoad({filter:/[/\\]@excali
 });}};
 const out=await build({plugins:[offlineFonts],absWorkingDir:root,entryPoints:{pane:"pane.mjs"},bundle:true,platform:"browser",conditions:["production","browser","module"],format:"esm",splitting:true,target:["chrome119"],outdir:vendor,minify:true,treeShaking:true,metafile:true,
   legalComments:"eof",chunkNames:"chunks/[name]-[hash]",assetNames:"assets/[name]-[hash]",loader:{".woff2":"file",".woff":"file",".ttf":"file",".svg":"dataurl",".png":"dataurl"},define:{"process.env.NODE_ENV":'"production"'}});
+// The primary and split editors must measure labels the same way as native Undo/Redo.
+// Bundle only pinned text metrics as a self-contained local script (no dynamic imports).
+const metrics=await build({plugins:[offlineFonts],absWorkingDir:root,entryPoints:["fit-metrics.mjs"],
+  outfile:path.join(vendor,"fit-metrics.js"),bundle:true,platform:"browser",conditions:["production","browser","module"],
+  format:"iife",target:["chrome119"],minify:true,treeShaking:true,metafile:true,legalComments:"eof",
+  define:{"process.env.NODE_ENV":'"production"'}});
+const outputs=Object.entries(metrics.metafile.outputs);
+if(outputs.length!==1 || !outputs[0][0].endsWith("/fit-metrics.js") || outputs[0][1].imports.length ||
+   outputs[0][1].bytes>256*1024)throw Error("Expected one local metrics helper <= 256 KiB with no runtime imports.");
 await fs.cp(path.join(dist,"fonts"),path.join(vendor,"fonts"),{recursive:true});
 // Use the OFL-licensed Liberation Sans 2.1.5 fallback, not the legacy 1.05 binary.
 // This is the unmodified typeface in a lossless WOFF2 webfont container.
 await fs.copyFile(path.join(root,"assets/LiberationSans-Regular.woff2"),path.join(vendor,"fonts/Liberation/LiberationSans-Regular.woff2"));
 const dirs=new Set;
-for(const k of Object.keys(out.metafile.inputs)){const seg=k.split("/node_modules/").at(-1).replace(/^node_modules\//,"").split("/");if(k.includes("node_modules/")){const name=seg[0].startsWith("@")?seg.slice(0,2).join("/"):seg[0];dirs.add(name);}}
+for(const k of new Set([...Object.keys(out.metafile.inputs),...Object.keys(metrics.metafile.inputs)])){const seg=k.split("/node_modules/").at(-1).replace(/^node_modules\//,"").split("/");if(k.includes("node_modules/")){const name=seg[0].startsWith("@")?seg.slice(0,2).join("/"):seg[0];dirs.add(name);}}
 let notices="Bundled upstream software and fonts\n\n";
 for(const name of [...dirs].sort()){
   const dir=path.join(root,"node_modules",name);

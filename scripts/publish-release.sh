@@ -4,6 +4,7 @@ set -euo pipefail
 : "${GITHUB_REPOSITORY:?}" "${GITHUB_SHA:?}" "${RUNNER_TEMP:?}" "${GH_TOKEN:?}"
 [[ "$GITHUB_REPOSITORY" == 'K0g1/Excalidraw-Revamped' ]] || { printf 'Refusing other repositories.\n' >&2; exit 1; }
 [[ "${GITHUB_REF:-}" == 'refs/heads/main' ]] || { printf 'main only.\n' >&2; exit 1; }
+[[ "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" == PRIVATE ]] || { printf 'Private repository required; nothing published.\n' >&2; exit 1; }
 python3 scripts/release-gate.py
 version=$(python3 -c 'import json; print(json.load(open("extension/manifest.json"))["version"])')
 tag="v${version}"

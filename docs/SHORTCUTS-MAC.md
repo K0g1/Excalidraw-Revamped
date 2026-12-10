@@ -1,6 +1,6 @@
 # Keyboard shortcuts for Mac
 
-Defaults for Excalidraw Revamped v0.1.0. [Windows reference](SHORTCUTS-WINDOWS.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md#working-beta-v010)
+Defaults for Excalidraw Revamped v0.2.0. [Windows reference](SHORTCUTS-WINDOWS.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md)
 
 **Command palette:** `Command + K` · **Keyboard settings:** `Command + /` · **Open a board:** `Command + Option + O`
 
@@ -38,12 +38,21 @@ The dashed outline is keyboard focus. Marks are a separate, ordered selection. I
 | Delete the focused element | `Option + Delete` |
 | Enlarge the selection | `Option + E` |
 | Shrink the selection | `Option + C` |
+| Fit shape to text | `Option + Shift + E` |
 | Open or cycle the shape/connector type switcher | `Tab` |
 | Open Mermaid diagram insertion | `Command + Option + Shift + T` |
 | Convert selected ink to a shape | `Command + Option + Shift + O` |
 | Toggle pen mode | `Command + Option + Shift + Y` |
 
 Press `Tab` once to open the type switcher, then again to cycle the current shape or connector. Press `Esc` to close it. Tab keeps its usual focus behavior in text fields, dialogs and workspace controls. Mermaid and pen mode depend on the editor build or device. Ink conversion handles closed freehand loops; it does not replace open strokes.
+
+### Fit shape to text
+
+If you’re typing, press `Esc` to leave the label editor first. Select a labeled rectangle, ellipse or diamond, then press **`Option + Shift + E`**. You can select the label itself or use keyboard focus or marks. To fit several shapes at once, select them together; one `Command + Z` undoes the whole fit. It changes the shape and the label’s soft wrapping, not the font size, words or line breaks you typed. Free-standing text, arrow labels, sticky notes and locked items are left alone. A shape with a bent, rotated, labeled or locked arrow is also skipped, so fitting a label cannot reroute a carefully placed connector. If a label’s font is still loading, wait and try again.
+
+In **Workspace settings → Fit shape to text**, **Label padding (em)** sets the space around the label, **Maximum line width (em)** sets how wide a line may be before wrapping, and **Preferred width / height** controls whether the shape is squarer or wider. One em is the current font size: a 24 px label gets twice the padding of a 12 px label at the same setting, subject to the editor’s minimum padding. Start with the defaults (0.55 em, 24 em, 1.8). Settings affect the next fit, not existing drawings automatically.
+
+On upgrade, if you already assigned `Option + Shift + E` to something else, that assignment wins. Open the command palette with `Command + K` and search for **Fit shape to text**, or assign it a free chord in **Customize shortcuts**.
 
 ### Spatial navigation
 
@@ -257,12 +266,12 @@ Native actions depend on the current editor, selection and context. Revamped use
 
 Open **Settings → Customize shortcuts** or press `Command + /`. Search for an action, activate its binding, then press a new chord, type it in the binding editor, or clear it. Esc cancels recording. The editor reports duplicate bindings and blocks known browser/system conflicts. **Unassigned** means the action has no default chord; find it by name in the command palette and assign a free key if you want one. Actions still require the appropriate selection, workspace or editor context.
 
-Use **Restore all defaults** to reset the keymap and movement settings together. **Settings** also lets you adjust the move and resize steps, fine/coarse modifiers, speed, acceleration, hold delay and animation duration. Disable **Animate navigation** for instant viewport jumps; reduced-motion preferences are respected.
+Use **Restore all defaults** to reset the keymap, movement settings and text-fit settings together. **Settings** also lets you adjust the move and resize steps, fine/coarse modifiers, speed, acceleration, hold delay and animation duration. Disable **Animate navigation** for instant viewport jumps; reduced-motion preferences are respected.
 
-Some OS, browser or keyboard-layout shortcuts may never reach the page. If a chord does nothing, focus the relevant part of Revamped, check the on-screen keymap and record a different combination if needed. Known chords that Revamped refuses to assign include `Command + T`, `Command + W`, `Command + N`, `Command + L`, `Command + R`, `Command + Shift + T`, `Option + F4`, `F5`, `F11`, `F12`; that is the binder’s list, not a complete list of system reservations.
+For the Fit shortcut, Revamped matches the physical E key even when Option produces an accent or dead key. It does not intercept active input-method composition. Some OS, browser or keyboard-layout shortcuts may never reach the page. If a chord does nothing, focus the relevant part of Revamped, check the on-screen keymap and record a different combination if needed. Known chords that Revamped refuses to assign include `Command + T`, `Command + W`, `Command + N`, `Command + L`, `Command + R`, `Command + Shift + T`, `Option + F4`, `F5`, `F11`, `F12`; that is the binder’s list, not a complete list of system reservations.
 
 ## Coverage and limits
 
-The 175 command rows include both Revamped actions and commands delegated to the native editor. They include 11 intentionally unassigned actions and eight native-only ones. The defaults in this guide are checked against the shipped resolver’s macOS configuration. Installed-release testing used headed Chromium on Linux; this list is not a claim that every shortcut was independently exercised on macOS.
+The 176 command rows include both Revamped actions and commands delegated to the native editor. They include 11 intentionally unassigned actions and eight native-only ones. The defaults in this guide are checked against the shipped resolver’s macOS configuration. Installed-release testing used headed Chromium on Linux; this list is not a claim that every shortcut was independently exercised on macOS.
 
 The [command coverage CSV](keyboard-coverage.csv) separates implementation evidence, host behavior, reserved keys and Blankpaper features that are not reproduced. Blankpaper’s cloud accounts, shared libraries, community and paid features are outside the local workspace. The original [keyboard guide](https://blankpaper.dev/guides/keyboard-diagramming), [recorded workflows](https://blankpaper.dev/workflows) and [public shortcut settings](https://blankpaper.dev/?shortcuts=1) informed the default mappings.

@@ -3,11 +3,11 @@
 import argparse, json, re, sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tests'/'acceptance'))
-from tracks import COMMON,TRACKS
+from tracks import COMMON,TRACKS,FIT_TRACKS,BASELINE_SHA256
 COMPONENTS={'save_named_component','search_and_stamp_component','rename_component','import_standard_library','persistence_across_keyboard_controller_reinit','remove_component_with_confirmation'}
 def aggregate(root,commit,digest,selected=None):
     if not re.fullmatch(r'[0-9a-f]{40}',commit) or not re.fullmatch(r'[0-9a-f]{64}',digest):raise ValueError('invalid Git or ZIP identifier')
-    all_tracks=[*TRACKS,'components']
+    all_tracks=[*TRACKS,'components',*FIT_TRACKS]
     chosen=all_tracks if selected is None else selected
     if not isinstance(chosen,list) or not chosen or len(set(chosen))!=len(chosen) or not all(t in all_tracks for t in chosen):
         raise ValueError('invalid selected track list')
@@ -15,7 +15,7 @@ def aggregate(root,commit,digest,selected=None):
     results={};success=True
     for track in chosen:
         run=root/('acceptance-'+track+'-'+commit);problems=[]
-        want=COMPONENTS if track=='components' else COMMON|TRACKS[track]
+        want=COMPONENTS if track=='components' else FIT_TRACKS[track] if track in FIT_TRACKS else COMMON|TRACKS[track]
         cases={};data={}
         try:
             side=(run/'SHA256SUMS.txt').read_text().strip()
@@ -23,6 +23,7 @@ def aggregate(root,commit,digest,selected=None):
             data=json.loads((run/'observations.json').read_text());cases=data['cases']
             if not isinstance(cases,dict):raise ValueError('invalid check list')
             if track!='components' and data.get('metadata',{}).get('artifact_sha256')!=digest:problems.append('tested archive digest missing or mismatched')
+            if track=='fit-upgrade' and data.get('metadata',{}).get('baseline_sha256')!=BASELINE_SHA256:problems.append('upgrade baseline differs from the published v0.1.0 archive')
             for n in sorted(want-set(cases)):problems.append('missing: '+n)
             for n,c in cases.items():
                 if c.get('status')!='pass':problems.append(str(c.get('status','unknown'))+': '+n+' '+str(c.get('error',c.get('reason','')))[:200])
@@ -30,7 +31,7 @@ def aggregate(root,commit,digest,selected=None):
             problems.append('Incomplete or invalid VM receipt: '+type(e).__name__)
         results[track]={'expected':sorted(want),'observed':{k:v.get('status','missing') for k,v in cases.items() if isinstance(v,dict)} if isinstance(cases,dict) else {},'problems':problems}
         success=success and not problems
-    return {'commit':commit,'archive_sha256':digest,'scope':'Ten isolated installed Chrome VMs plus one separate focused component VM' if full else 'Focused proof only; unselected tracks were NOT run on this commit','full_matrix':full,'selected_tracks':chosen,'passed':success,'tracks':results}
+    return {'commit':commit,'archive_sha256':digest,'scope':'Ten original installed Chromium tracks, one component track, and three dedicated fit/upgrade/update tracks' if full else 'Focused proof only; unselected tracks were NOT run on this commit','full_matrix':full,'selected_tracks':chosen,'passed':success,'tracks':results}
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('root',type=Path);p.add_argument('commit');p.add_argument('digest');p.add_argument('output',type=Path);p.add_argument('--selected',help='JSON list of intentionally selected tracks');a=p.parse_args()
     out=aggregate(a.root,a.commit,a.digest,json.loads(a.selected) if a.selected else None);a.output.write_text(json.dumps(out,indent=2)+'\n')

@@ -2,7 +2,7 @@
 
 **Keep your boards in a folder, not a pile of browser tabs.** Revamped adds a local file explorer and keyboard navigation to [excalidraw.com](https://excalidraw.com/). Your drawings are ordinary `.excalidraw` files, so you can open them in the original editor without this extension.
 
-[Download v0.1.0 beta](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.1.0) · [User guide](docs/USER-GUIDE.md) · [Windows shortcuts](docs/SHORTCUTS-WINDOWS.md) · [Mac shortcuts](docs/SHORTCUTS-MAC.md) · [Privacy](docs/PRIVACY.md)
+[Download a release](https://github.com/K0g1/Excalidraw-Revamped/releases) · [User guide](docs/USER-GUIDE.md) · [Windows shortcuts](docs/SHORTCUTS-WINDOWS.md) · [Mac shortcuts](docs/SHORTCUTS-MAC.md) · [Privacy](docs/PRIVACY.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/workspace-dark.png">
@@ -11,7 +11,7 @@
 
 *Revamped on Excalidraw with a sample workspace. [What was tested →](docs/VERIFICATION.md)*
 
-**Verified install:** [Native split, disk recovery and standard-file round trip](docs/VERIFICATION.md#working-beta-v010) · [Screenshot of both installed panes](docs/media/installed-split.png).
+**Tested versions:** [Archive-specific results and their limits](docs/VERIFICATION.md) · [Screenshot of both installed panes](docs/media/installed-split.png).
 
 **Beta scope:** This is a local-first workspace, not a complete Blankpaper port. The [keyboard compatibility table](docs/keyboard-coverage.csv) distinguishes the supported shortcuts, browser-managed bindings, and features that are not implemented.
 
@@ -26,6 +26,7 @@ No Node.js, Excalidraw account, or API key is needed to use a release ZIP. A pri
 ### What changes
 
 - **On the canvas:** use keyboard commands to select, create, connect, and move between elements. Open the in-app shortcut reference to see the current bindings.
+- **Around a label:** select a shape with bound text and press **Alt+Shift+E** on Windows or **Option+Shift+E** on Mac. The edges move to fit the words; the font size stays the same. [Fit settings and examples →](docs/USER-GUIDE.md#fit-a-shape-to-its-text)
 - **Beside the canvas:** keep nested diagrams in a local folder and open boards from the collapsible file explorer. Switch documents without losing your place.
 - **On disk:** saves go back to the selected folder. Chrome asks for access; the extension does not ask you to sign into a sync service.
 
@@ -38,6 +39,7 @@ You can [download a small sample board](docs/examples/field-notes.excalidraw) an
 | [Start here](docs/USER-GUIDE.md) | Install the extension, connect a folder, and recover from a save problem. |
 | [Windows shortcuts](docs/SHORTCUTS-WINDOWS.md) · [Mac shortcuts](docs/SHORTCUTS-MAC.md) | Default keys, focus contexts, and where a browser or host shortcut takes precedence. |
 | [Privacy and permissions](docs/PRIVACY.md) | What can read a board, where files live, and how to remove local access. |
+| [Check for an update](docs/UPDATES.md) | Compare a private GitHub release with your installed version. An unpacked Chrome extension still needs a manual ZIP update in the original folder. |
 | [Build and verify](docs/DEVELOPMENT.md) | Runtime structure, local checks, reproducible ZIPs, and release verification. |
 | [Release history](https://github.com/K0g1/Excalidraw-Revamped/releases) | Installable archives, checksums, and notes for each version. |
 

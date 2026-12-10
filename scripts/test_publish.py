@@ -13,7 +13,9 @@ import json,os,pathlib,shutil,sys
 args=sys.argv[1:]; root=pathlib.Path.cwd(); state=root/'simulated-stage'; mode=os.environ['TEST_MODE']; sha=os.environ['GITHUB_SHA']
 def stage():return state.read_text().strip() if state.exists() else ''
 def value(opt):return args[args.index(opt)+1]
-if args[:2]==['release','view']:
+if args[:2]==['repo','view']:
+    print('PUBLIC' if mode=='wrong-visibility' else 'PRIVATE')
+elif args[:2]==['release','view']:
     if '--json' not in args:
         sys.exit(0 if mode=='existing' or stage() else 1)
     selector=value('--json')
@@ -61,7 +63,7 @@ class PublishProtocol(unittest.TestCase):
         code,stage,receipt=self.scenario('ok')
         self.assertEqual((code,stage),(0,'published'),receipt);self.assertIn('Published install asset matches audited SHA-256',receipt)
     def test_preexisting_or_unreadable_state_not_touched(self):
-        for mode in ('existing','existing-tag','no-read'):
+        for mode in ('existing','existing-tag','no-read','wrong-visibility'):
             with self.subTest(mode):
                 code,stage,_=self.scenario(mode);self.assertNotEqual(code,0);self.assertEqual(stage,'')
     def test_tampered_draft_never_goes_live(self):

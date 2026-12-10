@@ -14,9 +14,12 @@ class PackageTests(unittest.TestCase):
         self.base=Path(tmp.name);self.root=self.base/'extension';self.root.mkdir()
         self.m=json.loads((package.EXT/'manifest.json').read_text())
         for e in self.m['content_scripts']:
-            for p in e.get('js',[])+e.get('css',[]):(self.root/p).write_text('/* packaged fixture */\n')
+            for p in e.get('js',[])+e.get('css',[]):
+                fp=self.root/p;fp.parent.mkdir(parents=True,exist_ok=True);fp.write_text('/* packaged fixture */\n')
         for e in self.m.get('web_accessible_resources',[]):
             for p in e['resources']:(self.root/p).write_text('<!doctype html><title>fixture</title>')
+        (self.root/'editor-pane.html').write_text('<script src="editor-vendor/fit-metrics.js"></script><script src="editor-fit.js"></script><script src="editor-core.js"></script>')
+        for p in ('update-core.js','update-worker.js','updates.html','updates-page.js','updates.css'):(self.root/p).write_text('/* fixture */')
         (self.root/self.m['background']['service_worker']).write_text('/* fake worker */\n')
         shutil.copytree(package.EXT/'icons',self.root/'icons');self.save()
     def save(self):
@@ -49,6 +52,19 @@ class PackageTests(unittest.TestCase):
     def test_workspace_picker_must_not_be_web_accessible(self):
         self.m['web_accessible_resources'][0]['resources'].append('workspace-picker.html');self.save()
         with self.assertRaisesRegex(package.InvalidPackage,'only the split'):package.validate(self.root)
+    def test_upgrade_keeps_extension_identity_and_toolbar_scope(self):
+        for key,value in [('key','fixture'),('update_url','https://example.org/update.xml'),('host_permissions',['https://github.com/*']),('optional_permissions',['scripting','cookies']),('action',{'default_popup':'updates.html'})]:
+            with self.subTest(key=key):
+                contract=self.m.copy();self.m[key]=value;self.save()
+                with self.assertRaises(package.InvalidPackage):package.validate(self.root)
+                self.m=contract;self.save()
+    def test_geometry_precedes_both_editor_bridges(self):
+        cs=next(c for c in self.m['content_scripts'] if c['world']=='MAIN')
+        cs['js'][0],cs['js'][1]=cs['js'][1],cs['js'][0];self.save()
+        with self.assertRaisesRegex(package.InvalidPackage,'geometry'):package.validate(self.root)
+        cs['js'][0],cs['js'][1]=cs['js'][1],cs['js'][0];self.save()
+        (self.root/'editor-pane.html').write_text('<script src="editor-core.js"></script>')
+        with self.assertRaisesRegex(package.InvalidPackage,'split editor'):package.validate(self.root)
     def test_remote_html_script_rejected(self):
         (self.root/'editor-pane.html').write_text('<script src="https://example.org/pkg.js"></script>')
         with self.assertRaisesRegex(package.InvalidPackage,'remote code'):package.validate(self.root)

@@ -186,6 +186,21 @@
       editable();if(!dict(c)||typeof c.type!=="string")fail("Invalid editor command.");
       switch(c.type){
         case "focus": return focus();
+        case "fitText": {
+          const a=api.getAppState(),fit=globalThis.RevEditorFit;
+          if(!fit)fail("Fit to text is unavailable in this editor build.");
+          if(getView().editing || a.isResizing || a.isRotating || a.draggingElement || a.newElement)
+            fail("Finish editing or dragging before fitting a shape.");
+          const ids=safeIds(c.ids===undefined?Object.keys(a.selectedElementIds||{}).filter(id=>a.selectedElementIds[id]):c.ids);
+          if(!ids.length)return {changed:0,skipped:0,unchanged:0,reasons:{}};
+          if(ids.length>1000)fail("Fit up to 1,000 selected elements at a time.");
+          const old=api.getSceneElementsIncludingDeleted?.()||api.getSceneElements();
+          const {patches,result}=fit.plan(old,ids,c.settings,fit.makeMeasurer(root.ownerDocument||globalThis.document),a.lockedMultiSelections);
+          // Single explicit history checkpoint, including connector endpoints.
+          // No-op and excluded selections do not add undo entries or autosaves.
+          if(patches.size)api.updateScene({elements:old.map(e=>patches.has(e.id)?bump(e,patches.get(e.id)):e),captureUpdate:"IMMEDIATELY"});
+          return result;
+        }
         case "penMode":{const a=api.getAppState();if(typeof a.penMode!=="boolean")return false;api.updateScene({appState:{penMode:typeof c.value==="boolean"?c.value:!a.penMode},captureUpdate:"NEVER"});return true;}
         case "select":api.updateScene({appState:{selectedElementIds:selection(c.ids),selectedGroupIds:{},editingGroupId:null},captureUpdate:"NEVER"});return true;
         case "viewport":{const v={};for(const k of ["scrollX","scrollY"])if(finite(c[k]))v[k]=Math.max(-1e9,Math.min(1e9,c[k]));

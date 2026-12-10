@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Extension updates · Excalidraw Revamped</title>
+  <link rel="icon" href="icons/32.png">
+  <link rel="stylesheet" href="updates.css">
+  <script defer src="update-core.js"></script>
+  <script defer src="updates-page.js"></script>
+</head>
+<body>
+  <main>
+    <header><img alt="" src="icons/48.png" width="40" height="40"><span>Excalidraw Revamped</span></header>
+    <h1>Extension updates</h1>
+    <p>Installed version: <strong id="installed">…</strong></p>
+    <p id="notice" role="status" aria-live="polite"></p>
+    <p id="result" role="status" aria-live="polite"></p>
+    <section id="native" hidden>
+      <h2>Chrome update</h2>
+      <p id="native-text"></p>
+      <button id="apply" type="button" hidden>Apply Chrome update</button>
+      <button id="check" type="button" hidden>Check Chrome for updates</button>
+    </section>
+    <section>
+      <h2>GitHub releases</h2>
+      <p>Private releases aren't checked in the background. Enable list checks, open the signed-in release list and click the Excalidraw Revamped icon in Chrome’s Extensions menu. Or open one release and click the icon to compare its tag without enabling list checks.</p>
+      <a class="button" href="https://github.com/K0g1/Excalidraw-Revamped/releases" target="_blank" rel="noopener noreferrer">Open GitHub releases</a>
+      <button id="enable-list" type="button">Enable release-list checks</button>
+      <button id="disable-list" type="button" hidden>Turn off release-list checks</button>
+      <p class="small">Optional: Chrome’s scripting permission lets the toolbar click check version labels on this project’s open Releases page. No background access or GitHub token.</p>
+      <details><summary>Update an unpacked install</summary>
+        <ol>
+          <li>Save your drawings. Resolve any save warnings, then close the Excalidraw and workspace-access tabs.</li>
+          <li>Download the release’s <code>excalidraw-revamped-v…zip</code> asset, not GitHub’s source-code archive. Extract it to a temporary folder.</li>
+          <li>Replace the <em>extension files</em> in the same folder you originally loaded. Its <code>manifest.json</code> should be at the top level. Do not replace your drawings folder.</li>
+          <li>On <code>chrome://extensions</code>, find Excalidraw Revamped and click <strong>Reload</strong>. Do not remove the extension. Reopen Excalidraw and check the installed version here.</li>
+        </ol>
+      </details>
+    </section>
+  </main>
+</body>
+</html>

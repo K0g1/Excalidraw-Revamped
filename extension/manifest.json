@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Excalidraw Revamped",
   "short_name": "Revamped",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A keyboard-first workspace for local .excalidraw files, inside the Excalidraw editor you already use.",
   "minimum_chrome_version": "120",
   "homepage_url": "https://github.com/K0g1/Excalidraw-Revamped",
@@ -13,14 +13,23 @@
     "128": "icons/128.png"
   },
   "permissions": [
-    "storage"
+    "storage",
+    "activeTab"
   ],
+  "optional_permissions": [
+    "scripting"
+  ],
+  "action": {
+    "default_title": "Excalidraw Revamped updates"
+  },
   "content_scripts": [
     {
       "matches": [
         "https://excalidraw.com/*"
       ],
       "js": [
+        "editor-vendor/fit-metrics.js",
+        "editor-fit.js",
         "editor-core.js",
         "editor-main.js"
       ],

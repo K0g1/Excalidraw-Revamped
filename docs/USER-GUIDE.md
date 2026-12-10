@@ -6,7 +6,15 @@ Download the extension ZIP from the [release page](https://github.com/K0g1/Excal
 
 **Browser support:** The manifest requires desktop Chrome 120 or later; that is an installation minimum, not a promise that every Chrome version or OS was tested. The [verification record](VERIFICATION.md) identifies the actual browser used for each installed test. Safari, Firefox, and mobile Chrome are not supported.
 
-**To update:** finish saving open boards, close those tabs, and back up your working folder. Extract the new release into the **same extension directory** (replace the old contents; don't overlay leftover files). Click **Reload** on its card on `chrome://extensions`, then reopen Excalidraw. Moving an unpacked extension can change its extension ID; Chrome may ask you to select your workspace again. The drawings stay on disk.
+**To update an unpacked install, keep its original directory.** Do not remove the extension, click **Load unpacked** a second time, or move your drawings into the extension folder. The directory Chrome loaded is part of the extension's identity.
+
+1. Finish saving in every open board and pane. Resolve any errors or export a copy of the affected board; don't reload a tab with unsaved work. Back up your drawings and keep a separate copy of the old extension folder or old release ZIP.
+2. Download the install ZIP, not the source archive. Extract it elsewhere first, then **replace the contents of the same installed extension directory**. There should still be a `manifest.json` immediately inside that directory, not inside a second version-named folder. Change the extension files, not your workspace.
+3. On `chrome://extensions`, click **Reload** on the existing Revamped card. Reopen the drawing site. If Chrome asks for access again, reconnect the **same** drawing folder. A renewed permission prompt is not a request to import or copy your boards.
+
+Already on v0.2.0? **Settings → Extension updates** helps you compare a published GitHub tag with your installed version. You can also opt in to compare the releases shown on the project's release list when you click Revamped on that tab. There is no background GitHub check. An unpacked copy cannot install a GitHub ZIP by itself. v0.1.0 has no in-app update checker, so use the manual steps above for the first upgrade. [Update details →](UPDATES.md)
+
+**To go back:** save open work, put the old ZIP's contents back into the **same** extension directory, and reload the same extension card. Do not delete the Chrome profile, clear its extension data, or move the workspace. Going back restores the old program, not an older revision of an edited drawing: use Undo while the board is open or restore a drawing from **your** backup.
 
 **To uninstall:** first resolve or export any unsaved edits. Remove the extension on `chrome://extensions`. Your own `.excalidraw` files remain in their folder. Removing Chrome extension data can also remove its remembered directory permissions, preferences, and other browser-only state.
 
@@ -48,6 +56,22 @@ Open one board, then use **Split view** to pick a different board for the second
 On an open board, **Alt + Enter** on Windows/Linux or **Option + Return** on Mac focuses the first visible element. Hold **Alt** (Windows/Linux) or **Option** (Mac) with an arrow to navigate. Hold **Ctrl** (Windows/Linux) or **Command** (Mac) with an arrow to create a connected shape. Hold two perpendicular move arrows together for a diagonal. These are canvas commands, not text-editing commands; click or focus the drawing first. Some browser or OS shortcuts cannot be intercepted. Native clipboard and file-picker commands that require a trusted browser gesture are labeled read-only: use their native keys or the native menu instead of trying to reassign them. [Command-by-command coverage](keyboard-coverage.csv) distinguishes documented mappings from host and browser limitations.
 
 Go to **Settings → Customize shortcuts** and search for a command. Activate its current binding, press the replacement combination, then read the conflict message if another command uses it. Escape cancels recording. You can also type a chord or clear the assigned shortcut in the binding editor. Reset an individual binding or use **Restore all defaults** for shortcuts and movement settings together. In **Settings**, tune move/resize increments, fine/coarse modifiers, hold delay, speed, acceleration, and transition duration. Turn off **Animate navigation** if you prefer immediate jumps.
+
+### Fit a shape to its text
+
+Finish editing the label, then select its shape on the canvas. Press **Alt+Shift+E** on Windows/Linux or **Option+Shift+E** on Mac. You can also choose **Fit shape to text** from the command palette. The command changes the container, not the type size. It runs only when you invoke it; opening an old board does not reformat the drawing. To change the keys, search **Fit shape to text** in **Customize shortcuts**.
+
+In **Settings → Fit shape to text**, the three controls affect the next fit:
+
+| Setting | What to try |
+| :--- | :--- |
+| **Label padding (em)** · 0.55 | Increase it for more room between letters and the shape edge. One em is the label's own font size, so the same setting gives a bigger title more space than a small caption. |
+| **Maximum line width (em)** · 24 | Lower it to favor shorter lines, or raise it to keep a longer label on one line when it fits. |
+| **Preferred width / height** · 1.8 | Higher favors a wider result; lower favors a squarer result. It is a preference, not a forced aspect ratio. |
+
+For example, leave an explicit line break between a title and its subtitle, then run Fit. If a note feels too tall, raise the preferred width or maximum line width and run Fit again. Use the normal editor Undo command to reverse the change.
+
+Fit works on rectangles, diamonds, and ellipses with a bound label. You can select the container, the bound label, or several labeled shapes at once. It keeps the center, angle, font size, and explicit line breaks. Padding is a layout target: left-, right-, top-, or bottom-aligned labels keep Excalidraw's own inset on the anchored edge. It does not convert a loose text object, an image, a sticky note, or a locked shape. A complex or locked connector can also keep its attached shape from being resized. Skipping a shape leaves it and its label alone.
 
 ## If a save doesn't finish
 
