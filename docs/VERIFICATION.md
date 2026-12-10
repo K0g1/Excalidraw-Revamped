@@ -1,5 +1,30 @@
 # Verification notes
 
+## Working beta: v0.1.0
+
+[Download the per-feature evidence (JSON)](../tests/acceptance/evidence/release-0.1.0.json). It lists the tested archive, individual GitHub jobs, and their exact scope.
+
+The reviewed installation ZIP is **21,331,582 bytes**. Its SHA-256 is `94ba3b6ee72f2be35f060b7308adbc0c9a760c7d76ce1e8da8e6e3a31aa5581d`. A checkout, a CI screenshot, or GitHub’s generated source archive is not the extension ZIP.
+
+- [Full 11-VM run · C10](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48468777699) rebuilt the ZIP from commit `37d39d225d135dc1b99675ccb675902bdbf915c3`. Ten VM tracks passed. The remaining organize track verified physical drag, duplication, move, local trash and restoration, but its folder-rename test read the filesystem before the old name had disappeared. The full run is **red**, not an all-green matrix.
+- [Focused organizer proof · C11](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48469430961) rebuilt byte-identical ZIP content from `ed214939b89e175330581cf6e39bd12f18a1eceb`. All **11 organizer checks passed**, including settled source removal, creating and editing a board inside a new folder, renaming that file without changing its bytes, and keeping the renamed tab linked. This is an organize-only run, **not** a second full matrix.
+- Both used disposable folders in headed Chromium 141 on Linux. The release rebuild separately compares its SHA against the reviewed bytes; the publisher downloads the draft and the published asset and verifies each copy. No blanket performance, macOS/Windows certification, or complete Blankpaper keyboard parity is claimed.
+
+| Verified workflow | Evidence |
+| :--- | :--- |
+| Two different editable boards, independent saves and divider resizing | [Dedicated split VM](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48468777699/job/148887602612). The original left and right files received disjoint changes. Both keyboard and pointer resizing affected measured pane geometry. |
+| Drawing portability | [Rich drawing VM](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48468777699/job/148887602718). Embedded PNG plus a sticky note and its bound text survived a physical save and a clean import in unmodified Excalidraw. |
+| Disk conflicts, permissions and workspaces | [External edit](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48468777699/job/148887602586) · [read-only recovery](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48468777699/job/148887602632) · [two real folders](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48468777699/job/148887602616) · [close and reconnect](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48468777699/job/148887602644). Conflict recovery kept the external original intact and saved a separate drawing. |
+| File explorer, templates, and reversible trash | [Organizer on the same binary](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48469430961/job/148889737932) used real folders and file bytes, not a mock filesystem. |
+| Component library and keyboard settings | [Focused component VM](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48468777699/job/148887602563) exercised native file selection plus real Chrome extension storage. [Installed basic controls](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48468777699/job/148887602639) tested the actual ZIP’s shortcuts and settings. |
+| Scope of the host’s access | The mounted checks on the native VMs found no directory handles or inactive workspace metadata in the ordinary page or same-origin test iframe. An opened drawing itself remains visible to the editor. |
+
+![An installed split workspace with different test rectangles in Alpha and Beta, saved to their separate local files.](media/installed-split.png)
+
+*Synthetic QA drawings, real disk files. The highlighted divider is the one the keyboard test moved.*
+
+## Lower-level evidence and limits
+
 A source test, a component mounted in a real browser, and a real installation are different things. Only the last tests Chrome's extension permissions and native folder picker together. The [command matrix](keyboard-coverage.csv) has 206 entries: 175 extension/host commands, 21 reference-only commands and 10 browser/OS reservations. A listed or remappable command is not necessarily a separately tested command. Here is what the evidence below covers.
 
 | Evidence | What it establishes | What it does not establish |
@@ -12,7 +37,9 @@ A source test, a component mounted in a real browser, and a real installation ar
 
 Source-only and offline runs can execute the deterministic unit and packaging checks described in [Build and verify](DEVELOPMENT.md). See [Actions](https://github.com/K0g1/Excalidraw-Revamped/actions/workflows/check.yml) for the result of a particular commit; a canceled, skipped, or red run does not establish live compatibility.
 
-### Earlier installed attempts
+<details>
+<summary>Earlier private test runs: what failed and what changed</summary>
+
 
 [GitHub Actions run 48461311500](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48461311500) rebuilt the candidate from commit `374272c4aec3a4cebf69d6bf7e21827f0b9f0ca5`. Its ZIP digest matched the local build. The native canvas, unpacked installation/onboarding, initial origin boundary, and searchable shortcut reference passed in headed Chromium. The test stopped waiting for the extension-owned picker tab; that run did **not** prove disk writes or yield a release. [Sanitized record](../tests/acceptance/evidence/first-installed-run.json).
 
@@ -28,4 +55,6 @@ Source-only and offline runs can execute the deterministic unit and packaging ch
 
 [Split-disk evidence from the following run](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48466557509): separate rectangles were written into both original board files. The combined split check still failed: clicking the divider did not focus it, so arrow keys left the pane widths unchanged. Subsequent native-permission prompts in the shared-desktop test run also stopped before completion. These are not full split-UI or recovery passes.
 
-[First fully isolated VM matrix](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48467798248): disjoint edits reached the original files in both panes, and both keyboard and pointer resizing passed. A saved drawing with an embedded PNG, sticky note and bound text reopened intact in unmodified Excalidraw. Closing the access tab and reconnecting, actual read-only file recovery, and native multiselect drag all passed. The dedicated performance VM verified the intended 1,500-element scene before timing: 635 ms to open it, and 388 ms to search 1,000 real synthetic files at 1440 × 940. Forty-four animation-frame samples had a 16.7 ms p95 interval; this is a short sample in software Chromium, not a hardware frame-rate guarantee. External-change recovery, two file-organization cases, switching workspaces, and part of the separate keyboard component suite remained red; an install beta was still withheld.
+[First fully isolated VM matrix](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48467798248): disjoint edits reached the original files in both panes, and both keyboard and pointer resizing passed. A saved drawing with an embedded PNG, sticky note and bound text reopened intact in unmodified Excalidraw. Closing the access tab and reconnecting, actual read-only file recovery, and native multiselect drag all passed. The dedicated performance VM verified the intended 1,500-element scene before timing: 635 ms to open it, and 388 ms to search 1,000 real synthetic files at 1440 × 940. After the correct board was open and idle, 44 requestAnimationFrame intervals had a 16.7 ms p95. This short software-Chromium sample does not measure presented FPS, smoothness while dragging, or a hardware refresh-rate guarantee. External-change recovery, two file-organization cases, switching workspaces, and part of the separate keyboard component suite remained red; an install beta was still withheld.
+
+</details>

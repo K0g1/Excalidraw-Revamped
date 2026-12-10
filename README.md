@@ -2,7 +2,7 @@
 
 **Keep your boards in a folder, not a pile of browser tabs.** Revamped adds a local file explorer and keyboard navigation to [excalidraw.com](https://excalidraw.com/). Your drawings are ordinary `.excalidraw` files, so you can open them in the original editor without this extension.
 
-[Chrome beta releases](https://github.com/K0g1/Excalidraw-Revamped/releases) · [User guide](docs/USER-GUIDE.md) · [Keyboard reference](docs/shortcut-reference.md) · [Privacy](docs/PRIVACY.md)
+[Download v0.1.0 beta](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.1.0) · [User guide](docs/USER-GUIDE.md) · [Keyboard reference](docs/shortcut-reference.md) · [Privacy](docs/PRIVACY.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/workspace-dark.png">
@@ -10,6 +10,8 @@
 </picture>
 
 *Revamped on Excalidraw with a sample workspace. [What was tested →](docs/VERIFICATION.md)*
+
+**Verified install:** [Native split, disk recovery and standard-file round trip](docs/VERIFICATION.md#working-beta-v010) · [Screenshot of both installed panes](docs/media/installed-split.png).
 
 **Beta scope:** This is a local-first workspace, not a complete Blankpaper port. The [keyboard compatibility table](docs/keyboard-coverage.csv) distinguishes the supported shortcuts, browser-managed bindings, and features that are not implemented.
 

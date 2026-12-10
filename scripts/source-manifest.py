@@ -87,11 +87,13 @@ tests/ui_browser.py
 OPTIONAL='''
 docs/media/workspace-light.png
 docs/media/workspace-dark.png
+docs/media/installed-split.png
 docs/media/onboarding.png
 docs/VERIFICATION.md
 tests/editor-evidence.json
 tests/acceptance/evidence/first-installed-run.json
 tests/acceptance/evidence/installed-keyboard-components.json
+tests/acceptance/evidence/release-0.1.0.json
 tests/acceptance/evidence/native-folder-session-failure.json
 tests/acceptance/evidence/live-keyboard-components.json
 tests/acceptance/evidence/native-components.json
