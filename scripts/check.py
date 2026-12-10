@@ -13,7 +13,7 @@ def run(*args):
     subprocess.run(list(map(str,args)),cwd=root,check=True)
 run(sys.executable, 'scripts/package.py', '--check')
 run(sys.executable, '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py')
-for path in sorted((root/'extension').glob('*.js')):
+for path in sorted(p for p in (root/'extension').iterdir() if p.is_file() and p.suffix in {'.js','.mjs'}):
     run('node', '--check', path.relative_to(root))
 tests=[]
 for p in sorted((root/'tests').rglob('*')):

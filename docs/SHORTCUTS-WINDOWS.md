@@ -1,6 +1,6 @@
 # Keyboard shortcuts for Windows
 
-Defaults for Excalidraw Revamped v0.2.0. [Mac reference](SHORTCUTS-MAC.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md)
+Defaults for Excalidraw Revamped v0.3.0. [Mac reference](SHORTCUTS-MAC.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md)
 
 **Command palette:** `Ctrl + K` · **Keyboard settings:** `Ctrl + /` · **Open a board:** `Ctrl + Alt + O`
 

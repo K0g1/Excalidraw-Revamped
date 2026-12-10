@@ -225,9 +225,41 @@
     }
     function command(c) {
       editable();if(!dict(c)||typeof c.type!=="string")fail("Invalid editor command.");
-      if(["fitText","cancelFit","select","patch","translate","editText","undo","redo","penMode"].includes(c.type))fitRevision++;
+      if(["fitText","cancelFit","insertCrop","select","patch","translate","editText","undo","redo","penMode"].includes(c.type))fitRevision++;
       switch(c.type){
         case "focus": return focus();
+        case "insertCrop": {
+          // Only the selected PNG reaches the active native editor. This is one
+          // native history capture, and a cache entry is exported only while
+          // referenced: undoing a fresh insertion doesn't save a hidden crop.
+          const a=api.getAppState(),geom=[c.x,c.y,c.width,c.height],src=c.dataURL;
+          if(suppress || root.closest?.("[inert]") || getView().editing || a.isResizing || a.isRotating || a.draggingElement || a.newElement ||
+              a.isCollaborating || a.collaborators?.size)
+            fail("Use an editable local whiteboard and finish editing before inserting the crop.");
+          if(!geom.every(finite)||Math.abs(c.x)>1e9||Math.abs(c.y)>1e9||c.width<=0||c.height<=0||
+             c.width>2400||c.height>2400||typeof src!=="string"||!src.startsWith("data:image/png;base64,iVBORw0KGgo")||
+             src.length>22+Math.ceil(12*1024*1024/3)*4)fail("Invalid PDF crop image.");
+          const imgHeader=atob(src.slice(22,54)), bytes=Uint8Array.from(imgHeader,ch=>ch.charCodeAt(0));
+          if(bytes.length!==24)fail("Invalid PDF crop PNG.");
+          const h=new DataView(bytes.buffer),pw=h.getUint32(16),ph=h.getUint32(20);
+          if(h.getUint32(8)!==13||h.getUint32(12)!==0x49484452||!pw||!ph||pw!==c.pixelWidth||ph!==c.pixelHeight||
+              pw>3072||ph>3072||pw*ph>4000000)fail("Invalid PDF crop dimensions.");
+          const old=api.getSceneElementsIncludingDeleted?.()||api.getSceneElements();
+          const taken=new Set([...imageBindings.keys(), ...nativeImageIds.keys(), ...old.map(e=>e.fileId).filter(Boolean)]);
+          const fid=uniqueFileId(taken,api.getFiles()), now=Date.now();
+          let id;const elementIds=new Set(old.map(e=>e.id));do{id="rev-crop-"+crypto.randomUUID();}while(elementIds.has(id));
+          const img={id,type:"image",x:c.x,y:c.y,width:c.width,height:c.height,angle:0,strokeColor:"transparent",
+            backgroundColor:"transparent",fillStyle:"solid",strokeWidth:1,strokeStyle:"solid",roughness:0,opacity:100,
+            groupIds:[],frameId:null,roundness:null,seed:crypto.getRandomValues(new Uint32Array(1))[0]>>>1,version:1,
+            versionNonce:crypto.getRandomValues(new Uint32Array(1))[0]>>>1,index:null,isDeleted:false,boundElements:null,
+            updated:now,link:null,locked:false,fileId:fid,status:"saved",scale:[1,1],crop:null};
+          const file={id:fid,mimeType:"image/png",dataURL:src,created:now};
+          api.addFiles([file]);
+          if(!sameAsset(assetAt(api.getFiles(),fid),file))fail("The editor could not store the crop; nothing was placed.");
+          api.updateScene({elements:[...old,img],appState:{selectedElementIds:{[id]:true},selectedGroupIds:{},editingGroupId:null},
+            captureUpdate:"IMMEDIATELY"});
+          return {id,fileId:fid,priorEmpty:!old.some(e=>!e.isDeleted)};
+        }
         case "fitText": return fitText(c);
         case "cancelFit": return true; // invalidation happens before dispatch
         case "penMode":{const a=api.getAppState();if(typeof a.penMode!=="boolean")return false;api.updateScene({appState:{penMode:typeof c.value==="boolean"?c.value:!a.penMode},captureUpdate:"NEVER"});return true;}

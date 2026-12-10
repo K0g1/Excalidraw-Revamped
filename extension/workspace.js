@@ -34,9 +34,28 @@
     }
     port.postMessage({t:"end"});
   }
-  const wire=Object.freeze({PORT,PICK,receiver,transmit,issue});
+  // Chrome serializes runtime ports to JSON. Encode one bounded slice per ACK,
+  // never a whole PDF/base64 string. No web page event or DOM mutation carries
+  // these packets; they stay on chrome.runtime's extension-owned channels.
+  const FILE_PORT="revamped-file-transfer-v1", FILE_CHUNK=192*1024, FILE_LIMIT=64*1024*1024;
+  const DROP_LIMIT=32, DROP_BYTES=256*1024*1024;
+  function packBytes(bytes) {
+    if(!(bytes instanceof Uint8Array)||bytes.length===0||bytes.length>FILE_CHUNK)throw issue("PROTOCOL","Invalid file chunk.");
+    let s="";
+    for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    return btoa(s);
+  }
+  function unpackBytes(data,count) {
+    if(!Number.isSafeInteger(count)||count<1||count>FILE_CHUNK||typeof data!=="string"||data.length!==4*Math.ceil(count/3))throw issue("PROTOCOL","Invalid file chunk length.");
+    let decoded;try{decoded=atob(data);}catch{throw issue("PROTOCOL","Invalid file chunk encoding.");}
+    if(decoded.length!==count || btoa(decoded)!==data)throw issue("PROTOCOL","Invalid file chunk encoding.");
+    return Uint8Array.from(decoded,c=>c.charCodeAt(0));
+  }
+  const wire=Object.freeze({PORT,PICK,receiver,transmit,issue,FILE_PORT,FILE_CHUNK,FILE_LIMIT,packBytes,unpackBytes});
   Object.defineProperty(G,"RevWorkspaceWire",{value:wire,configurable:true});
-  if(typeof document==="undefined"||!G.chrome?.runtime?.id||!G.window||window!==window.top)return;
+  if(typeof document==="undefined"||!G.chrome?.runtime?.id||!G.window)return;
+  const inDropFrame=()=>window!==window.top && location.href===chrome.runtime.getURL?.("workspace-drop.html");
+  if(window!==window.top && !inDropFrame())return;
   function rpc(op,args=[],id=null,signal) {
     return new Promise((resolve,reject)=>{
       if(signal?.aborted){reject(issue("CANCELLED","Operation canceled."));return;}
@@ -57,6 +76,119 @@
       port.onDisconnect.addListener(()=>{const err=chrome.runtime.lastError;if(!settled)end(false,issue("INTERRUPTED",err?.message||"The workspace service restarted. Recheck the file before retrying."));});
       transmit(port,{op,id,args}).catch(e=>end(false,e));
     });
+  }
+  function plainCanvas() {
+    return location.origin==="https://excalidraw.com"&&location.pathname==="/"&&!location.search&&!location.hash;
+  }
+  // One outstanding request per port. Browser storage permission is rechecked
+  // by the service worker; a workspace switch never retargets an existing copy.
+  function fileLink(signal,mode="pdf") {
+    const allowed=mode==="import"?inDropFrame:plainCanvas;
+    if(signal?.aborted||!allowed())throw issue("CANCELLED","File operation canceled.");
+    const port=chrome.runtime.connect({name:FILE_PORT});let pending=null,closed=false;
+    const close=(err)=>{
+      if(closed)return;closed=true;signal?.removeEventListener("abort",abort);
+      if(pending){clearTimeout(pending.timer);pending.reject(err||issue("INTERRUPTED","File transfer ended."));pending=null;}
+      try{port.disconnect();}catch{}
+    };
+    const abort=()=>close(issue("CANCELLED","File operation canceled."));
+    signal?.addEventListener("abort",abort,{once:true});
+    port.onMessage.addListener(reply=>{
+      if(!pending)return close(issue("PROTOCOL","Unexpected file response."));
+      const job=pending;pending=null;clearTimeout(job.timer);
+      if(reply?.t==="error"){const e=issue(reply.error?.code||"IO",reply.error?.message||"File transfer failed.",reply.error?.details);job.reject(e);close(e);}
+      else job.resolve(reply);
+    });
+    port.onDisconnect.addListener(()=>{const err=chrome.runtime.lastError;close(issue("INTERRUPTED",err?.message||"File transfer interrupted. Recheck the destination before retrying."));});
+    function request(packet){
+      if(closed||signal?.aborted||!allowed())return Promise.reject(issue("CANCELLED","File transfer canceled."));
+      if(pending)return Promise.reject(issue("PROTOCOL","Another chunk is pending."));
+      return new Promise((resolve,reject)=>{
+        pending={resolve,reject,timer:setTimeout(()=>close(issue("TIMEOUT","The file transfer timed out. Check the destination before retrying.")),90000)};
+        try{port.postMessage(packet);}catch(e){close(e);}
+      });
+    }
+    return {request,close};
+  }
+  async function sendDroppedFile(ticket,file,signal,progress) {
+    const link=fileLink(signal,"import");
+    try{
+      const ack=await link.request({t:"begin",mode:"import",ticket,name:file.name,size:file.size});
+      if(ack?.t!=="ready")throw issue("PROTOCOL","File copy was not accepted.");
+      for(let offset=0;offset<file.size;){
+        const bytes=new Uint8Array(await file.slice(offset,offset+FILE_CHUNK).arrayBuffer());
+        if(bytes.length!==Math.min(FILE_CHUNK,file.size-offset))throw issue("CONFLICT","The dropped file changed during the transfer.");
+        const r=await link.request({t:"chunk",offset,data:packBytes(bytes)});
+        offset+=bytes.length;
+        if(r?.t!=="ack"||r.offset!==offset)throw issue("PROTOCOL","The copy did not acknowledge this chunk.");
+        progress(offset);
+      }
+      const result=await link.request({t:"finish"});
+      if(result?.t!=="done"||result.entry?.kind!=="file")throw issue("PROTOCOL","No completed file receipt.");
+      return result.entry;
+    }finally{link.close();}
+  }
+  async function receivePdf(id,path,signal) {
+    const link=fileLink(signal);
+    try{
+      const meta=await link.request({t:"begin",mode:"pdf",id,path});
+      if(meta?.t!=="ready"||!Number.isSafeInteger(meta.size)||meta.size<8||meta.size>FILE_LIMIT)throw issue("PROTOCOL","The PDF size was invalid.");
+      const result=new Uint8Array(meta.size);
+      for(let offset=0;offset<meta.size;){
+        const packet=await link.request({t:"pull",offset});
+        if(packet?.t!=="chunk"||packet.offset!==offset)throw issue("PROTOCOL","Out-of-order PDF data.");
+        const count=Math.min(FILE_CHUNK,meta.size-offset);
+        result.set(unpackBytes(packet.data,count),offset);offset+=count;
+      }
+      return result;
+    }finally{link.close();}
+  }
+  function captureFiles(event) {
+    if(!(event instanceof DragEvent)||event.type!=="drop"||!event.isTrusted||!inDropFrame())throw issue("PERMISSION","Drop files from your computer into this folder.");
+    const dt=event.dataTransfer;
+    if(!dt||!Array.from(dt.types||[]).includes("Files"))throw issue("INVALID_FILE","This is not a desktop file drop.");
+    const items=[],failed=[];let ignored=0,selected=0,total=0;
+    for(const item of Array.from(dt.items||[])){
+      if(item.kind!=="file"){ignored++;continue;}
+      const f=item.getAsFile();
+      if(!f){ignored++;continue;}
+      let entry=null,proof=null;
+      // A site can populate a page drag with File objects. Require the browser's
+      // native entry/handle as well as a trusted drop. Capture while the drag
+      // data store is readable (before the first await). Never traverse folders.
+      try{entry=item.webkitGetAsEntry?.();}catch{}
+      if(entry?.isDirectory){ignored++;continue;}
+      if(!entry?.isFile){
+        try{const h=item.getAsFileSystemHandle?.();if(h)proof=Promise.resolve(h).then(v=>v?.kind==="file",()=>false);}catch{}
+        if(!proof){ignored++;continue;}
+      }
+      if(++selected>DROP_LIMIT||!Number.isSafeInteger(f.size)||f.size>FILE_LIMIT||total+f.size>DROP_BYTES){
+        failed.push({name:f.name,code:"TOO_LARGE",message:"Drop up to 32 files, 64 MiB each and 256 MiB total."});continue;
+      }
+      total+=f.size;items.push({f,proof});
+    }
+    return {items,failed,ignored};
+  }
+  if(inDropFrame()){
+    const local=Object.freeze({
+      capture:captureFiles,
+      async upload(captured,ticket,{signal,onProgress}={}){
+        if(!inDropFrame()||!/^[a-f0-9]{64}$/.test(ticket))throw issue("PERMISSION","This file drop is not authorized.");
+        const result={imported:[],failed:captured.failed,ignored:captured.ignored};
+        for(const [i,{f,proof}] of captured.items.entries()){
+          if(signal?.aborted||!inDropFrame())throw issue("CANCELLED","File copy canceled. Files already copied were kept.");
+          if(proof && !await proof){result.ignored++;continue;}
+          try{
+            const progress=(copied)=>{try{onProgress?.({index:i,count:captured.items.length,copied,total:f.size});}catch{}};
+            progress(0);
+            result.imported.push(await sendDroppedFile(ticket,f,signal,progress));
+          }catch(e){result.failed.push({name:f.name,code:e.code||"IO",message:e.message||"Could not copy file."});}
+        }
+        return result;
+      },
+    });
+    Object.defineProperty(G,"RevWorkspaceDropFiles",{value:local});
+    return;
   }
   const pickerWatch=new Map();
   chrome.runtime.onMessage.addListener((message,sender)=>{
@@ -99,6 +231,10 @@
     }
     list(p=""){return rpc("list",[p],this.activeId);}
     search(q,options={}){const {signal,...rest}=options||{};return rpc("search",[q,{limit:rest.limit,dir:rest.dir}],this.activeId,signal);}
+    listEntries(p=""){return rpc("listEntries",[p],this.activeId);}
+    entryInfo(p){return rpc("entryInfo",[p],this.activeId);}
+    searchEntries(q,options={}){const {signal,limit,dir}=options||{};return rpc("searchEntries",[q,{limit,dir}],this.activeId,signal);}
+    readPdf(p,{signal}={}){return receivePdf(this.activeId,p,signal);}
     read(p){return rpc("read",[p],this.activeId);}
     save(p,scene,revision){return rpc("save",[p,scene,revision],this.activeId);}
     changed(p,rev){return rpc("changed",[p,rev],this.activeId);}

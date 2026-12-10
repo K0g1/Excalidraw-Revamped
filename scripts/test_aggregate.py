@@ -8,16 +8,18 @@ sp=spec_from_file_location('exr_aggregate',Path(__file__).with_name('aggregate-a
 class Evidence(unittest.TestCase):
     def setUp(self):
         t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.root=Path(t.name);self.git='a'*40;self.sha='b'*64
-        for name in [*mod.TRACKS,'components',*mod.FIT_TRACKS]:
-            folder=self.root/f'acceptance-{name}-{self.git}';folder.mkdir();checks=mod.COMPONENTS if name=='components' else mod.FIT_TRACKS[name] if name in mod.FIT_TRACKS else mod.COMMON|mod.TRACKS[name]
+        for name in [*mod.TRACKS,'components',*mod.FIT_TRACKS,*mod.PDF_TRACKS]:
+            folder=self.root/f'acceptance-{name}-{self.git}';folder.mkdir();checks=mod.COMPONENTS if name=='components' else mod.PDF_TRACKS[name] if name in mod.PDF_TRACKS else mod.FIT_TRACKS[name] if name in mod.FIT_TRACKS else mod.COMMON|mod.TRACKS[name]
             if name=='components':meta={'scope':'separate focused VM'}
             else:meta={'artifact_sha256':self.sha}
             if name=='fit-upgrade':meta['baseline_sha256']=mod.BASELINE_SHA256
+            if name in mod.PDF_TRACKS:meta['isolated_track']=name
+            if name=='pdf-upgrade':meta['baseline_sha256']=mod.PDF_BASELINE_SHA256
             (folder/'observations.json').write_text(json.dumps({'metadata':meta,'cases':{x:{'status':'pass'} for x in checks}}))
             (folder/'SHA256SUMS.txt').write_text(f'{self.sha}  excalidraw-revamped-v0.1.0.zip\n')
     def go(self):return mod.aggregate(self.root,self.git,self.sha)
     def test_all_unique_receipts_and_hashes_required(self):
-        self.assertTrue(self.go()['passed']);self.assertEqual(len(self.go()['tracks']),14)
+        self.assertTrue(self.go()['passed']);self.assertEqual(len(self.go()['tracks']),17)
         (self.root/f'acceptance-components-{self.git}'/'observations.json').unlink();self.assertFalse(self.go()['passed'])
     def test_missing_blocked_and_false_digests_do_not_pass(self):
         path=self.root/f'acceptance-split-{self.git}'/'observations.json';m=json.loads(path.read_text());m['cases']['split_fsa_independent_writes']['status']='blocked';m['cases'].pop('disk_autosave');m['metadata']['artifact_sha256']='c'*64;path.write_text(json.dumps(m))
@@ -30,6 +32,13 @@ class Evidence(unittest.TestCase):
     def test_component_vm_sidecar_checked_even_without_full_install_receipt(self):
         p=self.root/f'acceptance-components-{self.git}'/'SHA256SUMS.txt';p.write_text('bad')
         self.assertFalse(self.go()['passed'])
+    def test_pdf_wrong_track_missing_case_and_repacked_old_release_do_not_pass(self):
+        p=self.root/f'acceptance-pdf-upgrade-{self.git}'/'observations.json';d=json.loads(p.read_text())
+        d['metadata']['baseline_sha256']=mod.BASELINE_SHA256;d['metadata']['isolated_track']='pdf-files'
+        d['cases'].pop(next(iter(mod.PDF_TRACKS['pdf-upgrade'])));p.write_text(json.dumps(d))
+        r=self.go();self.assertFalse(r['passed']);problems=r['tracks']['pdf-upgrade']['problems']
+        self.assertTrue(any('v0.2.0' in m for m in problems));self.assertTrue(any('identity' in m for m in problems))
+        self.assertTrue(any('missing:' in m for m in problems))
     def test_fresh_fixture_or_changed_baseline_is_not_an_upgrade(self):
         p=self.root/f'acceptance-fit-upgrade-{self.git}'/'observations.json';d=json.loads(p.read_text())
         d['metadata']['baseline_sha256']='f'*64;p.write_text(json.dumps(d))

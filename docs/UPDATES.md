@@ -1,6 +1,6 @@
 # Update Excalidraw Revamped
 
-**If you have v0.1.0, start with the manual steps below.** The in-app update screen first ships in v0.2.0, so it cannot notify an installation that is still on v0.1.0.
+**If you have v0.1.0, start with the manual steps below.** There is no update screen in v0.1.0, so it cannot notify you about this release. Later builds include the optional in-app check below.
 
 ## Check the private GitHub releases
 
@@ -30,3 +30,5 @@ This GitHub beta is **not** a Chrome Web Store distribution. On a future Chrome-
 The apply button only acts on a newer package reported by Chrome, never on a viewed tag. It refuses to reload if an Excalidraw tab, registered workspace tab, split editor or workspace-access page is open, or if it cannot check safely. Save, close the indicated tabs yourself, then apply. If you navigated away from a registered workspace, close that tab too. Chrome installs its own package. Reopen the update screen and verify the installed version.
 
 References: [Chrome’s extension update lifecycle](https://developer.chrome.com/docs/extensions/develop/concepts/extensions-update-lifecycle), [the runtime API](https://developer.chrome.com/docs/extensions/reference/api/runtime#event-onUpdateAvailable), and [the temporary activeTab permission](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab).
+
+**Upgrading to the PDF viewer:** v0.3 uses the same unpacked-extension update procedure above. The source PDF stays in the workspace. A placed crop is saved as an ordinary embedded PNG, with no new board file format to migrate. To roll back, use the prior ZIP in the same extension folder and reload; earlier versions will not show the PDF pane or generic file imports.

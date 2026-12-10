@@ -15,6 +15,7 @@ import re
 import struct
 import sys
 import zipfile
+import pdf_vendor
 
 ROOT = Path(__file__).resolve().parents[1]
 EXT = ROOT / 'extension'
@@ -52,21 +53,27 @@ def validate(root: Path = EXT) -> Result:
     require(set(m.get('permissions', [])) == {'storage', 'activeTab'}, 'undeclared permission expansion or missing toolbar consent scope')
     require(not m.get('host_permissions') and not m.get('optional_host_permissions') and m.get('optional_permissions') == ['scripting'], 'unexpected host/optional scope or missing opt-in release-list capability')
     require(not any(k in m for k in ('externally_connectable','update_url','key')), 'no external messaging, update URL, or new install identity expected')
+    require(m.get('content_security_policy') == {"extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self' data: blob:"},
+            'extension page and worker network CSP must stay local')
     require(m.get('action') == {'default_title':'Excalidraw Revamped updates'}, 'unexpected toolbar action; only a user-invoked click is allowed')
     require(isinstance(m.get('description'), str) and 0 < len(m['description']) <= 132, 'invalid manifest description length')
     # Worker imports and the toolbar's extension page aren't referenced by a content script.
-    paths = {'manifest.json','update-core.js','update-worker.js','updates.html','updates-page.js','updates.css'}
+    paths = {'manifest.json','update-core.js','update-worker.js','updates.html','updates-page.js','updates.css','pdf-pane-auth.js','pdf-pane-geometry.mjs','pdf-pane.mjs','pdf-pane.css','workspace-drop-auth.js','workspace-drop-frame.js','workspace-drop.css'}
     scripts = m.get('content_scripts', [])
     require(isinstance(scripts, list) and len(scripts) >= 2, 'missing content scripts')
     for cs in scripts:
         require(cs.get('matches') == [HOST], 'content script access must be limited to the exact Excalidraw host')
         require(cs.get('world', 'ISOLATED') in {'MAIN', 'ISOLATED'}, 'unknown content script world')
-        require(not cs.get('match_about_blank') and not cs.get('match_origin_as_fallback'), 'unexpected fallback origins')
+        require(not cs.get('match_about_blank') and not cs.get('match_origin_as_fallback') and not cs.get('all_frames'), 'unexpected fallback origins')
         if cs.get('world') == 'MAIN':
             require(cs.get('js') == ['editor-vendor/fit-metrics.js','editor-fit.js','editor-core.js', 'editor-main.js'] and not cs.get('css'), 'only the editor geometry and bridge run in MAIN')
         paths.update(cs.get('js', [])); paths.update(cs.get('css', []))
+    work=[cs for cs in scripts if 'app.js' in cs.get('js', [])]
+    require(len(work)==1 and work[0].get('world','ISOLATED')=='ISOLATED' and
+            work[0]['js'][-4:]==['editor-crop.js','pdf-pane-client.js','workspace-drop-client.js','app.js'],
+            'PDF crop broker and UI must run only in the isolated gesture controller')
     exposed=m.get('web_accessible_resources', [])
-    require(len(exposed)==1 and exposed[0].get('resources')==['editor-pane.html'], 'only the split editor may be web-accessible')
+    require(len(exposed)==1 and exposed[0].get('resources')==['editor-pane.html','pdf-pane.html','workspace-drop.html'], 'only the split editor, PDF pane and private file-drop frame may be web-accessible')
     require(m.get('background')=={'service_worker':'workspace-worker.js'}, 'unexpected background worker')
     for resource in exposed:
         require(resource.get('matches') == [HOST] and not resource.get('extension_ids'), 'web-accessible resource exposed to another site/extension')
@@ -83,6 +90,10 @@ def validate(root: Path = EXT) -> Result:
         fp = root / p
         require(fp.is_file() and not fp.is_symlink(), f'missing regular package file: {p}')
     payload = []
+    try:
+        pdf_files, pdf_hashes = pdf_vendor.index(root / 'pdf-renderer-assets')
+    except (OSError,ValueError) as exc:
+        raise InvalidPackage(str(exc)) from exc
     allowed_extensions = {'.js','.mjs','.css','.html','.json','.png','.svg','.woff2','.woff','.ttf','.txt','.wasm','.gif','.webp','.jpg','.jpeg','.ico'}
     for fp in sorted(root.rglob('*')):
         rel = fp.relative_to(root).as_posix()
@@ -90,14 +101,22 @@ def validate(root: Path = EXT) -> Result:
         require(not any(s.startswith('.') or s.lower() in {'node_modules','__pycache__'} for s in fp.relative_to(root).parts), f'unexpected hidden/build path in extension: {rel}')
         if fp.is_dir():
             continue
-        require(fp.is_file() and fp.suffix.lower() in allowed_extensions, f'unexpected file in extension: {rel}')
+        require(fp.is_file() and (fp.suffix.lower() in allowed_extensions or rel in pdf_files), f'unexpected file in extension: {rel}')
         data = fp.read_bytes(); require(bool(data), f'empty package file: {rel}')
+        try:
+            pdf_vendor.validate_file(rel, data, pdf_hashes)
+        except ValueError as exc:
+            raise InvalidPackage(str(exc)) from exc
         if fp.suffix == '.html':
             parser=PageAssets();parser.feed(data.decode('utf-8'))
             for url in parser.urls:
                 require(isinstance(url,str) and url and ':' not in url and not url.startswith(('/', '.')) and '..' not in PurePosixPath(url).parts and '\\' not in url, f'remote code or unsafe local resource: {rel}')
                 ref=fp.parent/url
                 require(ref.is_file() and not ref.is_symlink(),f'missing HTML dependency: {rel} -> {url}')
+            if rel=='workspace-drop.html':
+                require(parser.scripts == ['workspace.js','workspace-drop-frame.js'], 'private file-drop frame may only load its local entries')
+            if rel=='pdf-pane.html':
+                require(parser.scripts == ['pdf-pane.mjs'], 'the PDF frame may only load its local entry point')
             if rel=='editor-pane.html':
                 for module in ('editor-vendor/fit-metrics.js','editor-fit.js','editor-core.js'):
                     require(parser.scripts.count(module)==1, 'split editor is missing or duplicating a geometry/bridge script')

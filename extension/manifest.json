@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Excalidraw Revamped",
   "short_name": "Revamped",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A keyboard-first workspace for local .excalidraw files, inside the Excalidraw editor you already use.",
   "minimum_chrome_version": "120",
   "homepage_url": "https://github.com/K0g1/Excalidraw-Revamped",
@@ -19,6 +19,9 @@
   "optional_permissions": [
     "scripting"
   ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self' data: blob:"
+  },
   "action": {
     "default_title": "Excalidraw Revamped updates"
   },
@@ -57,6 +60,9 @@
         "workspace.js",
         "keyboard.js",
         "ui-theme.js",
+        "editor-crop.js",
+        "pdf-pane-client.js",
+        "workspace-drop-client.js",
         "app.js"
       ],
       "run_at": "document_idle",
@@ -69,7 +75,9 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "editor-pane.html"
+        "editor-pane.html",
+        "pdf-pane.html",
+        "workspace-drop.html"
       ],
       "matches": [
         "https://excalidraw.com/*"

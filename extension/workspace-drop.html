@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Private file drop</title>
+<link rel="stylesheet" href="workspace-drop.css">
+</head>
+<body>
+<div id="drop-zone" tabindex="0" role="group" aria-label="Private desktop file drop" aria-describedby="drop-destination" aria-disabled="true">
+  <div id="drop-name">Drop files here</div>
+  <div id="drop-destination">Preparing private import…</div>
+</div>
+<div id="drop-status" role="status" aria-live="polite"></div>
+<script src="workspace.js"></script><script src="workspace-drop-frame.js"></script>
+</body>
+</html>

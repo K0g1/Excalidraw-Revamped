@@ -2,7 +2,7 @@
 "use strict";
 importScripts("workspace-core.js","workspace.js");
 const {Manager,Database,translate,fault}=globalThis.RevWorkspaceCore;
-const {PORT,PICK,receiver,transmit}=globalThis.RevWorkspaceWire;
+const {PORT,PICK,receiver,transmit,FILE_PORT,FILE_CHUNK,FILE_LIMIT,packBytes,unpackBytes}=globalThis.RevWorkspaceWire;
 const PAGE=chrome.runtime.getURL("workspace-picker.html");
 const EXPIRY=15*60*1000;
 const COMPANION_KEY="revamped-access-companion-v1";
@@ -78,7 +78,7 @@ async function beginPick(db,source,id,args){
   startingPicker=true;
   try{return await startPicker(db,source,id,args);}finally{startingPicker=false;}
 }
-const actions=new Set(["workspaces","list","search","read","save","changed","createFile","createFolder","rename","move","duplicate","remove","saveCopy","listTrash","restore","getMeta","setMeta"]);
+const actions=new Set(["workspaces","list","listEntries","entryInfo","search","searchEntries","read","save","changed","createFile","createFolder","rename","move","duplicate","remove","saveCopy","listTrash","restore","getMeta","setMeta"]);
 let sessionPromise;
 function browserSession(){
   if(!sessionPromise)sessionPromise=(async()=>{
@@ -119,10 +119,92 @@ async function handle(source,packet,abort) {
     return manager.clearDraft(args[0],args[1],actor,live);
   }
   if(!actions.has(op))throw fault("UNSUPPORTED","Unknown workspace operation.");
-  if(op==="search"){return manager.search(args[0],{limit:args[1]?.limit,dir:args[1]?.dir,signal:abort.signal});}
+  if(op==="search"||op==="searchEntries"){return manager[op](args[0],{limit:args[1]?.limit,dir:args[1]?.dir,signal:abort.signal});}
   return manager[op](...args);
 }
+// The binary channel is a closed protocol, distinct from the legacy scene RPC.
+// Import: one well-sized native file, in fixed-size packets, committed only after
+// a complete transfer. PDF: a read-only File snapshot pulled on demand. There is
+// no general arbitrary-file read, directory-handle export, network or page port.
+let fileSessions=0,reservedFileBytes=0;
+function fileConnection(port){
+  const fromDrop=RevDropAuthority.isFrame(port.sender),fromSite=trustedSite(port.sender);
+  if((!fromDrop&&!fromSite)||fileSessions>=8){port.disconnect();return;}
+  fileSessions++;
+  let state="new",manager=null,info=null,snapshot=null,parts=[],offset=0,lease=0;
+  let dead=false,releasePending=false,released=false,inFlight=false,timer;
+  const abort=new AbortController();
+  const release=()=>{
+    if(released)return;
+    if(inFlight){releasePending=true;return;}
+    released=true;fileSessions--;reservedFileBytes-=lease;
+    lease=0;parts=[];snapshot=null;manager=null;
+  };
+  const stop=()=>{
+    if(dead)return;dead=true;clearTimeout(timer);abort.abort();release();
+  };
+  const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>{stop();try{port.disconnect();}catch{}},90000);};
+  const send=packet=>{if(!dead)port.postMessage(packet);};
+  const invalid=()=>fault("PROTOCOL","Invalid or out-of-order file transfer.");
+  const terminal=()=>{state="terminal";release();};
+  port.onDisconnect.addListener(stop);arm();
+  async function step(p){
+    if(!p||typeof p!=="object")throw invalid();
+    if(state==="new"){
+      if(p.t!=="begin")throw invalid();
+      // No import reads from the hosted editor. The importer ticket fixes
+      // workspace and folder; the frame cannot redirect the write.
+      if(p.mode==="import"&&fromDrop){
+        const target=RevDropAuthority.authorize(port.sender,p.ticket,p.size);
+        if(!target||p.dir!==undefined||p.id!==undefined)throw fault("PERMISSION","This private drop has expired or is not authorized.");
+        manager=await Manager.open(await database(),target.id);
+        if(!manager.activeId)throw fault("NO_WORKSPACE","Select an available workspace folder.");
+        await manager.checkImport(target.dir,p.name,p.size);
+        if(reservedFileBytes+p.size>2*FILE_LIMIT)throw fault("BUSY","Large file copies are in progress. Try again after they finish.");
+        lease=p.size;reservedFileBytes+=lease;
+        info={dir:target.dir,name:p.name,size:p.size};state="import";
+        send({t:"ready"});return;
+      }
+      if(!fromSite||p.mode!=="pdf"||!knownId(p.id))throw fault("PERMISSION","Open a PDF from the local workspace explorer.");
+      manager=await Manager.open(await database(),p.id);
+      if(!manager.activeId)throw fault("NO_WORKSPACE","Select an available workspace folder.");
+      snapshot=await manager.pdfSnapshot(p.path);state="pdf";
+      send({t:"ready",size:snapshot.size});return;
+    }
+    if(state==="import" && p.t==="chunk"){
+      if(p.offset!==offset||offset>=info.size)throw invalid();
+      const size=Math.min(FILE_CHUNK,info.size-offset);
+      parts.push(unpackBytes(p.data,size));offset+=size;
+      send({t:"ack",offset});return;
+    }
+    if(state==="import" && p.t==="finish"){
+      if(offset!==info.size)throw invalid();
+      const blob=new Blob(parts);parts=[];
+      const entry=await manager.importFile(info.dir,info.name,blob,abort.signal);
+      terminal();send({t:"done",entry});return;
+    }
+    if(state==="pdf" && p.t==="pull"){
+      if(p.offset!==offset||offset>=snapshot.size)throw invalid();
+      await manager.allowed(); // a revoked permission stops subsequent reads
+      const n=Math.min(FILE_CHUNK,snapshot.size-offset);
+      const data=new Uint8Array(await snapshot.slice(offset,offset+n).arrayBuffer());
+      if(data.byteLength!==n)throw fault("CONFLICT","The PDF changed on disk. Open it again.");
+      const start=offset;offset+=n;
+      if(offset===snapshot.size)terminal();
+      send({t:"chunk",offset:start,data:packBytes(data)});return;
+    }
+    throw invalid();
+  }
+  port.onMessage.addListener(p=>{
+    if(dead)return;
+    if(inFlight||state==="terminal"){stop();try{port.disconnect();}catch{}return;}
+    inFlight=true;arm();
+    void step(p).catch(e=>{terminal();try{send({t:"error",error:packed(e)});}catch{stop();}})
+      .finally(()=>{inFlight=false;if(releasePending)release();});
+  });
+}
 chrome.runtime.onConnect.addListener(port=>{
+  if(port.name===FILE_PORT){fileConnection(port);return;}
   if(port.name!==PORT)return;
   if(!trustedSite(port.sender)){port.disconnect();return;}
   let alive=true;const abort=new AbortController();
@@ -174,3 +256,5 @@ chrome.tabs.onRemoved.addListener(tabId=>{
   })().catch(()=>{});
 });
 importScripts("update-core.js","update-worker.js");
+
+importScripts("pdf-pane-auth.js","workspace-drop-auth.js");

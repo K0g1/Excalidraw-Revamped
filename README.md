@@ -28,6 +28,7 @@ No Node.js, Excalidraw account, or API key is needed to use a release ZIP. A pri
 - **On the canvas:** use keyboard commands to select, create, connect, and move between elements. Open the in-app shortcut reference to see the current bindings.
 - **Around a label:** select a shape with bound text and press **Alt+Shift+E** on Windows or **Option+Shift+E** on Mac. The edges move to fit the words; the font size stays the same. [Fit settings and examples →](docs/USER-GUIDE.md#fit-a-shape-to-its-text)
 - **Beside the canvas:** keep nested diagrams in a local folder and open boards from the collapsible file explorer. Switch documents without losing your place.
+- **Beside a PDF:** box a figure on the right, adjust the corners, then drag it onto the whiteboard as an embedded image. Select an explorer folder, then drop a PDF or another file onto its private drop area. [PDF and file-drop guide →](docs/PDF-WORKSPACE.md)
 - **On disk:** saves go back to the selected folder. Chrome asks for access; the extension does not ask you to sign into a sync service.
 
 You can [download a small sample board](docs/examples/field-notes.excalidraw) and put it in your test folder. GitHub’s file viewer has a **Download raw file** button.

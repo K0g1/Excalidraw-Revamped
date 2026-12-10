@@ -6,6 +6,10 @@
   const TRASH = ".excalidraw-revamped-trash";
   const MARK = "revamped-recycle-v1.json";
   const BOARD = /\.excalidraw$/i;
+  const PDF = /\.pdf$/i;
+  // A single attachment is bounded both here (at the disk boundary) and on the
+  // transport. The extension never executes or tries to preview arbitrary files.
+  const MAX_ATTACHMENT_BYTES = 64 * 1024 * 1024;
   const SEP = "/";
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   const memoryLocks = new Map();
@@ -60,6 +64,29 @@
   const leaf = p => p.slice(p.lastIndexOf(SEP) + 1);
   const dir = p => p.includes(SEP) ? p.slice(0, p.lastIndexOf(SEP)) : "";
   const record = (p,kind) => ({ path:p, name:leaf(p), kind });
+  function attachmentRecord(p,kind) {
+    return {...record(p,kind),fileType:kind==="directory"?"folder":BOARD.test(p)?"board":PDF.test(p)?"pdf":"other"};
+  }
+  function sizeLimit(size) {
+    if (!Number.isSafeInteger(size) || size<0) throw fault("INVALID_FILE","Invalid file size.");
+    if (size>MAX_ATTACHMENT_BYTES) throw fault("TOO_LARGE","Files larger than 64 MiB cannot be imported or opened here.");
+  }
+  async function importName(d,name) {
+    // Preserve arbitrary extensions, including their original spelling. Use the
+    // volume's own lookup (not our text casing rules) for collision detection.
+    if (!await find(d,name)) return name;
+    const dot=name.lastIndexOf("."), stem=dot>0?name.slice(0,dot):name, ext=dot>0?name.slice(dot):"";
+    const utf8=new TextEncoder();
+    for(let n=2;n<=10000;n++){
+      const suffix=" ("+n+")"+ext;
+      let prefix=stem;
+      // File systems commonly limit names to 255 encoded bytes, not characters.
+      while(prefix && utf8.encode(prefix+suffix).length>255) prefix=Array.from(prefix).slice(0,-1).join("");
+      if(!prefix) throw fault("INVALID_PATH","The filename is too long for a numbered copy.");
+      const candidate=part(prefix+suffix); if(!await find(d,candidate))return candidate;
+    }
+    throw fault("EXISTS","Too many copies already have that name.");
+  }
   const boardPath = (p) => { path(p); if (!BOARD.test(p)) throw fault("UNSUPPORTED", "Only .excalidraw boards can be opened or changed."); return p; };
   const namedBoard = (p) => path(BOARD.test(path(p)) ? p : p + ".excalidraw");
   const blankScene = () => ({ type:"excalidraw", version:2, source:"https://excalidraw.com", elements:[], appState:{ viewBackgroundColor:"#ffffff" }, files:{} });
@@ -126,12 +153,16 @@
       if (!done) { try { await stream.abort(); } catch { /* original error is authoritative */ } }
     }
   }
-  async function newFile(parent, name, blob) {
+  async function newFile(parent, name, blob, preClose) {
     if (await find(parent,name)) throw existsError(name);
     // The native picker API has no O_EXCL. Use an origin-wide lock (outer caller), and
     // never truncate a nonempty file that appeared after the existence check.
     const f = await parent.getFileHandle(name,{create:true});
-    const check = async () => { if ((await f.getFile()).size !== 0) throw existsError(name); };
+    const check = async () => {
+      if(preClose)await preClose(f);
+      const current=await find(parent,name);
+      if (!current || current.kind!=="file" || !await f.isSameEntry(current) || (await f.getFile()).size!==0) throw existsError(name);
+    };
     try {await writeBlob(f,blob,check);}
     catch(e) {
       const error=translate(e);
@@ -227,36 +258,94 @@
       if (p) await checkContained(root,h,p);
       return h;
     }
-    async entry(p) {
+    async inspectHandle(p) {
       path(p); const parent=await this.folder(dir(p)), h=await find(parent,leaf(p));
       if (!h) throw fault("NOT_FOUND","This entry no longer exists.");
-      await checkContained(this.root(),h,p); if(h.kind==="file") boardPath(p);
+      await checkContained(this.root(),h,p);
       return {parent,h};
     }
-    async list(p="",signal) {
+    async entry(p){
+      const resolved=await this.inspectHandle(p);
+      if(resolved.h.kind==="file") boardPath(p); // old write/move/trash surface stays board-only
+      return resolved;
+    }
+    async entryInfo(p) {
+      await this.allowed(); if(p==="")return {path:"",name:this.activeName,kind:"directory",fileType:"folder"};
+      const {h}=await this.inspectHandle(p);return attachmentRecord(p,h.kind);
+    }
+    // Same handle/containment checks as the board path, but no reading arbitrary
+    // blobs or passing handles to the content script. Only an explicit PDF open
+    // may request a non-board's bytes.
+    async pdfSnapshot(p) {
+      if(!PDF.test(path(p))) throw fault("UNSUPPORTED","Choose a PDF to open it in the viewer.");
+      await this.allowed(); const {h}=await this.inspectHandle(p);
+      if(h.kind!=="file") throw fault("WRONG_KIND","Select a PDF file, not a folder.");
+      const file=await h.getFile();sizeLimit(file.size);
+      const header=await file.slice(0,10).text();
+      if(!/^%PDF-\d\.\d/.test(header))throw fault("INVALID_PDF","This file does not start with a valid PDF header.");
+      return file;
+    }
+    async checkImport(dest,name,size) {
+      path(dest,true);part(name);path(join(dest,name));sizeLimit(size);
+      await this.allowed(true);return this.folder(dest);
+    }
+    async importFile(dest,name,blob,signal) {
+      if(!(blob instanceof Blob))throw fault("INVALID_FILE","Expected file bytes from a desktop drop.");
+      const guard=()=>{if(signal?.aborted)throw fault("CANCELLED","File transfer canceled.");};
+      guard();await this.checkImport(dest,name,blob.size);
+      return underLock(this.activeId,async()=>{
+        guard();const d=await this.checkImport(dest,name,blob.size),newName=await importName(d,name);
+        path(join(dest,newName));guard();
+        const live=async(handle)=>{
+          guard();const current=await this.checkImport(dest,newName,blob.size);
+          if(!await d.isSameEntry(current))throw fault("CONFLICT","The destination folder changed during the copy.");
+          await checkContained(this.root(),handle,join(dest,newName));
+        };
+        const written=await newFile(d,newName,blob,live);
+        await checkContained(this.root(),written,join(dest,newName));
+        // Confirm actual on-disk bytes without holding two full copies in JS
+        // memory or interpreting the source. Never delete a concurrently edited
+        // destination, even if verification fails.
+        const actual=await written.getFile(), conflict=()=>fault("CONFLICT","The copied file changed on disk. Check the destination before retrying.");
+        if(actual.size!==blob.size)throw conflict();
+        for(let i=0;i<blob.size;i+=256*1024){
+          guard();
+          const end=Math.min(blob.size,i+256*1024);
+          const [a,b]=await Promise.all([blob.slice(i,end).arrayBuffer(),actual.slice(i,end).arrayBuffer()]);
+          const expected=new Uint8Array(a),found=new Uint8Array(b);
+          if(expected.length!==found.length||expected.some((v,n)=>v!==found[n]))throw conflict();
+        }
+        return attachmentRecord(join(dest,newName),"file");
+      });
+    }
+    list(p="",signal){return this.scanNames(p,signal,false);}
+    listEntries(p="",signal){return this.scanNames(p,signal,true);}
+    async scanNames(p,signal,allFiles) {
       await this.allowed(); const d=await this.folder(p), result=[];let count=0;
       for await (const [name,h] of d.entries()) {
         if(++count%64===0 && signal?.aborted)throw fault("CANCELLED","Search canceled.");
-        if (name.startsWith(".") || (h.kind==="file" && !BOARD.test(name))) continue;
+        if (name.startsWith(".") || (!allFiles && h.kind==="file" && !BOARD.test(name))) continue;
         try {part(name);} catch {continue;}
-        result.push(record(join(p,name),h.kind));
+        result.push((allFiles?attachmentRecord:record)(join(p,name),h.kind));
       }
       return result.sort((a,b)=>(a.kind!==b.kind ? (a.kind==="directory"?-1:1) : collator.compare(a.name,b.name)));
     }
-    async search(query,opts={}) {
+    search(query,opts={}){return this.searchNames(query,opts,false);}
+    searchEntries(query,opts={}){return this.searchNames(query,opts,true);}
+    async searchNames(query,opts,allFiles) {
       if(typeof query!=="string" || query.length>1024) throw fault("INVALID_PATH","Enter a shorter search.");
       const needle=query.trim().toLocaleLowerCase(); if(!needle) return [];
       if(opts.signal?.aborted)throw fault("CANCELLED","Search canceled.");
       await this.allowed();
       const limit=Math.min(10000,Math.max(1,Number(opts.limit)||250)),base=path(opts.dir||"",true),id=this.activeId;
-      const key=JSON.stringify([id,base]),existing=searchIndex.get(key),start=Date.now(),generation=generations.get(id)||0;
+      const key=JSON.stringify([id,base,allFiles]),existing=searchIndex.get(key),start=Date.now(),generation=generations.get(id)||0;
       const match=(rows)=>{const result=[];for(const r of rows)if(r.path.toLocaleLowerCase().includes(needle)){result.push(r);if(result.length>=limit)break;}return result;};
       if(existing && existing.expires>start)return match(existing.rows);
       const todo=[base],rows=[],first=[];let cacheable=true;
       for (let ix=0;ix<todo.length;ix++) {
         if (opts.signal?.aborted) throw fault("CANCELLED","Search canceled.");
         let entries;
-        try { entries=await this.list(todo[ix],opts.signal); } catch(e) {
+        try { entries=await this.scanNames(todo[ix],opts.signal,allFiles); } catch(e) {
           if(ix>0 && (e.name==="NotFoundError"||e.code==="NOT_FOUND")) continue; throw e;
         }
         for (const e of entries) {
@@ -513,5 +602,5 @@
     async getMeta(k,fallback=null){const value=await this.db.get("meta",this.metaKey(k));return value===undefined?fallback:value;}
     async setMeta(k,v){const text=JSON.stringify(v);if(typeof text!=="string"||text.length>500000)throw fault("TOO_LARGE","Workspace settings are too large.");await this.db.put("meta",this.metaKey(k),v);return true;}
   }
-  Object.defineProperty(G,"RevWorkspaceCore",{value:Object.freeze({Manager,Database,translate,fault,blankScene,TRASH,MAX_BOARD_BYTES}),configurable:true});
+  Object.defineProperty(G,"RevWorkspaceCore",{value:Object.freeze({Manager,Database,translate,fault,blankScene,TRASH,MAX_BOARD_BYTES,MAX_ATTACHMENT_BYTES}),configurable:true});
 })();
