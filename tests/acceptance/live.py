@@ -236,9 +236,23 @@ def run(args):
                         pg.wait_for_timeout(60)
                     companion=eventually(find_keeper,7);assert companion.get_by_role('button',name='Return to Excalidraw').count()==1
                     info['retained_extension_documents']=[Path(urlsplit(t.url).path).name for t in c.pages if t.url.startswith('chrome-extension://')]
-                    info['keeper_title']=companion.title();info['source_visible_and_keeper_in_background']=pg.evaluate("document.visibilityState==='visible'") and companion.evaluate("document.visibilityState==='hidden'")
-                    assert info['source_visible_and_keeper_in_background'],'Permission companion should return focus to the drawing'
-                    info['original_document_focus']=pg.evaluate('document.hasFocus()')
+                    info['keeper_title']=companion.title()
+                    def source_focus():
+                        # A headed, instrumented Chrome can report both renderers
+                        # 'visible'. Tab selection and the window manager, not
+                        # this hint, govern what is really frontmost.
+                        def settled():
+                            z=companion.evaluate('''async()=>{const self=await chrome.tabs.getCurrent();const wins=await chrome.tabs.query({windowId:self.windowId});const chosen=await chrome.tabs.query({active:true,lastFocusedWindow:true});const active=chosen[0];return {hasCurrent:!!self,hasSingleActive:chosen.length===1,sameWindow:active?.windowId===self.windowId,keeperIsActive:active?.id===self.id,tabCount:wins.length,activeUrlIsSource:active?.url?new URL(active.url).origin==="https://excalidraw.com":null};}''')
+                            os_title=x_active().get('title','');two=len(c.pages)==2 and {urlsplit(t.url).scheme for t in c.pages}=={'https','chrome-extension'}
+                            z.update(systemWindowIsSource=os_title.startswith(pg.title()+' - '),exactTwoKnownTestPages=two)
+                            info['native_foreground_observation']=z
+                            if z['hasCurrent'] and z['hasSingleActive'] and z['sameWindow'] and not z['keeperIsActive'] and z['tabCount']==2 and two and z['activeUrlIsSource'] is not False and z['systemWindowIsSource']:return z
+                        pos=eventually(settled,8);pos['sourceRendererVisibility']=pg.evaluate('document.visibilityState');pos['companionRendererVisibility']=companion.evaluate('document.visibilityState');return pos
+                    # This checks the true automatic behavior BEFORE activating anything.
+                    # Even a genuine focus defect must not hide disk safety outcomes.
+                    returned=report.run('automatic_return_to_drawing_'+which.name,source_focus)
+                    if not returned:
+                        pg.bring_to_front();info['explicit_test_focus_recovery']=True
                 return {'expected_filename':expected+'.excalidraw','synthetic_directory_name':which.name,'chooser':info}
             if not report.run('real_extension_origin_folder_picker',select):
                 report.runtime['picker_diagnostics']={'page_surfaces':[(urlsplit(t.url).scheme,Path(urlsplit(t.url).path).name) for t in c.pages], 'host_status_labels':ax.names(['status','alert'])[:5]};report.flush()

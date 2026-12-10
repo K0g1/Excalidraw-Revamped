@@ -69,7 +69,6 @@ tests/acceptance/README.md
 tests/acceptance/live.py
 tests/acceptance/gestures.py
 tests/acceptance/native_component.py
-tests/acceptance/native_prompt.py
 tests/acceptance/native_file_consent.py
 tests/acceptance/visual_component.py
 tests/editor-live.py
