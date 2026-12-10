@@ -2,7 +2,7 @@
 
 **Keep your boards in a folder, not a pile of browser tabs.** Revamped adds a local file explorer and keyboard navigation to [excalidraw.com](https://excalidraw.com/). Your drawings are ordinary `.excalidraw` files, so you can open them in the original editor without this extension.
 
-[Download v0.1.0 beta](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.1.0) · [User guide](docs/USER-GUIDE.md) · [Keyboard reference](docs/shortcut-reference.md) · [Privacy](docs/PRIVACY.md)
+[Download v0.1.0 beta](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.1.0) · [User guide](docs/USER-GUIDE.md) · [Windows shortcuts](docs/SHORTCUTS-WINDOWS.md) · [Mac shortcuts](docs/SHORTCUTS-MAC.md) · [Privacy](docs/PRIVACY.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/workspace-dark.png">
@@ -36,7 +36,7 @@ You can [download a small sample board](docs/examples/field-notes.excalidraw) an
 | | |
 | :--- | :--- |
 | [Start here](docs/USER-GUIDE.md) | Install the extension, connect a folder, and recover from a save problem. |
-| [Shortcut reference](docs/shortcut-reference.md) | Defaults, focus contexts, and where a browser or host shortcut takes precedence. |
+| [Windows shortcuts](docs/SHORTCUTS-WINDOWS.md) · [Mac shortcuts](docs/SHORTCUTS-MAC.md) | Default keys, focus contexts, and where a browser or host shortcut takes precedence. |
 | [Privacy and permissions](docs/PRIVACY.md) | What can read a board, where files live, and how to remove local access. |
 | [Build and verify](docs/DEVELOPMENT.md) | Runtime structure, local checks, reproducible ZIPs, and release verification. |
 | [Release history](https://github.com/K0g1/Excalidraw-Revamped/releases) | Installable archives, checksums, and notes for each version. |

@@ -25,7 +25,7 @@ The included [Field notes sample](examples/field-notes.excalidraw) is a disposab
 
 The sidebar is the file explorer for the current local folder. If it is collapsed, use **Workspace** to bring it back. Opening a board shows it in a tab. Open another board for a split rather than trying to edit the same file on both sides: keeping two write targets for one file would invite conflicts.
 
-Use the [shortcut reference](shortcut-reference.md) for the actual defaults, not a generic Excalidraw shortcut list. The location of keyboard focus matters. If you are typing into an element, a search field, or a rename dialog, ordinary typing belongs there, not to a board command. Exit text entry before trying a spatial command.
+Use the [Windows shortcuts](SHORTCUTS-WINDOWS.md) or [Mac shortcuts](SHORTCUTS-MAC.md) for Revamped’s actual defaults. The location of keyboard focus matters. If you are typing into an element, a search field, or a rename dialog, ordinary typing belongs there, not to a board command. Exit text entry before trying a spatial command.
 
 ### Organize boards without a mouse
 
@@ -41,11 +41,11 @@ Use the [shortcut reference](shortcut-reference.md) for the actual defaults, not
 
 ### Work side by side
 
-Open one board, then use **Split view** to pick a different board for the second pane. Focus the pane before editing. Drag the center divider to resize the panes; when the separator has keyboard focus, use its arrow keys. To switch panes from a canvas, the default is **Alt+Shift+P** (Option+Shift+P on a Mac). The two panes keep separate documents and save states. To rearrange a tab without dragging, focus it, open its context menu with Shift+F10, and choose **Move tab left** or **Move tab right**. **Pin tab** marks it for reuse rather than moving the file on disk.
+Open one board, then use **Split view** to pick a different board for the second pane. Focus the pane before editing. Drag the center divider to resize the panes; when the separator has keyboard focus, use its arrow keys. To switch panes from a canvas, the default is **Alt + Shift + P** on Windows/Linux or **Option + Shift + P** on Mac. The two panes keep separate documents and save states. To rearrange a tab without dragging, focus it, open its context menu with Shift+F10, and choose **Move tab left** or **Move tab right**. **Pin tab** marks it for reuse rather than moving the file on disk.
 
 ### Move through a diagram and customize the keys
 
-On an open board, **Alt+Enter** focuses the first visible element. **Alt+Arrow** navigates spatially; **Cmd+Arrow** on macOS or **Ctrl+Arrow** on Windows/Linux creates a connected shape. Hold two perpendicular move arrows together for a diagonal. These are canvas commands, not text-editing commands; click or focus the drawing first. Some browser or OS shortcuts cannot be intercepted. Native clipboard and file-picker commands that require a trusted browser gesture are labeled read-only: use their native keys or the native menu instead of trying to reassign them. [Command-by-command coverage](keyboard-coverage.csv) distinguishes documented mappings from host and browser limitations.
+On an open board, **Alt + Enter** on Windows/Linux or **Option + Return** on Mac focuses the first visible element. Hold **Alt** (Windows/Linux) or **Option** (Mac) with an arrow to navigate. Hold **Ctrl** (Windows/Linux) or **Command** (Mac) with an arrow to create a connected shape. Hold two perpendicular move arrows together for a diagonal. These are canvas commands, not text-editing commands; click or focus the drawing first. Some browser or OS shortcuts cannot be intercepted. Native clipboard and file-picker commands that require a trusted browser gesture are labeled read-only: use their native keys or the native menu instead of trying to reassign them. [Command-by-command coverage](keyboard-coverage.csv) distinguishes documented mappings from host and browser limitations.
 
 Go to **Settings → Customize shortcuts** and search for a command. Activate its current binding, press the replacement combination, then read the conflict message if another command uses it. Escape cancels recording. You can also type a chord or clear the assigned shortcut in the binding editor. Reset an individual binding or use **Restore all defaults** for shortcuts and movement settings together. In **Settings**, tune move/resize increments, fine/coarse modifiers, hold delay, speed, acceleration, and transition duration. Turn off **Animate navigation** if you prefer immediate jumps.
 

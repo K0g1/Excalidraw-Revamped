@@ -1,0 +1,268 @@
+# Keyboard shortcuts for Mac
+
+Defaults for Excalidraw Revamped v0.1.0. [Windows reference](SHORTCUTS-WINDOWS.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md#working-beta-v010)
+
+**Command palette:** `Command + K` · **Keyboard settings:** `Command + /` · **Open a board:** `Command + Option + O`
+
+The defaults use **Command (⌘)** and **Option (⌥)**. They do not substitute Control for Command. **Return** is the key Chrome also calls Enter. **Delete (⌫)** means backspace on Apple keyboards; **Forward Delete** is the separate forward-delete key, or `Fn + Delete` on a compact keyboard. If your top row controls media or brightness, you may need Fn or Globe to send F2, F8 or F10. On compact Apple keyboards, Fn plus Up/Down sends Page Up/Page Down, and Fn plus Left/Right sends Home/End. These are [macOS key combinations](https://support.apple.com/en-us/102650), not extra Revamped bindings.
+
+## Start here
+
+1. Focus a board and press `Command + Return` to create a shape. Press `Return` to edit its label. Finish editing with `Esc` or `Command + Return`.
+
+2. Press `Command + →` to add a connected shape on the right. Use `Command + Return` for a separate shape without an arrow.
+
+3. Press `Option + Return` to focus the first visible element. `Option + N` and `Option + P` move through the drawing. `Option + F` follows an outgoing connection through the arrow to its destination; `Option + A` follows it back.
+
+4. To connect two existing shapes, focus the first and press `Option + M`. Focus and mark the second the same way, then press `Option + K`. The arrow points from the first mark to the second.
+
+The dashed outline is keyboard focus. Marks are a separate, ordered selection. In select mode (`Option + Shift + M`), navigation adds each target to the marks. Leave text fields and dialogs before using canvas shortcuts; their own keyboard controls take precedence.
+
+## Canvas shortcuts
+
+### Drawing and selection
+
+| Action | Default keys |
+|---|---|
+| Add a separate shape above | Unassigned |
+| Add a separate shape on the right | `Command + Return` |
+| Add a separate shape below | Unassigned |
+| Add a separate shape on the left | Unassigned |
+| Add a connected shape above | `Command + ↑` |
+| Add a connected shape on the right | `Command + →` |
+| Add a connected shape below | `Command + ↓` |
+| Add a connected shape on the left | `Command + ←` |
+| Mark or unmark the focused element | `Option + M` |
+| Add elements to the selection while navigating | `Option + Shift + M` |
+| Connect marked elements in order | `Option + K` |
+| Delete the focused element | `Option + Delete` |
+| Enlarge the selection | `Option + E` |
+| Shrink the selection | `Option + C` |
+| Open or cycle the shape/connector type switcher | `Tab` |
+| Open Mermaid diagram insertion | `Command + Option + Shift + T` |
+| Convert selected ink to a shape | `Command + Option + Shift + O` |
+| Toggle pen mode | `Command + Option + Shift + Y` |
+
+Press `Tab` once to open the type switcher, then again to cycle the current shape or connector. Press `Esc` to close it. Tab keeps its usual focus behavior in text fields, dialogs and workspace controls. Mermaid and pen mode depend on the editor build or device. Ink conversion handles closed freehand loops; it does not replace open strokes.
+
+### Spatial navigation
+
+| Action | Default keys |
+|---|---|
+| Focus the first visible element | `Option + Return` |
+| Focus the next element | `Option + N` |
+| Focus the previous element | `Option + P` |
+| Focus the next part of a group | `F8` |
+| Follow the outgoing connection | `Option + F` |
+| Follow the incoming connection | `Option + A` |
+| Next unconnected element or branch | `Option + G` |
+| Previous unconnected element or branch | `Option + B` |
+| Clear the focus ring | `Option + X` |
+| Open properties of the target | `Option + Q` |
+| Follow the diagram up | `Option + ↑` |
+| Follow the diagram right | `Option + →` |
+| Follow the diagram down | `Option + ↓` |
+| Follow the diagram left | `Option + ←` |
+
+### Move a selection
+
+A plain arrow moves **1 canvas unit**, Shift + arrow moves **5**, and `Command + Option + Shift` with an arrow moves **0.25**. Units are independent of zoom. Hold two perpendicular arrows to move diagonally at the same speed as a straight hold. Opposite arrows cancel on that axis. Releasing the keys, losing window focus, hiding the tab, or switching boards stops the gesture.
+
+| Action | Default keys |
+|---|---|
+| Move up | `↑` |
+| Move right | `→` |
+| Move down | `↓` |
+| Move left | `←` |
+| Move by a larger step up | `Shift + ↑` |
+| Move by a larger step right | `Shift + →` |
+| Move by a larger step down | `Shift + ↓` |
+| Move by a larger step left | `Shift + ←` |
+| Move by a fine step up | `Command + Option + Shift + ↑` |
+| Move by a fine step right | `Command + Option + Shift + →` |
+| Move by a fine step down | `Command + Option + Shift + ↓` |
+| Move by a fine step left | `Command + Option + Shift + ←` |
+
+### Style cycles
+
+Label size, font and alignment apply to text or a shape’s bound label. Changes remain normal, editable Excalidraw properties.
+
+| Action | Default keys |
+|---|---|
+| Cycle stroke colour | `Option + O` |
+| Cycle fill colour | `Option + I` |
+| Cycle stroke width | `Option + W` |
+| Cycle fill pattern | `Option + L` |
+| Cycle sketch style | `Option + D` |
+| Cycle opacity | `Option + T` |
+| Cycle label size | `Option + U` |
+| Cycle label font | `Option + Y` |
+| Cycle label alignment | `Option + J` |
+
+### Reusable components
+
+| Action | Default keys |
+|---|---|
+| Save selected elements as a component | `Command + Option + L` |
+| Find and insert a saved component | `/` |
+| Manage saved components | `Command + Option + M` |
+| Import an .excalidrawlib component library | `Command + Option + Shift + L` |
+
+The library manager can rename or remove a saved component without deleting copies on existing boards. Import accepts local standard `.excalidrawlib` version 1 or 2 files up to 5 MB and 200 items. Items with images or external embeds are skipped; no external URLs are loaded. Imported components go to this browser’s extension storage and do not change the active board.
+
+## Workspace shortcuts
+
+| Action | Default keys |
+|---|---|
+| Command palette | `Command + K` |
+| Open the workspace folder menu | `Command + Option + W` |
+| Browse whiteboards | `Command + Option + A` |
+| Show favorites | `Command + Option + Q` |
+| Show recent files | Unassigned |
+| Show templates | Unassigned |
+| Workspace trash | `Command + Option + X` |
+| Workspace settings | `Command + Shift + B` |
+| Add workspace | `Command + Option + Shift + W` |
+| Find and open a workspace board | `Command + Option + O` |
+| Import a .excalidraw file as a new board | `Command + O` |
+| Download a .excalidraw copy of the active board | `Command + Shift + E` |
+| New whiteboard | `Command + Option + N` |
+| New folder | `Command + Shift + F` |
+| Duplicate whiteboard | `Command + Option + D` |
+| Move whiteboard | `Command + Shift + M` |
+| Keyboard shortcuts | `Command + /` |
+| Shortcut reference (alternate) | `Shift + /` |
+| Next tab | `Option + Shift + ↓` |
+| Previous tab | `Option + Shift + ↑` |
+| New whiteboard tab | `Option + Shift + N` |
+| Duplicate tab | `Option + Shift + D` |
+| Close tab | `Option + Shift + Delete` |
+| Rename whiteboard | `F2` |
+| Move tab left | `Option + Shift + ←` |
+| Move tab right | `Option + Shift + →` |
+| Pin or unpin tab | Unassigned |
+| Toggle file explorer | `Command + B` |
+| Toggle split view | Unassigned |
+| Focus other pane | `Option + Shift + P` |
+| Refresh files | Unassigned |
+| Review save status | Unassigned |
+
+**In the file tree:** Up/Down, Home/End and Page Up/Page Down navigate. Right Arrow expands a folder or moves into it; Left Arrow collapses it or moves to its parent. `Return` opens the current board or toggles a folder. Space toggles selection; Shift plus a navigation key extends a range, and `Command + A` selects the listed items. Use `Shift + F10` (use Fn or Globe if needed) for file and tab context menus. `Forward Delete` or `Delete` opens the move-to-Trash confirmation in the file tree. On Apple keyboards, Delete alone works there because the tree accepts backspace as well.
+
+**Tabs and split:** With focus on the tab strip, Left/Right Arrow cycles tab focus. With focus on the sidebar or split divider, Left/Right Arrow resizes it, Shift takes a larger step, and Home/End jump to the limits. From the canvas, `Option + Shift + P` focuses the other pane when a split is open.
+
+## Native Excalidraw shortcuts
+
+Native actions depend on the current editor, selection and context. Revamped uses `Command + K` for its command palette, `Command + Shift + K` for the native element-link command and `Command + Shift + P` for the native command palette. `Shift + /` is the alternate shortcut-reference key (the `?` chord on a US layout). The numeric and letter aliases listed separately can be configured separately when they are remappable.
+
+### Native drawing tools
+
+| Action | Default keys |
+|---|---|
+| Hand | `H` |
+| Selection | `V` |
+| Selection (alternate) | `1` |
+| Rectangle | `R` |
+| Rectangle (alternate) | `2` |
+| Diamond | `D` |
+| Diamond (alternate) | `3` |
+| Ellipse | `O` |
+| Ellipse (alternate) | `4` |
+| Arrow | `A` |
+| Arrow (alternate) | `5` |
+| Line | `L` |
+| Line (alternate) | `6` |
+| Freehand | `P` |
+| Freehand (alternate) | `7` |
+| Text | `T` |
+| Text (alternate) | `8` |
+| Sticky note | `N` |
+| Insert an image | `9` **(native only)** |
+| Eraser | `E` |
+| Eraser (alternate) | `0` |
+| Frame | `F` |
+| Laser pointer | `K` |
+| Bucket fill | `B` |
+| Draw to shape | `Shift + X` |
+| Pick color from the canvas | `I` |
+
+### Native editor actions
+
+| Action | Default keys |
+|---|---|
+| Edit a label, crop a selected image or finish a line | `Return` |
+| Deselect or finish a drawing operation | `Esc` |
+| Undo | `Command + Z` |
+| Redo | `Command + Shift + Z` |
+| Redo (alternate) | `Command + Y` |
+| Cut | `Command + X` **(native only)** |
+| Copy | `Command + C` **(native only)** |
+| Paste | `Command + V` **(native only)** |
+| Duplicate the canvas selection | `Command + D` |
+| Delete selected canvas elements | `Forward Delete` |
+| Copy appearance | `Command + Option + C` **(native only)** |
+| Paste appearance | `Command + Option + V` **(native only)** |
+| Copy selection as PNG | `Option + Shift + C` **(native only)** |
+| Reduce font size | `Command + Shift + ,` |
+| Increase font size | `Command + Shift + .` |
+| Toggle element lock | `Command + Shift + L` |
+| Add an element link | `Command + Shift + K` |
+| Group | `Command + G` |
+| Ungroup | `Command + Shift + G` |
+| Send backward | `Command + [` |
+| Bring forward | `Command + ]` |
+| Send to back | `Command + Option + [` |
+| Bring to front | `Command + Option + ]` |
+| Flip horizontally | `Shift + H` |
+| Flip vertically | `Shift + V` |
+| Distribute horizontally | `Option + H` |
+| Distribute vertically | `Option + V` |
+| Align top edges | `Command + Shift + ↑` |
+| Align right edges | `Command + Shift + →` |
+| Align bottom edges | `Command + Shift + ↓` |
+| Align left edges | `Command + Shift + ←` |
+| Select all | `Command + A` |
+| Keep active tool | `Q` |
+| Zoom in | `Command + =` |
+| Zoom out | `Command + -` |
+| Reset zoom | `Command + 0` |
+| Fit the drawing | `Shift + 1` |
+| Frame the selection | `Shift + 2` |
+| Zoom to selection (host-dependent) | `Shift + 3` |
+| Find canvas text | `Command + F` |
+| Show element dimensions | `Option + /` |
+| Toggle grid | `Command + '` |
+| Toggle zen mode | `Option + Z` |
+| Toggle snapping | `Option + S` |
+| Toggle view mode | `Option + R` |
+| Open stroke colour picker | `S` |
+| Open background colour picker | `G` |
+| Open font picker | `Shift + F` |
+| Pick stroke colour on canvas | `Shift + S` |
+| Pick fill colour on canvas | `Shift + G` |
+| Wrap or unwrap selection | `W` |
+| Toggle text auto-resizing | Unassigned |
+| Switch native light/dark theme | `Command + Option + T` |
+| Open native command palette | `Command + Shift + P` |
+| Pan one page up | `Page Up` |
+| Pan one page down | `Page Down` |
+| Pan one page left | `Shift + Page Up` |
+| Pan one page right | `Shift + Page Down` |
+| Paste unformatted text | `Command + Shift + V` **(native only)** |
+| Edit selected line or arrow points | Unassigned |
+
+**Native only** marks eight protected defaults: the image picker and the clipboard actions, including style copy/paste and copy as PNG. Use those original keys or the native editor controls. You cannot rebind them or invoke them through the Revamped palette. The extension does not request clipboard access; the browser retains control of file and permission prompts.
+
+## Customize keys
+
+Open **Settings → Customize shortcuts** or press `Command + /`. Search for an action, activate its binding, then press a new chord, type it in the binding editor, or clear it. Esc cancels recording. The editor reports duplicate bindings and blocks known browser/system conflicts. **Unassigned** means the action has no default chord; find it by name in the command palette and assign a free key if you want one. Actions still require the appropriate selection, workspace or editor context.
+
+Use **Restore all defaults** to reset the keymap and movement settings together. **Settings** also lets you adjust the move and resize steps, fine/coarse modifiers, speed, acceleration, hold delay and animation duration. Disable **Animate navigation** for instant viewport jumps; reduced-motion preferences are respected.
+
+Some OS, browser or keyboard-layout shortcuts may never reach the page. If a chord does nothing, focus the relevant part of Revamped, check the on-screen keymap and record a different combination if needed. Known chords that Revamped refuses to assign include `Command + T`, `Command + W`, `Command + N`, `Command + L`, `Command + R`, `Command + Shift + T`, `Option + F4`, `F5`, `F11`, `F12`; that is the binder’s list, not a complete list of system reservations.
+
+## Coverage and limits
+
+The 175 command rows include both Revamped actions and commands delegated to the native editor. They include 11 intentionally unassigned actions and eight native-only ones. The defaults in this guide are checked against the shipped resolver’s macOS configuration. Installed-release testing used headed Chromium on Linux; this list is not a claim that every shortcut was independently exercised on macOS.
+
+The [command coverage CSV](keyboard-coverage.csv) separates implementation evidence, host behavior, reserved keys and Blankpaper features that are not reproduced. Blankpaper’s cloud accounts, shared libraries, community and paid features are outside the local workspace. The original [keyboard guide](https://blankpaper.dev/guides/keyboard-diagramming), [recorded workflows](https://blankpaper.dev/workflows) and [public shortcut settings](https://blankpaper.dev/?shortcuts=1) informed the default mappings.

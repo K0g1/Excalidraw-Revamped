@@ -25,7 +25,7 @@ The packager enumerates regular runtime files under `extension/` in a fixed orde
 | :--- | :--- |
 | `extension/editor-core.js`, `editor-main.js`, `editor.js` | The narrow compatibility adapter for the live editor. Scene data crosses the boundary; filesystem handles do not. |
 | `extension/workspace*.js`, `workspace-picker.*` | User-initiated folder selection, persistent extension-owned handles, local file operations, revision checks, and recovery. |
-| `extension/keyboard.js` | Context-sensitive command routing and motion. Keyboard parity sources and exceptions belong in the [reference](shortcut-reference.md). |
+| `extension/keyboard.js` | Context-sensitive command routing and motion. Default bindings and exceptions are in the [Windows](SHORTCUTS-WINDOWS.md) and [Mac](SHORTCUTS-MAC.md) references; per-command evidence is in the [coverage CSV](keyboard-coverage.csv). |
 | `extension/app.js`, `ui-theme.js`, `styles.css` | Workspace layout, onboarding, accessible controls, and carefully scoped page styling. |
 | `editor-deps/`, `extension/editor-pane.html`, generated `extension/editor-vendor/` | The separately packaged, locally served official editor used for split view. |
 | `tests/`, `scripts/`, `.github/workflows/` | Automated checks, browser acceptance, deterministic packaging, and a two-step release. |

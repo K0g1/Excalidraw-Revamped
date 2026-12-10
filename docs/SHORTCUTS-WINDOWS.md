@@ -1,0 +1,268 @@
+# Keyboard shortcuts for Windows
+
+Defaults for Excalidraw Revamped v0.1.0. [Mac reference](SHORTCUTS-MAC.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md#working-beta-v010)
+
+**Command palette:** `Ctrl + K` · **Keyboard settings:** `Ctrl + /` · **Open a board:** `Ctrl + Alt + O`
+
+The defaults use **Ctrl** and **Alt**, not the Windows key. **Backspace** and **Delete** are different keys. **Page Up/Page Down** may be labeled **PgUp/PgDn**. **Menu** is the context-menu key where present; `Shift + F10` is the alternative. Revamped ignores AltGr input and input-method composition rather than treating text-entry keystrokes as commands.
+
+## Start here
+
+1. Focus a board and press `Ctrl + Enter` to create a shape. Press `Enter` to edit its label. Finish editing with `Esc` or `Ctrl + Enter`.
+
+2. Press `Ctrl + →` to add a connected shape on the right. Use `Ctrl + Enter` for a separate shape without an arrow.
+
+3. Press `Alt + Enter` to focus the first visible element. `Alt + N` and `Alt + P` move through the drawing. `Alt + F` follows an outgoing connection through the arrow to its destination; `Alt + A` follows it back.
+
+4. To connect two existing shapes, focus the first and press `Alt + M`. Focus and mark the second the same way, then press `Alt + K`. The arrow points from the first mark to the second.
+
+The dashed outline is keyboard focus. Marks are a separate, ordered selection. In select mode (`Alt + Shift + M`), navigation adds each target to the marks. Leave text fields and dialogs before using canvas shortcuts; their own keyboard controls take precedence.
+
+## Canvas shortcuts
+
+### Drawing and selection
+
+| Action | Default keys |
+|---|---|
+| Add a separate shape above | Unassigned |
+| Add a separate shape on the right | `Ctrl + Enter` |
+| Add a separate shape below | Unassigned |
+| Add a separate shape on the left | Unassigned |
+| Add a connected shape above | `Ctrl + ↑` |
+| Add a connected shape on the right | `Ctrl + →` |
+| Add a connected shape below | `Ctrl + ↓` |
+| Add a connected shape on the left | `Ctrl + ←` |
+| Mark or unmark the focused element | `Alt + M` |
+| Add elements to the selection while navigating | `Alt + Shift + M` |
+| Connect marked elements in order | `Alt + K` |
+| Delete the focused element | `Alt + Backspace` |
+| Enlarge the selection | `Alt + E` |
+| Shrink the selection | `Alt + C` |
+| Open or cycle the shape/connector type switcher | `Tab` |
+| Open Mermaid diagram insertion | `Ctrl + Alt + Shift + T` |
+| Convert selected ink to a shape | `Ctrl + Alt + Shift + O` |
+| Toggle pen mode | `Ctrl + Alt + Shift + Y` |
+
+Press `Tab` once to open the type switcher, then again to cycle the current shape or connector. Press `Esc` to close it. Tab keeps its usual focus behavior in text fields, dialogs and workspace controls. Mermaid and pen mode depend on the editor build or device. Ink conversion handles closed freehand loops; it does not replace open strokes.
+
+### Spatial navigation
+
+| Action | Default keys |
+|---|---|
+| Focus the first visible element | `Alt + Enter` |
+| Focus the next element | `Alt + N` |
+| Focus the previous element | `Alt + P` |
+| Focus the next part of a group | `F8` |
+| Follow the outgoing connection | `Alt + F` |
+| Follow the incoming connection | `Alt + A` |
+| Next unconnected element or branch | `Alt + G` |
+| Previous unconnected element or branch | `Alt + B` |
+| Clear the focus ring | `Alt + X` |
+| Open properties of the target | `Alt + Q` |
+| Follow the diagram up | `Alt + ↑` |
+| Follow the diagram right | `Alt + →` |
+| Follow the diagram down | `Alt + ↓` |
+| Follow the diagram left | `Alt + ←` |
+
+### Move a selection
+
+A plain arrow moves **1 canvas unit**, Shift + arrow moves **5**, and `Ctrl + Alt + Shift` with an arrow moves **0.25**. Units are independent of zoom. Hold two perpendicular arrows to move diagonally at the same speed as a straight hold. Opposite arrows cancel on that axis. Releasing the keys, losing window focus, hiding the tab, or switching boards stops the gesture.
+
+| Action | Default keys |
+|---|---|
+| Move up | `↑` |
+| Move right | `→` |
+| Move down | `↓` |
+| Move left | `←` |
+| Move by a larger step up | `Shift + ↑` |
+| Move by a larger step right | `Shift + →` |
+| Move by a larger step down | `Shift + ↓` |
+| Move by a larger step left | `Shift + ←` |
+| Move by a fine step up | `Ctrl + Alt + Shift + ↑` |
+| Move by a fine step right | `Ctrl + Alt + Shift + →` |
+| Move by a fine step down | `Ctrl + Alt + Shift + ↓` |
+| Move by a fine step left | `Ctrl + Alt + Shift + ←` |
+
+### Style cycles
+
+Label size, font and alignment apply to text or a shape’s bound label. Changes remain normal, editable Excalidraw properties.
+
+| Action | Default keys |
+|---|---|
+| Cycle stroke colour | `Alt + O` |
+| Cycle fill colour | `Alt + I` |
+| Cycle stroke width | `Alt + W` |
+| Cycle fill pattern | `Alt + L` |
+| Cycle sketch style | `Alt + D` |
+| Cycle opacity | `Alt + T` |
+| Cycle label size | `Alt + U` |
+| Cycle label font | `Alt + Y` |
+| Cycle label alignment | `Alt + J` |
+
+### Reusable components
+
+| Action | Default keys |
+|---|---|
+| Save selected elements as a component | `Ctrl + Alt + L` |
+| Find and insert a saved component | `/` |
+| Manage saved components | `Ctrl + Alt + M` |
+| Import an .excalidrawlib component library | `Ctrl + Alt + Shift + L` |
+
+The library manager can rename or remove a saved component without deleting copies on existing boards. Import accepts local standard `.excalidrawlib` version 1 or 2 files up to 5 MB and 200 items. Items with images or external embeds are skipped; no external URLs are loaded. Imported components go to this browser’s extension storage and do not change the active board.
+
+## Workspace shortcuts
+
+| Action | Default keys |
+|---|---|
+| Command palette | `Ctrl + K` |
+| Open the workspace folder menu | `Ctrl + Alt + W` |
+| Browse whiteboards | `Ctrl + Alt + A` |
+| Show favorites | `Ctrl + Alt + Q` |
+| Show recent files | Unassigned |
+| Show templates | Unassigned |
+| Workspace trash | `Ctrl + Alt + X` |
+| Workspace settings | `Ctrl + Shift + B` |
+| Add workspace | `Ctrl + Alt + Shift + W` |
+| Find and open a workspace board | `Ctrl + Alt + O` |
+| Import a .excalidraw file as a new board | `Ctrl + O` |
+| Download a .excalidraw copy of the active board | `Ctrl + Shift + E` |
+| New whiteboard | `Ctrl + Alt + N` |
+| New folder | `Ctrl + Shift + F` |
+| Duplicate whiteboard | `Ctrl + Alt + D` |
+| Move whiteboard | `Ctrl + Shift + M` |
+| Keyboard shortcuts | `Ctrl + /` |
+| Shortcut reference (alternate) | `Shift + /` |
+| Next tab | `Alt + Shift + ↓` |
+| Previous tab | `Alt + Shift + ↑` |
+| New whiteboard tab | `Alt + Shift + N` |
+| Duplicate tab | `Alt + Shift + D` |
+| Close tab | `Alt + Shift + Backspace` |
+| Rename whiteboard | `F2` |
+| Move tab left | `Alt + Shift + ←` |
+| Move tab right | `Alt + Shift + →` |
+| Pin or unpin tab | Unassigned |
+| Toggle file explorer | `Ctrl + B` |
+| Toggle split view | Unassigned |
+| Focus other pane | `Alt + Shift + P` |
+| Refresh files | Unassigned |
+| Review save status | Unassigned |
+
+**In the file tree:** Up/Down, Home/End and Page Up/Page Down navigate. Right Arrow expands a folder or moves into it; Left Arrow collapses it or moves to its parent. `Enter` opens the current board or toggles a folder. Space toggles selection; Shift plus a navigation key extends a range, and `Ctrl + A` selects the listed items. Use the Menu key or `Shift + F10` for file and tab context menus. `Delete` or `Backspace` opens the move-to-Trash confirmation in the file tree.
+
+**Tabs and split:** With focus on the tab strip, Left/Right Arrow cycles tab focus. With focus on the sidebar or split divider, Left/Right Arrow resizes it, Shift takes a larger step, and Home/End jump to the limits. From the canvas, `Alt + Shift + P` focuses the other pane when a split is open.
+
+## Native Excalidraw shortcuts
+
+Native actions depend on the current editor, selection and context. Revamped uses `Ctrl + K` for its command palette, `Ctrl + Shift + K` for the native element-link command and `Ctrl + Shift + P` for the native command palette. `Shift + /` is the alternate shortcut-reference key (the `?` chord on a US layout). The numeric and letter aliases listed separately can be configured separately when they are remappable.
+
+### Native drawing tools
+
+| Action | Default keys |
+|---|---|
+| Hand | `H` |
+| Selection | `V` |
+| Selection (alternate) | `1` |
+| Rectangle | `R` |
+| Rectangle (alternate) | `2` |
+| Diamond | `D` |
+| Diamond (alternate) | `3` |
+| Ellipse | `O` |
+| Ellipse (alternate) | `4` |
+| Arrow | `A` |
+| Arrow (alternate) | `5` |
+| Line | `L` |
+| Line (alternate) | `6` |
+| Freehand | `P` |
+| Freehand (alternate) | `7` |
+| Text | `T` |
+| Text (alternate) | `8` |
+| Sticky note | `N` |
+| Insert an image | `9` **(native only)** |
+| Eraser | `E` |
+| Eraser (alternate) | `0` |
+| Frame | `F` |
+| Laser pointer | `K` |
+| Bucket fill | `B` |
+| Draw to shape | `Shift + X` |
+| Pick color from the canvas | `I` |
+
+### Native editor actions
+
+| Action | Default keys |
+|---|---|
+| Edit a label, crop a selected image or finish a line | `Enter` |
+| Deselect or finish a drawing operation | `Esc` |
+| Undo | `Ctrl + Z` |
+| Redo | `Ctrl + Shift + Z` |
+| Redo (alternate) | `Ctrl + Y` |
+| Cut | `Ctrl + X` **(native only)** |
+| Copy | `Ctrl + C` **(native only)** |
+| Paste | `Ctrl + V` **(native only)** |
+| Duplicate the canvas selection | `Ctrl + D` |
+| Delete selected canvas elements | `Delete` |
+| Copy appearance | `Ctrl + Alt + C` **(native only)** |
+| Paste appearance | `Ctrl + Alt + V` **(native only)** |
+| Copy selection as PNG | `Alt + Shift + C` **(native only)** |
+| Reduce font size | `Ctrl + Shift + ,` |
+| Increase font size | `Ctrl + Shift + .` |
+| Toggle element lock | `Ctrl + Shift + L` |
+| Add an element link | `Ctrl + Shift + K` |
+| Group | `Ctrl + G` |
+| Ungroup | `Ctrl + Shift + G` |
+| Send backward | `Ctrl + [` |
+| Bring forward | `Ctrl + ]` |
+| Send to back | `Ctrl + Shift + [` |
+| Bring to front | `Ctrl + Shift + ]` |
+| Flip horizontally | `Shift + H` |
+| Flip vertically | `Shift + V` |
+| Distribute horizontally | `Alt + H` |
+| Distribute vertically | `Alt + V` |
+| Align top edges | `Ctrl + Shift + ↑` |
+| Align right edges | `Ctrl + Shift + →` |
+| Align bottom edges | `Ctrl + Shift + ↓` |
+| Align left edges | `Ctrl + Shift + ←` |
+| Select all | `Ctrl + A` |
+| Keep active tool | `Q` |
+| Zoom in | `Ctrl + =` |
+| Zoom out | `Ctrl + -` |
+| Reset zoom | `Ctrl + 0` |
+| Fit the drawing | `Shift + 1` |
+| Frame the selection | `Shift + 2` |
+| Zoom to selection (host-dependent) | `Shift + 3` |
+| Find canvas text | `Ctrl + F` |
+| Show element dimensions | `Alt + /` |
+| Toggle grid | `Ctrl + '` |
+| Toggle zen mode | `Alt + Z` |
+| Toggle snapping | `Alt + S` |
+| Toggle view mode | `Alt + R` |
+| Open stroke colour picker | `S` |
+| Open background colour picker | `G` |
+| Open font picker | `Shift + F` |
+| Pick stroke colour on canvas | `Shift + S` |
+| Pick fill colour on canvas | `Shift + G` |
+| Wrap or unwrap selection | `W` |
+| Toggle text auto-resizing | Unassigned |
+| Switch native light/dark theme | `Ctrl + Alt + T` |
+| Open native command palette | `Ctrl + Shift + P` |
+| Pan one page up | `Page Up` |
+| Pan one page down | `Page Down` |
+| Pan one page left | `Shift + Page Up` |
+| Pan one page right | `Shift + Page Down` |
+| Paste unformatted text | `Ctrl + Shift + V` **(native only)** |
+| Edit selected line or arrow points | Unassigned |
+
+**Native only** marks eight protected defaults: the image picker and the clipboard actions, including style copy/paste and copy as PNG. Use those original keys or the native editor controls. You cannot rebind them or invoke them through the Revamped palette. The extension does not request clipboard access; the browser retains control of file and permission prompts.
+
+## Customize keys
+
+Open **Settings → Customize shortcuts** or press `Ctrl + /`. Search for an action, activate its binding, then press a new chord, type it in the binding editor, or clear it. Esc cancels recording. The editor reports duplicate bindings and blocks known browser/system conflicts. **Unassigned** means the action has no default chord; find it by name in the command palette and assign a free key if you want one. Actions still require the appropriate selection, workspace or editor context.
+
+Use **Restore all defaults** to reset the keymap and movement settings together. **Settings** also lets you adjust the move and resize steps, fine/coarse modifiers, speed, acceleration, hold delay and animation duration. Disable **Animate navigation** for instant viewport jumps; reduced-motion preferences are respected.
+
+Some OS, browser or keyboard-layout shortcuts may never reach the page. If a chord does nothing, focus the relevant part of Revamped, check the on-screen keymap and record a different combination if needed. Known chords that Revamped refuses to assign include `Ctrl + T`, `Ctrl + W`, `Ctrl + N`, `Ctrl + L`, `Ctrl + R`, `Ctrl + Shift + T`, `Alt + F4`, `F5`, `F11`, `F12`; that is the binder’s list, not a complete list of system reservations.
+
+## Coverage and limits
+
+The 175 command rows include both Revamped actions and commands delegated to the native editor. They include 11 intentionally unassigned actions and eight native-only ones. The defaults in this guide are checked against the shipped resolver’s Windows configuration. Installed-release testing used headed Chromium on Linux; this list is not a claim that every shortcut was independently exercised on Windows.
+
+The [command coverage CSV](keyboard-coverage.csv) separates implementation evidence, host behavior, reserved keys and Blankpaper features that are not reproduced. Blankpaper’s cloud accounts, shared libraries, community and paid features are outside the local workspace. The original [keyboard guide](https://blankpaper.dev/guides/keyboard-diagramming), [recorded workflows](https://blankpaper.dev/workflows) and [public shortcut settings](https://blankpaper.dev/?shortcuts=1) informed the default mappings.
