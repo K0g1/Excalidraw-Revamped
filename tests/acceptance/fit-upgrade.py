@@ -102,6 +102,30 @@ def render(path, obj):path.write_text(json.dumps(obj,ensure_ascii=False,indent=1
 
 def files(folder):return {str(p.relative_to(folder)): sha(p) for p in sorted(folder.rglob('*')) if p.is_file()}
 
+def read_race_files(paths):
+    return {p.name:p.read_bytes() for p in paths}
+
+
+def race_disk_delta(before,after):
+    """Only these tiny, generated fixtures can enter this diagnostic receipt."""
+    def changed(left,right,prefix='$'):
+        if left==right:return []
+        if isinstance(left,dict) and isinstance(right,dict):
+            return [p for k in sorted(left.keys()|right.keys()) for p in
+                    (changed(left[k],right[k],prefix+'.'+k) if k in left and k in right else [prefix+'.'+k])]
+        if isinstance(left,list) and isinstance(right,list) and len(left)==len(right):
+            return [p for i,(a,b) in enumerate(zip(left,right)) for p in changed(a,b,prefix+f'[{i}]')]
+        return [prefix]
+    out={}
+    for name,previous in before.items():
+        current=after[name]
+        try:keys=changed(json.loads(previous),json.loads(current))[:28]
+        except (UnicodeError,ValueError):keys=['$ (invalid JSON)']
+        out[name]={'exact':previous==current,'changedJSONPaths':keys,
+                   'lengths':[len(previous),len(current)],
+                   'sha256':[hashlib.sha256(x).hexdigest() for x in (previous,current)]}
+    return out
+
 
 def card_id(p):
     rows=p.locator('extensions-item'); item=rows.filter(has_text='Excalidraw Revamped'); assert item.count()==1
@@ -282,8 +306,9 @@ class Installed:
             # Hold delivery of this native browser Promise, not a hard-coded network request:
             # display, metrics, FontFaces and fetches are genuine even on a browser cache hit.
             source='Font wait source';target='Font wait target';a=f/(source+'.excalidraw');b=f/(target+'.excalidraw')
-            opened(pg,ax,f,source);opened(pg,ax,f,target);old_files={str(x.name):sha(x) for x in (a,b)}
-            known_source=stand(a)['elements'];known_target=stand(b)['elements']
+            paths=(a,b)
+            opened(pg,ax,f,source);opened(pg,ax,f,target);startup_files=read_race_files(paths)
+            known_source=json.loads(startup_files[a.name])['elements'];known_target=json.loads(startup_files[b.name])['elements']
             pg.reload(wait_until='domcontentloaded',timeout=90000);await_native(pg);pg.locator('#exr-shell').wait_for(state='attached',timeout=20000)
             if 'Workspace' in ax.names(['button']) and target not in ax.names(['tab']):ax.click('Workspace','button')
             ax.find(target,'tab',20);eventually(lambda:set(F.index(native_elements(pg)))==set(F.index(known_target)),15)
@@ -299,15 +324,32 @@ class Installed:
                             # synthetic board; never drop unrelated or modified editor content.
                             assert startup and any('Save a copy before opening '+label+'.excalidraw' in n for n in ax.names(['StaticText'])), 'unexpected prompt during the race: no dismissal'
                             assert geom_values(native_elements(pg))==geom_values(outgoing),'unknown/modified native drawing: refusing to discard'
-                            assert {x.name:sha(x) for x in (a,b)}==old_files,'physical files changed before switching'
+                            assert read_race_files(paths)==startup_files,'physical files changed before switching'
                             ax.click('Open without saving','button',timeout)
                         active=ax.find(label,'tab',1)
                         selected=any(prop['name']=='selected' and prop['value']['value'] is True for prop in active.get('properties',[]))
                         return selected and 'Save status: Saved locally' in ax.names(['button']) and set(F.index(native_elements(pg)))==set(F.index(incoming))
                     eventually(loaded,timeout)
                 clean_switch(source,known_source,known_target,12,startup=True)
-                assert {x.name:sha(x) for x in (a,b)}==old_files
-                selected=['font-source-0','font-source-1'];select_native(pg,selected)
+                assert read_race_files(paths)==startup_files
+                # Select via the real native shortcut, not a test call to updateScene().
+                # The next phase begins only after two autosave intervals and a settled
+                # Saved locally receipt, to separate native setup writes from the Fit race.
+                canvas=pg.locator('canvas.interactive').first
+                canvas.click(position={'x':120,'y':115},force=True)
+                pg.keyboard.press('Control+a')
+                def selected():
+                    ids=pg.evaluate('()=>Object.keys('+NATIVE+'.getAppState().selectedElementIds).filter(k=>'+NATIVE+'.getAppState().selectedElementIds[k])')
+                    return {'font-source-0','font-source-1'}<=set(ids)
+                eventually(selected,5);pg.wait_for_timeout(1500)
+                eventually(lambda:'Save status: Saved locally' in ax.names(['button']),5)
+                baseline=read_race_files(paths)
+                detail['native_selection_control']=race_disk_delta(startup_files,baseline);self.r.flush()
+                # A cold start or normal native selection may canonicalize the serialized
+                # container; it may not change a shape or label, or touch the other file.
+                assert baseline[b.name]==startup_files[b.name], 'native setup modified the other board'
+                assert geom_values(json.loads(baseline[a.name])['elements'])==geom_values(known_source),'native setup changed source content'
+                assert [({k:v.get(k) for k in ('id','type','fontSize','fontFamily','containerId','boundElements')}) for v in json.loads(baseline[a.name])['elements']]==[({k:v.get(k) for k in ('id','type','fontSize','fontFamily','containerId','boundElements')}) for v in known_source], 'native setup changed source font or binding'
                 before=native_elements(pg);cold=font_status(pg);detail.update(before=cold);self.r.flush()
                 assert cold['faces'] and not cold['ready'],('expected native registered Cascadia to be cold',cold)
                 # Call the original API with the exact descriptor, both original texts, and
@@ -335,10 +377,15 @@ class Installed:
                 done=eventually(complete,14);pg.wait_for_timeout(1400)
                 assert len(done)==1 and any(x['family'].strip('"')=='Cascadia' and x['status']=='loaded' for x in done[0]['faces']),('original browser returned no loaded Cascadia face',done)
                 assert native_elements(pg)==expected and geom_values(expected)==geom_values(known_target),'stale fit mutated destination'
-                assert {x.name:sha(x) for x in (a,b)}==old_files,'stale fit changed physical files'
+                after_switch=read_race_files(paths)
+                detail['after_deferred_fit_switch']=race_disk_delta(baseline,after_switch);self.r.flush()
+                assert after_switch==baseline,'stale fit changed physical files'
                 ax.click(source,'tab');eventually(lambda:set(F.index(native_elements(pg)))==set(F.index(known_source)),8)
                 assert geom_values(native_elements(pg))==geom_values(known_source),'stale fit changed source after switching back'
-                assert {x.name:sha(x) for x in (a,b)}==old_files,'stale fit changed physical files on return'
+                pg.wait_for_timeout(1450)
+                after_return=read_race_files(paths)
+                detail['after_returning_to_source']=race_disk_delta(baseline,after_return);self.r.flush()
+                assert after_return==baseline,'stale fit changed physical files on return'
                 detail.update(switchedBeforeDeadlineMs=round(switched_ms),observedOriginalFontLoadCalls=len(done),actualReturnedFaces=done[0]['faces'],timing='Only delivery of the actual FontFaceSet.load promise was held; HTTP cache allowed, no data or metrics replaced.',oldAndNewFilesByteIdentical=True,nativeDestinationAndSourceUnchanged=True);self.r.flush()
             finally:
                 if armed:pg.evaluate('()=>'+control+'.restore()')
