@@ -1,0 +1,58 @@
+{
+  "metadata": {
+    "scope": "exact module isolated browser harness with a synthetic storage adapter and live excalidraw.com, not MV3 installation or native storage persistence",
+    "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.8127.0 Safari/537.36"
+  },
+  "runtime": {},
+  "cases": {
+    "save_named_component": {
+      "status": "pass",
+      "evidence": {
+        "stored_items": 1
+      },
+      "elapsed_ms": 364.9
+    },
+    "search_and_stamp_component": {
+      "status": "pass",
+      "evidence": {
+        "drawing_count": 2,
+        "new_object_id": true
+      },
+      "elapsed_ms": 57.4
+    },
+    "rename_component": {
+      "status": "pass",
+      "evidence": {
+        "renamed_to": "Keyboard QA renamed 7n3"
+      },
+      "elapsed_ms": 393.4
+    },
+    "import_standard_library": {
+      "status": "pass",
+      "evidence": {
+        "imported_shapes": [
+          "rectangle"
+        ],
+        "unsafe_embed_omitted": true,
+        "scene_unchanged": true
+      },
+      "elapsed_ms": 313.4
+    },
+    "persistence_across_keyboard_controller_reinit": {
+      "status": "pass",
+      "evidence": {
+        "persisted_items": 2
+      },
+      "elapsed_ms": 6.4
+    },
+    "remove_component_with_confirmation": {
+      "status": "pass",
+      "evidence": {
+        "cancel_protected": true,
+        "confirmed_removed": true,
+        "placed_instances_unaffected": true
+      },
+      "elapsed_ms": 584.6
+    }
+  }
+}

@@ -10,7 +10,7 @@
   function stop(){current?.close();current=null;root=null;api=null;enabled=false;}
   function addr(){if(!local()){blocked=true;stop();channel?.postMessage({type:"blocked"});}}
   window.addEventListener("hashchange",addr,true);window.addEventListener("popstate",addr,true);
-  window.navigation?.addEventListener("navigate",e=>{try{const u=new URL(e.destination.url);if(u.origin!==location.origin||u.pathname!=="/"||u.search||u.hash){blocked=true;stop();channel?.postMessage({type:"blocked"});}}catch{}});
+  window.navigation?.addEventListener("navigate",e=>{if(typeof e.downloadRequest==="string")return;try{const u=new URL(e.destination.url);if(u.origin!==location.origin||u.pathname!=="/"||u.search||u.hash){blocked=true;stop();channel?.postMessage({type:"blocked"});}}catch{}});
   window.addEventListener("pagehide",()=>{stop();channel?.close();channel=null;},{once:true});
   function discover(){
     const canvas=document.querySelector(".excalidraw canvas");
@@ -41,7 +41,7 @@
     if(!ops.has(m.op))throw Error("Unsupported operation.");
     if(m.op==="set"){if(m.value!==true){stop();return true;}if(!guarded())throw Error("Use a plain local excalidraw.com tab.");enabled=true;return true;}
     if(!guarded())throw Error("Shared and non-local boards are protected.");
-    if(m.op==="info"){const s=discover();return {available:!!s,nonempty:s?!!s.api.getSceneElements().length:true,readonly:s?!!s.api.getAppState().viewModeEnabled:true};}
+    if(m.op==="info"){const s=discover();return {available:!!s,nonempty:s?RevEditorCore.hasNativeContent(s.api.getSceneElements(),s.api.getAppState()):true,readonly:s?!!s.api.getAppState().viewModeEnabled:true};}
     if(!enabled)throw Error("Workspace mode is off.");
     let ed=current&&root?.isConnected?current:await obtain();
     if(m.op==="ready")return {available:true};

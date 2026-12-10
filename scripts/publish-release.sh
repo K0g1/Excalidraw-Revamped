@@ -17,15 +17,15 @@ existing_refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --
 if grep -Fxq "refs/tags/$tag" <<< "$existing_refs"; then
   printf 'Tag %s already exists; release not created.\n' "$tag" >&2; exit 1
 fi
-gh release create "$tag" "dist/$zip" dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "Excalidraw Revamped $tag" --notes-file "docs/releases/$version.md"
+gh release create "$tag" "dist/$zip" dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "Excalidraw Revamped $tag beta" --notes-file "docs/releases/$version.md"
 verify=$(mktemp -d "$RUNNER_TEMP/rev-release.XXXXXX")
 gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$verify" --pattern "$zip" --pattern SHA256SUMS.txt
 cmp "dist/$zip" "$verify/$zip"
 cmp dist/SHA256SUMS.txt "$verify/SHA256SUMS.txt"
 (cd "$verify" && sha256sum -c SHA256SUMS.txt)
 [[ $(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish --jq '[.isDraft,.targetCommitish] | @tsv') == "true"$'\t'"$GITHUB_SHA" ]]
-gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
-[[ $(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName --jq '[.isDraft,.tagName] | @tsv') == "false"$'\t'"$tag" ]]
+gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+[[ $(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName --jq '[.isDraft,.isPrerelease,.tagName] | @tsv') == "false"$'\t'"true"$'\t'"$tag" ]]
 actual=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')
 [[ "$actual" == "$GITHUB_SHA" ]] || { printf 'Published tag mismatch; inspect release.\n' >&2; exit 1; }
 published=$(mktemp -d "$RUNNER_TEMP/rev-published.XXXXXX")

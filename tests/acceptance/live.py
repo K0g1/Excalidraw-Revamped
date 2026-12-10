@@ -84,7 +84,7 @@ def select_native_dir(path, info, timeout=16):
         if x and x not in seen and len(seen)<12:seen.append(x);info['native_chooser_windows']=seen
         title=x.get('title','')
         if re.search('choose a workspace|excalidraw whiteboard',title,re.I):return False
-        titled=bool(re.search(r'\b(?:select|choose|open) (?:a |an |the )?(?:folder|directory)\b|\bopen file\b',title,re.I)) or bool(re.fullmatch(r'Open|Select|Choose',title,re.I))
+        titled=bool(re.search(r'\b(?:select|choose|open) (?:a |an |the )?(?:folder|directory)\b|\bopen file\b',title,re.I)) or bool(re.fullmatch(r'Open|Select|Choose|Select where this site can save changes',title,re.I))
         return bool(titled and (x.get('dialog') or x.get('transient')) and re.search('chrome|chromium|gtk|portal',x.get('class',''),re.I))
     eventually(picker_active,timeout)
     info['native_folder_method']='Recognized X11 transient/directory dialog; Ctrl+L, typed only the temporary directory, Enter'
@@ -97,7 +97,7 @@ def root_bridge_audit(pg):
   const h=document.querySelector('#exr-shell'), ds=await indexedDB.databases();
   const info={closed:!!h&&h.shadowRoot===null,globals:[typeof window.RevWorkspace,typeof window.RevKeyboard],databases:ds.map(d=>d.name),bodyLeak:document.body.innerText.includes('qa-private-inactive-7d13'),htmlLeak:document.documentElement.outerHTML.includes('qa-private-inactive-7d13'),sampledStores:0,records:0,visibleFSHandles:0,inactiveMetadataSeen:false};
   const contains=(v,seen=new WeakSet(),depth=0)=>{
-    if(typeof v==='string'){if(v.includes('qa-private-inactive-7d13'))info.inactiveMetadataSeen=true;return;}
+    if(typeof v==='string'){if(v.includes('qa-private-inactive-7d13')||v.includes('qa-inactive-payload-13478'))info.inactiveMetadataSeen=true;return;}
     if(!v||typeof v!=='object'||depth>14||seen.has(v))return;seen.add(v);
     if(typeof FileSystemHandle==='function'&&v instanceof FileSystemHandle){info.visibleFSHandles++;return;}
     if(v instanceof ArrayBuffer||ArrayBuffer.isView(v)||v instanceof Blob)return;
@@ -108,10 +108,17 @@ def root_bridge_audit(pg):
   for(const d of ds){if(!d.name)continue;const db=await new Promise((ok,bad)=>{const t=indexedDB.open(d.name);t.onsuccess=()=>ok(t.result);t.onerror=()=>bad(t.error);});try{
     for(const name of db.objectStoreNames){info.sampledStores++;await new Promise((ok,bad)=>{let t=db.transaction(name,'readonly').objectStore(name).openCursor();t.onerror=()=>bad(t.error);t.onsuccess=()=>{const v=t.result;if(!v)return ok();info.records++;contains(v.key);contains(v.value);v.continue();};});}
   }finally{db.close();}}
+  const probe=document.createElement('iframe');probe.hidden=true;document.body.append(probe);
+  try {const w=probe.contentWindow;const listed=await w.indexedDB.databases();info.sameOriginIframe={
+    hostOriginMatches:w.location.href==='about:blank'&&!!w.parent.document.body,
+    closedTree:w.parent.document.querySelector('#exr-shell')?.shadowRoot===null,
+    workspaceDatabaseVisible:listed.some(x=>/revamp|workspace/i.test(x.name||'')),
+    folderMetadataInWebStorage:Object.keys(w.localStorage).some(k=>/qa-private-inactive-|qa-inactive-payload-/.test(k+' '+w.localStorage.getItem(k)))};
+  } finally {probe.remove();}
   return info;
 }
 """)
-    assert v['closed'] and v['globals']==['undefined','undefined'] and not v['bodyLeak'] and not v['htmlLeak'] and v['visibleFSHandles']==0 and not v['inactiveMetadataSeen'] and not any(re.search('revamp|workspace',s or '',re.I) for s in v['databases']),v
+    assert v['closed'] and v['globals']==['undefined','undefined'] and not v['bodyLeak'] and not v['htmlLeak'] and v['visibleFSHandles']==0 and not v['inactiveMetadataSeen'] and v['sameOriginIframe']=={'hostOriginMatches':True,'closedTree':True,'workspaceDatabaseVisible':False,'folderMetadataInWebStorage':False} and not any(re.search('revamp|workspace',s or '',re.I) for s in v['databases']),v
     return v
 
 def file_stats(pg):
@@ -129,6 +136,14 @@ def run(args):
         assert (ext/'manifest.json').exists(),'manifest.json must be at archive root'
         manifest=json.loads((ext/'manifest.json').read_text());report.metadata.update(extension=manifest['name'],version=manifest['version'],target=URL,artifact_type='release ZIP' if provided.is_file() else 'unpacked directory')
         workspace=top/'boards';workspace.mkdir();stress=workspace/'Large folder';stress.mkdir(); (workspace/'Alpha.excalidraw').write_text(json.dumps(blank()));(workspace/'Beta.excalidraw').write_text(json.dumps(blank()));(workspace/'Permissions.excalidraw').write_text(json.dumps(blank()));(workspace/'qa-private-inactive-7d13.excalidraw').write_text(json.dumps(blank()));
+        sealed=blank();seal=rectangle(301);seal.update(type='text',text='qa-inactive-payload-13478',originalText='qa-inactive-payload-13478',fontSize=16,fontFamily=1,textAlign='left',verticalAlign='top',lineHeight=1.25,autoResize=True);sealed['elements']=[seal];(workspace/'qa-private-inactive-7d13.excalidraw').write_text(json.dumps(sealed))
+        for stub in ('Drag alpha','Drag beta'):(workspace/(stub+'.excalidraw')).write_text(json.dumps(blank()))
+        (workspace/'Drag destination').mkdir()
+        rich=blank();png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lte+NAAAAABJRU5ErkJggg=='
+        img=rectangle(70);img.update(id='qa-img',type='image',x=80,y=90,width=48,height=48,fileId='qa-file',status='saved',scale=[1,1],crop=None)
+        sticky=rectangle(71);sticky.update(id='qa-sticky',type='stickynote',x=165,y=120,width=112,height=85,baseHeight=85,boundElements=[{'type':'text','id':'qa-label'}],backgroundColor='#ffec99')
+        lab=rectangle(72);lab.update(id='qa-label',type='text',containerId='qa-sticky',x=170,y=125,text='Study plan',originalText='Study plan',fontSize=16,fontFamily=1,textAlign='left',verticalAlign='middle',lineHeight=1.25,autoResize=True)
+        rich['elements']=[img,sticky,lab];rich['files']={'qa-file':dict(id='qa-file',mimeType='image/png',dataURL=png,created=100)};(workspace/'Figures.excalidraw').write_text(json.dumps(rich))
         for i in range(1000): (stress/f'Perf-{i:04d}.excalidraw').write_text(json.dumps(blank()))
         big=blank();big['elements']=[rectangle(i) for i in range(1500)];(workspace/'Large scene.excalidraw').write_text(json.dumps(big));
         with sync_playwright() as p:
@@ -150,18 +165,26 @@ def run(args):
             def search_help():
                 ax.click('Keyboard shortcuts','button');buttons=ax.names(['button']);texts=ax.names(['textbox','searchbox']);assert any(re.search('search|filter|command',n,re.I) for n in texts),texts;pg.keyboard.press('Escape');return {'filter_fields':texts,'button_count':len(buttons)}
             report.run('onboarding_shortcuts_search',search_help)
+            from gestures import shortcut_workflow,tab_workflow,multiselect_drag
+            def reload_host():
+                pg.reload(wait_until='domcontentloaded',timeout=90000);pg.locator('.excalidraw canvas').first.wait_for(state='visible',timeout=90000);pg.locator('#exr-shell').wait_for(state='attached',timeout=15000)
+            report.run('installed_shortcut_conflict_remap_reload_reset',lambda:shortcut_workflow(pg,ax,reload_host))
             if not args.headed:
                 report.blocked(['workspace_picker','disk_autosave','external_changed','split_independence','performance'],'Native directory chooser must be tested in a disposable headed display');c.close();return False
-            def select():
+            def select(which=workspace, expected='Alpha', menu=False):
+                info=report.runtime.setdefault('native_selections',{}).setdefault(which.name,{})
                 # Playwright's fresh page event must be pumped; time.sleep around
                 # context.pages alone can starve callbacks and hide a real popup.
-                with c.expect_page(timeout=18000) as opened:ax.click('Choose folder','button')
+                if menu:ax.click('Workspace folders','button')
+                with c.expect_page(timeout=18000) as opened:
+                    if menu:ax.click('Add workspace folder',['menuitem','button'])
+                    else:ax.click('Choose folder','button')
                 q=opened.value;q.wait_for_url(re.compile(r'^chrome-extension://[^/]+/workspace-picker\.html'),timeout=12000);q.wait_for_load_state('domcontentloaded');a=Ax(q);choices=a.names(['button']);print('Picker actions:',choices,flush=True);q.bring_to_front()
                 # This button is deliberately disabled during ticket and extension
                 # database setup. A raw coordinate click can silently be discarded.
                 q.get_by_role('button',name='Choose folder',exact=True).click(timeout=15000)
                 report.runtime['extension_picker_button_clicked_after_enabled']=True
-                select_native_dir(workspace,report.runtime);q.wait_for_timeout(300) if not q.is_closed() else None
+                select_native_dir(which,info);pg.wait_for_timeout(300)
                 # Chrome may present a browser-owned confirmation after the OS chooser.
                 # Use only the emerging confirmation and focused extension-origin surface.
                 if not q.is_closed():
@@ -169,12 +192,12 @@ def run(args):
                     except Exception: pass
                 native_result=[]
                 def ready_or_native_permission():
-                    if any('Alpha' in n for n in ax.names(['treeitem'])):return True
+                    if any(expected in n for n in ax.names(['treeitem'])):return True
                     if os.environ.get('GITHUB_ACTIONS')=='true' and not native_result:
                         helper=Path(__file__).with_name('native_prompt.py');job=subprocess.run(['/usr/bin/python3',str(helper)],capture_output=True,text=True,timeout=6)
                         if job.returncode==0:native_result.append(job.stdout.strip())
                     return False
-                eventually(ready_or_native_permission,22);report.runtime['native_folder_confirmation']=native_result or ['not required/observed']; return {'expected_filename':'Alpha.excalidraw','synthetic_stress_files':1000}
+                eventually(ready_or_native_permission,22);info['native_folder_confirmation']=native_result or ['not required/observed']; return {'expected_filename':expected+'.excalidraw','synthetic_directory_name':which.name,'chooser':info}
             if not report.run('real_extension_origin_folder_picker',select):
                 report.runtime['picker_diagnostics']={'page_surfaces':[(urlsplit(t.url).scheme,Path(urlsplit(t.url).path).name) for t in c.pages], 'host_status_labels':ax.names(['status','alert'])[:5]};report.flush()
                 for qp in c.pages:
@@ -229,6 +252,17 @@ def run(args):
                 finally:workspace.chmod(old_d);f.chmod(old_f)
                 ax.click(['Save needs attention','Reconnect folder'],'button',12,True);ax.click('Retry save','button',8);items=eventually(lambda:material(f),18);assert len(items)>=1;return {'file_mode_restored':True,'on_disk_rectangle_count':len(items),'failure_mode':'OS write permission revoked/restored on the fixture; not a browser-wide permission reset'}
             report.run('read_only_disk_permission_recovery',permissions_gate)
+            def rich_gate():
+                path=workspace/'Figures.excalidraw';original=path.read_bytes();open_file('Figures');draw(pg,lo=(730,450),hi=(811,511))
+                def saved():
+                    a=json.loads(path.read_text());return a if len([e for e in a['elements'] if not e['isDeleted']])>=4 else None
+                data=eventually(saved,18);by={e['id']:e for e in data['elements']};assert data['files']['qa-file']['dataURL']==png and by['qa-img']['fileId']=='qa-file' and by['qa-sticky']['type']=='stickynote' and by['qa-label']['containerId']=='qa-sticky' and by['qa-label']['text']=='Study plan' and path.read_bytes()!=original
+                return {'disk_elements':len(material(path)),'embedded_png_preserved':True,'sticky_with_bound_text':True}
+            report.run('selected_disk_board_preserves_png_and_sticky',rich_gate)
+            def drag_result():
+                return all((workspace/'Drag destination'/(n+'.excalidraw')).is_file() and not (workspace/(n+'.excalidraw')).exists() for n in ('Drag alpha','Drag beta'))
+            report.run('multiselect_drag_drop_real_files',lambda:multiselect_drag(pg,ax,'Drag alpha','Drag beta','Drag destination',drag_result))
+            report.run('pin_reorder_restore_real_tabs',lambda:tab_workflow(pg,ax,['Alpha','Beta','Figures'],reload_host))
             def duplicate_move_delete():
                 base=workspace/'Beta.excalidraw';wanted=base.read_bytes();ax.click('Beta','treeitem',7,True,button='right');ax.click('Duplicate',['menuitem','button']);copy=eventually(lambda:next((x for x in workspace.glob('*.excalidraw') if x.name not in ('Beta.excalidraw','Alpha.excalidraw','Large scene.excalidraw','Permissions.excalidraw','qa-private-inactive-7d13.excalidraw') and x.name.lower().startswith('beta')),None));assert copy.read_bytes()==wanted;name=copy.stem
                 ax.click(name,'treeitem',7,True,button='right');ax.click('Move to…',['menuitem','button']);ax.find('Move to folder','dialog');ax.click('Renamed folder','button');dest=workspace/'Renamed folder'/copy.name;eventually(lambda:dest.exists() and not copy.exists());assert base.read_bytes()==wanted
@@ -248,14 +282,29 @@ def run(args):
                 t=time.perf_counter();open_file('Large scene');stats=file_stats(pg);stats['open_ms_including_800ms_settle']=round((time.perf_counter()-t)*1000,1);stats['source_elements']=1500;return stats
             report.run('large_scene_frame_sampling',large)
             pg.screenshot(path=str(out/'large-scene.png'))
+            def switch_two():
+                other=top/'other-boards';other.mkdir();of=other/'Other test board.excalidraw';of.write_text(json.dumps(blank()))
+                protected=(workspace/'Figures.excalidraw').read_bytes();before=ax.names(['tab'])
+                select(other,'Other test board',True);ax.find('Other test board','treeitem',10,True)
+                assert not any('Figures' in n for n in ax.names(['treeitem'])),'Inactive first workspace is still in explorer'
+                ax.click('Other test board','treeitem',8,True);pg.keyboard.press('Enter');pg.wait_for_timeout(450)
+                if visible('Keep the current drawing?'):ax.click('Open without saving','button')
+                ax.find('Other test board','tab',8);draw(pg,lo=(710,355),hi=(790,433));items=eventually(lambda:material(of),15)
+                assert items and (workspace/'Figures.excalidraw').read_bytes()==protected
+                ax.click('Workspace folders','button');ax.click('boards',['menuitem','menuitemcheckbox','menuitemradio','button'],10);ax.find('Figures','treeitem',10,True);eventually(lambda:ax.names(['tab'])==before,11)
+                return {'real_synthetic_directories':2,'second_directory_shapes':len(items),'first_file_bytes_preserved':True,'first_tab_set_restored':True}
+            report.run('two_user_selected_disk_workspaces',switch_two)
             # Native unmodified importer, in a second fresh profile; no extension installed.
             def vanilla():
-                assert material(workspace/'Alpha.excalidraw'),'No drawing to verify'; vanilla_opts={k:v for k,v in opts.items() if k not in ('ignore_default_args','args')}; v=p.chromium.launch_persistent_context(str(top/'vanilla'),**vanilla_opts);vp=v.pages[0]
+                assert len(material(workspace/'Figures.excalidraw'))>=4,'No saved rich drawing to verify'; vanilla_opts={k:v for k,v in opts.items() if k not in ('ignore_default_args','args')}; v=p.chromium.launch_persistent_context(str(top/'vanilla'),**vanilla_opts);vp=v.pages[0]
                 try:
                     vp.goto(URL,wait_until='domcontentloaded',timeout=90000);vp.locator('.excalidraw canvas').first.wait_for(state='visible',timeout=90000);assert not vp.locator('#exr-shell').count();
                     # Let the original site parse a browser File containing the exact
                     # disk bytes. No editor API, injected scene, or mocked parser.
-                    data=base64.b64encode((workspace/'Alpha.excalidraw').read_bytes()).decode();vp.evaluate("""s=>{const bytes=Uint8Array.from(atob(s),x=>x.charCodeAt(0));const dt=new DataTransfer();dt.items.add(new File([bytes],'Alpha.excalidraw',{type:'application/json'}));document.querySelector('.excalidraw canvas').dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));}""",data);vp.wait_for_timeout(1400);vp.screenshot(path=str(out/'unmodified-import.png'));n=vp.evaluate("""() => {const v=localStorage.getItem('excalidraw'); try {return (JSON.parse(v)||[]).filter(e=>!e.isDeleted&&e.type==='rectangle').length}catch{return 0}}""");assert n>0,'Unmodified host did not persist imported rectangle';return {'native_rectangles':n}
+                    data=base64.b64encode((workspace/'Figures.excalidraw').read_bytes()).decode();vp.evaluate('''s=>{const bytes=Uint8Array.from(atob(s),x=>x.charCodeAt(0));const dt=new DataTransfer();dt.items.add(new File([bytes],'Figures.excalidraw',{type:'application/vnd.excalidraw+json'}));document.querySelector('.excalidraw canvas').dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));}''',data)
+                    observe='''() => {let e=document.querySelector('.excalidraw canvas'),f;while(e&&!f){const k=Object.getOwnPropertyNames(e).find(k=>k.startsWith('__reactFiber$'));if(k)f=e[k];e=e.parentElement;}while(f){const a=f.memoizedProps?.value;if(typeof a?.getSceneElements==='function'&&typeof a.getFiles==='function'){const els=a.getSceneElements();return {rectangles:els.filter(e=>e.type==='rectangle').length,sticky:els.find(e=>e.id==='qa-sticky')?.type,label:els.find(e=>e.containerId==='qa-sticky')?.text,image:a.getFiles()['qa-file']?.dataURL};}f=f.return;}return null;}'''
+                    vp.wait_for_function('('+observe+')()?.image',timeout=16000);z=vp.evaluate(observe);assert z['rectangles']>=1 and z['sticky']=='stickynote' and z['label']=='Study plan' and z['image']==png
+                    vp.screenshot(path=str(out/'unmodified-import.png'));return {'native_rectangles':z['rectangles'],'actual_png_retained':True,'sticky_bound_text':z['label']}
                 finally:v.close()
             report.run('unmodified_excalidraw_import',vanilla)
             c.close();report.flush();return all(x['status']=='pass' for x in report.cases.values())

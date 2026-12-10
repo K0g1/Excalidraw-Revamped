@@ -66,11 +66,13 @@ scripts/test_package.py
 scripts/test_gate.py
 tests/acceptance/README.md
 tests/acceptance/live.py
+tests/acceptance/gestures.py
 tests/acceptance/native_component.py
 tests/acceptance/native_prompt.py
 tests/acceptance/visual_component.py
 tests/editor-live.py
 tests/keyboard.test.mjs
+tests/keyboard_components_live.py
 tests/workspace.test.cjs
 tests/workspace-rpc.test.cjs
 tests/workspace-browser.cjs
@@ -84,8 +86,10 @@ docs/media/onboarding.png
 docs/VERIFICATION.md
 tests/editor-evidence.json
 tests/acceptance/evidence/first-installed-run.json
+tests/acceptance/evidence/live-keyboard-components.json
 tests/acceptance/evidence/native-components.json
 tests/acceptance/evidence/visual-components.json
+tests/acceptance/evidence/visual-ui-components.json
 tests/acceptance/evidence/pre-fix-held-arrows.json
 tests/workspace-evidence.json
 tests/editor.test.cjs

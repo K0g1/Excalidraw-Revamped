@@ -32,6 +32,8 @@ The dashed outline is **focus**: the next keyboard target. Moving it need not ch
 | Alt + E / C | Grow / shrink the target or selection. |
 | Enter | Open the native label editor, crop a selected image, or complete the current drawing operation, according to context. |
 | Mod + Alt + L; / | Save a named component; search and insert a fresh copy. |
+| Mod + Alt + M | Search, rename or remove saved components. Removing one never deletes shapes already on a board. |
+| Mod + Alt + Shift + L | Import supported items from a local .excalidrawlib file. |
 | Mod + Alt + Shift + T | Open the native Mermaid tool when the installed editor exposes it. |
 | Mod + Alt + Shift + O | Convert a selected closed freehand loop to a shape. Open strokes remain intact. |
 | Mod + Alt + Shift + Y | Toggle pen mode on a host/device that exposes the pen control. |
@@ -55,7 +57,9 @@ The **Native tools** section lists the host's letter and number bindings separat
 |---|---|
 | Mod + K; Mod + / | Search commands; open keyboard settings. |
 | Mod + Alt + A / Q / W | Browse boards, favorites, or workspace folders. |
-| Mod + Alt + O / N | Open a board / create a board. |
+| Mod + Alt + O / N | Open a workspace board / create a board. |
+| Mod + O | Import an existing .excalidraw file as a new board, not a replacement. |
+| Mod + Shift + E | Download a .excalidraw copy of the active board without overwriting the workspace. |
 | Mod + Shift + F | Create a folder. |
 | Mod + Alt + D; Mod + Shift + M | Duplicate or move a board. |
 | Alt + Shift + ↓ / ↑ | Next or previous tab. |
@@ -63,7 +67,7 @@ The **Native tools** section lists the host's letter and number bindings separat
 | Alt + Shift + N / D | New board tab or duplicate tab. |
 | Alt + Shift + Backspace; F2 | Close the current tab; rename the board. |
 | Alt + Shift + P | Switch focus to the other split pane. |
-| Mod + Shift + B | Open workspace settings. |
+| Mod + B / Mod + Shift + B | Toggle the explorer / open workspace settings. |
 
 Blankpaper gives **Mod + K** to the command palette. Use **Mod + Shift + K** for the native element-link command in this workspace. Ordinary text editing and native dialogs keep their own keyboard handling. Some OS or browser shortcuts cannot be intercepted by a webpage; select a different binding if your system reserves a chord. Cut, copy, paste, paste as plain text, copy as PNG and the style clipboard commands are shown for reference. Chrome or Excalidraw owns these keys; the extension leaves them unchanged and does not ask for clipboard access. The image picker likewise keeps its original **9** shortcut and native button. Those commands cannot be reassigned or run from the command palette. The filesystem and Chrome permission prompts always retain their native keyboard handling.
 
@@ -73,8 +77,8 @@ The [Blankpaper keyboard guide](https://blankpaper.dev/guides/keyboard-diagrammi
 
 ### Verification coverage
 
-See the [per-command CSV](keyboard-coverage.csv) for the source, actual binding, implementation path, verification level and known limitation of each row. At this inventory snapshot, the settings list has **171 commands**: 141 canvas/native rows and 30 workspace rows. The original browser-managed shortcuts remain visible but locked on eight rows. Eleven commands are intentionally unassigned by default. The CSV additionally records ten conservatively blocked browser/OS combinations and 25 reference rows or categories that are not reproduced.
+See the [per-command CSV](keyboard-coverage.csv) for the reference, actual binding, implementation path, verification level and known limits. It includes actions we implemented, native actions that are passed through, browser-managed shortcuts, and reference commands that aren't reproduced. The settings list shows the exact current bindings on your device. Inventory and source-backed lines are not test results; the CSV identifies which rows have independent live, implementer live or unit behavior evidence.
 
-This is an inventory, not a passing score. Six command rows have linked independent live component evidence, nine have implementer live component evidence, and seventeen additional rows have behavior evidence from the mocked editor unit fixture. Two shortcut rows relate to installed settings UI acceptance, not independent tests of their exact chords. For the other 129 registered rows, the source or implementation is identified but dedicated behavioral verification is not represented here. The trial was on desktop Chrome/Linux, not a cross-platform or native-refresh-rate guarantee.
+Library import accepts plain .excalidrawlib version 1 or 2 (up to 5 MB and 200 items). Imported items are copied into this browser's private extension storage; they do not change the active drawing. The importer skips components containing embedded external content or images, does not load their URLs, and reports skipped items. Existing names are preserved and duplicate names are given a number. This is local component management, not Blankpaper's cloud library or per-component stamping hotkeys.
 
 The implementer live trial happened on a fresh, signed-out Excalidraw tab in cloud Chromium, against the shipped editor and keyboard components in separate browser execution worlds. Trusted key input created a shape, opened and wrote its native text label, built a directional branch, marked two nodes and attached a directed arrow. Following the arrow selected the proper next focus target for a subsequent style action (destination roughness 1 to 2). The native property command focused the stroke control. The run did not exercise a real folder picker, permissions, all contexts of Enter, or every native action. The independent component evidence covers the four diagonal holds, release-one and release-all, editing guards, branch creation, resizing and remap conflict detection.

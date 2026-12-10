@@ -79,7 +79,9 @@ def main():
   with pg.expect_download() as download:
    pg.keyboard.press('Control+Shift+e')
   saved=download.value;assert saved.suggested_filename=='Reference copy.excalidraw'
-  assert json.loads(Path(saved.path()).read_text())==src;testok('source-verified import/export aliases use standard boards and never overwrite a collision')
+  assert json.loads(Path(saved.path()).read_text())==src
+  assert pg.evaluate("document.documentElement.hasAttribute('data-exr-workspace')&&!!testShell().querySelector('[role=tab][aria-selected=true]')")
+  testok('source-verified import/export aliases preserve collision and keep workspace open after an actual download')
   go('Close Reference copy');pg.wait_for_function("!testShell().querySelector('[role=tab]')")
   pg.evaluate("testHost.background('#e1eaff')");row('Reference').click();pg.keyboard.press('Enter');named('Keep the current drawing?');go('Cancel')
   assert pg.evaluate("testHost.background()==='#e1eaff'&&!testShell().querySelector('[role=tab]')")

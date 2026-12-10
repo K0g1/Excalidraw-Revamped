@@ -57,7 +57,14 @@ def run():
             r=session.send('Runtime.evaluate',{'contextId':context,'expression':expr,'awaitPromise':True,'returnByValue':True})
             if r.get('exceptionDetails'):raise RuntimeError(r['exceptionDetails'].get('exception',{}).get('description',r['exceptionDetails']))
             return r['result'].get('value')
+        native_probe="""() => {let e=document.querySelector('.excalidraw canvas'),f;while(e&&!f){const k=Object.getOwnPropertyNames(e).find(k=>k.startsWith('__reactFiber$'));if(k)f=e[k];e=e.parentElement;}while(f){const a=f.memoizedProps?.value;if(typeof a?.getSceneElements==='function'&&typeof a.getAppState==='function'&&typeof a.getFiles==='function')return a;f=f.return;}throw Error('Native test API not found');}"""
+        native_color="state=>("+native_probe+")().updateScene({appState:state,captureUpdate:'NEVER'})"
         assert_check('fresh_native_scene_unmodified_before_opt_in',not evaluate('RevEditor.hasUnsavedNativeScene()'))
+        page.evaluate(native_color,{'theme':'dark','viewBackgroundColor':'#fff'});page.wait_for_timeout(130)
+        assert_check('theme_only_empty_board_does_not_prompt',not evaluate('RevEditor.hasUnsavedNativeScene()'))
+        page.evaluate(native_color,{'viewBackgroundColor':'#fcffe0'});page.wait_for_timeout(130)
+        assert_check('native_custom_background_protected_before_opt_in',evaluate('RevEditor.hasUnsavedNativeScene()'))
+        page.evaluate(native_color,{'theme':'light','viewBackgroundColor':'#ffffff'});page.wait_for_timeout(100)
         assert_check('read_rejected_before_opt_in', evaluate('RevEditor.getScene().then(()=>false,()=>true)'))
         assert_check('native_editor_ready', evaluate('(async()=>{await RevEditor.setEnabled(true);return (await RevEditor.ready()).available})()'))
         png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lte+NAAAAABJRU5ErkJggg=='
@@ -93,6 +100,29 @@ def run():
         evaluate('RevEditor.loadScene("primary",'+json.dumps(scene)+')');evaluate('RevEditor.command("primary",{type:"translate",ids:["fixture-a"],dx:3,dy:7})')
         evaluate('RevEditor.loadScene("secondary",'+json.dumps(second)+')')
         assert_check('secondary_edit_does_not_change_primary',evaluate('''(async()=>{await RevEditor.command("secondary",{type:"translate",ids:["fixture-b"],dx:19,dy:23});return (await RevEditor.getElements("secondary"))[0].x===19&&(await RevEditor.getElements("primary"))[0].x===3;})()'''))
+        png2='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGOUiHrGgA0wYRUdtBIAEFkBaOXWJLIAAAAASUVORK5CYII='
+        second_image={**i,'id':'fixture-img-two'}
+        changed={**scene,'elements':[second_image],'files':{'fixture-file':{**scene['files']['fixture-file'],'dataURL':png2}}}
+        for pane in ['primary','secondary']:
+            val=json.dumps(pane)
+            evaluate('RevEditor.loadScene('+val+','+json.dumps(scene)+')')
+            evaluate('RevEditor.loadScene('+val+','+json.dumps(changed)+')')
+            stored=evaluate('RevEditor.getScene('+val+')')
+            raw="() => {const api=("+native_probe+")(),id=api.getSceneElements()[0].fileId;return [id,api.getFiles()[id].dataURL]}"
+            renderer=page if pane=='primary' else page.frame(url=lambda url: 'editor-pane.html' in url)
+            actual_id,actual_bytes=renderer.evaluate(raw)
+            assert_check('same_media_id_isolated_natively_'+pane,actual_id!='fixture-file' and actual_bytes==png2 and stored['elements'][0]['fileId']=='fixture-file' and stored['files']['fixture-file']['dataURL']==png2)
+            patch={'type':'patch','elements':[{**i,'id':'component-image'}],'files':scene['files']}
+            evaluate('RevEditor.command('+val+','+json.dumps(patch)+')')
+            added=evaluate('RevEditor.getScene('+val+')')
+            a,b=added['elements']
+            assert_check('component_image_conflict_preserves_both_'+pane,a['fileId']!=b['fileId'] and added['files'][a['fileId']]['dataURL']==png2 and added['files'][b['fileId']]['dataURL']==png)
+            evaluate('RevEditor.loadScene('+val+','+json.dumps(scene)+')')
+            returned=evaluate('RevEditor.getScene('+val+')')
+            assert_check('original_media_restored_on_return_'+pane,returned['files']['fixture-file']['dataURL']==png)
+        with page.expect_download(timeout=10000) as receipt:
+            page.evaluate("""()=>{const url=URL.createObjectURL(new Blob(['synthetic export']));const a=document.createElement('a');a.href=url;a.download='editor-fixture.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),500);}""")
+        assert_check('native_download_does_not_disable_primary_or_split',receipt.value.suggested_filename=='editor-fixture.txt' and evaluate('(async()=>RevEditor.allowed()&&(await RevEditor.ready()).available&&(await RevEditor.ready("secondary")).available)()'))
         evaluate('RevEditor.unmountSecondary()');assert_check('secondary_teardown',evaluate('!document.querySelector("#rev-qa-split iframe")'))
         (pathlib.Path(tmp)/'roundtrip.excalidraw').write_text(json.dumps(out))
         # Use the real native import entry point in a different browser context with NO extension.

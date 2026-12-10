@@ -7,6 +7,7 @@ import argparse, os, json, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from live import Ax, Report, URL, blank, rectangle, eventually
+from gestures import shortcut_workflow,tab_workflow,multiselect_drag
 
 def scene():
     s=blank();docs=[('Capture','Notice the starting point',480,255,'#dbe4ff'),('Connect','Group related ideas',735,350,'#d3f9d8'),('Revisit','Choose the next thread',485,465,'#fff3bf')]
@@ -31,12 +32,13 @@ def main(args):
         for n in ['editor-core.js','editor-main.js']:p.evaluate((d/n).read_text())
         for n in ['editor.js','keyboard.js','ui-theme.js']:ev((d/n).read_text())
         p.add_style_tag(content=(d/'styles.css').read_text());
-        ev('''(()=>{const names=['Reading','Field notes.excalidraw','Research map.excalidraw','Sketchbook.excalidraw'];const meta=new Map();const rows=names.map((n,i)=>({name:n,path:n,kind:i?'file':'directory'}));const s={activeId:null,activeName:'Studio notebook',workspaces:async()=>s.activeId?[{id:'qa',name:'Studio notebook',active:s.activeId==='qa'},{id:'other',name:'Second notebook',active:s.activeId==='other'}]:[],list:async dir=>dir?[]:s.activeId==='other'?[{path:'Only board.excalidraw',name:'Only board.excalidraw',kind:'file'}]:rows,search:async q=>rows.filter(x=>(x.name.toLowerCase()).includes(q.toLowerCase())),read:async path=>({scene:path==='Research map.excalidraw'?DEMO:BLANK,revision:'synthetic-v1'}),save:async()=>({revision:'synthetic-v2'}),changed:async()=>false,getMeta:async(k,f)=>meta.has(s.activeId+'/'+k)?meta.get(s.activeId+'/'+k):f,setMeta:async(k,v)=>meta.set(s.activeId+'/'+k,v),getDraft:async()=>null,clearDraft:async()=>{},keepDraft:async()=>{},permission:async()=> 'granted',pick:async()=>{s.activeId='qa';return s},use:async(id)=>{s.activeId=id;s.activeName=id==='other'?'Second notebook':'Studio notebook';return s},listTrash:async()=>[]};Object.defineProperty(window,'RevWorkspace',{value:{open:async()=>s}})})()'''.replace('DEMO',demo).replace('BLANK',blankJ));ev((d/'app.js').read_text());
+        ev('''(()=>{const names=['Reading','Field notes.excalidraw','Research map.excalidraw','Sketchbook.excalidraw','Drop one.excalidraw','Drop two.excalidraw'];const meta=new Map();const rows=names.map((n,i)=>({name:n,path:n,kind:i?'file':'directory'}));const s={activeId:null,activeName:'Studio notebook',workspaces:async()=>s.activeId?[{id:'qa',name:'Studio notebook',active:s.activeId==='qa'},{id:'other',name:'Second notebook',active:s.activeId==='other'}]:[],list:async dir=>s.activeId==='other'?[{path:'Only board.excalidraw',name:'Only board.excalidraw',kind:'file'}]:rows.filter(x=>(x.path.includes('/')?x.path.split('/').slice(0,-1).join('/'):'')===(dir||'')),move:async(p,to)=>{const e=rows.find(x=>x.path===p);if(!e)throw Error('Missing synthetic file');e.path=(to?to+'/':'')+e.name;return {path:e.path}},search:async q=>rows.filter(x=>(x.name.toLowerCase()).includes(q.toLowerCase())),read:async path=>({scene:path==='Research map.excalidraw'?DEMO:BLANK,revision:'synthetic-v1'}),save:async()=>({revision:'synthetic-v2'}),changed:async()=>false,getMeta:async(k,f)=>meta.has(s.activeId+'/'+k)?meta.get(s.activeId+'/'+k):f,setMeta:async(k,v)=>meta.set(s.activeId+'/'+k,v),getDraft:async()=>null,clearDraft:async()=>{},keepDraft:async()=>{},permission:async()=> 'granted',pick:async()=>{s.activeId='qa';return s},use:async(id)=>{s.activeId=id;s.activeName=id==='other'?'Second notebook':'Studio notebook';return s},listTrash:async()=>[]};Object.defineProperty(window,'RevWorkspace',{value:{open:async()=>s}})})()'''.replace('DEMO',demo).replace('BLANK',blankJ));ev((d/'app.js').read_text());
         def snap(file):p.wait_for_timeout(350);p.screenshot(path=str(out/(file+'.png')),timeout=25000);return file+'.png'
         def onboarding():ax.find('Choose folder','button');return snap('onboarding')
         r.run('onboarding_appearance',onboarding)
         def settings():ax.click('Keyboard shortcuts','button');ax.click('Find a command',['textbox','searchbox']);p.keyboard.type('connected shape');ax.find('Remap Add a connected shape right','button',6,True);v=snap('shortcuts');ax.click('Done','button');return v
         r.run('searchable_shortcuts',settings)
+        r.run('user_shortcut_conflict_remap_reset',lambda:shortcut_workflow(p,ax))
         def workspace():ax.click('Choose folder','button');ax.find('Research map','treeitem',10,True);p.wait_for_timeout(300);ax.click('Research map','treeitem',6,True);p.keyboard.press('Enter');p.wait_for_timeout(900);print('UI post-open tabs:',ax.names(['tab']),flush=True);ax.find('Research map','tab',6,True);p.wait_for_timeout(1100);sc=ev('RevEditor.getElements("primary")');assert len(sc)==9,sc;return snap('workspace-light')
         r.run('workspace_light',workspace)
         def promo():
@@ -47,6 +49,21 @@ def main(args):
             # palette / hamburger theme control if the live app exposes one.
             menu=p.locator('button[data-testid="main-menu-trigger"]');menu.click();p.wait_for_timeout(150);available=ax.names(['button','menuitem','radio','menuitemradio','switch']);found=[n for n in available if 'dark' in n.lower()];assert found,{'theme_controls':available[-35:]};ax.click(found[0],['button','menuitem','radio','menuitemradio','switch']);p.keyboard.press('Escape');eventually(lambda:p.locator('#exr-shell').get_attribute('data-theme')=='dark',6);return snap('workspace-dark')
         r.run('workspace_dark',dark);r.run('theme_rerender_promo',promo)
+        def return_workspace():
+            ax.click('Workspace folders','button');ax.click('Second notebook',['menuitem','menuitemradio','menuitemcheckbox','button']);ax.find('Only board','treeitem',7,True)
+            ax.click('Workspace folders','button');ax.click('Studio notebook',['menuitem','menuitemradio','menuitemcheckbox','button']);ax.find('Research map','treeitem',7,True)
+        r.run('pin_reorder_switch_and_restore_tabs',lambda:tab_workflow(p,ax,['Research map','Field notes','Sketchbook'],return_workspace))
+        # Leave the original geometry/one-tab conditions for the later loss regressions.
+        for other in ('Field notes','Sketchbook'):
+            if other in ax.names(['tab']):
+                ax.click(other,'tab',button='right')
+                if 'Unpin tab' in ax.names(['menuitem','menuitemradio','menuitemcheckbox']):
+                    ax.click('Unpin tab',['menuitem','menuitemcheckbox','menuitemradio']);ax.click(other,'tab',button='right')
+                ax.click('Close tab',['menuitem','button']);p.wait_for_timeout(330)
+                if 'Close pinned tab?' in ax.names(['dialog']):ax.click('Close tab','button');p.wait_for_timeout(190)
+        def moved():
+            return ev('RevWorkspace.open().then(async s=>{const a=await s.list("Reading"),r=await s.list("");return a.filter(x=>x.name.startsWith("Drop ")).length===2&&!r.some(x=>x.name.startsWith("Drop "));})')
+        r.run('native_two_file_multiselect_and_drag_in_fixture',lambda:multiselect_drag(p,ax,'Drop one','Drop two','Reading',moved))
         def area_draw():
             cv=p.locator('.excalidraw canvas.interactive, .excalidraw canvas').last;bb=cv.bounding_box();assert bb
             x=int(bb['x']+bb['width']*.25);y=int(bb['y']+bb['height']*.55);p.mouse.click(x,y);p.keyboard.press('r');p.mouse.move(x+25,y+11);p.mouse.down();p.mouse.move(x+95,y+89,steps=8);p.mouse.up();p.keyboard.press('Escape');p.wait_for_timeout(220)

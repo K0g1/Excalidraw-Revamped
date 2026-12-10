@@ -567,7 +567,13 @@
         if(e.key==='Tab'){const fs=[...(!choices?[input]:[]),...shadow.querySelectorAll('button')],i=fs.indexOf(shadow.activeElement);if(e.shiftKey&&i===0){e.preventDefault();fs.at(-1)?.focus();}else if(!e.shiftKey&&i===fs.length-1){e.preventDefault();fs[0].focus();}return;}
         if(e.key==='ArrowDown'||e.key==='ArrowUp'){if(!save&&!acceptFiles){e.preventDefault();cursor+=e.key==='ArrowDown'?1:-1;render();ul.children[cursor]?.scrollIntoView({block:'nearest'});}return;}
         if(e.key==='Enter'&&shadow.activeElement===input&&!acceptFiles){e.preventDefault();if(save){if(input.value.trim())finish(input.value.trim().slice(0,100));}else if(matches[cursor])finish(matches[cursor]);}
-      });host.addEventListener('pointerdown',e=>{if(e.isTrusted&&e.composedPath()[0]===host)finish(null);});(choices?ul.querySelector('button')||cancelBtn:input).focus();if(initial&&!acceptFiles)input.select();
+      });host.addEventListener('pointerdown',e=>{
+        if(!e.isTrusted)return;
+        // Closed ShadowRoots retarget every interior pointer to the host. Only
+        // a real click outside the dialog bounds should dismiss as a backdrop.
+        const box=section.getBoundingClientRect();
+        if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)finish(null);
+      });(choices?ul.querySelector('button')||cancelBtn:input).focus();if(initial&&!acceptFiles)input.select();
     });
   }
   async function libraryRows(){

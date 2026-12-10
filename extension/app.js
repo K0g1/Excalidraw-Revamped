@@ -3441,6 +3441,8 @@
     window.addEventListener("hashchange", freeze, true);
     window.addEventListener("popstate", freeze, true);
     window.navigation?.addEventListener("navigate", (ev) => {
+      // Downloads also dispatch NavigateEvent, but do not leave this document.
+      if (typeof ev.downloadRequest === "string") return;
       try {
         const u = new URL(ev.destination.url);
         if (

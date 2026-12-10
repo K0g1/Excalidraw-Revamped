@@ -43,6 +43,13 @@ jobs:
           browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
           export EXR_PY="$py" EXR_BROWSER="$browser"
           dbus-run-session -- xvfb-run -a bash -c 'openbox >"$RUNNER_TEMP/rev-openbox.log" 2>&1 & exec "$EXR_PY" tests/acceptance/live.py --extension dist/*.zip --browser "$EXR_BROWSER" --output "$RUNNER_TEMP/revamped-evidence" --headed'
+      - name: Check reusable components against the live host
+        if: ${{ !cancelled() }}
+        run: |
+          py="$RUNNER_TEMP/rev-py/bin/python"
+          browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          export EXR_PY="$py" EXR_BROWSER="$browser"
+          dbus-run-session -- xvfb-run -a bash -c 'openbox >"$RUNNER_TEMP/rev-components-openbox.log" 2>&1 & exec "$EXR_PY" tests/keyboard_components_live.py --extension extension --browser "$EXR_BROWSER" --output "$RUNNER_TEMP/revamped-keyboard-evidence" --headed'
       - name: Keep disposable acceptance evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -53,6 +60,7 @@ jobs:
             ${{ runner.temp }}/revamped-evidence/observations.json
             ${{ runner.temp }}/revamped-evidence/*.png
             ${{ runner.temp }}/revamped-evidence/screenshots/*.png
+            ${{ runner.temp }}/revamped-keyboard-evidence/observations.json
             dist/SHA256SUMS.txt
           if-no-files-found: warn
           retention-days: 7

@@ -42,7 +42,7 @@
     else{enabled=false;await unmountSecondary();if(primary)await primary.call("set",false);}return enabled;}
   function navigation(){if(!local()){blocked=true;enabled=false;void unmountSecondary();}}
   window.addEventListener("hashchange",navigation,true);window.addEventListener("popstate",navigation,true);
-  window.navigation?.addEventListener("navigate",ev=>{try{const u=new URL(ev.destination.url);if(u.origin!==location.origin||u.pathname!=="/"||u.search||u.hash){blocked=true;enabled=false;void unmountSecondary();}}catch{}});
+  window.navigation?.addEventListener("navigate",ev=>{if(typeof ev.downloadRequest==="string")return;try{const u=new URL(ev.destination.url);if(u.origin!==location.origin||u.pathname!=="/"||u.search||u.hash){blocked=true;enabled=false;void unmountSecondary();}}catch{}});
   document.addEventListener("pointerdown",e=>{if(enabled&&e.isTrusted&&e.target?.closest?.(".excalidraw"))fire("focus","primary");},true);
   async function mountSecondary(container){
     if(!enabled||!allowed())throw Error("Activate a local workspace before opening a split.");

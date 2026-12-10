@@ -26,3 +26,55 @@ test("refuses to overwrite with an incomplete binary payload, and refuses mutati
  const api={getAppState:()=>({viewModeEnabled:true}),getSceneElements:()=>[el("img",{type:"image",fileId:"missing"})],getFiles:()=>({}),addFiles(){},updateScene(){throw Error("must not run")},onChange(){return()=>{};}};
  const a=adapter(api,{querySelector(){return null;}},()=>{});assert.throws(()=>a.getScene(),/incomplete/);assert.throws(()=>a.command({type:"translate",dx:1,dy:1,ids:["img"]}),/read-only/);
 });
+test("empty native white/dark theme is untouched; custom background and grid settings count as content",()=>{
+ const {hasNativeContent}=RevEditorCore;
+ for(const c of [undefined,"#fff","#ffff","#FFFFFF","#FFFFFFFF","white","rgb(255, 255, 255)","rgba(255,255,255,1.0)","rgb(255 255 255 / 100%)"]){
+  assert.equal(hasNativeContent([],{theme:"dark",viewBackgroundColor:c,gridSize:20,gridStep:5}),false,c);
+ }
+ assert.equal(hasNativeContent([],{theme:"light",viewBackgroundColor:"#ff99cc"}),true);
+ assert.equal(hasNativeContent([],{theme:"dark",viewBackgroundColor:"#121212"}),true);
+ assert.equal(hasNativeContent([],{theme:"light",viewBackgroundColor:"transparent"}),true);
+ assert.equal(hasNativeContent([],{gridModeEnabled:true}),true);
+ assert.equal(hasNativeContent([],{gridSize:32,gridStep:8}),true);
+});
+const pixels=url=>({id:"same",dataURL:"data:image/png;base64,"+url,mimeType:"image/png",created:1});
+const painter=(accept=true)=>{
+ let elements=[],store={};
+ const api={getAppState:()=>({}),getSceneElements:()=>elements,getFiles:()=>store,
+  addFiles(files){if(accept)for(const f of files)store={...store,[f.id]:store[f.id]||f};},
+  updateScene({elements:e}){if(e)elements=e;},onChange(){return()=>{};}};
+ return {api,editor:adapter(api,{querySelector(){return null;}},()=>{})};
+};
+test("keep original image IDs on disk but use separate native cache IDs for colliding files",async()=>{
+  globalThis.requestAnimationFrame ||= callback=>setTimeout(callback,0);
+  globalThis.cancelAnimationFrame ||= clearTimeout;
+  const red=pixels("RED"),blue=pixels("BLUE");
+  const image=i=>el(i,{type:"image",fileId:"same"});
+  const {api,editor}=painter();
+  await editor.load(scene([image("red")],{same:red}));
+  assert.equal(api.getSceneElements()[0].fileId,"same");
+  await editor.load(scene([image("blue")],{same:blue}));
+  const internal=api.getSceneElements()[0].fileId;
+  assert.notEqual(internal,"same");
+  assert.equal(api.getFiles().same.dataURL,red.dataURL);
+  assert.equal(api.getFiles()[internal].dataURL,blue.dataURL);
+  assert.equal(editor.elements()[0].fileId,"same");
+  assert.equal(editor.getScene().files.same.dataURL,blue.dataURL);
+  await editor.load(scene([image("red")],{same:red}));
+  assert.equal(editor.getScene().files.same.dataURL,red.dataURL);
+  await editor.load(scene([image("blue")],{same:blue}));
+  assert.equal(api.getSceneElements()[0].fileId,internal,"fixed-size alias cache avoids allocating on repeated switches");
+  editor.command({type:"patch",elements:[image("another-red")],files:{same:red}});
+  const out=editor.getScene(), added=out.elements[1].fileId;
+  assert.notEqual(added,"same");
+  assert.equal(out.files.same.dataURL,blue.dataURL);
+  assert.equal(out.files[added].dataURL,red.dataURL);
+  assert.equal(out.elements[0].fileId,"same");
+  assert.equal(api.getFiles()[api.getSceneElements()[1].fileId].dataURL,red.dataURL);
+});
+test("refuses to replace current elements when the host won't stage the image bytes",async()=>{
+ const {api,editor}=painter(false);
+ api.updateScene({elements:[el("keep-current")]});
+ await assert.rejects(()=>editor.load(scene([el("blocked",{type:"image",fileId:"same"})],{same:pixels("BLOCK")})),/could not isolate/);
+ assert.equal(api.getSceneElements()[0].id,"keep-current");
+});

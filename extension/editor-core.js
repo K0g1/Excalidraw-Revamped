@@ -10,12 +10,21 @@
   const validId = id => typeof id === "string" && id.length > 0 && id.length <= 512 && !badKey(id);
   const persistent = ["gridSize","gridStep","gridModeEnabled","viewBackgroundColor","lockedMultiSelections"];
   const exportState = state => Object.fromEntries(persistent.filter(k => own(state,k)).map(k=>[k,state[k]]));
+  const isDefaultColor = value => value == null || /^$|^(?:#fff|#ffff|#ffffff|#ffffffff)$|^white$|^rgb\(255,255,255\)$|^rgba\(255,255,255,1(?:\.0*)?\)$|^rgb\(255 255 255(?: *\/ *(?:1(?:\.0*)?|100%))?\)$/i.test(typeof value==="string"?value.trim().replace(/\s*([,()])\s*/g,"$1").replace(/\s+/g," "):String(value));
+  function hasNativeContent(elements,state) {
+    // Dark mode filters the rendered canvas, not the exported drawing color.
+    // Do not confuse a user's intentionally dark background with the dark theme.
+    return elements.some(e=>!e.isDeleted)||!isDefaultColor(state.viewBackgroundColor)||
+      !!state.gridModeEnabled||(finite(state.gridSize)&&state.gridSize!==20)||
+      (finite(state.gridStep)&&state.gridStep!==5);
+  }
   const types = new Set("rectangle stickynote diamond ellipse text line arrow freedraw image frame magicframe embeddable iframe custom selection".split(" "));
   function validateElement(e) {
     if (!dict(e) || !validId(e.id) || !types.has(e.type) ||
         ![e.x,e.y,e.width,e.height].every(finite)) fail("Invalid or unsupported Excalidraw element.");
     if ((e.type === "line" || e.type === "arrow" || e.type === "freedraw") &&
         (!Array.isArray(e.points) || !e.points.every(p=>Array.isArray(p)&&finite(p[0])&&finite(p[1])))) fail("Invalid line points.");
+    if(e.type==="image"&&e.fileId!=null&&!validId(e.fileId))fail("Invalid drawing image ID.");
     return e;
   }
   function validateElements(els) {
@@ -60,7 +69,9 @@
   }
   function adapter(api,root,emit,canEdit=()=>true) {
     if(!api||!["getSceneElements","getAppState","getFiles","addFiles","updateScene","onChange"].every(k=>typeof api[k]==="function"))fail("This editor version is not supported.");
-    let closed=false,suppress=0,changeRaf=0,viewRaf=0,motion=null,lastEls=api.getSceneElements(),lastFiles=api.getFiles(),lastState="",lastView="",loadedFiles={},extraState={},sequence=0;
+    let closed=false,suppress=0,changeRaf=0,viewRaf=0,motion=null,lastEls=api.getSceneElements(),lastFiles=api.getFiles(),lastState="",lastView="",extraState={},sequence=0;
+    let imageBindings=new Map, nativeImageIds=new Map, hasAliases=false;
+    const recentAliases=new Map;
     const editable=()=>{if(closed||!canEdit()||api.getAppState().viewModeEnabled)fail("This board is read-only or no longer available.");};
     const active=()=>{if(closed||!canEdit())fail("Editor unavailable on this page.");};
     const getView=()=>{const a=api.getAppState();return {selectedElementIds:{...a.selectedElementIds},editing:!!(a.editingTextElement||a.editingElement||a.editingLinearElement&&a.editingLinearElement.isEditing||a.openDialog||a.activeEmbeddable?.state==="active"||root.querySelector("textarea.excalidraw-wysiwyg")),scrollX:a.scrollX||0,scrollY:a.scrollY||0,zoom:a.zoom?.value||1,width:a.width||root.clientWidth,height:a.height||root.clientHeight,offsetLeft:a.offsetLeft||0,offsetTop:a.offsetTop||0,theme:a.theme==="dark"?"dark":"light",readOnly:!!a.viewModeEnabled,activeTool:a.activeTool?.type||"selection"};};
@@ -78,18 +89,94 @@
     const capture=c=>c==="never"?"NEVER":c==="eventual"?"EVENTUALLY":"IMMEDIATELY";
     const safeIds=ids=>{if(!Array.isArray(ids)||ids.length>250000||ids.some(i=>!validId(i)))fail("Invalid selection.");return ids;};
     const selection=ids=>Object.fromEntries(safeIds(ids).map(id=>[id,true]));
-    function getScene(includeFiles=true){active();const elements=api.getSceneElements().filter(e=>!e.isDeleted),files={},available=api.getFiles();
-      if(includeFiles){for(const id of new Set([...Object.keys(loadedFiles),...elements.filter(e=>e.type==="image"&&e.fileId).map(e=>e.fileId)])){
-        const f=available[id]||loadedFiles[id];if(!f)fail("Image data is still loading; refusing an incomplete save.");files[id]=f;}}
+    const assetAt=(files,id)=>own(files,id)?files[id]:undefined;
+    const sameAsset=(a,b)=>!!a&&!!b&&a.dataURL===b.dataURL&&a.mimeType===b.mimeType;
+    const uniqueFileId=(used,files)=>{let id;do id="rev-file-"+crypto.randomUUID();while(used.has(id)||own(files,id));used.add(id);return id;};
+    const reidentify=(e,id)=>e.fileId===id?e:{...e,fileId:id};
+    const fileId=e=>e.type==="image"&&e.fileId?e.fileId:null;
+    function bindImages(bindings){
+      imageBindings=bindings;nativeImageIds=new Map;hasAliases=false;
+      for(const [external,item] of bindings){nativeImageIds.set(item.internal,external);if(item.internal!==external)hasAliases=true;}
+    }
+    function exportedElements(el) {
+      // A native paste can introduce an ID that only collides with another
+      // image’s logical (not in-editor) ID. Honor both, even in one file.
+      if(!hasAliases)return el;
+      let files,used;
+      for(const e of el) {
+        const id=fileId(e),existing=id&&imageBindings.get(id);
+        if(!existing||existing.internal===id||nativeImageIds.has(id))continue;
+        files??=api.getFiles();used??=new Set([...imageBindings.keys(),...Object.keys(files)]);
+        const f=assetAt(files,id);
+        const external=uniqueFileId(used,files);
+        imageBindings.set(external,{internal:id,raw:f?{...f,id:external}:null,rendered:f?{...f}:null});
+        nativeImageIds.set(id,external);
+      }
+      return el.map(e=>{
+        const id=fileId(e);
+        return id?reidentify(e,nativeImageIds.get(id)||id):e;
+      });
+    }
+    function stageFiles(incoming,existing,occupied) {
+      const before=api.getFiles(), bindings=new Map(existing), requested=new Map(), staged=[], used=new Set([...Object.keys(incoming),...bindings.keys(),...occupied.keys()]);
+      const claimed=new Set([...bindings.values()].map(x=>x.internal));
+      for(const [id,record] of Object.entries(incoming)){
+        const prior=bindings.get(id), occupiedAsset=occupied.get(id);
+        const conflict=prior&&!sameAsset(prior.raw,record)||occupiedAsset&&!sameAsset(occupiedAsset,record);
+        const logical=conflict?uniqueFileId(used,before):id;
+        const copied={...record,id:logical};
+        requested.set(id,logical);
+        const known=bindings.get(logical);
+        if(known&&sameAsset(known.raw,copied))continue;
+        const resident=assetAt(before,logical);
+        let internal=logical;
+        if(claimed.has(logical)||logical in Object.prototype||resident&&!sameAsset(resident,copied)){
+          // The API will not replace resident bytes. Reuse a previously
+          // checked alias when possible to avoid duplicating assets on tabs.
+          const alias=[...recentAliases.values()].find(x=>x.raw.id===logical&&sameAsset(x.raw,copied)&&!claimed.has(x.internal)&&!used.has(x.internal)&&sameAsset(assetAt(before,x.internal),x.rendered));
+          internal=alias?.internal||uniqueFileId(used,before);
+        }
+        claimed.add(internal);
+        const installed=assetAt(before,internal);
+        const next={internal,raw:copied,rendered:installed?{...installed}:null};
+        bindings.set(logical,next);
+        if(!installed)staged.push([next,{...record,id:internal}]);
+      }
+      if(staged.length)api.addFiles(staged.map(([,f])=>f));
+      const after=api.getFiles();
+      for(const [item,stagedFile] of staged) {
+        const f=assetAt(after,item.internal);
+        // Native Excalidraw may normalize a valid SVG in the object handed to
+        // addFiles. The renderer must use these staged bytes, not an old asset.
+        if(!sameAsset(f,stagedFile))fail("The editor could not isolate an embedded image. The original drawing was not changed.");
+        item.rendered={...f};
+      }
+      for(const item of bindings.values())if(item.raw&&item.internal!==item.raw.id&&item.rendered){
+        recentAliases.delete(item.internal);recentAliases.set(item.internal,item);
+        if(recentAliases.size>48)recentAliases.delete(recentAliases.keys().next().value);
+      }
+      return {bindings,requested};
+    }
+    function getScene(includeFiles=true){active();const raw=api.getSceneElements().filter(e=>!e.isDeleted),elements=exportedElements(raw),files={},available=api.getFiles();
+      if(includeFiles){
+        const ids=new Set([...imageBindings.keys(),...elements.map(fileId).filter(Boolean)]);
+        for(const id of ids){
+          const binding=imageBindings.get(id), f=assetAt(available,binding?.internal||id);
+          if(!f)fail("Image data is still loading; refusing an incomplete save.");
+          if(binding?.rendered&&!sameAsset(f,binding.rendered))fail("An embedded image changed unexpectedly; refusing to overwrite the drawing.");
+          files[id]={...(binding?.raw||f),id};
+        }
+      }
       return {type:"excalidraw",version:2,source:"https://excalidraw.com",elements,appState:{...extraState,...exportState(api.getAppState())},files};}
     async function load(s){editable();validateScene(s);const current=++sequence;suppress++;cancelAnimationFrame(changeRaf);changeRaf=0;motion=null;
       try{
-        // Validate the entire scene before touching the current drawing.
-        loadedFiles={...(s.files||{})};
-        extraState=Object.fromEntries(Object.entries(s.appState||{}).filter(([k])=>!persistent.includes(k)&&!badKey(k)));
-        if(Object.keys(loadedFiles).length)api.addFiles(Object.values(loadedFiles));
-        api.updateScene({elements:s.elements,appState:{gridSize:null,gridModeEnabled:false,viewBackgroundColor:"#ffffff",lockedMultiSelections:{},...exportState(s.appState||{}),selectedElementIds:{},editingGroupId:null,selectedGroupIds:{},scrollX:0,scrollY:0,zoom:{value:1}},captureUpdate:"NEVER"});
-        if(s.elements.some(e=>!e.isDeleted)&&typeof api.scrollToContent==="function") api.scrollToContent(s.elements.filter(e=>!e.isDeleted),{fitToContent:true,animate:false});
+        // Stage and validate all bytes before replacing any drawing content.
+        const next=stageFiles(s.files||{},new Map,new Map).bindings;
+        const elements=s.elements.map(e=>{const mapped=next.get(fileId(e));return mapped?reidentify(e,mapped.internal):e;});
+        const extra=Object.fromEntries(Object.entries(s.appState||{}).filter(([k])=>!persistent.includes(k)&&!badKey(k)));
+        api.updateScene({elements,appState:{gridSize:null,gridModeEnabled:false,viewBackgroundColor:"#ffffff",lockedMultiSelections:{},...exportState(s.appState||{}),selectedElementIds:{},editingGroupId:null,selectedGroupIds:{},scrollX:0,scrollY:0,zoom:{value:1}},captureUpdate:"NEVER"});
+        bindImages(next);extraState=extra;
+        if(elements.some(e=>!e.isDeleted)&&typeof api.scrollToContent==="function") api.scrollToContent(elements.filter(e=>!e.isDeleted),{fitToContent:true,animate:false});
         await afterPaint();
         if(current===sequence){api.history?.clear?.();lastEls=api.getSceneElements();lastFiles=api.getFiles();lastState=stateSignature(api.getAppState());}
       }finally{suppress--;}return true;}
@@ -103,11 +190,20 @@
         case "select":api.updateScene({appState:{selectedElementIds:selection(c.ids),selectedGroupIds:{},editingGroupId:null},captureUpdate:"NEVER"});return true;
         case "viewport":{const v={};for(const k of ["scrollX","scrollY"])if(finite(c[k]))v[k]=Math.max(-1e9,Math.min(1e9,c[k]));
           if(finite(c.zoom))v.zoom={value:Math.max(.1,Math.min(30,c.zoom))};api.updateScene({appState:v,captureUpdate:"NEVER"});return true;}
-        case "patch":{validateElements(c.elements??[]);if(c.files)validateFiles(c.files);const ext=new Map((c.elements||[]).map(e=>[e.id,e]));
-          const els=(api.getSceneElementsIncludingDeleted?.()||api.getSceneElements()).map(old=>{if(!ext.has(old.id))return old;const e=ext.get(old.id);ext.delete(old.id);return bump(old,e);});
+        case "patch":{validateElements(c.elements??[]);if(c.files)validateFiles(c.files);
+          const oldElements=api.getSceneElementsIncludingDeleted?.()||api.getSceneElements(),fresh=api.getFiles(),taken=new Map;
+          const sel=c.selectedIds?selection(c.selectedIds):null;
+          const publicElements=exportedElements(oldElements);
+          for(let i=0;i<oldElements.length;i++){
+            const logical=fileId(publicElements[i]),actual=fileId(oldElements[i]);
+            if(logical){const f=assetAt(fresh,actual);if(f)taken.set(logical,imageBindings.get(logical)?.raw||f);}
+          }
+          for(const e of c.elements||[])if(!e.isDeleted&&fileId(e)&&!own(c.files||{},e.fileId)&&!imageBindings.has(e.fileId)&&!taken.has(e.fileId)&&!assetAt(fresh,e.fileId))fail("An image in this component is missing. The drawing was not changed.");
+          const {bindings,requested}=stageFiles(c.files||{},imageBindings,taken);
+          const ext=new Map((c.elements||[]).map(e=>{const id=fileId(e),mapped=bindings.get(requested.get(id)||id);return [e.id,mapped?reidentify(e,mapped.internal):e];}));
+          const els=oldElements.map(old=>{if(!ext.has(old.id))return old;const e=ext.get(old.id);ext.delete(old.id);return bump(old,e);});
           for(const e of ext.values())els.push({...e,index:e.index??null,version:e.version||1,versionNonce:e.versionNonce||0,updated:Date.now()});
-          if(c.files){api.addFiles(Object.values(c.files));Object.assign(loadedFiles,c.files);}
-          api.updateScene({elements:els,...(c.selectedIds?{appState:{selectedElementIds:selection(c.selectedIds)}}:{}),captureUpdate:capture(c.capture)});return true;}
+          api.updateScene({elements:els,...(sel?{appState:{selectedElementIds:sel}}:{}),captureUpdate:capture(c.capture)});bindImages(bindings);return true;}
         case "translate":{const ids=c.ids||Object.keys(api.getAppState().selectedElementIds||{});safeIds(ids);
           if(![c.dx??0,c.dy??0].every(n=>finite(n)&&Math.abs(n)<=1e7))fail("Invalid translation.");
           if(c.phase==="start")motion={ids:[...ids]};
@@ -118,9 +214,9 @@
         case "properties":return afterPaint().then(()=>{const panel=root.querySelector('.selected-shape-actions,.panelColumn,[aria-label="Selected shape actions"]');const b=panel?.querySelector('button:not([disabled]),input:not([disabled]),[tabindex="0"]');if(b){b.focus();return true;}return false;});
         default:fail("Unknown editor command.");
       }}
-    function close(){closed=true;if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);loadedFiles={};}
-    return {getScene,load,command,getView,focus,close,elements:()=>{active();return api.getSceneElements();}};
+    function close(){closed=true;if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
+    return {getScene,load,command,getView,focus,close,elements:()=>{active();return exportedElements(api.getSceneElements());}};
   }
-  const api=Object.freeze({adapter,validateScene,translated,exportState});
+  const api=Object.freeze({adapter,validateScene,translated,exportState,hasNativeContent});
   Object.defineProperty(globalThis,"RevEditorCore",{value:api,configurable:true});
 })();
