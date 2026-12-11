@@ -307,30 +307,53 @@ class Installed:
             # display, metrics, FontFaces and fetches are genuine even on a browser cache hit.
             source='Font wait source';target='Font wait target';a=f/(source+'.excalidraw');b=f/(target+'.excalidraw')
             paths=(a,b)
+            detail=self.r.runtime['native_font_wait_board_switch']={};armed=False
             opened(pg,ax,f,source);opened(pg,ax,f,target);startup_files=read_race_files(paths)
             known_source=json.loads(startup_files[a.name])['elements'];known_target=json.loads(startup_files[b.name])['elements']
-            pg.reload(wait_until='domcontentloaded',timeout=90000);await_native(pg);pg.locator('#exr-shell').wait_for(state='attached',timeout=20000)
-            if 'Workspace' in ax.names(['button']) and target not in ax.names(['tab']):ax.click('Workspace','button')
-            ax.find(target,'tab',20);eventually(lambda:set(F.index(native_elements(pg)))==set(F.index(known_target)),15)
-            detail=self.r.runtime['native_font_wait_board_switch']={};armed=False
+            def linked(label,incoming,phase):
+                # One real AX snapshot from the same document for selected tab and
+                # save state; presence of a tab label or cached native IDs isn't a link.
+                nodes=ax.nodes()
+                def val(n,k):return n.get(k,{}).get('value')
+                selected=[val(n,'name') for n in nodes if val(n,'role')=='tab' and
+                          any(p['name']=='selected' and p['value']['value'] is True for p in n.get('properties',[]))]
+                status=sorted({val(n,'name') for n in nodes if val(n,'role')=='button'
+                               and (val(n,'name') or '').startswith('Save status: ')})
+                pending=[val(n,'name') for n in nodes if val(n,'role')=='dialog' and val(n,'name') in
+                         ('Keep the current drawing?','Recover previous changes?')]
+                tablist=next((n for n in nodes if val(n,'role')=='tablist' and val(n,'name')=='Open whiteboards'),None)
+                busy=bool(tablist and any(p['name']=='busy' and p['value']['value'] for p in tablist.get('properties',[])))
+                matches=set(F.index(native_elements(pg)))==set(F.index(incoming))
+                detail[phase]={'expectedTab':label,'selectedTabs':selected,'saveStatus':status,
+                               'nativeIdsMatchFile':matches,'tablistBusy':busy,'unexpectedPrompts':pending}
+                # The verified linked fixtures must not require a discard or recovery.
+                assert not pending,('unexpected drawing prompt; no dismissal',pending)
+                return tablist is not None and not busy and selected==[label] and status==['Save status: Saved locally'] and matches
+            keeper=get_keeper(pg)
+            def persisted_target():
+                value=snapshot_legacy(keeper);session=value.get('session') or {}
+                proof={'primaryIsTarget':session.get('primary')==b.name,'activeIsPrimary':session.get('active')=='primary',
+                       'bothTabsRetained':{a.name,b.name}<=set(session.get('tabs') or []),
+                       'folderAccessGranted':value.get('read')=='granted'}
+                detail['durableTargetBeforeReload']=proof
+                return all(proof.values())
             control='window.__exrSyntheticFontReceipt'
             try:
-                def clean_switch(label,incoming,outgoing,timeout,startup=False):
+                # Verify that the file was selected and its session committed before
+                # cold reload. Afterwards wait for genuine reattachment, not the old
+                # native cache that can be visible while the extension is still restoring.
+                eventually(lambda:linked(target,known_target,'beforeReload') and persisted_target(),15)
+                pg.reload(wait_until='domcontentloaded',timeout=90000);await_native(pg);pg.locator('#exr-shell').wait_for(state='attached',timeout=20000)
+                if 'Workspace' in ax.names(['button']) and target not in ax.names(['tab']):ax.click('Workspace','button')
+                eventually(lambda:linked(target,known_target,'afterReloadBeforeSourceClick'),20)
+                assert read_race_files(paths)==startup_files,'physical files changed before the first switch'
+                def clean_switch(label,incoming,timeout,phase):
+                    deadline=time.monotonic()+timeout
                     ax.click(label,'tab',timeout)
-                    def loaded():
-                        if 'Keep the current drawing?' in ax.names(['dialog']):
-                            # Upstream reload may leave the physical file's exact source in an
-                            # unlinked native canvas. Dismiss ONLY for the verified identical
-                            # synthetic board; never drop unrelated or modified editor content.
-                            assert startup and any('Save a copy before opening '+label+'.excalidraw' in n for n in ax.names(['StaticText'])), 'unexpected prompt during the race: no dismissal'
-                            assert geom_values(native_elements(pg))==geom_values(outgoing),'unknown/modified native drawing: refusing to discard'
-                            assert read_race_files(paths)==startup_files,'physical files changed before switching'
-                            ax.click('Open without saving','button',timeout)
-                        active=ax.find(label,'tab',1)
-                        selected=any(prop['name']=='selected' and prop['value']['value'] is True for prop in active.get('properties',[]))
-                        return selected and 'Save status: Saved locally' in ax.names(['button']) and set(F.index(native_elements(pg)))==set(F.index(incoming))
-                    eventually(loaded,timeout)
-                clean_switch(source,known_source,known_target,12,startup=True)
+                    # No second click or startup dialog fallback. A dropped click after
+                    # reattachment, or a slow switch during Fit, remains a real failure.
+                    eventually(lambda:linked(label,incoming,phase),max(0,deadline-time.monotonic()))
+                clean_switch(source,known_source,12,'sourceBeforeFit')
                 assert read_race_files(paths)==startup_files
                 # Select via the real native shortcut, not a test call to updateScene().
                 # The next phase begins only after two autosave intervals and a settled
@@ -368,7 +391,7 @@ class Installed:
                 calls=eventually(inflight,1.9)
                 assert len(calls)==1 and sorted(calls[0]['source'].splitlines())==['Offscreen label 0','Offscreen label 1'] and not calls[0]['delivered'],('expected a single original browser request for both labels',calls)
                 assert native_elements(pg)==before,'partial scene mutation while the native result was still pending'
-                clean_switch(target,known_target,known_source,2.0);switched_ms=(time.monotonic()-start)*1000
+                clean_switch(target,known_target,2.0,'targetDuringPendingFit');switched_ms=(time.monotonic()-start)*1000
                 assert switched_ms<2300 and not observed()[0]['delivered'],('did not switch before the real fit deadline',switched_ms)
                 expected=native_elements(pg);pg.evaluate('()=>'+control+'.release()')
                 def complete():
@@ -380,7 +403,7 @@ class Installed:
                 after_switch=read_race_files(paths)
                 detail['after_deferred_fit_switch']=race_disk_delta(baseline,after_switch);self.r.flush()
                 assert after_switch==baseline,'stale fit changed physical files'
-                ax.click(source,'tab');eventually(lambda:set(F.index(native_elements(pg)))==set(F.index(known_source)),8)
+                clean_switch(source,known_source,8,'sourceAfterPendingFit')
                 assert geom_values(native_elements(pg))==geom_values(known_source),'stale fit changed source after switching back'
                 pg.wait_for_timeout(1450)
                 after_return=read_race_files(paths)
@@ -389,6 +412,7 @@ class Installed:
                 detail.update(switchedBeforeDeadlineMs=round(switched_ms),observedOriginalFontLoadCalls=len(done),actualReturnedFaces=done[0]['faces'],timing='Only delivery of the actual FontFaceSet.load promise was held; HTTP cache allowed, no data or metrics replaced.',oldAndNewFilesByteIdentical=True,nativeDestinationAndSourceUnchanged=True);self.r.flush()
             finally:
                 if armed:pg.evaluate('()=>'+control+'.restore()')
+                self.r.flush()
             opened(pg,ax,f,'Alpha');return detail
         self.cases('cold_font_board_switch_protects_both_files',race)
         def protected():

@@ -18,9 +18,9 @@ HOST='https://excalidraw.com/'
 HTML=fixture.HTML.replace('window.postMessage({kind:"excalidraw-revamped:secondary-v1"}','''const pending=new Map();let seq=0;window.fixtureAsk=(op,value)=>new Promise((yes,no)=>{const id=++seq;pending.set(id,[yes,no]);c.port1.postMessage({id,op,value});});c.port1.onmessage=({data:m})=>{if(!m.id)return;const f=pending.get(m.id);if(f){pending.delete(m.id);m.ok?f[0](m.result):f[1](Error(m.error));}};window.postMessage({kind:"excalidraw-revamped:secondary-v1"}''')
 SEED="""async()=>{const {Database,Manager,blankScene}=RevWorkspaceCore;const db=await Database.open(),r=await(await navigator.storage.getDirectory()).getDirectoryHandle('Resume QA',{create:true}),m=await Manager.open(db);await m.attach(r);await m.createFolder('Nested');
 const item=(id)=>({x:15,y:15,width:100,height:64,angle:0,strokeColor:'#232323',backgroundColor:'#ffe1a1',fillStyle:'solid',strokeWidth:1,strokeStyle:'solid',roughness:0,opacity:100,groupIds:[],frameId:null,index:'a0',roundness:null,seed:1,version:1,versionNonce:42,isDeleted:false,boundElements:[],updated:1,link:null,locked:false,id,type:'rectangle'});
-for(const [n,id] of [['Alpha','a'],['Nested/Beta','b']]){const s=blankScene();s.elements=[item(id)];await m.createFile(n,s);}
+for(const [n,id] of [['Alpha','a'],['Nested/Beta','b'],['Gamma','g']]){const s=blankScene();s.elements=[item(id)];await m.createFile(n,s);}
 await m.importFile('Nested','Paper.PDF',new Blob([Uint8Array.from([37,80,68,70,45,49,46,52,10,0,190])]));
-await m.setMeta('workspace-ui-v1',{tabs:['Alpha.excalidraw','Nested/Beta.excalidraw'],recent:['Nested/Beta.excalidraw','Alpha.excalidraw'],favs:[],pins:[],side:true,folds:[],primary:null,secondary:null,active:'primary',split:false});return m.activeId;}"""
+await m.setMeta('workspace-ui-v1',{tabs:['Alpha.excalidraw','Nested/Beta.excalidraw','Gamma.excalidraw'],recent:['Nested/Beta.excalidraw','Alpha.excalidraw'],favs:[],pins:[],side:true,folds:[],primary:null,secondary:null,active:'primary',split:false});return m.activeId;}"""
 UISTUB="""(async()=>{
   const manager=await RevWorkspaceCore.Manager.open(await RevWorkspaceCore.Database.open());
   const wire=Object.create(manager);
@@ -28,6 +28,15 @@ UISTUB="""(async()=>{
   wire.keepDraft=(p,s,r)=>manager.keepDraft(p,s,r,'qa-tab');
   wire.getDraft=p=>manager.getDraft(p,'qa-tab');
   wire.clearDraft=(p,t)=>manager.clearDraft(p,t,'qa-tab');
+  wire.setUiSession=async(state)=>{
+    await manager.setMeta("workspace-ui-v1",state);
+    // Delay only the receipt after real disk binding and real IDB persistence.
+    // This deterministically leaves the actual startup mutex occupied.
+    if(state.primary&&sessionStorage.getItem('qa-delay-resume')){
+      sessionStorage.setItem('qa-resume-persist-held','1');
+      while(sessionStorage.getItem('qa-delay-resume'))await new Promise(r=>setTimeout(r,12));
+    }
+  };
   Object.defineProperty(globalThis,'RevWorkspace',{value:{open:async()=>wire}});
   const rt={getURL:n=>'https://reference.test/'+n,sendMessage:async()=>({ok:true}),onMessage:{addListener(){}}};
   globalThis.chrome??={};chrome.runtime=rt;chrome.storage={local:{get:async key=>({[key]:null}),set:async()=>{}},onChanged:{addListener(){}}};
@@ -64,7 +73,7 @@ def main():
         def storage(js):
             return storepg.evaluate("async()=>{const m=await RevWorkspaceCore.Manager.open(await RevWorkspaceCore.Database.open());"+js+"}")
         if args.installed:pg.bring_to_front()
-        def open_page(fresh=False,native=None,deny=False):
+        def open_page(fresh=False,native=None,deny=False,hold_resume=False):
             nonlocal pg
             if fresh:pg.close();pg=ctx.new_page()
             if pg.url==HOST:pg.reload(wait_until='domcontentloaded')
@@ -76,6 +85,7 @@ def main():
                     s=storage("return (await m.read('Alpha.excalidraw')).scene;");s['elements'][0]['id']=native
                     pg.evaluate("s=>fixtureAsk('load',s)",s)
                 pg.evaluate("d=>d?localStorage.setItem('qa-denied','1'):localStorage.removeItem('qa-denied')",deny)
+                pg.evaluate('hold=>{sessionStorage.removeItem("qa-resume-persist-held");if(hold)sessionStorage.setItem("qa-delay-resume","1");else sessionStorage.removeItem("qa-delay-resume");}',hold_resume)
                 pg.evaluate(source('editor-main.js'))
                 c=ctx.new_cdp_session(pg);fid=c.send('Page.getFrameTree')['frameTree']['frame']['id'];cid=c.send('Page.createIsolatedWorld',{'frameId':fid,'worldName':'workspace-file-component'})['executionContextId']
                 def ev(s):
@@ -114,6 +124,18 @@ def main():
         assert disk('Alpha.excalidraw')==['a'];ax=open_page();bound('Beta');assert set(content())==set(after)
         passed('native edit saved only to the active file, then reopened by ordinary reload')
         ax=open_page(fresh=True);bound('Beta');assert set(content())==set(after);passed('closed tab reopens from durable workspace state')
+        if not args.installed:
+            ax=open_page(hold_resume=True);bound('Beta')
+            pg.wait_for_function("sessionStorage.getItem('qa-resume-persist-held')==='1'")
+            # Both trusted clicks arrive while auto-restore still owns its lock.
+            # Execute only the last open, never change either board's contents.
+            ax.click('Alpha','tab');ax.click('Gamma','tab')
+            assert selected('Beta','tab') and set(content())==set(after)
+            pg.evaluate("sessionStorage.removeItem('qa-delay-resume')")
+            bound('Gamma');assert content()==['g']
+            assert disk('Alpha.excalidraw')==['a'] and disk('Nested/Beta.excalidraw')==after and disk('Gamma.excalidraw')==['g']
+            passed('last trusted tab click during cold startup wins after the saved-board restore, without mutating any file')
+            ax.click('Beta','tab');bound('Beta')
         def rename(row,to):
             ax.click(row,'treeitem',contains=True,button='right');ax.click('Rename','menuitem')
             ax.find('Name','textbox');pg.keyboard.press('Control+a');pg.keyboard.insert_text(to);pg.keyboard.press('Enter')

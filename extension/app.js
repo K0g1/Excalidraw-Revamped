@@ -192,6 +192,7 @@
     sessionWrite = Promise.resolve(),
     lastActivityAt = 0,
     pendingResume = null,
+    resumeNavigation = null,
     initComplete = false,
     blocked = false,
     sorter = new Intl.Collator(undefined, {
@@ -274,16 +275,31 @@
       return undefined;
     }
   }
-  async function exclusive(fn) {
+  async function exclusive(fn, { duringResume = false } = {}) {
     if (opBusy) {
       showMessage("Finish the current action first.");
       return;
     }
     opBusy = true;
+    if (duringResume) {
+      resumeNavigation = { next: null };
+      barTabs?.setAttribute("aria-busy", "true");
+    }
     try {
       return await fn();
     } finally {
       opBusy = false;
+      if (duringResume) {
+        const next = resumeNavigation.next;
+        resumeNavigation = null;
+        barTabs?.removeAttribute("aria-busy");
+        // Autoload can display the restored board before its session receipt
+        // settles. Retain one deliberate navigation, not a queue of mutations.
+        if (next && panel.open && clean() && permission === "granted" &&
+            ws?.activeId === next.workspace && epoch === next.epoch) {
+          void perform(() => openDoc(next.path, next.pane));
+        }
+      }
     }
   }
   const clean = () => !blocked && E.allowed();
@@ -1511,15 +1527,10 @@
     for (const path of panel.tabs) {
       const t = node("div", "tab");
       const name = label(path);
-      t.setAttribute("aria-current", String(panes[panel.active].path === path));
       const b = btn(name, () => openDoc(path), {
         icon: panel.pins.includes(path) ? "pin" : "board",
       });
       b.setAttribute("role", "tab");
-      b.setAttribute(
-        "aria-selected",
-        String(panes[panel.active].path === path),
-      );
       b.title = path;
       const cl = btn("Close " + name, () => closeTab(path), {
         icon: "close",
@@ -1579,6 +1590,19 @@
       frag.append(t);
     }
     barTabs.replaceChildren(frag);
+    updateTabHighlight();
+  }
+  function updateTabHighlight() {
+    if (!barTabs) return;
+    const current = panes[panel.active].path;
+    // Keep existing buttons through a highlight-only change so mouse up or
+    // keyboard focus isn't lost while startup has just opened a board.
+    for (const tab of barTabs.children) {
+      const b = tab.firstElementChild;
+      const selected = String(current === b.title);
+      tab.setAttribute("aria-current", selected);
+      b.setAttribute("aria-selected", selected);
+    }
     status();
   }
   function reorder(path, index) {
@@ -1619,7 +1643,7 @@
       panel.active = id;
       if(!pendingResume)lastActivityAt=Date.now();
       followBoard(panes[id].path);
-      renderTabs();
+      updateTabHighlight();
       paintTree();
       record();
     }
@@ -1940,7 +1964,8 @@
     } finally {
       p.loading = false;
     }
-    if (!panel.tabs.includes(path)) panel.tabs.push(path);
+    const newTab = !panel.tabs.includes(path);
+    if (newTab) panel.tabs.push(path);
     if (!automatic) panel.recent = [path, ...panel.recent.filter((x) => x !== path)].slice(
       0,
       100,
@@ -1948,12 +1973,19 @@
     if(!automatic){pendingResume=null;lastActivityAt=Date.now();}
     markActive(id);
     followBoard(path);
-    renderTabs();paintTree();await persistNow();
+    if (newTab) renderTabs();
+    else updateTabHighlight();
+    paintTree();await persistNow();
     if(backedUp)showMessage("Reopened "+base(path)+". Earlier edits are safe under Workspace options → Recover a previous canvas.");
     return true;
   }
-  const openDoc = (p, id = panel.active) =>
-    exclusive(() => protectedOpen(p, id));
+  function openDoc(path, pane) {
+    if (resumeNavigation && panel.open && clean() && permission === "granted") {
+      resumeNavigation.next = { path, pane, workspace: ws.activeId, epoch };
+      return;
+    }
+    return exclusive(() => protectedOpen(path, pane || panel.active));
+  }
   async function closeTab(path) {
     return exclusive(async () => {
       pdf?.controller?.cancelPointerDrag();
@@ -2380,7 +2412,7 @@
     panel.cache.clear();
     await rebuild(true);
     status();
-    if(pendingResume && !panes.primary.path)await exclusive(()=>restoreSession());
+    if(pendingResume && !panes.primary.path)await exclusive(()=>restoreSession(), { duringResume: true });
     else showMessage("Workspace reconnected.");
   }
   async function activateWorkspace(restore) {
@@ -2481,7 +2513,7 @@
       void welcome();
       return;
     }
-    await activateWorkspace(true);
+    await exclusive(() => activateWorkspace(true), { duringResume: true });
   }
   async function workspaceMenu(anchor) {
     workspaces = await ws.workspaces();
@@ -3948,7 +3980,7 @@
     workspaces = await ws.workspaces();
     initComplete = true;
     if (ws.activeId) {
-      await exclusive(()=>activateWorkspace(true));
+      await exclusive(() => activateWorkspace(true), { duringResume: true });
     } else {
       layout();
       if (!(await gstore("exr-dismissed-v1"))) void welcome();
