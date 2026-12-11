@@ -281,11 +281,11 @@
     for(const b of boxes)if(!keys(b,k=>{let r=cells.get(k);if(!r)cells.set(k,r=[]);r.push(b);}))large.push(b);
     return b=>{const r=new Set(large);if(!keys(b,k=>{for(const el of cells.get(k)||[])r.add(el);}))return boxes.filter(x=>touches(b,x));return [...r].filter(x=>touches(b,x));};
   }
-  async function verifyRoutes(elements,patches,ids,guard=()=>{},fixedIds=[]){
+  async function verifyRoutes(elements,patches,ids,guard=()=>{},fixedIds=[],{includeUnpatchedManaged=true,rejectEdge=null}={}){
     const want=new Set(ids||[]),fixed=new Set(fixedIds);
     const map=new Map(),changedNodes=new Set();for(const e of elements)if(!e.isDeleted){const d=patches.get(e.id),v=d?{...e,...d}:e;map.set(e.id,v);
       if(d&&e.type!=="arrow"&&(["x","y","width","height","angle"].some(k=>own(d,k)&&!near(e[k],v[k]))))changedNodes.add(e.id);}
-    if(!want.size&&(!changedNodes.size||!fixed.size&&![...map.values()].some(isManagedRoute)))return true;
+    if(!want.size&&(!changedNodes.size||!fixed.size&&(!includeUnpatchedManaged||![...map.values()].some(isManagedRoute))))return true;
     const native=globalThis.RevFitMetrics?.ink;if(!native)stopped("The native stroke verifier is unavailable. Nothing was changed.");
     const boxes=[];let t=performance.now();const safeYield=async()=>{if(performance.now()-t>12){await pause();guard();t=performance.now();}};
     for(const e of map.values()){
@@ -294,9 +294,9 @@
       if((boxes.length&31)===0)await safeYield();
     }
     const query=geometryIndex(boxes),changedQuery=geometryIndex(boxes.filter(b=>changedNodes.has(b.id)||changedNodes.has(b.owner)));
-    const active=[...map.values()].filter(e=>e.type==="arrow"&&(want.has(e.id)||(fixed.has(e.id)||isManagedRoute(e))&&changedNodes.size));
+    const active=[...map.values()].filter(e=>e.type==="arrow"&&(want.has(e.id)||(fixed.has(e.id)||includeUnpatchedManaged&&isManagedRoute(e))&&changedNodes.size));
     let operations=0;
-    for(const e of active){
+    edges: for(const e of active){
       if(!routeable(e))stopped("An organized connector is no longer a supported native arrow. Nothing was changed.");
       const all=want.has(e.id),filter=all?query:changedQuery;
       if(!all&&!changedNodes.size)continue;
@@ -320,10 +320,10 @@
           if(d.type==="fillPath")filled=filled?union(filled,h):h;
           for(const b of filter(h)){
             if(related.has(b.id)||related.has(b.owner))continue;
-            if(curveHits(segment,inflate(b,pad),0))inkConflict(e,b);
+            if(curveHits(segment,inflate(b,pad),0)){if(rejectEdge){rejectEdge(e.id);continue edges;}inkConflict(e,b);}
           }
         }
-        if(filled){const hit=filter(filled).find(b=>!related.has(b.id)&&!related.has(b.owner));if(hit)inkConflict(e,hit);}
+        if(filled){const hit=filter(filled).find(b=>!related.has(b.id)&&!related.has(b.owner));if(hit){if(rejectEdge){rejectEdge(e.id);continue edges;}inkConflict(e,hit);}}
       }
       await safeYield();
     }

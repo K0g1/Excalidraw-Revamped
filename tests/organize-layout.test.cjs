@@ -133,12 +133,17 @@ test('wide detours rescue large cross-linked boards without relaxing solid-body 
     sameGeometry(r,run(replay(g,r)));sameGeometry(r,run({...g,nodes:g.nodes.slice().reverse(),edges:g.edges.slice().reverse()}));
   }
 });
-test('large routes that already worked keep their pre-rescue geometry',()=>{
-  const {createHash}=require('node:crypto'),r=run(connected(731,160,.24));
-  assert.equal(r.ok,true,r.reason);
-  // Fixed synthetic fixture from v0.4.0. Extra search must not supersede
-  // an already clear port pair or change the layout candidate ranking.
-  assert.equal(createHash('sha256').update(JSON.stringify([r.positions,r.routes])).digest('hex'),'b4a7546cebc2db6413232e06e1f6f9351de141355bd4e84d4359053439f62590');
+test('large pre-rescue map remains safe, complete, and a deterministic fixed point after typography changes',()=>{
+  const {metric}=require('./acceptance/map-corpus.cjs'),g=connected(731,160,.24),r=run(g);
+  assert.equal(r.ok,true,r.reason);const m=metric(g,r);assert.equal(m.movableOverlaps,0);assert.equal(m.unrelatedBodyPenetrations,0);
+  assert.equal(r.routes.length,g.edges.length);sameGeometry(r,run(replay(g,r)));
+});
+test('route-only resize geometry on unchanged positions still matches v0.5.0 byte for byte',()=>{
+  const g={nodes:['a','b','c','d'].map((id,i)=>({id,x:i%2*400,y:Math.floor(i/2)*190,width:90,height:45})),
+    edges:[edge('a-c','a','c'),edge('b-d','b','d'),edge('d-a','d','a')],obstacles:[{x:220,y:79,width:110,height:64}]};
+  const r=require('../extension/organize-layout.js').routeFixedMindmap(g);check(g,r);
+  assert.equal(require('node:crypto').createHash('sha256').update(JSON.stringify([r.positions,r.routes])).digest('hex'),
+    '771c8c1732123367ab165d55029fac0f469d0fabb835b459bb55abc91c335f49');
 });
 test('fixed endpoints inside a solid obstacle remain an atomic, bounded refusal',()=>{
   const {routeFixedMindmap}=require('../extension/organize-layout.js');
@@ -156,4 +161,70 @@ test('spatial buckets preserve clear routes across signed cells and near scene c
     check(moved,r);const actual=r.routes[0].points,expected=ref.routes[0].points;assert.equal(actual.length,expected.length);
     for(let i=0;i<actual.length;i++){assert.ok(Math.abs(actual[i][0]-dx-expected[i][0])<1e-7);assert.ok(Math.abs(actual[i][1]-dy-expected[i][1])<1e-7);}
   }
+});
+
+test('large-to-large connectors form a short readable spine even with tangled small-label cross-links',()=>{
+  const nodes=Array.from({length:16},(_,i)=>rect('n'+i,i*101%197,i*47%73,110+i%3*15,50+i%3*3,i<4?60:16,
+    {type:['rectangle','ellipse','diamond'][i%3]})),edges=[],spine=[];
+  function add(a,b){const e=edge('e'+edges.length,'n'+a,'n'+b);edges.push(e);return e.id;}
+  for(let i=0;i<4;i++){spine.push(add(i,(i+1)%4));for(let k=0;k<3;k++)add(i,4+i*3+k);}
+  for(let i=0;i<5;i++){let a=4+i*3%12,b=4+(i*7+5)%12;if(a!==b)add(a,b);}
+  const g={nodes,edges},r=run(g),neutral=run({...g,nodes:nodes.map(n=>({...n,fontSize:16}))});check(g,r);assert.ok(neutral.ok);
+  const wire=o=>o.routes.filter(e=>spine.includes(e.id)).reduce((s,e)=>s+e.points.slice(1).reduce((v,q,i)=>v+Math.hypot(q[0]-e.points[i][0],q[1]-e.points[i][1]),0),0);
+  assert.ok(wire(r)<.75*wire(neutral),'both endpoint fonts, not node dimensions, shorten the spine');
+  assert.ok(r.routes.filter(e=>e.points.length===2).length>=edges.length-3);
+  sameGeometry(r,run(replay(g,r)));sameGeometry(r,run({...g,nodes:nodes.slice().reverse(),edges:edges.slice().reverse()}));
+  const mixed=run({nodes:[rect('a',0,0,110,50,64),rect('b',320,0,110,50,12)],edges:[edge('ab','a','b')]});
+  assert.equal(mixed.metrics.emphasisLength,0,'one prominent endpoint is insufficient');
+});
+test('an already legible compact hand-arranged lattice is not replaced with a tangle',()=>{
+  const nodes=[],edges=[],cols=4,rows=3;
+  for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){const i=y*cols+x;nodes.push(rect('n'+i,x*168,y*110,112,52,x===1?48:16));
+    for(const j of [x>0?i-1:null,y>0?i-cols:null])if(j!==null)edges.push(edge('e'+edges.length,'n'+j,'n'+i));}
+  const g={nodes,edges},r=run(g);check(g,r);assert.equal(r.metrics.bends,0);assert.equal(r.metrics.crossings,0);
+  assert.equal(r.metrics.components[0].solver,'retain-clear-map');for(const p of r.positions){
+    const n=nodes.find(a=>a.id===p.id);assert.deepEqual([p.x,p.y],[n.x,n.y]);}sameGeometry(r,run(replay(g,r)));
+});
+
+test('cross-linked rings balance headline distance against actual routed crossings and bends',()=>{
+  const {metric}=require('./acceptance/map-corpus.cjs');
+  let crossings=0,bends=0,curved=0,headlines=0,wire=0;
+  for(let seed=0;seed<12;seed++){
+    const hubs=5+seed%3,fan=3+seed%2,edges=[];
+    const nodes=Array.from({length:hubs*(1+fan)},(_,i)=>rect('n'+i,Math.floor(160*Math.sin(i*17+seed)),
+      Math.floor(110*Math.sin(33*i-seed)),i<hubs?140:95,i<hubs?69:38,i<hubs?60:18));
+    const add=(i,j)=>edges.push(edge('e'+edges.length,'n'+i,'n'+j));
+    for(let i=0;i<hubs;i++)add(i,(i+1)%hubs);
+    for(let i=0;i<hubs;i++){
+      for(let j=0;j<fan;j++)add(i,hubs+i*fan+j);
+      add(hubs+i*fan+fan-1,hubs+((i+1)%hubs)*fan);
+    }
+    for(let i=0;i<3;i++)add(hubs+(i*5+seed)%(fan*hubs),hubs+(i*7+6+seed)%(fan*hubs));
+    const g={nodes,edges,obstacles:[]},r=run(g);assert.ok(r.ok,r.reason);assert.ok(r.metrics.work<=limits.work);
+    const m=metric(g,r);assert.equal(m.movableOverlaps+m.unrelatedBodyPenetrations,0);
+    crossings+=m.properUnrelatedCrossings;bends+=m.bends;wire+=m.edgeLength;
+    for(const {id,points} of r.routes){
+      if(points.length>2)curved++;
+      if(Number(id.slice(1))<hubs)for(let i=1;i<points.length;i++)
+        headlines+=Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1])/hubs;
+    }
+    if(seed<2){sameGeometry(r,run(replay(g,r)));sameGeometry(r,run({...g,nodes:nodes.slice().reverse(),edges:edges.slice().reverse()}));}
+  }
+  // 0.5: 93 unrelated crossings, 115 bends, 71 nonstraight arrows,
+  // 99.72 mean heading distance and 41884 total wire on these 432 edges.
+  assert.ok(crossings<=93&&bends<=115&&curved<=71,{crossings,bends,curved});
+  assert.ok(headlines/12<90&&wire<44000,{headlines,wire});
+});
+
+test('one local overlap in a clear grid does not trigger a full redraw',()=>{
+  const nodes=[],edges=[];
+  for(let i=0;i<12;i++){
+    nodes.push(rect('n'+i,(i%4)*166-(i===11?58:0),Math.floor(i/4)*110,112,52,i===5?48:16));
+    if(i%4)add(i-1);if(i>=4)add(i-4);
+    function add(j){edges.push(edge('e'+edges.length,'n'+j,'n'+i));}
+  }
+  const g={nodes,edges};assert.ok(overlaps(nodes[10],nodes[11]));
+  const r=run(g);check(g,r);assert.equal(r.metrics.components[0].solver,'retain-clear-map');
+  assert.equal(r.positions.filter(p=>{const n=nodes[+p.id.slice(1)];return p.x!==n.x||p.y!==n.y;}).length,1);
+  assert.equal(r.metrics.crossings+r.metrics.bends,0);sameGeometry(r,run(replay(g,r)));
 });

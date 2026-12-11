@@ -324,7 +324,7 @@
     return false;
   }
   // The optional strategy is an internal function from this renderer, never command data.
-  // Both Fit and proportional Scale share the same binding/lock checks and arrow updates.
+  // Fit requires safe connected geometry. Proportional Scale treats connector updates as best effort.
   function plan(elements, ids, rawOpts, measurer, lockedGroups, strategy=null) {
     const opts=settings(rawOpts),byId=new Map(),labels=new Map(),arrows=new Map();
     function append(map,id,x){if(!id)return;let a=map.get(id);if(!a){a=[];map.set(id,a);}a.push(x);}
@@ -361,8 +361,11 @@
       const label=actual[0];
       if(label&&groupLocked(label,byId,lockedGroups)){skip("locked");continue;}
       const links=arrows.get(shape.id)||[],advertisedLinks=bound.filter(b=>b.type==="arrow");
-      if(advertisedLinks.length!==links.length||!advertisedLinks.every(b=>links.some(a=>a.id===b.id))){skip("incompleteBinding");continue;}
-      if(links.some(a=>!(strategy?.canResizeArrow?strategy.canResizeArrow(a,properArrow(a)):properArrow(a))||groupLocked(a,byId,lockedGroups)||(labels.get(a.id)||[]).length)){skip("complexConnector");continue;}
+      const supportedArrow=a=>!groupLocked(a,byId,lockedGroups)&&!(labels.get(a.id)||[]).length;
+      if(!strategy?.permissiveConnectors){
+        if(advertisedLinks.length!==links.length||!advertisedLinks.every(b=>links.some(a=>a.id===b.id))){skip("incompleteBinding");continue;}
+        if(links.some(a=>!supportedArrow(a)||!properArrow(a))){skip("complexConnector");continue;}
+      }
       const source=label?.originalText;
       if(label){
         if(typeof source!=="string"||!source.trim()){skip(typeof source==="string"?"emptyText":"missingOriginalText");continue;}
@@ -373,20 +376,35 @@
         const layouted=strategy?strategy(shape,label,measurer,roundedInkFits):layout(shape,label,opts,measurer(label,source));
         const cs=changed(shape,layouted.shape),ct=!!label&&changed(label,layouted.text);
         if(!cs&&!ct){result.unchanged++;continue;}
-        if(cs){patches.set(shape.id,layouted.shape);resized.set(shape.id,{...shape,...layouted.shape});for(const a of links)affectedArrows.add(a);}
+        if(cs){
+          patches.set(shape.id,layouted.shape);
+          resized.set(shape.id,{...shape,...layouted.shape});
+          for(const a of links)if(supportedArrow(a))affectedArrows.add(a);
+        }
         if(ct)patches.set(label.id,layouted.text);
         result.changed++;
       }catch(err){if(!err.fitReason)throw err;skip(err.fitReason);}
     }
     const managed=new Set();
+    // Many attached paths can share the same enlarged nodes. Build the
+    // projected native lookup lazily, once for the whole resize.
+    let projected;
+    const projectedMap=()=>{
+      if(!projected){
+        projected=new Map(byId);
+        for(const [id,e] of resized)projected.set(id,e);
+      }
+      return projected;
+    };
     for(const a of affectedArrows){
       if(strategy?.isManagedArrow?.(a)){
-        try{const patch=strategy.repositionManagedArrow(a,byId,resized);if(patch){patches.set(a.id,patch);managed.add(a.id);}}
-        catch(err){
-          if(!err.fitReason)throw err;
-          const failed=result.changed;result.changed=0;result.skipped+=failed;result.reasons[err.fitReason]=(result.reasons[err.fitReason]||0)+failed;
-          return {result,patches:new Map(),managed:new Set()};
-        }
+        try{const patch=strategy.repositionManagedArrow(a,byId,resized,projectedMap);if(patch){patches.set(a.id,patch);managed.add(a.id);}}
+        catch(err){if(!err.fitReason)throw err;/* The connector stays put; the requested shape still resizes. */}
+        continue;
+      }
+      if(strategy?.permissiveConnectors&&!properArrow(a)){
+        const patch=strategy.repositionManualArrow(a,byId,resized,resizeEndpoint,projectedMap);
+        if(patch)patches.set(a.id,patch);
         continue;
       }
       const ends=a.points.map((p,i)=>{
@@ -398,7 +416,7 @@
       const [[x,y],[ex,ey]]=ends,dx=ex-x,dy=ey-y;
       if(!close(a.x,x)||!close(a.y,y)||!close(a.points[1][0],dx)||!close(a.points[1][1],dy))patches.set(a.id,{x,y,width:Math.abs(dx),height:Math.abs(dy),points:[[0,0],[dx,dy]]});
     }
-    return {result,patches,managed};
+    return {result,patches,managed,permissiveConnectors:strategy?.permissiveConnectors===true};
   }
   Object.defineProperty(globalThis,"RevEditorFit",{value:Object.freeze({defaults,settings,makeMeasurer,plan}),configurable:true});
 })();

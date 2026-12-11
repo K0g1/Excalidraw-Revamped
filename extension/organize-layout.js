@@ -112,6 +112,22 @@
       const c={members:queue,hub,depths,rank,edges:[]};for(const k of queue)owner[k]=comps.length;comps.push(c);
     }
     for(const e of edges)comps[owner[e.u]].edges.push(e);
+    // Measure emphasis within THIS connected map. A 32pt/32pt pair in a map
+    // written at 16pt should outrank 32pt/16pt; a uniformly 32pt map should
+    // not be squeezed. The quieter endpoint is the bottleneck. Normalize by
+    // log font ratios (one octave minimum), and cap strength at 4:1 so a title
+    // cannot collapse its neighbors. Painted shape area is deliberately absent.
+    for(const c of comps){
+      const fonts=c.members.map(k=>ns[k].fontSize),lo=Math.min(...fonts),
+        scale=Math.max(1,Math.log2(Math.max(...fonts)/lo));
+      let peak=0;
+      for(const e of c.edges){
+        const a=ns[e.u],b=ns[e.v],emphasis=Math.log2(Math.min(a.fontSize,b.fontSize)/lo)/scale;
+        e.strength=1+3*emphasis*emphasis;
+        if(a!==b){a.adj.get(e.v).strength=e.strength;b.adj.get(e.u).strength=e.strength;peak=Math.max(peak,e.strength-1);}
+      }
+      c.hasSpine=peak>=.45;
+    }
     return comps.sort((a,b)=>ns[b.hub].weight-ns[a.hub].weight||b.members.length-a.members.length||a.hub-b.hub);
   }
   function topology(c,ns){
@@ -119,13 +135,13 @@
     const bfs=members.slice().sort((a,b)=>depths[a]-depths[b]||rank(a,b));
     for(const k of bfs){size[k]=1;if(k===hub)continue;
       const ps=[...ns[k].adj.keys()].filter(j=>depths[j]===depths[k]-1);
-      ps.sort((a,b)=>ns[b].adj.get(k).n-ns[a].adj.get(k).n||children[a].length-children[b].length||rank(a,b));
+      ps.sort((a,b)=>ns[b].adj.get(k).strength-ns[a].adj.get(k).strength||ns[b].adj.get(k).n-ns[a].adj.get(k).n||children[a].length-children[b].length||rank(a,b));
       parent[k]=ps[0];children[ps[0]].push(k);branch[k]=ps[0]===hub?k:branch[ps[0]];
     }
     for(let i=bfs.length-1;i>0;i--)size[parent[bfs[i]]]+=size[bfs[i]];
     const branches=children[hub].slice().sort((a,b)=>size[b]-size[a]||rank(a,b)), groups=new Map(), inter=new Map();
-    const link=(a,b)=>{if(a===hub||b===hub||branch[a]===branch[b])return;let m=inter.get(branch[a]);if(!m)inter.set(branch[a],m=new Map());m.set(branch[b],1+(m.get(branch[b])||0));};
-    for(const e of c.edges){link(e.u,e.v);link(e.v,e.u);}
+    const link=(a,b,strength)=>{if(a===hub||b===hub||branch[a]===branch[b])return;let m=inter.get(branch[a]);if(!m)inter.set(branch[a],m=new Map());m.set(branch[b],strength+(m.get(branch[b])||0));};
+    for(const e of c.edges){link(e.u,e.v,e.strength);link(e.v,e.u,e.strength);}
     let left=0,right=0;
     for(const k of branches){const amount=size[k],dir=ns[hub].adj.get(k);let cutL=0,cutR=0;
       for(const [other,w] of inter.get(k)||[]){if(groups.get(other)===-1)cutR+=w;if(groups.get(other)===1)cutL+=w;}
@@ -159,7 +175,7 @@
       const score=inversions();if(score<best){best=score;bestLayers=new Map([...layers].map(([i,a])=>[i,a.slice()]));if(!score)break;}
       const seq=sweep%2?levels.slice().reverse():levels, sign=sweep%2?1:-1;
       for(const t of seq){const a=layers.get(t);if(a.length<2)continue;
-        const scored=a.map((k,i)=>{let s=0,w=0;for(const [j,ed] of ns[k].adj)if(tier[j]===t+sign){s+=index[j]*ed.n;w+=ed.n;}return [k,w?s/w:index[k],i];});
+        const scored=a.map((k,i)=>{let s=0,w=0;for(const [j,ed] of ns[k].adj)if(tier[j]===t+sign){s+=index[j]*ed.n*ed.strength;w+=ed.n*ed.strength;}return [k,w?s/w:index[k],i];});
         scored.sort((h,j)=>h[1]-j[1]||h[2]-j[2]);layers.set(t,scored.map(e=>e[0]));reindex(t);}
     }
     return {tier,layers:bestLayers,levels,parent,branches};
@@ -187,7 +203,7 @@
       let v=-height/2;for(let i=0;i<a.length;i++){const k=a[i];along[k]=centerByLevel.get(t);across[k]=v+extent[i]/2;v+=extent[i]+gap;}}
     for(let sweep=0;sweep<9;sweep++){const seq=sweep%2?T.levels.slice().reverse():T.levels;
       for(const t of seq){if(!t)continue;const a=T.layers.get(t),target=[],weights=[];
-        for(const k of a){let w=.22,bias=0;for(const [j,e] of ns[k].adj){const influence=e.n*(Math.abs(T.tier[j]-t)===1?1:.35);w+=influence;bias+=across[j]*influence;}
+        for(const k of a){let w=.22,bias=0;for(const [j,e] of ns[k].adj){const influence=e.n*e.strength*(Math.abs(T.tier[j]-t)===1?1:.35);w+=influence;bias+=across[j]*influence;}
           target.push(bias/w);weights.push(1+Math.log2(1+ns[k].degree));}
         const v=project(target,a.map(cross),weights,gap);a.forEach((k,i)=>{across[k]=v[i];});}}
     return {along,across};
@@ -244,7 +260,7 @@
   // connected communities can occupy the plane instead of lining up in columns.
   // The equivalent constrained spring model has (hop distance)^-2 weights.
   // A short deterministic AABB-separation pass protects differently sized labels.
-  function stressLayouts(c,ns,tick){
+  function stressLayouts(c,ns,tick,neutralSeed=false){
     const V=c.members,n=V.length;if(n<3||n>145)return [];
     const local=new Map(V.map((k,i)=>[k,i])),edges=V.map(k=>[...ns[k].adj.keys()].map(j=>local.get(j))),D=[],h=local.get(c.hub);
     for(let i=0;i<n;i++){const row=new Int16Array(n);row.fill(-1);row[i]=0;const q=[i];
@@ -256,9 +272,10 @@
     const E=far(C),ce=Math.max(1,D[C][E]),Y=V.map((_,i)=>(D[C][i]*D[C][i]-D[E][i]*D[E][i])/(2*ce));
     const half=V.map(k=>[ns[k].width/2,ns[k].height/2]),av=half.map(a=>a[0]+a[1]).sort((a,b)=>a-b)[n>>1],
       pitch=clip(1.7*av,64,250),w=new Float64Array(n*n),ideal=new Float64Array(n*n),weightSum=new Float64Array(n);
-    for(let i=0;i<n;i++)for(let j=0;j<n;j++)if(i!==j){const hops=D[i][j],z=i*n+j;w[z]=(hops===1?2.3:1)/(hops*hops);
-      ideal[z]=pitch*hops+.34*(half[i][0]+half[i][1]+half[j][0]+half[j][1]-2*av);weightSum[i]+=w[z];}
-    const results=[],attempts=n<=73?3:2;
+    for(let i=0;i<n;i++)for(let j=0;j<n;j++)if(i!==j){const hops=D[i][j],z=i*n+j;const strength=neutralSeed?1:(ns[V[i]].adj.get(V[j])?.strength??1);
+      w[z]=(hops===1?2.3*strength:1)/(hops*hops);
+      ideal[z]=pitch*hops/Math.sqrt(strength)+.34*(half[i][0]+half[i][1]+half[j][0]+half[j][1]-2*av);weightSum[i]+=w[z];}
+    const results=[],attempts=neutralSeed?1:n<=73?3:2;
     for(let trial=0;trial<attempts;trial++){
       const x=Float64Array.from(V,(_,i)=>pitch*(trial===0?X[i]+.08*Math.cos(i*2.4):Math.sqrt(i+1)*Math.cos((i+1)*(trial===1?2.4:3.88)))),
         y=Float64Array.from(V,(_,i)=>pitch*(trial===0?Y[i]+.12*Math.sin(i*2.4):Math.sqrt(i+1)*Math.sin((i+1)*(trial===1?2.4:3.88))));
@@ -277,12 +294,13 @@
       }
       results.push(V.map((_,i)=>[x[i]-x[h],y[i]-y[h]]));
     }
+    if(neutralSeed)return new Map(V.map((v,i)=>[v,results[0][i]]));
     if(n>=12&&n<=72&&c.edges.length<=132){
       // Refine topology-blind spring minima. Each feasible move is judged on the
       // only terms it changes: incident edge lengths/crossings, edges through
       // this label, and incident edges through neighbors' label boxes.
-      const es=c.edges.filter(e=>e.u!==e.v).map(e=>[local.get(e.u),local.get(e.v)]),inc=V.map((_,i)=>es.filter(e=>e.includes(i))),
-        non=V.map((_,i)=>es.filter(e=>!e.includes(i))),priority=[...Array(n).keys()].sort((a,b)=>Number(b===h)-Number(a===h)||c.rank(V[a],V[b]));
+      const es=c.edges.filter(e=>e.u!==e.v).map(e=>[local.get(e.u),local.get(e.v),e.strength]),inc=V.map((_,i)=>es.filter(e=>e[0]===i||e[1]===i)),
+        non=V.map((_,i)=>es.filter(e=>e[0]!==i&&e[1]!==i)),priority=[...Array(n).keys()].sort((a,b)=>Number(b===h)-Number(a===h)||c.rank(V[a],V[b]));
       for(const raw of results.slice(0,2)){
         const P=raw.map(v=>v.slice()),box=P.map((v,i)=>at(ns[V[i]],v[0]-half[i][0],v[1]-half[i][1])),staticIdx=new Index();
         for(const i of priority){const b=box[i],xy=freeLocation(ns[V[i]],[b.x,b.y],staticIdx,null,tick);b.x=xy[0];b.y=xy[1];P[i]=center(b);staticIdx.insert(b,bounds(b));}
@@ -290,7 +308,7 @@
         function score(i,u,b){
           let len=0,hit=0,ix=0;
           for(const [a,z] of non[i])if(crossesBox(P[a],P[z],b,CLEAR))hit++;
-          for(const e of inc[i]){const j=e[0]===i?e[1]:e[0],v=P[j];len+=dist(u,v);
+          for(const e of inc[i]){const j=e[0]===i?e[1]:e[0],v=P[j];len+=dist(u,v)*e[2];
             for(let k=0;k<n;k++)if(k!==i&&k!==j&&crossesBox(u,v,box[k],CLEAR))hit++;
             for(const [a,z] of non[i])if(a!==j&&z!==j&&intersection(u,v,P[a],P[z])<0)ix++;}
           tick(non[i].length+inc[i].length*(n+non[i].length));
@@ -333,7 +351,7 @@
       // central importance still does not depend on the painted box area.
       const v=ns[V[i]];sectors[i]=Math.max(1,Math.sqrt(v.width*v.height)/96,Math.pow(kids[i].reduce((s,k)=>s+sectors[k],0),.94));
     }
-    const links=c.edges.filter(e=>e.u!==e.v).map(e=>[local.get(e.u),local.get(e.v)]),
+    const links=c.edges.filter(e=>e.u!==e.v).map(e=>[local.get(e.u),local.get(e.v),e.strength]),
       typical=V.map(k=>ns[k].fontSize).sort((a,b)=>a-b)[N>>1],gap=clip(2.55*typical,47,90)+2*extraClear,
       diam=V.map(k=>Math.hypot(ns[k].width,ns[k].height)).sort((a,b)=>a-b)[N>>1],pitch=Math.max(36,diam*.73+gap);
     const tree=c.edges.length===N-1,fields=[];
@@ -367,13 +385,13 @@
             f[i][axis]-=force;f[j][axis]+=force;
           }
         }
-        for(const [i,j] of links){
+        for(const [i,j,strength] of links){
           let dx=p[j][0]-p[i][0],dy=p[j][1]-p[i][1],r=Math.hypot(dx,dy);
           if(r<.001){dx=(j>i?1:-1);dy=(i+j)%2?.3:-.3;r=Math.hypot(dx,dy);}
           const ux=dx/r,uy=dy/r,a=ns[V[i]],b=ns[V[j]],
             radial=n=>1/Math.max(Math.abs(ux)*2/n.width,Math.abs(uy)*2/n.height),
-            rest=radial(a)+radial(b)+gap*(1+.14*Math.log2(1+Math.max(a.adj.size,b.adj.size))),
-            force=clip((r-rest)*.24,-pitch*.7,pitch);
+            rest=radial(a)+radial(b)+Math.max(NODE_GAP+2,gap*(1+.14*Math.log2(1+Math.max(a.adj.size,b.adj.size)))/Math.sqrt(strength)),
+            force=clip((r-rest)*.24*Math.sqrt(strength),-pitch*.7,pitch);
           f[i][0]+=ux*force;f[i][1]+=uy*force;f[j][0]-=ux*force;f[j][1]-=uy*force;
         }
         if(!charge(steps)){clipped=true;break;}
@@ -399,7 +417,10 @@
     for(let i=0;i<checkCount;i++)starts.push(Math.floor(i*N/checkCount));
     for(const i of starts){
       const e=c.edges[i];if(e.u===e.v)continue;
-      const a=center(p[e.u]),b=center(p[e.v]);len+=dist(a,b);const bb=pointBounds(a,b,2);
+      const u=p[e.u],v=p[e.v],a=center(u),b=center(v);
+      // Compare the extra cost on visible wire, not the width of a large title.
+      const gap=Math.hypot(Math.max(0,u.x-v.x-v.width,v.x-u.x-u.width),Math.max(0,u.y-v.y-v.height,v.y-u.y-u.height));
+      len+=dist(a,b)+(e.strength-1)*gap;const bb=pointBounds(a,b,2);
       const found=idx.query(bb).concat(walls.query(bb));tick(found.length+lines.length+1);
       for(const r of found)if(r.id!==ns[e.u].id&&r.id!==ns[e.v].id&&crossesBox(a,b,r,1))blocking++;
       for(const [s,t,u,v] of lines)if(e.u!==u&&e.u!==v&&e.v!==u&&e.v!==v&&intersection(a,b,s,t)<0)crossings++;
@@ -409,7 +430,7 @@
     // The movement term is a fixed multiple of a weighted (bounded) metric:
     // for a fixed set of canonical candidates, the chosen layout remains its own
     // minimizer on the next application (triangle inequality). Ties use loop order.
-    return {base:(len+blocking*220+crossings*145)/Math.max(1,lines.length),movement:.055*movement/Math.max(1,mass)};
+    return {base:(len+blocking*220+crossings*(c.hasSpine&&c.members.length<=48&&c.edges.length>c.members.length?250:145))/Math.max(1,lines.length),movement:.055*movement/Math.max(1,mass)};
   }
   /* Tree-specialized floorplanner. A subtree's root sits at its near corner,
    * exposed on both incoming faces. Its children either occupy a vertical stack
@@ -547,6 +568,30 @@
     }
     return result;
   }
+  // Keep a legible high-emphasis backbone even when cross-links create cycles.
+  // Kruskal chooses a maximum-emphasis spanning tree (parallel links count only
+  // once); real edges not chosen here are still present in scoring and routing.
+  // This is a candidate, never a forced tree drawing of the full graph.
+  function backbone(c,ns){
+    if(!c.hasSpine||c.members.length<4||c.members.length>140||c.edges.length<c.members.length||
+      c.edges.length>2.4*c.members.length)return null;
+    const rep=Array.from({length:ns.length},(_,i)=>i),find=k=>{while(rep[k]!==k){rep[k]=rep[rep[k]];k=rep[k];}return k;},
+      selected=[],near=Array.from({length:ns.length},()=>[]);
+    const ranked=c.edges.filter(e=>e.u!==e.v).sort((a,b)=>b.strength-a.strength||
+      ns[b.u].adj.get(b.v).n-ns[a.u].adj.get(a.v).n||
+      Math.min(c.depths[a.u],c.depths[a.v])-Math.min(c.depths[b.u],c.depths[b.v])||
+      cmp(a.id,b.id));
+    for(const e of ranked){const a=find(e.u),b=find(e.v);if(a===b)continue;
+      rep[a]=b;selected.push(e);near[e.u].push(e.v);near[e.v].push(e.u);
+      if(selected.length===c.members.length-1)break;}
+    const parent=new Int32Array(ns.length),depths=new Int32Array(ns.length),queue=[c.hub];depths.fill(-1);depths[c.hub]=0;
+    for(let i=0;i<queue.length;i++)for(const j of near[queue[i]])if(depths[j]===-1){
+      depths[j]=depths[queue[i]]+1;parent[j]=queue[i];queue.push(j);}
+    // treeFloorplans' path/star shortcuts inspect adjacency, so give them the
+    // actual backbone adjacency rather than that of the original cyclic graph.
+    const nodes=ns.map((v,i)=>({...v,adj:new Map(near[i].map(j=>[j,v.adj.get(j)]))}));
+    return treeFloorplans({...c,edges:selected,depths},nodes,{parent});
+  }
   function placeGraph(ns,comps,obs,tick,packSelected=false){
     const walls=new Index(),p=ns.map(n=>at(n,n.x,n.y)),skipped=ns.filter(n=>!n.degree).length;
     const fixed=[...obs,...p.filter((r,i)=>ns[i].locked||!ns[i].degree&&!packSelected)];
@@ -566,7 +611,7 @@
         }
         const rough=candidateCost(c,ns,q,walls,local,tick);
         let score=rough.base+rough.movement+bias;
-        if(kind&&(channels||c.members.length<=72&&c.edges.length<=132||c.edges.length===c.members.length-1)){
+        if(kind&&(channels||c.members.length<=72&&c.edges.length<=132||c.hasSpine&&c.members.length<=140&&c.edges.length<=190||c.edges.length===c.members.length-1)){
           if(!finalists.has(kind))finalists.set(kind,[]);
           finalists.get(kind).push({q,kind,channels,base:rough.base+bias,movement:rough.movement});
         }
@@ -589,6 +634,12 @@
         for(const alongSign of [1,-1])for(const crossSign of [1,-1]){
           offer(k=>{const u=grid.along[k]*alongSign,v=grid.across[k]*crossSign;return vertical?[v,u]:[u,v];},null,vertical?9:0,vertical?"layer-y":"layer-x");}
       }
+      if(!plans){
+        const spine=backbone(c,ns);
+        if(spine)for(const z of spine.slice(0,5))for(const sx of [1,-1])for(const sy of [1,-1]){
+          offer(k=>{const a=z.centers.get(k);return [a[0]*sx,a[1]*sy];},null,0,"backbone");
+        }
+      }
       // Compare deterministic collision/mass fields with topological terraces
       // and stress layouts using route geometry, not a scatterplot aesthetic.
       const force=compassFields(c,ns,topo,tick);
@@ -598,13 +649,35 @@
       if(!plans)for(const [trial,m] of stressLayouts(c,ns,tick).entries())for(const expansion of (c.edges.length>=c.members.length*1.24&&c.members.length<=72?[1,1.23]:[1]))for(const sx of [1,-1])for(const sy of [1,-1]){
         offer(k=>{const [x,y]=m.get(k);return [sx*x*expansion,sy*y*expansion];},null,0,"stress"+trial+"-"+expansion);
       }
+      // For small cross-linked maps a strong title spring can lock every
+      // seed into the same tangle. Embed one neutral graph-distance seed, then
+      // pull only its emphasized neighbors towards the hub by up to a quarter.
+      // Also try the other orientation: swapping axes changes label clearance.
+      // Use the ordinary route checks and the same font-aware score throughout.
+      const mixed=!plans&&ns.length<=96&&c.hasSpine&&c.members.length>=4&&c.members.length<=48&&
+        c.edges.length>c.members.length&&c.edges.length<=78&&tick.remaining()>2200000;
+      if(mixed){
+        const seed=stressLayouts(c,ns,tick,true),attraction=new Float64Array(ns.length);
+        for(const e of c.edges)if(e.u!==e.v){
+          const amount=Math.sqrt((e.strength-1)/3);
+          for(const k of [e.u,e.v])attraction[k]=Math.max(amount,attraction[k]);
+        }
+        for(const transpose of [false,true])for(const shrink of [.25,.125,0])for(const size of [1,1.125,1.23,1.3]){
+          for(const sx of [1,-1])for(const sy of [1,-1]){
+            offer(k=>{
+              const [x,y]=seed.get(k),f=size*(1-shrink*attraction[k]);
+              return transpose?[sx*y*f,sy*x*f]:[sx*x*f,sy*y*f];
+            },null,0,"balanced-"+Number(transpose)+"-"+size+"-"+shrink);
+          }
+        }
+      }
       if(finalists.size&&tick.remaining()>50000){
         // Estimate with centerlines then test actual routed candidates. Choose
         // finalists ONLY from structural scores (never based on input node
         // motion), so choosing a finalist cannot change the field next click.
         const isTree=!!plans,small=c.members.length<=72,orders=[...finalists.values()].map(group=>
           group.sort((a,b)=>a.base-b.base)).sort((a,b)=>a[0].base-b[0].base);
-        const groups=orders.slice(0,isTree?4:14),limit=isTree?(small?7:3):2;
+        const groups=orders.slice(0,isTree?4:mixed?30:14),limit=isTree?(small?7:3):2;
         const ids=new Set(c.members.map(k=>ns[k].id)),outside=walls.all.map(e=>e.item).filter(r=>!ids.has(r.id)),
           allowance=Math.min(2800000,Math.floor(tick.remaining()*.52)),perTry=Math.min(isTree?700000:185000,Math.floor(allowance/(groups.length*limit)));
         let bestExact=Infinity;
@@ -617,7 +690,10 @@
             h=Math.max(...xs.map(n=>n.y+n.height))-Math.min(...xs.map(n=>n.y)),area=xs.reduce((s,n)=>s+n.width*n.height,0);
           const space=(isTree?13:7)*Math.sqrt(w*h/Math.max(1,area))+82*Math.max(0,Math.abs(Math.log(w/h))-.85);
           const crossing=isTree?(rr.crossings?1e6+rr.crossings*1000:0):0,shared=isTree&&rr.overlapLength>.1?40000+rr.overlapLength:0;
-          const actual=crossing+shared+(rr.lineLength*.53+455*rr.crossings+4.2*rr.overlapLength+90*rr.bends)/c.edges.length+space+f.movement;
+          const pathCost=mixed?
+            1.65*rr.lineLength+1.4*rr.emphasisLength+1450*rr.crossings+360*rr.bends+400*rr.bentRoutes:
+            .53*rr.lineLength+rr.emphasisLength+650*rr.crossings+235*rr.bends+250*rr.bentRoutes;
+          const actual=crossing+shared+(pathCost+4.2*rr.overlapLength)/c.edges.length+space+f.movement;
           if(actual<bestExact-1e-7){bestExact=actual;best=f.q;bestChannels=f.channels;bestKind=f.kind;}
         }
       }
@@ -691,10 +767,10 @@
         ordered.forEach(([o],i)=>{o.e.slots[o.z][side]=a.length===1?0:.63*(i*2/(a.length-1)-1);});}}
     // Short, heavily bound local connectors get first choice of clear channels.
     const sequence=edges.slice().sort((a,b)=>{
-      const key=e=>dist(center(p[e.u]),center(p[e.v]))/(1+.015*Math.min(20,ns[e.u].degree+ns[e.v].degree));
+      const key=e=>dist(center(p[e.u]),center(p[e.v]))/((1+.015*Math.min(20,ns[e.u].degree+ns[e.v].degree))*Math.sqrt(e.strength??1));
       return key(a)-key(b)||cmp(a.id,b.id);});
     if(reverseOrder)sequence.reverse();
-    const stats={crossings:0,overlapLength:0,lineLength:0,bends:0,gridSearches:0};
+    const stats={crossings:0,overlapLength:0,lineLength:0,bends:0,gridSearches:0,emphasisLength:0,bentRoutes:0};
     const busy=edges.length>210;
     for(const e of sequence){
       const source=p[e.u],target=p[e.v],sCtr=center(source),tCtr=center(target),dx=tCtr[0]-sCtr[0],dy=tCtr[1]-sCtr[1],self=e.u===e.v;
@@ -717,7 +793,7 @@
           length+=dist(a,b);
         }
         const bends=path.length-2,lead=bends?Math.max(0,24-dist(path[0],path[1]))+Math.max(0,24-dist(path.at(-2),path.at(-1))):0;
-        const score=length+68*bends+168*ix+2.3*over+3.2*lead;
+        const score=length+(e.strength?103:68)*bends+168*ix+2.3*over+3.2*lead;
         if(!bestGeom||hits<bestGeom.hits||(hits===bestGeom.hits&&score<bestScore-1e-6)){
           best=path;bestScore=score;bestGeom={hits,ix,over,length,bends};
         }
@@ -742,6 +818,25 @@
           const sa=e.startPort?fromPort(source,e.startPort):sCtr,ta=e.endPort?fromPort(target,e.endPort):tCtr;
           measure([e.startPort?sa:outline(source,ta[0]-sCtr[0],ta[1]-sCtr[1]),e.endPort?ta:outline(target,sa[0]-tCtr[0],sa[1]-tCtr[1])]);
         }else measure([sidePort(source,facing,e.slots[0][facing],e.startPort),sidePort(target,opposite(facing),e.slots[1][opposite(facing)],e.endPort)]);
+      }
+      if(e.strength&&!self&&!e.startPort&&!e.endPort&&e.bundle===1){
+        // When the projections overlap, a horizontal/vertical straight line
+        // can be shorter and clearer than a skew centre ray. Sample the shared
+        // interval, avoiding corners, and use the TRUE outline on both sides.
+        // The existing solid-body and crossing checks decide if the lane works.
+        for(let axis=0;axis<2;axis++){
+          const ac=axis?1:0,perp=1-ac,hw=(n,dim)=>(dim?n.height:n.width)/2,
+            ss=ac?(dy>0?1:3):(dx>0?0:2);
+          if(Math.abs(tCtr[ac]-sCtr[ac])<=hw(source,ac)+hw(target,ac))continue;
+          const low=Math.max(sCtr[perp]-.68*hw(source,perp),tCtr[perp]-.68*hw(target,perp)),
+            high=Math.min(sCtr[perp]+.68*hw(source,perp),tCtr[perp]+.68*hw(target,perp));
+          if(low>high)continue;
+          for(const frac of [.5,.18,.82]){
+            const coord=low+(high-low)*frac;
+            measure([sidePort(source,ss,(coord-sCtr[perp])/hw(source,perp),null),
+              sidePort(target,opposite(ss),(coord-tCtr[perp])/hw(target,perp),null)]);
+          }
+        }
       }
       if(!self&&!clearFan&&(!bestGeom||bestGeom.hits||bestGeom.ix||bestGeom.over>.01)){
         // A wide label has many possible legal straight connections. Try
@@ -805,6 +900,7 @@
       // If no safe route was found within the explicit search bound, never apply
       // a partial scene with a connector running through someone else's drawing.
       if(!bestGeom||bestGeom.hits)fail("no-clear-route");
+      stats.emphasisLength+=((e.strength??1)-1)*bestGeom.length;stats.bentRoutes+=Number(bestGeom.bends>0);
       stats.crossings+=bestGeom.ix;stats.overlapLength+=bestGeom.over;stats.lineLength+=bestGeom.length;stats.bends+=bestGeom.bends;
       for(let i=1;i<best.length;i++)traces.insert({a:best[i-1],b:best[i]},pointBounds(best[i-1],best[i]));
       right.set(e.id,{id:e.id,points:best.map(a=>a.map(x=>Object.is(x,-0)?0:x))});
@@ -858,16 +954,68 @@
       return {ok:true,positions:p.map(asOutput),routes:routed,metrics:{...stats,work},warnings:[]};
     }catch(e){if(!e.organizeReason)throw e;return {ok:false,reason:e.organizeReason,positions:[],routes:[],metrics:{work},warnings:[]};}
   }
+  // Re-layout is destructive to a reader's mental map. Compare the existing
+  // arrangement only when there is enough clearance and it already looks like
+  // a compact, essentially planar straight-line drawing. Scrambles, distant
+  // titles and dense annotations must not qualify by accident. This candidate
+  // cannot displace a cleaner computed drawing merely to save wire or motion.
+  function readableOriginal(ns,edges,obs,placed,drawn,tick){
+    if(ns.length<6||!edges.length||edges.length>190||tick.remaining()<30000||
+      !placed.some((p,i)=>p.x!==ns[i].x||p.y!==ns[i].y))return null;
+    const positions=ns.map(n=>at(n,n.x,n.y)),index=new Index(),art=new Index(),gap=14+2*extraClear;
+    for(const o of obs)art.insert(o,bounds(o));
+    let changes=0;
+    // Repair a handful of colliding boxes rather than dissolving a clean
+    // map. Fixed items are inserted first. Larger, more connected topics are
+    // then protected from displacement by lower-ranked labels.
+    const byRank=ns.slice().sort((a,b)=>Number(b.locked||!b.degree)-Number(a.locked||!a.degree)||b.weight-a.weight||a.i-b.i);
+    for(const v of byRank){
+      let n=positions[v.i];const walls=index.query(bounds(n,gap)),decorations=art.query(bounds(n));tick(1+walls.length+decorations.length);
+      // An existing decoration may intentionally sit closer than a node gutter.
+      // Retaining its position is safe if the bodies do not intersect.
+      if(decorations.some(o=>intBox(n,o))||walls.some(o=>intBox(n,o,gap))){
+        if(++changes>Math.max(1,Math.floor(ns.length*.05))||v.locked||!v.degree||tick.remaining()<100000)return null;
+        const target=[n.x,n.y],xy=freeLocation(v,target,index,art,tick);
+        if(dist(target,xy)>Math.max(n.width,n.height)||!validRect(at(v,...xy)))return null;
+        n=positions[v.i]=at(v,...xy);
+      }
+      index.insert(n,bounds(n));
+    }
+    const allowance=Math.min(65000,tick.remaining()>>2);let spent=0;
+    const probe=n=>{if((spent+=n)>allowance)fail("probe-limit");tick(n);};
+    let orig;try{orig=routeGraph(ns,edges,positions,obs,probe,new Map());}
+    catch(e){if(["probe-limit","no-clear-route"].includes(e.organizeReason))return null;throw e;}
+    const r=orig.stats,b=drawn.stats;
+    if(r.bends>Math.floor(edges.length/45)||r.overlapLength>.1||r.crossings>Math.floor(edges.length/30)||
+      (r.bends>b.bends&&r.crossings>=b.crossings)||
+      r.crossings>b.crossings||
+      r.crossings===b.crossings&&!b.bends&&(r.lineLength>1.12*b.lineLength||r.emphasisLength>1.14*b.emphasisLength+EPS)||
+      r.lineLength>1.9*b.lineLength||r.emphasisLength>2.1*b.emphasisLength+EPS)return null;
+    const relative=edges.map((e,i)=>{
+      const a=ns[e.u],b=ns[e.v],pts=orig.routed[i].points;
+      return dist(pts[0],pts[1])/Math.sqrt(Math.max(a.width,a.height)*Math.max(b.width,b.height));
+    }).sort((a,b)=>a-b);
+    if(relative[Math.floor(relative.length*.9)]>1.55||relative.at(-1)>5)return null;
+    return {positions,orig};
+  }
   function layoutMindmap(input){
     let work=0;const tick=n=>{if(n>LIMITS.work-work){work=LIMITS.work;fail("work-limit");}work+=n;};tick.remaining=()=>LIMITS.work-work;
     try{
-      const {ns,edges,obstacles}=parse(input),cs=analyze(ns,edges),{p,stats,skipped,channelMap}=placeGraph(ns,cs,obstacles,tick,input.packSelected===true);
+      const {ns,edges,obstacles}=parse(input),cs=analyze(ns,edges);let {p,stats,skipped,channelMap}=placeGraph(ns,cs,obstacles,tick,input.packSelected===true);
       for(const b of p)if(!validRect(b))fail("outside-scene");
       let result=routeGraph(ns,edges,p,obstacles,tick,channelMap,false,null,true);
       if(edges.length<=155&&result.stats.crossings>=4&&work<LIMITS.work*.72){
-        const quality=r=>r.lineLength+230*r.crossings+2*r.overlapLength+62*r.bends;
+        const quality=r=>r.lineLength+r.emphasisLength+230*r.crossings+2*r.overlapLength+86*r.bends+35*r.bentRoutes;
         try{const alt=routeGraph(ns,edges,p,obstacles,tick,channelMap,true);if(quality(alt.stats)<quality(result.stats)-EPS)result=alt;}
         catch(e){if(!["no-clear-route","work-limit"].includes(e.organizeReason))throw e;}
+      }
+      if(!input.packSelected){
+        const preserved=readableOriginal(ns,edges,obstacles,p,result,tick);
+        if(preserved){
+          p=preserved.positions;result=preserved.orig;
+          stats=stats.map((c,i)=>{const k=cs[i].hub;
+            return {...c,solver:"retain-clear-map",hubMoved:Math.hypot(ns[k].x-p[k].x,ns[k].y-p[k].y)>EPS};});
+        }
       }
       const {routed,stats:lines}=result;
       const warnings=[];if(lines.crossings)warnings.push("some-connectors-cross");if(lines.overlapLength>1)warnings.push("some-connectors-share-a-track");

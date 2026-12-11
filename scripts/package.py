@@ -66,7 +66,7 @@ def validate(root: Path = EXT) -> Result:
         require(cs.get('world', 'ISOLATED') in {'MAIN', 'ISOLATED'}, 'unknown content script world')
         require(not cs.get('match_about_blank') and not cs.get('match_origin_as_fallback') and not cs.get('all_frames'), 'unexpected fallback origins')
         if cs.get('world') == 'MAIN':
-            require(cs.get('js') == ['editor-vendor/fit-metrics.js','editor-fit.js','editor-scale.js','editor-organize.js','editor-core.js', 'editor-main.js'] and not cs.get('css'), 'only the editor geometry and bridge run in MAIN')
+            require(cs.get('js') == ['editor-vendor/fit-metrics.js','editor-fit.js','editor-scale.js','editor-organize.js','editor-connections.js','editor-core.js', 'editor-main.js'] and not cs.get('css'), 'only the editor geometry and bridge run in MAIN')
         paths.update(cs.get('js', [])); paths.update(cs.get('css', []))
     work=[cs for cs in scripts if 'app.js' in cs.get('js', [])]
     require(len(work)==1 and work[0].get('world','ISOLATED')=='ISOLATED' and
@@ -118,9 +118,9 @@ def validate(root: Path = EXT) -> Result:
             if rel=='pdf-pane.html':
                 require(parser.scripts == ['appearance.js','pdf-pane.mjs'], 'the PDF frame may only load its local entry point')
             if rel=='editor-pane.html':
-                for module in ('editor-vendor/fit-metrics.js','editor-fit.js','editor-scale.js','editor-organize.js','editor-core.js'):
+                for module in ('editor-vendor/fit-metrics.js','editor-fit.js','editor-scale.js','editor-organize.js','editor-connections.js','editor-core.js'):
                     require(parser.scripts.count(module)==1, 'split editor is missing or duplicating a geometry/bridge script')
-                require(parser.scripts.index('editor-vendor/fit-metrics.js') < parser.scripts.index('editor-fit.js') < parser.scripts.index('editor-scale.js') < parser.scripts.index('editor-organize.js') < parser.scripts.index('editor-core.js'), 'split geometry must run after native metrics and before the editor bridge')
+                require(parser.scripts.index('editor-vendor/fit-metrics.js') < parser.scripts.index('editor-fit.js') < parser.scripts.index('editor-scale.js') < parser.scripts.index('editor-organize.js') < parser.scripts.index('editor-connections.js') < parser.scripts.index('editor-core.js'), 'split geometry must run after native metrics and before the editor bridge')
         if fp.suffix in {'.js','.css','.html','.svg','.json'}: data.decode('utf-8')
         payload.append((rel,data))
     for size, name in icons.items():

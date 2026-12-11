@@ -11,7 +11,7 @@
 
 *Revamped on Excalidraw with a sample workspace. [What was tested →](docs/VERIFICATION.md)*
 
-**Current beta: v0.5.0.** [Archive-specific results and their limits](docs/VERIFICATION.md) · [Screenshot of both installed panes](docs/media/installed-split.png).
+**Release line: v0.6.0.** [Archive-specific results and their limits](docs/VERIFICATION.md) · [Screenshot of both installed panes](docs/media/installed-split.png).
 
 **Beta scope:** This is a local-first workspace, not a complete Blankpaper port. The [keyboard compatibility table](docs/keyboard-coverage.csv) distinguishes the supported shortcuts, browser-managed bindings, and features that are not implemented.
 
@@ -26,15 +26,23 @@ No Node.js, Excalidraw account, or API key is needed to use a release ZIP. A man
 ### What changes
 
 - **On the canvas:** use keyboard commands to select, create, connect, and move between elements. Open the in-app shortcut reference to see the current bindings.
-- **For a mind map:** click **Organize** to arrange the selected items, fit labels, and reroute eligible connectors in one undo step. Clear the selection to organize the whole whiteboard. Use **Option/Alt+E** or **Option/Alt+C** to scale selected shapes and their text together. [Organize and resize →](docs/ORGANIZE.md)
-- **Around a label:** select a shape with bound text and press **Alt+Shift+E** on Windows or **Option+Shift+E** on Mac. The edges move to fit the words; the font size stays the same. [Fit settings and examples →](docs/USER-GUIDE.md#fit-a-shape-to-its-text)
-- **Beside the canvas:** keep nested diagrams in a local folder and open boards from the collapsible file explorer. Right-click to rename files or folders. Switch documents without losing your place, and reopen the last board with its save target intact.
-- **Beside a PDF:** box a figure on the right, adjust the corners, then drag it onto the whiteboard as an embedded image. Select an explorer folder, then drop a PDF or another file onto its private drop area. [PDF and file-drop guide →](docs/PDF-WORKSPACE.md)
+- **For a mind map:** press **Option/Alt+Shift+O** to organize the selection, or clear it to organize the board. Links between two large-font headings get priority over links to small notes. Happy with the layout? **Optimize Connections** (**Option/Alt+Shift+K**) shortens eligible arrows without moving shapes. Use **Option/Alt+E** or **Option/Alt+C** to scale selected shapes and their text together. [Organize and resize →](docs/ORGANIZE.md)
+- **Around a label:** select a shape with bound text and press **Alt+Shift+E** on Windows or **Option+Shift+E** on Mac. The edges move to fit the words; the font size stays the same. Turn on live fitting in Settings if you want the box to follow your typing. [Fit settings and examples →](docs/USER-GUIDE.md#fit-a-shape-to-its-text)
+- **Beside the canvas:** keep nested diagrams in a local folder and open boards from the collapsible file explorer. Right-click to rename files or folders. Drag a tab or a file to the left or right side to split the canvas. Switch documents without losing your place.
+- **Beside a PDF:** box a figure in the PDF pane, adjust the corners, then drag it onto the whiteboard as an embedded image. Select an explorer folder, then drop a PDF or another file onto its private drop area. [PDF and file-drop guide →](docs/PDF-WORKSPACE.md)
 - **For sharing or printing:** export the active whiteboard as SVG, PDF or PNG. Choose the PNG size or PDF print resolution. [Export formats and limits →](docs/DRAWING-EXPORTS.md)
 - **For appearance:** choose a color theme for the editor controls without recoloring your drawing. [Appearance settings →](docs/APPEARANCE.md)
 - **On disk:** saves go back to the selected folder. Chrome asks for access; the extension does not ask you to sign into a sync service.
 
 You can [download a small sample board](docs/examples/field-notes.excalidraw) and put it in your test folder. GitHub’s file viewer has a **Download raw file** button.
+
+### See what changes
+
+| Before Optimize Connections | After |
+| :---: | :---: |
+| [![A diagonal arrow runs between two offset rectangles.](docs/media/angled-links.png)](docs/media/angled-links.png) | [![The same rectangles stay put; a vertical arrow joins their facing edges.](docs/media/optimized-links.png)](docs/media/optimized-links.png) |
+
+[Before Organize](docs/media/scrambled-board.png) · [Organized board](docs/media/organized-board.png) · [Workspace settings](docs/media/editor-settings.png) · [Interactive gallery](https://k0g1.github.io/Excalidraw-Revamped/#/s/screens)
 
 ### In this repository
 

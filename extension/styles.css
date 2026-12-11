@@ -6,7 +6,7 @@ html[data-exr-workspace] {
 }
 html[data-exr-workspace] body > #root {
   position: fixed !important;
-  inset: var(--exr-head) var(--exr-second) 0 var(--exr-side) !important;
+  inset: var(--exr-head) var(--exr-second-right, 0px) 0 calc(var(--exr-side) + var(--exr-second-left, 0px)) !important;
   width: auto !important;
   height: auto !important;
   min-width: 0 !important;

@@ -37,6 +37,15 @@ def main():
         pg.route('https://excalidraw.com/', lambda r:r.fulfill(content_type='text/html',body=ui.HTML))
         pg.goto('https://excalidraw.com/')
         pg.evaluate('('+ui.FIXTURE+')()')
+        pg.evaluate('''()=>{const old=RevEditor.command;window.mapCommandCalls=[];
+          RevEditor.command=async(p,c)=>{
+            if(c.type==='prepareOrganize'){mapCommandCalls.push([p,c.type]);return {token:'draft',graph:{nodes:[],edges:[]}};}
+            if(c.type==='commitOrganize'){mapCommandCalls.push([p,c.type]);return {changed:1,moved:1,fit:0,rerouted:0};}
+            if(c.type==='optimizeConnections'){mapCommandCalls.push([p,c.type]);return {changed:1,unchanged:0,skipped:0};}
+            return old(p,c);
+          };
+          chrome.runtime={async sendMessage(m){if(m.type==='exr.organize.geometry.v1')return {ok:true};return {ok:false};},onMessage:{addListener(){}}};
+        }''')
         for name in ['keyboard.js','appearance.js','ui-theme.js','app.js']:
             pg.evaluate((args.extension/name).read_text())
         for name in ['styles.css','appearance.css']:
@@ -60,6 +69,20 @@ def main():
         row('Reference').dblclick()
         pg.wait_for_function("testShell().querySelector('[role=tab][aria-selected=true]')?.textContent==='Reference'")
         opt=button('Organize mind map')
+        optimize=button('Optimize connections')
+        assert 'Alt + Shift + O' in opt.get_attribute('title')
+        assert 'Alt + Shift + K' in optimize.get_attribute('title')
+        click('Organize mind map');pg.wait_for_function("testShell().querySelector('.toast').textContent.startsWith('Organized:')")
+        pg.wait_for_function("document.activeElement.tagName==='CANVAS'")
+        pg.keyboard.press('Alt+Shift+k');pg.wait_for_function("mapCommandCalls.length===3")
+        click('Optimize connections');pg.wait_for_function("mapCommandCalls.length===4&&document.activeElement.tagName==='CANVAS'")
+        pg.keyboard.press('Alt+Shift+o');pg.wait_for_function("mapCommandCalls.length===6")
+        calls=pg.evaluate('mapCommandCalls')
+        check('toolbar-and-shortcuts-use-same-pane-map-commands',
+              calls==[['primary',k] for k in ['prepareOrganize','commitOrganize','optimizeConnections','optimizeConnections','prepareOrganize','commitOrganize']],calls)
+        assert pg.evaluate("RevKeyboard.bind('optimizeConnections','F7').ok")
+        pg.wait_for_function("testShell().querySelector('.bar .optimize').title.endsWith('(F7)')")
+        assert pg.evaluate("RevKeyboard.reset('optimizeConnections').ok")
         geom_before = box(opt)
         pg.evaluate('testHost.nativeEdit()')
         pg.wait_for_function("testShell().querySelector('.bar .status')?.textContent==='Unsaved changes'")

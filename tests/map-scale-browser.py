@@ -87,7 +87,56 @@ def run(extension,qa_path,out,binary):
         near(max(hull[k]['width'],hull[k]['height']),max(before[k]['width'],before[k]['height'])+20)
         near(hull[k+'-label']['fontSize'],before[k+'-label']['fontSize'])
         hot('Alt+[');geom_check(before,native())
+        # A hand-shaped, non-elbow arrow connects two units far enough apart
+        # for the grown shape to clear the first bend.
+        def arrow_trial(locked):
+            name=('locked-route-' if locked else 'free-route-')
+            samples=q.F.drawing(name);A=name+'short';B=name+'large';W=name+'wire'
+            samples['elements']=[e for e in samples['elements'] if e['id'] in [A,B,W,A+'-label',B+'-label']]
+            source=q.F.index(samples['elements']);source[B]['x']+=300;source[B+'-label']['x']+=300
+            wire=source[W]
+            wire.update(x=565.5,y=207.5315,width=354,height=75,points=[[0,0],[93.5,0],[113.5,-75],[232.5,-75],[261.5,0],[354,0]],locked=locked)
+            wire['startBinding'].update(fixedPoint=[1,.5001],gap=4)
+            wire['endBinding'].update(fixedPoint=[0,.5001],gap=4)
+            pg.evaluate("s=>ask('load',s)",samples);pg.wait_for_timeout(450)
+            select([A]);old=native()
+            hot('Alt+e',650);new=native()
+            assert notice().startswith('Resized 1 shape'),notice()
+            near(new[A]['width'],old[A]['width']*1.25);near(new[A+'-label']['fontSize'],old[A+'-label']['fontSize']*1.25)
+            assert new[B]==old[B] and new[B+'-label']==old[B+'-label']
+            def world(e):return [(e['x']+p[0],e['y']+p[1]) for p in e['points']]
+            w1,w2=old[W],new[W]
+            for prop in ('startBinding','endBinding','strokeColor','endArrowhead','roughness','locked'):
+                assert w1.get(prop)==w2.get(prop),(prop,w1,w2)
+            if locked:
+                assert w1==w2,'locked connector rewritten on resize'
+            else:
+                assert world(w1)[1:]==world(w2)[1:],'manual bend or opposite tip moved'
+                assert world(w2)[0][0]>world(w1)[0][0]+10,'resized tip did not follow shape'
+            hot('Control+z',550)
+            undone=native();near(undone[A]['width'],old[A]['width']);near(undone[A+'-label']['fontSize'],old[A+'-label']['fontSize'])
+            # Start from a canonical imported route so native history will
+            # reproduce the two bound tips as well as the manual waypoints.
+            def same_world(c,d):
+                assert len(c['points'])==len(d['points'])
+                for first,second in zip(world(c),world(d)):
+                    assert math.dist(first,second)<.026,(first,second)
+            same_world(undone[W],w1)
+            hot('Control+Shift+z',550)
+            redone=native();near(redone[A]['width'],new[A]['width']);near(redone[A+'-label']['fontSize'],new[A+'-label']['fontSize'])
+            if locked:
+                # The initial command never touches a locked arrow. Excalidraw
+                # itself recomputes bound tips when it reapplies shape history.
+                assert world(redone[W])[1:-1]==world(w2)[1:-1],'manual bends changed after native history'
+                assert redone[W]['locked']
+            else:
+                same_world(redone[W],w2)
+            hot('Alt+c',550);shrunk=native()
+            near(shrunk[A]['width'],old[A]['width']);near(shrunk[A+'-label']['fontSize'],old[A+'-label']['fontSize'])
+            return {'lockedConnector':locked,'oneUndoAndRedo':True,'interiorWaypointsStayedFixed':True}
+        manual_paths=[arrow_trial(False),arrow_trial(True)]
         report={'renderer':'real bundled Excalidraw, locally served secondary component, network blocked',
+          'resizeWithManualAndLockedConnectors':manual_paths,
           'browser':b.version,'shapesWithIndependentOpticalChecks':notes,'unsupportedUnchanged':inactive,
           'bothEndsStillAttached':True,'nativeUndoRedo':True,'reciprocalKey':True,'shapeOnlyPair':True}
         (out/'scale-renderer.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));b.close()

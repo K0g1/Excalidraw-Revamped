@@ -4,25 +4,28 @@ const code=fs.readFileSync(p.join(__dirname,'../extension/keyboard.js'),'utf8');
 const tick=()=>new Promise(r=>setImmediate(r)),KEY='exr.keyboard.v1';
 async function session({mac=false,pane='primary',overrides={},delay=false,profile=null,scene=null,selected=null}={}){
  let ready;const gate=delay?new Promise(r=>{ready=r;}):null;
- const log=[],events=new Map(),writes=[],native={matches:()=>false},saved=profile||{overrides,settings:{resizeStep:30}};
+ const log=[],events=new Map(),writes=[],notices=[],native={matches:()=>false},saved=profile||{overrides,settings:{resizeStep:30}};
  const box={id:'a',type:'rectangle',x:5,y:5,width:110,height:60,groupIds:[],boundElements:[]};
  const board={selectedElementIds:Object.fromEntries((selected||['a','aL']).map(id=>[id,true])),zoom:1},
    editor={getView:async()=>({...board}),getElements:async()=>scene||[box],
-   async command(p,c){log.push([p,structuredClone(c)]);return c.type==='legacyScale'?true:{changed:1,skipped:0,reasons:{}};}};
+   async command(p,c){log.push([p,structuredClone(c)]);
+     if(c.type==='prepareOrganize')return {token:'native',graph:{nodes:[],edges:[]}};
+     if(c.type==='commitOrganize')return {changed:1,moved:1,fit:0,rerouted:0};
+     return c.type==='legacyScale'?true:{changed:1,unchanged:0,skipped:0,reasons:{}};}};
  const doc={body:{},activeElement:native,querySelector:q=>q.includes('[data-exr-editor]')?native:null,
    addEventListener(){},createElement(){return {style:{},setAttribute(){},remove(){}}}};
  const ctx=vm.createContext({document:doc,structuredClone,performance,console,setTimeout,clearTimeout,RevEditor:editor,
    navigator:{platform:mac?'MacIntel':'Win32'},CustomEvent:class{},addEventListener(k,f){const q=events.get(k)||[];q.push(f);events.set(k,q);},dispatchEvent(){},
-   chrome:{storage:{local:{get:async()=>{if(gate)await gate;return {[KEY]:saved};},set:async d=>{writes.push(d);}},onChanged:{addListener(){}}}}});
+   chrome:{runtime:{sendMessage:async c=>{log.push(['worker',structuredClone(c)]);return {ok:true};}},storage:{local:{get:async()=>{if(gate)await gate;return {[KEY]:saved};},set:async d=>{writes.push(d);}},onChanged:{addListener(){}}}}});
  ctx.parent=ctx;vm.runInContext(code,ctx);const K=ctx.RevKeyboard;
- K.init({getPane:()=>pane,isActive:()=>true,notify(){},appCommands:[{id:'app.example',label:'Example',category:'Workspace',defaultBinding:'F6'}],onAppCommand:id=>log.push(['app',id])});
+ K.init({getPane:()=>pane,isActive:()=>true,notify:m=>notices.push(m),appCommands:[{id:'app.example',label:'Example',category:'Workspace',defaultBinding:'F6'}],onAppCommand:id=>log.push(['app',id])});
  await tick();
  function press(code,key,d={}){
    const ev={key,code,altKey:true,isTrusted:true,getModifierState:()=>false,composedPath:()=>[native],...d,
      preventDefault(){this.defaultPrevented=true;},stopImmediatePropagation(){this.stopped=true;}};
    for(const f of events.get('keydown')||[])f(ev);return ev;
  }
- return {K,log,press,finish:()=>ready(),writes,row:id=>K.commands().find(x=>x.id===id)};
+ return {K,log,notices,press,finish:()=>ready(),writes,row:id=>K.commands().find(x=>x.id===id)};
 }
 test('all four physical keyboard gestures dispatch exact mode and pane on Mac and Windows, with no repeat action',async()=>{
  for(const mac of [true,false])for(const pane of ['primary','secondary']){
@@ -86,4 +89,35 @@ test('actual published v0.1 grow/shrink geometry is unchanged for a mixed group 
   assert.equal(f.log.at(-1)[1].type,'legacyScale');
   assert.deepEqual(f.log.at(-1)[1].elements,frozen.expect[id],id+' must preserve the v0.1 mixed group transform');
  }
+});
+
+test('map shortcuts dispatch on both platforms and panes; Organize scopes native selection, Optimize reads it in the renderer',async()=>{
+ for(const mac of [true,false])for(const pane of ['primary','secondary']){
+  const f=await session({mac,pane,selected:['b','w']});
+  assert.equal(f.row('organizeMap').binding,'Alt+Shift+O');
+  assert.equal(f.row('optimizeConnections').binding,'Alt+Shift+K');
+  assert.equal(f.press('KeyO',mac?'Ø':'O',{shiftKey:true}).stopped,true);
+  await f.K.flush();
+  assert.deepEqual(f.log.map(([p,k])=>[p,k.type]),[[pane,'prepareOrganize'],['worker','exr.organize.geometry.v1'],[pane,'commitOrganize']]);
+  assert.deepEqual(f.log[0][1].ids,['b','w']);
+  assert.match(f.notices.at(-1),/^Organized:/);
+  f.log.length=0;
+  assert.equal(f.press('KeyK',mac?'':'K',{shiftKey:true}).stopped,true);
+  for(const event of [{repeat:true},{isComposing:true},{isTrusted:false}])f.press('KeyK','K',{shiftKey:true,...event});
+  await f.K.flush();
+  assert.deepEqual(f.log,[[pane,{type:'optimizeConnections'}]]);
+  assert.match(f.notices.at(-1),/^Optimized 1 connection/);
+ }
+});
+test('new map defaults neither displace stored shortcuts nor consume keys before the profile loads',async()=>{
+ const f=await session({overrides:{'app.example':'Alt+Shift+O','focus.previous':'Alt+Shift+K'},delay:true});
+ for(const [code,key] of [['KeyO','O'],['KeyK','K']])assert.notEqual(f.press(code,key,{shiftKey:true}).stopped,true);
+ assert.equal(f.K.bind('organizeMap','F7').ok,false);assert.deepEqual(f.writes,[]);
+ f.finish();await tick();
+ assert.equal(f.row('organizeMap').binding,'');assert.equal(f.row('optimizeConnections').binding,'');
+ assert.equal(f.row('app.example').binding,'Alt+Shift+O');assert.equal(f.row('focus.previous').binding,'Alt+Shift+K');
+ assert.deepEqual(f.writes,[]);assert.equal(await f.K.run('optimizeConnections'),true);
+ assert.equal(f.K.bind('optimizeConnections','Alt+Shift+K').ok,false);
+ const restored=await session({overrides:{organizeMap:'F7',optimizeConnections:''}});
+ assert.equal(restored.row('organizeMap').binding,'F7');assert.equal(restored.row('optimizeConnections').binding,'');
 });

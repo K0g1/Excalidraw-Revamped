@@ -32,6 +32,7 @@
     board:
       '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 14 3-4 2 3 3-4 2 5"/>',
     organize: '<rect x="8.5" y="3" width="7" height="5" rx="1.5"/><path d="M12 8v4m-7 4v-4h14v4"/><rect x="2" y="16" width="6" height="5" rx="1.5"/><rect x="16" y="16" width="6" height="5" rx="1.5"/>',
+    optimize: '<rect x="2" y="9" width="5" height="6" rx="1"/><rect x="17" y="9" width="5" height="6" rx="1"/><path d="M8.5 12h7m-2.5-2.5 2.5 2.5-2.5 2.5"/>',
     desk: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16 M5 9h2 M5 12h2"/>',
     folder:
       '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
@@ -136,6 +137,7 @@
     width: 264,
     ratio: 0.5,
     split: false,
+    secondarySide:"right",
     active: "primary",
     view: "files",
     filter: "",
@@ -318,6 +320,7 @@
   }
   const sideLimit = (vw) => limit(vw - 180, 180, 480);
   const shownSide = (vw) => panel.side ? Math.min(panel.width, sideLimit(vw)) : 0;
+  let nativeLeft=null;
   function layout() {
     const on = panel.open && clean(),
       vw = innerWidth,
@@ -332,8 +335,15 @@
       ["--exr-side", sideWidth],
       ["--exr-head", top],
       ["--exr-second", second],
+      ["--exr-second-left", panel.secondarySide==="left"?second:0],
+      ["--exr-second-right", panel.secondarySide==="right"?second:0],
     ])
       document.documentElement.style.setProperty(k, v + "px");
+    host.toggleAttribute("data-secondary-left",panel.secondarySide==="left");
+    // A left/right swap can keep the same canvas width. ResizeObserver alone
+    // will then leave Excalidraw's native hit testing at its previous origin.
+    const nextLeft=on?sideWidth+(panel.secondarySide==="left"?second:0):null;
+    if(nativeLeft!==nextLeft){nativeLeft=nextLeft;if(on)void E.command("primary",{type:"refreshViewportOrigin"}).catch(()=>{});}
     launch.hidden = on || !clean();
     bar.hidden = !on;
     side.hidden = !on || !panel.side;
@@ -354,12 +364,21 @@
       await chrome.storage.local.set({ [k]: v });
     } catch {}
   };
+  const mapButtons = new Map();
   function settingsChanged() {
+    const bindings = new Map(K?.commands?.().map(c => [c.id, c.binding]));
+    for (const [id, {button, description}] of mapButtons) {
+      const binding = bindings.get(id);
+      button.title = description + (binding ? " (" + K.display(binding) + ")" : "");
+    }
     const prefs = K?.prefs?.() || {};
     // An explicit zero is a valid setting. A missing value gets the default.
     const ms = Number.isFinite(prefs.animationMs) ? limit(prefs.animationMs, 0, 1000) : 140;
     host.toggleAttribute("data-no-motion", prefs.animations === false || ms === 0);
     host.style.setProperty("--ease", ms + "ms");
+    if(panel.open&&clean())for(const p of panel.split?["primary","secondary"]:["primary"]){
+      void E.command(p,{type:"typingFitPrefs",enabled:prefs.autoFitTyping===true,settings:{paddingEm:prefs.fitPaddingEm,maxWidthEm:prefs.fitMaxWidthEm,aspectRatio:prefs.fitAspectRatio}}).catch(()=>{});
+    }
   }
   // This is a profile preference, not part of a workspace or Excalidraw file.
   const A = window.RevAppearance;
@@ -382,7 +401,9 @@
     syncPaletteFields(v);
   });
   function secondaryCfg() {
+    const prefs=K.prefs();
     return {
+      typingFit:{enabled:prefs.autoFitTyping===true,settings:{paddingEm:prefs.fitPaddingEm,maxWidthEm:prefs.fitMaxWidthEm,aspectRatio:prefs.fitAspectRatio}},
       theme: host.dataset.theme === "dark" ? "dark" : "light",
       appCommands: appDefs.map(([id, label, defaultBinding]) => ({
         id,
@@ -841,18 +862,25 @@
     barTabs.setAttribute("role", "tablist");
     barTabs.setAttribute("aria-label", "Open whiteboards");
     bar.append(barTabs);
-    const organizeButton = btn("Organize", async () => {
-      const pane = panel.active;
-      await K.run("organizeMap", pane);
-      // A toolbar click transfers focus to the shell. Give it back only when
-      // that button still owns focus, so immediate native Undo works without
-      // stealing focus after a tab switch or while the user edits elsewhere.
-      if (panel.open && panel.active === pane && !modal && !popup && sh.activeElement === organizeButton)
-        await E.focus(pane);
-    }, {icon:"organize", cls:"organize"});
-    organizeButton.setAttribute("aria-label", "Organize mind map");
-    organizeButton.title = "Organize only the selected shapes and arrows. With nothing selected, organize every connected map.";
-    bar.append(organizeButton);
+    function mapButton(id, label, aria, icon, description) {
+      const button = btn(label, async () => {
+        const pane = panel.active;
+        try { await K.run(id, pane); }
+        finally {
+          // Return to the same canvas for immediate Undo, but do not steal
+          // focus if the user switched panes or started another interaction.
+          if (panel.open && panel.active === pane && !modal && !popup && sh.activeElement === button)
+            await E.focus(pane);
+        }
+      }, {icon, cls:"map-action " + icon});
+      button.setAttribute("aria-label", aria);
+      mapButtons.set(id, {button, description});
+      return button;
+    }
+    bar.append(
+      mapButton("organizeMap", "Organize", "Organize mind map", "organize", "Organize the selection, or every connected map if nothing is selected."),
+      mapButton("optimizeConnections", "Optimize connections", "Optimize connections", "optimize", "Shorten bound arrows without moving shapes. Applies to the selection, or all connections if nothing is selected.")
+    );
     bar.append(iconBtn("Export drawing", "download", exportDrawing));
     bar.append(iconBtn("Open whiteboard", "search", () => quickOpen()));
     splitBtn = iconBtn("Split view", "split", () => toggleSplit());
@@ -979,10 +1007,15 @@
     tree.addEventListener("dragstart", (ev) => {
       if (!ev.isTrusted) return;
       const r = ev.target.closest(".item"), x = r && rowObj.get(r);
+      if(x&&fileType(x.entry)==="pdf"){
+        ev.dataTransfer.setData("application/x-exr-reference","ref");ev.dataTransfer.effectAllowed="copy";
+        armSplitDrag(x.entry.path,"application/x-exr-reference");return;
+      }
       if (!x || !canManage(x.entry)) { ev.preventDefault(); return; }
       if (!panel.selected.has(x.entry.path)) selectRow(x.index, false, false);
       if (!manageable([...panel.selected])) { ev.preventDefault(); return; }
       drag = topPaths([...panel.selected]);
+      if(drag.length===1&&fileType(x.entry)==="board")armSplitDrag(x.entry.path,"application/x-exr-workspace");
       ev.dataTransfer.setData("application/x-exr-workspace", "items");
       ev.dataTransfer.effectAllowed = "move";
     });
@@ -1038,7 +1071,7 @@
           // layout() clamps the sidebar when the window is narrow. Use the
           // visible width, not the wider saved desktop preference.
           const shown = shownSide(vw);
-          const value = limit((vw - x) / Math.max(1, vw - shown), 0.2, 0.8);
+          const value = limit((panel.secondarySide==="left"?x-shown:vw-x) / Math.max(1, vw - shown), 0.2, 0.8);
           if (panel.ratio === value) return;
           panel.ratio = value;
         }
@@ -1102,7 +1135,7 @@
               ? 0.2
               : e.key === "End"
                 ? 0.8
-                : panel.ratio - delta * (e.shiftKey ? 0.1 : 0.025),
+                : panel.ratio + (panel.secondarySide==="left"?1:-1) * delta * (e.shiftKey ? 0.1 : 0.025),
             0.2,
             0.8,
           );
@@ -1252,7 +1285,7 @@
       pdf?.path === e.path || Object.values(panes).some((p) => p.path === e.path),
     );
     r.setAttribute("aria-current",String(panes[panel.active]?.path===e.path));
-    r.draggable = canManage(e);
+    r.draggable = canManage(e)||fileType(e)==="pdf";
     r.style.paddingLeft = 5 + Math.min(15, e.depth) * 13 + "px";
     if (dir) r.setAttribute("aria-expanded", String(panel.folds.has(e.path)));
     const arrow = node("span", "arrow");
@@ -1594,6 +1627,7 @@
       side: panel.side,
       width: panel.width,
       ratio: panel.ratio,
+      secondarySide: panel.secondarySide,
       split: pendingResume ? pendingResume.split : panel.split,
       active: pendingResume ? pendingResume.active : panel.active,
       primary: panes.primary.path || pendingResume?.primary || null,
@@ -1640,6 +1674,7 @@
     panel.side = s?.side ?? innerWidth > 650;
     panel.width = limit(+s?.width || 264, 180, 480);
     panel.ratio = limit(+s?.ratio || 0.5, 0.2, 0.8);
+    panel.secondarySide=s?.secondarySide==="left"?"left":"right";
     panel.sort = s?.sort === "za" ? "za" : "az";
     panel.view = ["files", "recent", "templates", "favorites"].includes(s?.view)
       ? s.view
@@ -1668,6 +1703,7 @@
       t.addEventListener("dragstart", (ev) => {
         if (!ev.isTrusted) return;
         tabDrag = path;
+        armSplitDrag(path,"application/x-exr-tab");
         ev.dataTransfer.setData("application/x-exr-tab", "tab");
         ev.dataTransfer.effectAllowed = "move";
       });
@@ -1780,9 +1816,10 @@
     )
       return;
     if (panel.active !== id) {
-      // Cancel an Organize result computed for the pane the user just left.
+      // Cancel geometry work still computing for the pane the user left.
       if(E.allowed()){
         void E.command(panel.active,{type:"cancelOrganize"}).catch(()=>{});
+        void E.command(panel.active,{type:"cancelOptimize"}).catch(()=>{});
         void E.command(panel.active,{type:"stopViewport",cameraToken:panes[panel.active].cameraToken}).catch(()=>{});
       }
       panel.active = id;
@@ -2441,7 +2478,7 @@
   window.addEventListener("keydown",nativeUndoIntent,true);
   window.addEventListener("click",nativeUndoIntent,true);
   const openPdf=path=>exclusive(()=>openPdfLocked(path));
-  async function openPdfLocked(path) {
+  async function openPdfLocked(path,keepBoard=null) {
     ensureWorkspace();
     if(!/\.pdf$/i.test(path) || !ws.readPdf || !globalThis.RevPdfPane)throw Error("This version cannot open that PDF.");
     if(pdf?.path===path) {pdf.container.querySelector("iframe")?.focus();return;}
@@ -2452,7 +2489,27 @@
     try{
       const bytes=await ws.readPdf(path,{signal:ctrl.signal});
       if(!live())return;
-      if(panel.split)await closeSplit(false);
+      if(keepBoard&&panel.split&&panes.secondary.path===keepBoard){
+        // A PDF always uses the isolated reference renderer. If it replaces
+        // the primary side, keep the visible opposite board without duplicating
+        // its live editor or bypassing either board’s draft/conflict checks.
+        await protect(["primary","secondary"]);
+        if(!live())return;
+        const priorSide=panel.secondarySide,priorActive=panel.active;
+        await closeSplit(false);
+        let moved=false;
+        try{moved=await protectedOpen(keepBoard,"primary");}
+        finally{
+          if(!moved&&live()){
+            panel.secondarySide=priorSide;panel.split=true;layout();
+            try{await E.mountSecondary(split);await E.ready("secondary");await E.secondaryConfig(secondaryCfg());
+              if(!await protectedOpen(keepBoard,"secondary",true))throw Error("Select its tab to reopen that board.");
+              markActive(priorActive);
+            }catch(err){await closeSplit(false);throw err;}
+          }
+        }
+        if(!moved)return;
+      }else if(panel.split)await closeSplit(false);
       if(!live())return;
       stopPdf(false,false);
       const container=node("div","pdf-dock"); split.append(container);
@@ -2498,7 +2555,37 @@
     renderTabs();
     if (save) record();
   }
-  async function toggleSplit(path) {
+  // The pointer target belongs to the shell, above both rendering processes.
+  // Paths live only in this short-lived in-memory gesture, never DataTransfer.
+  const splitOverlay=node("div","split-drop-overlay");splitOverlay.hidden=true;
+  splitOverlay.setAttribute("aria-hidden","true");let splitDrag=null;
+  for(const physical of ["left","right"]){
+    const zone=node("div","split-drop-target"),label=node("span","","Open on the "+physical);
+    zone.dataset.splitSide=physical;zone.append(label);splitOverlay.append(zone);
+    zone.addEventListener("dragover",e=>{
+      if(!validSplitDrag(e))return;
+      e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect=splitDrag.type==="application/x-exr-reference"?"copy":"move";
+      for(const target of splitOverlay.children)target.classList.toggle("over",target===zone);
+    });
+    zone.addEventListener("drop",e=>{
+      if(!validSplitDrag(e))return;
+      e.preventDefault();e.stopPropagation();const item=splitDrag;clearSplitDrag();tabDrag=null;drag=null;
+      void perform(()=>toggleSplit(item.path,physical));
+    });
+  }
+  sh.append(splitOverlay);
+  function armSplitDrag(path,type){
+    clearSplitDrag();
+    if(!panel.open||opBusy||!clean()||!ws.activeId||permission!=="granted")return;
+    splitDrag={path,type,ws:ws.activeId,epoch};splitOverlay.hidden=false;
+  }
+  function clearSplitDrag(){splitDrag=null;splitOverlay.hidden=true;for(const target of splitOverlay.children)target.classList.remove("over");}
+  function validSplitDrag(e){return e.isTrusted&&splitDrag&&splitDrag.ws===ws?.activeId&&splitDrag.epoch===epoch&&panel.open&&
+    !opBusy&&!modal&&!popup&&clean()&&permission==="granted"&&Array.from(e.dataTransfer?.types||[]).includes(splitDrag.type);}
+  window.addEventListener("dragend",clearSplitDrag,true);window.addEventListener("drop",()=>{const item=splitDrag;setTimeout(()=>{if(splitDrag===item)clearSplitDrag();},0);},true);
+  window.addEventListener("blur",clearSplitDrag);window.addEventListener("pagehide",clearSplitDrag);
+  function faceSecondary(side){panel.secondarySide=side;layout();}
+  async function toggleSplit(path,physical) {
     return exclusive(async () => {
       ensureWorkspace();
       if (typeof path !== "string" && pdf) { stopPdf(); await E.focus("primary"); return; }
@@ -2507,7 +2594,26 @@
         E.focus("primary");
         return;
       }
-      const id = panel.split ? other(panel.active) : "secondary";
+      let id = panel.split ? other(panel.active) : "secondary", facing=panel.secondarySide;
+      if(physical==="left"||physical==="right"){
+        const opposite=physical==="left"?"right":"left",isPdf=/\.pdf$/i.test(path);
+        if(isPdf){const keep=panel.split&&physical!==panel.secondarySide?panes.secondary.path:null;await openPdfLocked(path,keep);if(pdf?.path===path){faceSecondary(physical);record();}return;}
+        if(panel.split||pdf){
+          const existing=panes.primary.path===path?"primary":panel.split&&panes.secondary.path===path?"secondary":null;
+          if(existing){
+            faceSecondary(existing==="secondary"?physical:opposite);markActive(existing);await E.focus(existing);record();return;
+          }
+          id=physical===panel.secondarySide?"secondary":"primary";
+          if(pdf&&id==="primary"){await protectedOpen(path,id);return;}
+        }else if(path===panes.primary.path){
+          // Never duplicate a file in two editors. Put the dragged board on
+          // the requested side and use a different open tab for the other.
+          const alt=panel.tabs.filter(p=>p!==path&&/\.excalidraw$/i.test(p)).at(-1);
+          path=alt||await pickPath("Choose the other whiteboard","document",p=>p!==panes.primary.path&&/\.excalidraw$/i.test(p));
+          if(!path)return;
+          facing=opposite;
+        }else facing=physical;
+      }
       if (typeof path === "string" && path === panes[other(id)].path) {
         showMessage(
           "The same file can only be open in one pane. Choose a different whiteboard.",
@@ -2523,6 +2629,7 @@
       if (/\.pdf$/i.test(path))return openPdfLocked(path);
       if(pdf)stopPdf(false);
       if (!panel.split) {
+        panel.secondarySide=facing;
         panel.split = true;
         layout();
         try {
@@ -2593,7 +2700,7 @@
     else showMessage("Workspace reconnected.");
   }
   async function activateWorkspace(restore) {
-    stopPdf(false); closePrivateDrop();pendingResume=null;
+    clearSplitDrag();stopPdf(false); closePrivateDrop();pendingResume=null;
     ++epoch;
     ++lookupSeq;
     for (const p of Object.values(panes)) cancelTimer(p);
@@ -2625,6 +2732,7 @@
       throw e;
     }
     panel.open = true;
+    settingsChanged();
     layout();
     renderNav();
     renderTabs();
@@ -3748,6 +3856,11 @@
           l.append(node("span", "grow", name), control);
           body.append(l);
         };
+        const toggle=(key,label,onChange)=>{
+          const input=node("input");input.type="checkbox";input.checked=current[key];input.id="exr-pref-"+key;
+          input.addEventListener("change",e=>{if(e.isTrusted){update(key,input.checked,input);onChange?.(input.checked);}});
+          row(label,input);return input;
+        };
         if (appearance) {
           body.append(node("h3", "section", "Appearance"));
           const select = node("select"); select.id = "exr-interface-palette";
@@ -3797,6 +3910,7 @@
         const fitHelp = node("p", "muted", "1 em equals the label’s font size. Increase padding for more space around the text, or increase the preferred width / height for wider shapes.");
         fitHelp.id = "exr-fit-help";
         body.append(fitHeading, fitHelp);
+        toggle("autoFitTyping","Fit shapes while editing their labels");
         for (const [key, label, min, max, step] of [
           ["fitPaddingEm", "Label padding (em)", 0.25, 2, 0.05],
           ["fitMaxWidthEm", "Maximum line width (em)", 8, 64, 1],
@@ -3814,7 +3928,12 @@
           });
           row(label, input);
         }
+        body.append(node("h3","section","Keyboard-created shapes"));
+        toggle("branchInheritFill","Copy source fill and color");
+        toggle("branchInheritSize","Copy source size");
+        toggle("followNewShapes","Center the view on new shapes");
         body.append(node("h3", "section", "Movement and navigation"));
+        toggle("useHoldDelay","Delay continuous arrow-key movement",enabled=>{const field=body.querySelector("#exr-hold-delay");if(field)field.disabled=!enabled;});
         const a = node("input");
         a.type = "checkbox";
         a.checked = current.animations;
@@ -3828,6 +3947,7 @@
           i.type = "number";
           i.step = step;
           i.value = current[k];
+          if(k==="holdDelay"){i.id="exr-hold-delay";i.disabled=!current.useHoldDelay;}
           i.addEventListener(
             "change",
             (e) => e.isTrusted && update(k, i.value, i),

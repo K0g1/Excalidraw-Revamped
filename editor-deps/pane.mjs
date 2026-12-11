@@ -34,6 +34,7 @@ if(!exportMode()) window.addEventListener("message",ev=>{
     try{let result;
       if(m.op==="ready")result=await ready();
       else if(m.op==="config"){const c=m.value||{};if(c.theme==="dark"||c.theme==="light"){theme=c.theme;draw();}
+        if(c.typingFit)await editor.command({type:"typingFitPrefs",enabled:c.typingFit.enabled===true,settings:c.typingFit.settings});
         if(Array.isArray(c.appCommands)){workspaceCommands=c.appCommands.filter(x=>x&&typeof x.id==="string").slice(0,150);if(keyboardInstalled)globalThis.RevKeyboard.init({appCommands:workspaceCommands});}
         result=true;
       }else{await ready();switch(m.op){case"scene":result=editor.getScene(m.value!==false);break;case"elements":result=editor.elements();break;case"view":result=editor.getView();break;case"load":result=await editor.load(m.value);break;case"command":result=await editor.command(m.value);break;case"focus":result=editor.focus();break;default:throw Error("Unsupported pane command.");}}

@@ -1,5 +1,15 @@
 # Verification notes
 
+## v0.6.0: weighted layouts, shorter connections, and physical split panes
+
+The 26,330,291-byte local installation archive has SHA-256 `7f546bd3c4895a928f7575ed3bcf2f0432ca80f0eb0ce5b76ffa07bbdc358f5f`. Two isolated source builds produced the same bytes. The local check passed 225 JavaScript and 32 Python tests. In the [gallery board](media/organized-board.png), Organize reduced arrow crossings from eight to one without overlapping nodes. Sixteen of seventeen links remained straight.
+
+The local native-renderer tests use ordinary synthetic boards, a disposable workspace, and the packaged Excalidraw editor. They check the actual toolbar commands, keyboard shortcuts and native Undo/Redo. The PDF test checks trusted cross-frame crop drops on both sides, with pan and zoom applied. The live-fit test edits Unicode and multiline labels in rectangles, ellipses and diamonds and compares the final geometry with a manual Fit.
+
+On one synthetic 2,002-element board, four live-fit typing passes (off/on/on/off) measured a 16.7 ms median frame interval in all four. The 95th-percentile input-to-next-frame times were 14.6, 15.0, 16.2 and 14.8 ms. Two frame gaps exceeded 50 ms across the four passes. This is a short cloud software-rendered sample, not a hardware refresh-rate claim or a universal performance bound.
+
+The geometry suite exercises overlapping nodes, cycles, obstacles, typography, repeated actions and source-order invariance. It is a bounded heuristic: a hand-placed solution may be better, and the tool can leave an unsafe or unsupported case unchanged. For the published archive, check the [exact-ZIP compatibility runs](https://github.com/K0g1/Excalidraw-Revamped/actions/workflows/check.yml) and its release checksum; local renderer fixtures alone do not certify a live-site or physical OS integration.
+
 ## v0.5.0: camera, keyboard, and workspace polish
 
 The **26,286,779-byte** install archive used in both runs has SHA-256 **4f803045526c6b1f829c60f3ad6535838d66e0942a58452c2d4e860d550dc9a7**. Two clean source builds and the independently built CI archive were byte-identical.
@@ -64,7 +74,7 @@ The reviewed installation ZIP is **21,331,582 bytes**. Its SHA-256 is `94ba3b6ee
 
 ## Lower-level evidence and limits
 
-A source test, a component mounted in a real browser, and a real installation are different things. Only the last tests Chrome's extension permissions and native folder picker together. The [command matrix](keyboard-coverage.csv) now has 207 entries: 176 extension/host commands (including Fit), 21 reference-only commands, and 10 browser/OS reservations. The v0.1.0 matrix had 206 entries. A listed or remappable command is not necessarily a separately tested command. Here is what the evidence below covers.
+A source test, a component mounted in a real browser, and a real installation are different things. Only the last tests Chrome's extension permissions and native folder picker together. The [command matrix](keyboard-coverage.csv) separates extension and host commands from reference-only commands and browser or OS reservations. A listed or remappable command is not necessarily a separately tested command. Here is what the evidence below covers.
 
 | Evidence | What it establishes | What it does not establish |
 | :--- | :--- | :--- |

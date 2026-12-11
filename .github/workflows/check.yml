@@ -272,12 +272,23 @@ jobs:
           "$py" tests/keyboard-geometry-browser.py --extension "$unpacked" --browser "$browser" --out "$RUNNER_TEMP/v05-evidence/keyboard" || failed=1
           "$py" tests/ui-motion-browser.py --extension "$unpacked" --browser "$browser" --out "$RUNNER_TEMP/v05-evidence/motion" || failed=1
           "$py" tests/autosave-window-browser.py --installed --extension "$unpacked" --browser "$browser" --out "$RUNNER_TEMP/v05-evidence/autosave.json" || failed=1
+          "$py" tests/v06-typing-browser.py --extension "$unpacked" --browser "$browser" --out "$RUNNER_TEMP/v06-evidence" || failed=1
+          for side in left right; do
+            "$py" tests/pdf-board-browser.py --extension "$unpacked" --pdf-drop-side "$side" --site-isolation --browser "$browser" --evidence "$RUNNER_TEMP/v06-evidence/pdf-$side" || failed=1
+          done
+          "$py" tests/v06-split-browser.py --extension "$unpacked" --browser "$browser" --out "$RUNNER_TEMP/v06-evidence" || failed=1
+          "$py" tests/map-scale-browser.py --extension "$unpacked" --browser "$browser" --out "$RUNNER_TEMP/v06-evidence" || failed=1
+          "$py" tests/optimize-connections-browser.py --built-assets "$unpacked" --browser "$browser" > "$RUNNER_TEMP/v06-evidence/optimize-connections.json" || failed=1
           export EXR_ZIP="dist/excalidraw-revamped-v$EXR_VERSION.zip" EXR_BROWSER="$browser"
           "$py" tests/acceptance/v05-hosted.py || failed=1
           export EXR_V04_ZIP="$RUNNER_TEMP/excalidraw-revamped-v0.4.0.zip"
           curl --fail --silent --show-error --location --retry 2 --max-time 90 \
             'https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.4.0/excalidraw-revamped-v0.4.0.zip' -o "$EXR_V04_ZIP"
           "$py" tests/acceptance/v05-upgrade.py || failed=1
+          export EXR_V05_ZIP="$RUNNER_TEMP/excalidraw-revamped-v0.5.0.zip"
+          curl --fail --silent --show-error --location --retry 2 --max-time 90 \
+            'https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.5.0/excalidraw-revamped-v0.5.0.zip' -o "$EXR_V05_ZIP"
+          EXR_UPGRADE_FROM=0.5.0 "$py" tests/acceptance/v05-upgrade.py || failed=1
           exit "$failed"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
@@ -293,5 +304,8 @@ jobs:
             ${{ runner.temp }}/revamped-evidence/observations.json
             ${{ runner.temp }}/revamped-evidence/explorer-*.png
             ${{ runner.temp }}/v05-upgrade-evidence/*.json
+            ${{ runner.temp }}/v06-upgrade-evidence/*.json
+            ${{ runner.temp }}/v06-evidence/*.json
+            ${{ runner.temp }}/v06-evidence/pdf-*/*.json
           if-no-files-found: warn
           retention-days: 7

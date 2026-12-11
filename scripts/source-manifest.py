@@ -33,6 +33,7 @@ docs/releases/0.2.0.md
 docs/releases/0.3.0.md
 docs/releases/0.4.0.md
 docs/releases/0.5.0.md
+docs/releases/0.6.0.md
 docs/PDF-WORKSPACE.md
 docs/ORGANIZE.md
 docs/APPEARANCE.md
@@ -48,6 +49,9 @@ tests/appearance.test.cjs
 tests/appearance-browser.py
 extension/editor-scale.js
 extension/editor-organize.js
+extension/editor-connections.js
+tests/optimize-connections.test.cjs
+tests/optimize-connections-browser.py
 extension/organize-layout.js
 extension/organize-worker.js
 tests/acceptance/map-contract.json
@@ -181,6 +185,8 @@ tests/autosave-window-browser.py
 tests/workspace-rpc.test.cjs
 tests/workspace-browser.cjs
 tests/workspace-resume-browser.py
+tests/v06-typing-browser.py
+tests/v06-split-browser.py
 tests/ui_browser.py
 tests/ui-motion-browser.py
 '''.split()
@@ -190,6 +196,11 @@ docs/media/workspace-light.png
 docs/media/workspace-dark.png
 docs/media/installed-split.png
 docs/media/onboarding.png
+docs/media/organized-board.png
+docs/media/scrambled-board.png
+docs/media/optimized-links.png
+docs/media/angled-links.png
+docs/media/editor-settings.png
 docs/VERIFICATION.md
 tests/editor-evidence.json
 tests/acceptance/evidence/first-installed-run.json

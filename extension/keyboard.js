@@ -6,13 +6,14 @@
   const KEY = 'exr.keyboard.v1', COMPONENTS = 'exr.components.v1', ITEM = 'exr.component.v2:';
   const dirs = {up:[0,-1],right:[1,0],down:[0,1],left:[-1,0]};
   const names = {up:'Up',right:'Right',down:'Down',left:'Left'};
-  const defaults = Object.freeze({step:1,coarseStep:5,fineStep:0.25,resizeStep:20,fitPaddingEm:0.55,fitMaxWidthEm:24,fitAspectRatio:1.8,speed:260,acceleration:700,holdDelay:155,animationMs:140,animations:true,coarseModifier:'Shift',fineModifier:'Mod+Alt+Shift'});
+  const defaults = Object.freeze({step:1,coarseStep:5,fineStep:0.25,resizeStep:20,fitPaddingEm:0.55,fitMaxWidthEm:24,fitAspectRatio:1.8,speed:260,acceleration:700,holdDelay:155,useHoldDelay:true,branchInheritFill:true,branchInheritSize:true,autoFitTyping:false,followNewShapes:false,animationMs:140,animations:true,coarseModifier:'Shift',fineModifier:'Mod+Alt+Shift'});
   const limits = {step:[0.1,200],coarseStep:[0.1,1000],fineStep:[0.01,100],resizeStep:[1,500],fitPaddingEm:[0.25,2],fitMaxWidthEm:[8,64],fitAspectRatio:[1,4],speed:[5,5000],acceleration:[0,10000],holdDelay:[50,1000],animationMs:[0,1000]};
   const fitFieldNames={fitPaddingEm:'Label padding (em)',fitMaxWidthEm:'Maximum line width (em)',fitAspectRatio:'Preferred width / height'};
   const fitNumber=v=>typeof v==='number'||(typeof v==='string'&&v.trim()!=='')?Number(v):NaN;
   const scaling=new Set(['scaleUp','scaleDown','grow','shrink']);
   const priorOwner={scaleUp:'grow',scaleDown:'shrink'};
-  const protectedShortcut=id=>scaling.has(id)||id==='fitText';
+  const mapCommands=new Set(['organizeMap','optimizeConnections']);
+  const protectedShortcut=id=>scaling.has(id)||id==='fitText'||mapCommands.has(id);
   const base=[], directionIds=new Map(), nativeDefaults=new Map();
   const clipboard='Chrome handles this clipboard shortcut. Use its shown keys or the editor’s clipboard menu; Revamped does not request clipboard access.';
   const imagePicker='Use 9 or the editor’s Insert image button. The native picker requires a user gesture.';
@@ -42,7 +43,8 @@
     // Preserve these v0.1 command IDs: older explicit remaps must still resize the shape only.
     ['grow','Enlarge shape only','Alt+]'],['shrink','Shrink shape only','Alt+['],
     ['fitText','Fit shape to text','Alt+Shift+E'],
-    ['organizeMap','Organize mind map',''],
+    ['organizeMap','Organize mind map','Alt+Shift+O'],
+    ['optimizeConnections','Optimize connections','Alt+Shift+K'],
     ['convert','Cycle the shape or connector type','Tab'],['mermaid','Open Mermaid diagram insertion','Mod+Alt+Shift+T'],
     ['ink','Convert selected ink to a shape','Mod+Alt+Shift+O'],['pen','Toggle pen mode','Mod+Alt+Shift+Y'],
   ].forEach(([i,l,k])=>def(i,l,'Drawing',k));
@@ -143,7 +145,7 @@
     }
     // An upgrade must not steal a chord already assigned to another command, even
     // a workspace command registered after drawing commands. Do not write a migration.
-    for(const id of ['fitText','scaleUp','scaleDown','grow','shrink']){
+    for(const id of ['fitText','scaleUp','scaleDown','grow','shrink',...mapCommands]){
       const rec=byId.get(id);
       if(!rec?.binding||Object.hasOwn(overrides,id))continue;
       // Keep explicitly freed E/C free, and honor all existing commands (including
@@ -171,8 +173,8 @@
       if(!Number.isFinite(v)||v<lo||v>hi)throw Error((fitFieldNames[key]||key)+' must be between '+lo+' and '+hi+'.');
       return v;
     }
-    if(key==='animations'){
-      if(typeof value!=='boolean')throw Error('Choose on or off for animations.');
+    if(['animations','autoFitTyping','branchInheritFill','branchInheritSize','useHoldDelay','followNewShapes'].includes(key)){
+      if(typeof value!=='boolean')throw Error('Choose on or off for '+key+'.');
       return value;
     }
     if(key==='coarseModifier'||key==='fineModifier'){
@@ -215,7 +217,7 @@
     else delete overrides[id];}
     else{overrides={};settings={...defaults};}reindex();persist();signal();return {ok:true};}
   function configure(patch){try{
-    if(profileState!=='ready'&&Object.keys(patch||{}).some(k=>Object.hasOwn(fitFieldNames,k)))throw Error(profileNotice());
+    if(profileState!=='ready'&&Object.keys(patch||{}).some(k=>Object.hasOwn(fitFieldNames,k)||['autoFitTyping','branchInheritFill','branchInheritSize','followNewShapes','useHoldDelay'].includes(k)))throw Error(profileNotice());
     const next=applySettings(patch,true);
     if(patch.coarseModifier||patch.fineModifier){for(const mod of [next.coarseModifier,next.fineModifier])for(const dir of Object.keys(dirs)){
       const candidate=norm(mod+'+Arrow'+names[dir]),other=records.find(r=>r.binding===candidate&&!r.id.startsWith('coarse.')&&!r.id.startsWith('fine.'));
@@ -375,8 +377,9 @@
     const elapsed=t-m.start, dt=Math.min(50,Math.max(0,t-m.last))/1000;m.last=t;
     const vec=vector(held.values()), modes=[...held.values()].map(x=>x.mode);
     const scale=modes.includes('fine')?settings.fineStep/settings.step:modes.includes('coarse')?settings.coarseStep/settings.step:1;
-    if(elapsed>=settings.holdDelay){
-      const speed=Math.min(settings.speed*4,settings.speed+settings.acceleration*(elapsed-settings.holdDelay)/1000)*scale;
+    const delay=settings.useHoldDelay?settings.holdDelay:0;
+    if(elapsed>=delay){
+      const speed=Math.min(settings.speed*4,settings.speed+settings.acceleration*(elapsed-delay)/1000)*scale;
       m.dx+=vec[0]*speed*dt;m.dy+=vec[1]*speed*dt;
     }
     m.wasTicked=true;drain(m).catch(err=>{if(m.epoch!==(state(m.p).boardEpoch||0))return;notice(err.message);if(motion===m)releaseAll();});raf=rafFn(t2=>tick(t2,m));
@@ -446,22 +449,22 @@
     const glide=s.glide;if(!glide)return;s.glide=null;
     void ed()?.command?.(p,{type:'stopViewport',...glide}).catch?.(()=>{});
   }
-  function viewportTo(p,s,e){
+  function viewportTo(p,s,e,centered=false){
     const v=s.view;if(!v)return;
-    if(visible(e,v)&&!s.glide)return;
+    if(!centered&&visible(e,v)&&!s.glide)return;
     const token={cameraToken:v.cameraToken,request:uid()},duration=settings.animations?settings.animationMs:0;
     s.glide=token;
     // The renderer checks the actual live viewport, cancels any predecessor,
     // respects reduced motion and accepts only the originating board/input epoch.
-    void cmd(p,{type:'animateViewport',...token,inputGeneration:v.inputGeneration,target:e.id,duration})
+    void cmd(p,{type:'animateViewport',...token,inputGeneration:v.inputGeneration,target:e.id,duration,centered})
       .catch(()=>{if(s.glide===token)s.glide=null;});
   }
-  async function focus(p,e,{select=false,ensure=true}={}){
+  async function focus(p,e,{select=false,ensure=true,centered=false}={}){
     assertEpoch(p);if(!e)return false;const s=state(p);if(s.focus!==e.id){s.previous=s.focus;s.focusSerial=(s.focusSerial||0)+1;}
     s.focus=e.id;s.box=bounds(e);
     if(s.selectMode&&!s.marks.includes(e.id))s.marks.push(e.id);
     if(s.selectMode||select){await cmd(p,{type:'select',ids:s.selectMode?s.marks:[e.id]});}
-    assertEpoch(p);drawRing(p);if(ensure)viewportTo(p,s,e);return true;
+    assertEpoch(p);drawRing(p);if(ensure)viewportTo(p,s,e,centered);return true;
   }
   function make(type,x,y,width,height,template={},v={}){
     const now=Date.now();
@@ -595,8 +598,6 @@
       const why=Object.entries(result.reasons||{}).sort((a,b)=>b[1]-a[1])[0]?.[0];
       const help={scaleLimit:'That would exceed the supported size range.',
         scaleTextClipped:'The label would not fit. Use Fit shape to text first.',
-        routeCollision:'An organized connector needs more room. Try a smaller selection or move the connected shapes apart.',
-        complexConnector:'A locked, manually routed or edited connector was left alone.',
         unsupportedShape:'Use a rectangle, full ellipse or diamond. Sticky notes size their own text.'};
       const detail=help[why]||fitSkipHelp[why]||'';
       notice([(changed?'Resized '+changed+' shape'+(changed===1?'':'s')+'.':'No shapes resized.'),
@@ -619,6 +620,19 @@
       }
       notice(fitNotice(result));
       return changed>0;
+    }
+    if(id==='optimizeConnections'){
+      if(profileState!=='ready'){notice(profileNotice());return false;}
+      // The adapter reads current native selection, not a cached keyboard ring.
+      const r=await cmd(p,{type:'optimizeConnections'});
+      if(!r||!Number.isInteger(r.changed)||!Number.isInteger(r.unchanged)||!Number.isInteger(r.skipped))
+        throw Error('The editor could not confirm the connection update.');
+      const summary=r.changed?'Optimized '+r.changed+' connection'+(r.changed===1?'':'s')+'.':
+        r.unchanged?'Connections are already optimized.':r.skipped?'No connections could be optimized.':'No bound connections to optimize.';
+      notice(summary+(r.skipped?' '+r.skipped+' left unchanged.':''));
+      if(r.changed){s.memo=null;s.generation=(s.generation||0)+1;
+        if(s.focus){const target=(await sceneEls(p,true)).find(e=>e.id===s.focus);if(target){s.box=bounds(target);drawRing(p);}}}
+      return r.changed>0;
     }
     if(id==='organizeMap'){
       if(profileState!=='ready'){notice(profileNotice());return false;}
@@ -662,9 +676,11 @@
     const [kind,arg]=id.split('.');
     if(kind==='create'||kind==='branch'){
       const anchor=bindable(current)?current:null,d=dirs[arg];const vw=v.width||W.innerWidth||800,vh=v.height||W.innerHeight||600;
-      const w=anchor?.width||180,h=anchor?.height||80;
+      const inheritSize=kind!=='branch'||settings.branchInheritSize;
+      const w=(inheritSize&&anchor?.width)||180,h=(inheritSize&&anchor?.height)||80;
       let x=vw/(2*v.zoom)-(v.scrollX||0)-w/2,y=vh/(2*v.zoom)-(v.scrollY||0)-h/2;
-      if(anchor){x=anchor.x+d[0]*(Math.abs(anchor.width)+70);y=anchor.y+d[1]*(Math.abs(anchor.height)+70);}
+      if(anchor){x=d[0]>0?anchor.x+anchor.width+70:d[0]<0?anchor.x-w-70:anchor.x+(anchor.width-w)/2;
+        y=d[1]>0?anchor.y+anchor.height+70:d[1]<0?anchor.y-h-70:anchor.y+(anchor.height-h)/2;}
       // Keep a branch visible: do not stack a second sibling on top of the first.
       if(anchor){
         const occupied=()=>els.some(e=>!e.containerId&&e.type!=='arrow'&&x+w>e.x+2&&x<e.x+e.width-2&&y+h>e.y+2&&y<e.y+e.height-2);
@@ -674,11 +690,15 @@
         }
       }
       const shape=make(anchor&&['rectangle','diamond','ellipse'].includes(anchor.type)?anchor.type:'rectangle',x,y,w,h,anchor||{},v);
+      if(kind==='branch'&&anchor&&!settings.branchInheritFill){
+        shape.backgroundColor='transparent';shape.fillStyle=v.currentItemFillStyle||'hachure';
+        shape.strokeColor=v.currentItemStrokeColor||'#1b1b1f';
+      }
       if(kind==='branch'&&anchor){
         await cmd(p,{type:'createBranch',cameraToken:v.cameraToken??null,sceneGeneration:v.sceneGeneration,
           anchor:endpointStamp(anchor),shape,arrow:arrowBetween(anchor,shape,v)});
       }else await cmd(p,{type:'patch',elements:[shape],selectedIds:[shape.id]});
-      s.marks=[];return focus(p,shape);
+      s.marks=[];return focus(p,shape,{centered:settings.followNewShapes});
     }
     if(id==='focus.first'){
       await cmd(p,{type:'focus'});const e=all.find(el=>visible(el,v))||all[0];return focus(p,e);

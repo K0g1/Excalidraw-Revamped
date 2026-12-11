@@ -18,7 +18,7 @@ class PackageTests(unittest.TestCase):
                 fp=self.root/p;fp.parent.mkdir(parents=True,exist_ok=True);fp.write_text('/* packaged fixture */\n')
         for e in self.m.get('web_accessible_resources',[]):
             for p in e['resources']:(self.root/p).write_text('<!doctype html><title>fixture</title>')
-        (self.root/'editor-pane.html').write_text('<script src="editor-vendor/fit-metrics.js"></script><script src="editor-fit.js"></script><script src="editor-scale.js"></script><script src="editor-organize.js"></script><script src="editor-core.js"></script>')
+        (self.root/'editor-pane.html').write_text('<script src="editor-vendor/fit-metrics.js"></script><script src="editor-fit.js"></script><script src="editor-scale.js"></script><script src="editor-organize.js"></script><script src="editor-connections.js"></script><script src="editor-core.js"></script>')
         (self.root/'pdf-pane.html').write_text('<script src="appearance.js"></script><script type="module" src="pdf-pane.mjs"></script>')
         (self.root/'workspace-drop.html').write_text('<script src="appearance.js"></script><script src="workspace.js"></script><script src="workspace-drop-frame.js"></script>')
         shutil.copytree(package.EXT/'pdf-renderer-assets',self.root/'pdf-renderer-assets')
@@ -66,7 +66,7 @@ class PackageTests(unittest.TestCase):
         cs['js'][0],cs['js'][1]=cs['js'][1],cs['js'][0];self.save()
         with self.assertRaisesRegex(package.InvalidPackage,'geometry'):package.validate(self.root)
         cs['js'][0],cs['js'][1]=cs['js'][1],cs['js'][0];self.save()
-        (self.root/'editor-pane.html').write_text('<script src="editor-core.js"></script>')
+        (self.root/'editor-pane.html').write_text('<script src="editor-connections.js"></script><script src="editor-core.js"></script>')
         with self.assertRaisesRegex(package.InvalidPackage,'split editor'):package.validate(self.root)
     def test_organize_geometry_precedes_native_adapters_and_worker_is_not_public(self):
         p=self.root/'editor-pane.html';body=p.read_text();self.assertIn('editor-organize.js',body)

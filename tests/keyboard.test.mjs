@@ -288,3 +288,25 @@ test('a delayed initial view or focus acknowledgement cannot revert the active b
   assert.equal(await f.K.run('focus.first'),true);assert.equal(f.ring().style.left,'266px');
  }
 });
+
+test('v0.6 independent branch fill and size, physical gap and camera follow',async()=>{
+  for(const fill of [true,false])for(const size of [true,false])for(const direction of ['left','right','up','down']){
+    const a=box('anchor',260,225,{width:69,height:33,backgroundColor:'#df540f',fillStyle:'solid',strokeColor:'#ad0885'});
+    const f=fixture([a],['anchor']);await new Promise(r=>setImmediate(r));
+    assert.equal(f.K.configure({branchInheritFill:fill,branchInheritSize:size,followNewShapes:true}).ok,true);
+    await f.K.run('branch.'+direction);const n=f.log.find(e=>e.type==='createBranch').shape;
+    assert.deepEqual([n.width,n.height],size?[69,33]:[180,80]);
+    assert.deepEqual([n.backgroundColor,n.strokeColor],fill?['#df540f','#ad0885']:['transparent','#1b1b1f']);
+    assert.equal(direction==='right'?n.x-a.x-a.width:direction==='left'?a.x-n.x-n.width:direction==='up'?a.y-n.y-n.height:n.y-a.y-a.height,70);
+    const pan=f.log.find(e=>e.type==='animateViewport');assert.equal(pan?.centered,true);assert.equal(pan?.target,n.id);
+  }
+});
+test('v0.6 disabled hold delay moves continuously on the first frame and preserves stored milliseconds',async()=>{
+  for(const enabled of [true,false]){
+    const f=fixture([box('a')],['a']);await new Promise(r=>setImmediate(r));
+    assert.equal(f.K.configure({useHoldDelay:enabled,holdDelay:480}).ok,true);
+    f.press('ArrowRight');await f.K.flush();await f.frame(16);await f.frame(16);f.up('ArrowRight');await f.K.flush();
+    assert.equal(f.data.get('a').x>21,!enabled);
+    assert.equal(f.K.prefs().holdDelay,480);assert.equal(f.K.configure({useHoldDelay:'false'}).ok,false);
+  }
+});

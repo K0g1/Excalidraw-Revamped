@@ -212,6 +212,51 @@
     watch(clock,"pagehide",interruptGlide,true);
     watch(root.ownerDocument,"visibilitychange",()=>{if(root.ownerDocument.hidden)interruptGlide();},true);
     watch(motionMedia,"change",e=>{if(e.matches)interruptGlide();});
+    // Only a trusted input in this pane's native bound-label editor arms a fit.
+    // Pan, restore, startup or unrelated scene changes never remeasure labels.
+    let typingOpts=null,typingEdit=null,typingFrame=0;
+    function forgetTyping(){if(typingFrame)clock.cancelAnimationFrame(typingFrame);typingFrame=0;typingEdit=null;}
+    const readEditing=a=>a.editingTextElement||a.editingElement;
+    function applyTyping(final=false){
+      const task=typingEdit,fit=globalThis.RevEditorFit;
+      if(!task||!typingOpts||!fit||closed||suppress||!canEdit()||task.board!==sequence)return;
+      const a=api.getAppState(),live=readEditing(a);
+      if(a.viewModeEnabled||a.isCollaborating||a.collaborators?.size||a.isResizing||a.isRotating||a.openDialog||
+        root.closest?.('[inert]')||(live&&live.id!==task.label)||(!live&&!final))return;
+      const old=elementsNow(),index=api.getSceneElementsMapIncludingDeleted?.();
+      const get=id=>index?.get(id)||old.find(e=>e.id===id),label=get(task.label),box=get(task.shape);
+      if(!label||!box||label.isDeleted||box.isDeleted||label.containerId!==box.id||
+         label.originalText!==task.text||label.locked||box.locked)return;
+      // Native Excalidraw registers the reciprocal reference for a newly typed
+      // label only on submission. Use it for planning, never add it to the file.
+      const links=box.boundElements||[];
+      const needsRef=live&&!links.some(b=>b.type==="text");
+      const scene=needsRef?old.map(e=>e===box?{...box,boundElements:[...links,{id:label.id,type:"text"}]}:e):old;
+      try{
+        const measure=fit.makeMeasurer(root.ownerDocument),plan=fit.plan(scene,[box.id],typingOpts,measure,a.lockedMultiSelections);
+        const waiting=measure.waitForFonts();
+        if(waiting&&!task.waiting){task.waiting=true;void waiting.then(()=>{if(typingEdit===task&&task.text===label.originalText)applyTyping(!readEditing(api.getAppState()));});}
+        // EVENTUALLY folds live changes into the user's normal text-edit undo.
+        if(plan.patches.size)api.updateScene({elements:old.map(e=>plan.patches.has(e.id)?bump(e,plan.patches.get(e.id)):e),captureUpdate:"EVENTUALLY"});
+      }catch{/* Incomplete labels, unsupported host geometry or cold fonts remain native. */}
+    }
+    function typingInput(ev){
+      if(!typingOpts||!ev.isTrusted||ev.isComposing||!ev.target?.matches?.("textarea.excalidraw-wysiwyg"))return;
+      const el=readEditing(api.getAppState());
+      if(!el?.containerId||el.type!=="text")return;
+      const text=ev.target.value;
+      if(typeof text!=="string"||!text.trim()||text.length>8192){forgetTyping();return;}
+      typingEdit={label:el.id,shape:el.containerId,board:sequence,text};
+      if(!typingFrame)typingFrame=clock.requestAnimationFrame(()=>{typingFrame=0;applyTyping();});
+    }
+    watch(root,"input",typingInput,true);watch(root,"compositionend",typingInput,true);
+    const finishTyping=ev=>{
+      if(!ev.isTrusted||!typingEdit||ev.isComposing)return;
+      if(ev.type==="keydown"&&!(ev.key==="Escape"||ev.key==="Enter"&&(ev.ctrlKey||ev.metaKey)))return;
+      if(ev.type==="pointerdown"&&ev.target?.matches?.("textarea.excalidraw-wysiwyg"))return;
+      applyTyping();
+    };
+    watch(root.ownerDocument,"pointerdown",finishTyping,true);watch(root,"keydown",finishTyping,true);watch(root,"focusout",finishTyping,true);
     function animateViewport(c){
       // A late request may not take over after a user gesture or file switch,
       // including two boards that happen to contain exactly the same element ID.
@@ -220,7 +265,7 @@
       stopGlide();const box=focusGeometry(c.target);if(!box)return true;
       const v=cameraView(),z=v.zoom;
       if(![v.width,v.height,z,v.scrollX,v.scrollY,box.x,box.y,box.width,box.height].every(finite)||v.width<=0||v.height<=0||z<=0)return true;
-      if(box.x+box.width>=-v.scrollX&&box.y+box.height>=-v.scrollY&&box.x<-v.scrollX+v.width/z&&box.y<-v.scrollY+v.height/z)return true;
+      if(c.centered!==true&&box.x+box.width>=-v.scrollX&&box.y+box.height>=-v.scrollY&&box.x<-v.scrollX+v.width/z&&box.y<-v.scrollY+v.height/z)return true;
       const endX=Math.max(-1e9,Math.min(1e9,v.width/(2*z)-box.x-box.width/2));
       const endY=Math.max(-1e9,Math.min(1e9,v.height/(2*z)-box.y-box.height/2));
       const span=motionMedia?.matches?0:c.duration,started=clock.performance.now();
@@ -240,7 +285,7 @@
       if(span)job.raf=clock.requestAnimationFrame(step);else step(started);
       return true;
     }
-    const getView=()=>{const a=api.getAppState();return {...cameraView(a),inputGeneration,sceneGeneration,selectedElementIds:{...a.selectedElementIds},clickChain:picks.read(),editing:!!(a.editingTextElement||a.editingElement||a.editingLinearElement&&a.editingLinearElement.isEditing||a.openDialog||a.activeEmbeddable?.state==="active"||root.querySelector("textarea.excalidraw-wysiwyg")),offsetLeft:a.offsetLeft||0,offsetTop:a.offsetTop||0,theme:a.theme==="dark"?"dark":"light",readOnly:!!a.viewModeEnabled,activeTool:a.activeTool?.type||"selection"};};
+    const getView=()=>{const a=api.getAppState(),r=root.getBoundingClientRect?.();return {...cameraView(a),inputGeneration,sceneGeneration,selectedElementIds:{...a.selectedElementIds},clickChain:picks.read(),editing:!!(a.editingTextElement||a.editingElement||a.editingLinearElement&&a.editingLinearElement.isEditing||a.openDialog||a.activeEmbeddable?.state==="active"||root.querySelector("textarea.excalidraw-wysiwyg")),offsetLeft:r?.left??(a.offsetLeft||0),offsetTop:r?.top??(a.offsetTop||0),theme:a.theme==="dark"?"dark":"light",readOnly:!!a.viewModeEnabled,activeTool:a.activeTool?.type||"selection"};};
     function emitView(){
       if(closed||!canEdit())return;
       const v=getView(),sig=JSON.stringify(v);
@@ -251,6 +296,13 @@
     function callback(elements,appState,files) {
       if(closed||!canEdit()) return;
       picks.changed(appState);
+      if(typingEdit&&!readEditing(appState)){
+        const ended=typingEdit;
+        // Native submission may canonicalize label bounds or grow/shrink the
+        // container. A one-shot final pass never runs after another file/edit.
+        if(typingFrame)clock.cancelAnimationFrame(typingFrame);
+        typingFrame=clock.requestAnimationFrame(()=>{typingFrame=0;if(typingEdit!==ended)return;applyTyping(true);forgetTyping();});
+      }
       const s=stateSignature(appState), changed=elements!==lastEls||files!==lastFiles||s!==lastState;
       if(glide&&elements!==lastEls)glide.sceneIndexChanged=true;
       lastEls=elements;lastFiles=files;lastState=s;
@@ -353,7 +405,7 @@
         finite(previous.width)&&previous.width>0&&finite(previous.height)&&previous.height>0;
       const viewport=haveView?{scrollX:previous.width/(2*pose[2])-pose[0],scrollY:previous.height/(2*pose[2])-pose[1],zoom:{value:pose[2]}}:
         {scrollX:0,scrollY:0,zoom:{value:1}};
-      interruptGlide();picks.reset();const current=++sequence;suppress++;cancelAnimationFrame(changeRaf);changeRaf=0;motion=null;
+      forgetTyping();interruptGlide();picks.reset();const current=++sequence;suppress++;cancelAnimationFrame(changeRaf);changeRaf=0;motion=null;
       try{
         // Stage and validate all bytes before replacing any drawing content.
         const next=stageFiles(s.files||{},new Map,new Map).bindings;
@@ -435,6 +487,16 @@
         return finish(els,engine.plan(els,ids,opts,fit.makeMeasurer(doc),fresh.lockedMultiSelections));
       });
     }
+    async function optimizeConnections(){
+      const engine=globalThis.RevEditorConnections,a=api.getAppState();
+      const busy=s=>resizeBusy(s)||s.editingGroupId;
+      if(!engine)fail("Connection optimization is not included in this editor build.");
+      if(busy(a))fail("Finish editing or dragging and use an editable local board before optimizing connections.");
+      const old=elementsNow(),ids=safeIds(trueKeys(a.selectedElementIds));
+      const guard=guardedGeometry(old,a,fitRevision,sequence,busy,"The board or selection changed. No connections were optimized.");
+      const plan=await engine.plan(old,ids,a.lockedMultiSelections||{},guard);
+      return geometryCommit(guard().els,plan);
+    }
     function legacyScale(c){
       const engine=globalThis.RevEditorScale,a=api.getAppState(),old=elementsNow();
       if(!engine||resizeBusy(a))fail("Use an editable local board and finish editing or dragging before resizing.");
@@ -514,6 +576,8 @@
       if(!dict(c)||typeof c.type!=="string")fail("Invalid editor command.");
       if(c.expectedSceneGeneration!==undefined&&c.expectedSceneGeneration!==sceneGeneration)
         fail("The drawing changed before the command finished.");
+      if(c.type==="refreshViewportOrigin"){active();api.refresh?.();return true;}
+      if(c.type==="typingFitPrefs"){forgetTyping();typingOpts=c.enabled===true?(globalThis.RevEditorFit?.settings(c.settings)||null):null;return true;}
       if(c.type==="focusGeometry")return focusGeometry(c.id);
       if(c.type==="stopViewport"){
         if(c.cameraToken===cameraToken&&(!c.request||c.request===glide?.request))interruptGlide();
@@ -522,7 +586,8 @@
       if(c.type==="translate"&&(closed||!canEdit()||api.getAppState().viewModeEnabled))motion=null;
       editable();
       if(["fitText","scaleText","legacyScale","cancelFit","insertCrop","connectSelection","connectMarks","createBranch","select","patch","translate","editText","undo","redo","penMode"].includes(c.type))fitRevision++;
-      if(c.type==="prepareOrganize"){fitRevision++;cancelOrganize();}
+      if(c.type==="cancelOptimize"){fitRevision++;return true;}
+      if(c.type==="prepareOrganize"||c.type==="optimizeConnections"){fitRevision++;cancelOrganize();}
       if(c.type==="cancelFit"||(c.type==="cancelOrganize"&&(!c.token||activeOrganize?.token===c.token)))cancelOrganize();
       switch(c.type){
         case "createBranch": {
@@ -576,6 +641,7 @@
             api.updateScene({elements:next.concat(append),...(marked?{appState:{selectedElementIds:selection([append[0].id])}}:{}),captureUpdate:"IMMEDIATELY"});}
           return {created:append.length,existing:arrows.length-append.length};
         }
+        case "optimizeConnections": return optimizeConnections();
         case "prepareOrganize": return prepareOrganize(c);
         case "commitOrganize": return commitOrganize(c);
         case "cancelOrganize": return true;
@@ -677,7 +743,7 @@
         case "properties":return afterPaint().then(()=>{const panel=root.querySelector('.selected-shape-actions,.panelColumn,[aria-label="Selected shape actions"]');const b=panel?.querySelector('button:not([disabled]),input:not([disabled]),[tabindex="0"]');if(b){b.focus();return true;}return false;});
         default:fail("Unknown editor command.");
       }}
-    function close(){closed=true;interruptGlide();panOff.forEach(remove=>remove());picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
+    function close(){closed=true;forgetTyping();interruptGlide();panOff.forEach(remove=>remove());picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
     return {getScene,load,command,getView,focus,close,elements:()=>{active();return exportedElements(api.getSceneElements());}};
   }
   const api=Object.freeze({adapter,validateScene,translated,exportState,hasNativeContent});

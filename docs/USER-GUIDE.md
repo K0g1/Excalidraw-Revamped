@@ -69,11 +69,15 @@ Chrome does not guarantee an atomic rename on every picked folder. Revamped copi
 
 Open one board, then use **Split view** to pick a different board for the second pane. Focus the pane before editing. Drag the center divider to resize the panes; when the separator has keyboard focus, use its arrow keys. To switch panes from a canvas, the default is **Alt + Shift + P** on Windows/Linux or **Option + Shift + P** on Mac. The two panes keep separate documents and save states. To rearrange a tab without dragging, focus it, open its context menu with Shift+F10, and choose **Move tab left** or **Move tab right**. **Pin tab** marks it for reuse rather than moving the file on disk.
 
+Drag a tab or an explorer file to a canvas edge and release over the left or right target. That side opens the dragged drawing or PDF; a whiteboard stays available on the other side. To reorder a tab instead, drop it on the tab strip.
+
 ### Move through a diagram and customize the keys
 
 On an open board, **Alt + Enter** on Windows/Linux or **Option + Return** on Mac focuses the first visible element. Hold **Alt** (Windows/Linux) or **Option** (Mac) with an arrow to navigate. Hold **Ctrl** (Windows/Linux) or **Command** (Mac) with an arrow to create a connected shape. Hold two perpendicular move arrows together for a diagonal. These are canvas commands, not text-editing commands; click or focus the drawing first. Some browser or OS shortcuts cannot be intercepted. Native clipboard and file-picker commands that require a trusted browser gesture are labeled read-only: use their native keys or the native menu instead of trying to reassign them. [Command-by-command coverage](keyboard-coverage.csv) distinguishes documented mappings from host and browser limitations.
 
 Go to **Settings → Customize shortcuts** and search for a command. Activate its current binding, press the replacement combination, then read the conflict message if another command uses it. Escape cancels recording. You can also type a chord or clear the assigned shortcut in the binding editor. Reset an individual binding or use **Restore all defaults** for shortcuts and movement settings together. In **Settings**, tune move/resize increments, fine/coarse modifiers, hold delay, speed, acceleration, and transition duration. Turn off **Animate navigation** if you prefer immediate jumps.
+
+In **Settings**, **Copy source fill and color** and **Copy source size** are independent. Clear either to start a keyboard-created branch with its default appearance or size. **Center the view on new shapes** follows the new branch even when it was already visible. **Delay continuous arrow-key movement** can be turned off without losing your saved hold delay.
 
 ### Connect shapes in a chosen order
 
@@ -81,7 +85,7 @@ Click the first shape, then Shift-click each additional shape in the order you w
 
 ### Fit a shape to its text
 
-Finish editing the label, then select its shape on the canvas. Press **Alt+Shift+E** on Windows/Linux or **Option+Shift+E** on Mac. You can also choose **Fit shape to text** from the command palette. The command changes the container, not the type size. It runs only when you invoke it; opening an old board does not reformat the drawing. The first run can pause briefly to load the label’s actual font. If it still isn’t available, the shape stays unchanged rather than being fitted to a substitute font. To change the keys, search **Fit shape to text** in **Customize shortcuts**.
+Finish editing the label, then select its shape on the canvas. Press **Alt+Shift+E** on Windows/Linux or **Option+Shift+E** on Mac. You can also choose **Fit shape to text** from the command palette. The command changes the container, not the type size. By default it runs only when you invoke it. To fit a label as you type and when you finish editing, enable **Fit shapes while editing their labels** in Settings. Opening an old board still does not reformat it. The first run can pause briefly to load the label’s actual font. If it still isn’t available, the shape stays unchanged rather than being fitted to a substitute font. To change the keys, search **Fit shape to text** in **Customize shortcuts**.
 
 In **Settings → Fit shape to text**, the three controls affect the next fit:
 
@@ -97,7 +101,7 @@ Fit works on rectangles, diamonds, and ellipses with a bound label. You can sele
 
 ### Organize and resize a mind map
 
-Click **Organize** in the workspace toolbar or choose **Organize mind map** in the command palette. Select the boxes you want to move and the connectors you want to reroute. Unselected neighbors stay put. Clear the selection to consider every connected map on the active whiteboard. The organizer fits labels at their current font size and leaves more space around the arrows. Use one Undo to restore the prior layout. [Which objects can move →](ORGANIZE.md)
+Click **Organize** or press **Option/Alt + Shift + O** to rearrange the selected shapes and arrows. Clear the selection to organize the connected maps on the active board. If the shapes are where you want them and the arrows attach at odd angles, use **Optimize connections** (**Option/Alt + Shift + K**). Select an arrow or shape to work locally, or clear the selection to optimize the whole board. Both commands have a single Undo step. [Scope and limits](ORGANIZE.md)
 
 Use **Option/Alt+E** to enlarge a shape and its label together and **Option/Alt+C** to shrink both. Use **Option/Alt+]** or **Option/Alt+[** to resize the shape without changing the font, or use **Fit shape to text** to fit its existing words. Old custom bindings retain their original action. See the [Mac](SHORTCUTS-MAC.md) or [Windows](SHORTCUTS-WINDOWS.md) shortcut reference.
 

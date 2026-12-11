@@ -109,6 +109,28 @@ with sync_playwright() as pw:
     final=eventually(reached,6);assert ask('scene')==before_scene
     records['native_focus_navigation_destination']={'x':final['scrollX'],'y':final['scrollY'],'unchangedScene':True}
 
+    # These are real physical key events. Only preference setup and scene
+    # inspection use the component API.
+    def cfg(prefs):assert f.evaluate('p=>RevKeyboard.configure(p)',prefs)['ok']
+    fork=[]
+    for fill,size,follow in ((True,True,False),(False,True,True),(True,False,True),(False,False,False)):
+        reset(fixture({}));cfg({'branchInheritFill':fill,'branchInheritSize':size,'followNewShapes':follow,'animations':False})
+        key('Alt+Enter');initial=ask('view');key('Control+ArrowRight')
+        scene=qa.native_elements(f);n=next(e for e in scene if e['type']=='rectangle' and e['id']!='a');at=ask('view')
+        assert n['backgroundColor']==('#9ed6bf' if fill else 'transparent')
+        assert (n['width'],n['height'])==((100,66) if size else (180,80))
+        z=at['zoom'];cx=(n['x']+n['width']/2+at['scrollX'])*z;cy=(n['y']+n['height']/2+at['scrollY'])*z
+        assert (abs(cx-at['width']/2)<.55 and abs(cy-at['height']/2)<.55) if follow else (at['scrollX']==initial['scrollX'] and at['scrollY']==initial['scrollY'])
+        fork.append({'copyFill':fill,'copySize':size,'center':follow,'width':n['width'],'height':n['height'],'background':n['backgroundColor'],'scroll':[at['scrollX'],at['scrollY']]})
+    records['v06_native_branch_and_camera']=fork
+    motion=[]
+    for delay in (True,False):
+        reset(fixture({}));cfg({'useHoldDelay':delay,'holdDelay':900});key('Alt+Enter');first=xy('a')[0]
+        tab.keyboard.down('ArrowRight');tab.wait_for_timeout(110);tab.keyboard.up('ArrowRight');tab.wait_for_timeout(80)
+        dx=xy('a')[0]-first;assert (dx==1 if delay else dx>3),dx
+        key('Control+z');assert xy('a')[0]==first
+        motion.append({'useHoldDelay':delay,'distance':dx})
+    records['v06_native_held_movement']=motion
     print(json.dumps({'chromium':b.version,**records},indent=2))
     (args.out/'keyboard-observations.json').write_text(json.dumps({'chromium':b.version,**records},indent=2)+'\n')
     b.close()

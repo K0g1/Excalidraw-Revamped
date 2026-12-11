@@ -20,10 +20,11 @@ function ink(el) {
 }
 // Compute both tips using the native history/redo binding algorithm before
 // storing a managed route. The interior scene-space waypoints stay untouched.
-function canonicalRoute(arrow,map){
+function canonicalRoute(arrow,map,fields){
   if(arrow.type!=="arrow"||arrow.elbowed||arrow.angle||arrow.points.length<2)throw Error("Unsupported canonical arrow.");
   const raw=arrow.points.map(p=>[arrow.x+p[0],arrow.y+p[1]]);
   for(const [field,i] of [["startBinding",0],["endBinding",raw.length-1]]){
+    if(fields&&!fields.includes(field))continue;
     const b=arrow[field],el=map.get(b?.elementId);
     if(!el||!Array.isArray(b.fixedPoint))throw Error("Cannot canonicalize a missing native binding.");
     const local=updateBoundPoint(arrow,field,b,el,map);

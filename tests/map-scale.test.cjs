@@ -65,21 +65,60 @@ test('two endpoints on a single edge adjust once to new shape boundaries; unrela
   assert.deepEqual(W.startBinding,w.startBinding);assert.deepEqual(W.endBinding,w.endBinding);
   const one=material(src,S.plan(src,['a'],opts('down'),measure))[4];near(one.x+one.points[1][0],w.x+w.points[1][0]);
 });
-test('unsupported objects, stale bindings, locked objects/groups/frames and complex connectors are skipped atomically',()=>{
+test('unsupported objects, malformed label bindings and locked objects/groups/frames are skipped atomically',()=>{
  for(const [why,mk,locks] of [
   ['unsupportedShape',e=>{e[0].type='stickynote';}],['unsupportedShape',e=>{e[0].type='ellipse';e[0].arc={startAngle:0,endAngle:1};}],
   ['locked',e=>{e[0].locked=true;}],['locked',e=>{e[1].locked=true;}],['locked',e=>{e[1].groupIds=['g'];},groupId],
   ['locked',e=>{e[0].frameId='f';e.push(base('f','frame',{locked:true}));}],
-  ['incompleteBinding',e=>{e[0].boundElements=[];}],['incompleteBinding',e=>{e[0].boundElements.push({type:'arrow',id:'ghost'});}],
+  ['incompleteBinding',e=>{e[0].boundElements=[];}],
   ['incompleteBinding',e=>{e.push({...e[1],id:'extraL'});}],['missingOriginalText',e=>{delete e[1].originalText;}],
   ['textTooLong',e=>{e[1].originalText='a'.repeat(8193);}],
-  ...[{locked:true},{elbowed:true},{fixedSegments:[{}]},{angle:.3},{points:[[0,0],[2,4],[173,30]]},{boundElements:[{type:'text',id:'arrow-label'}]}]
-       .map(a=>['complexConnector',e=>{e.push(edge(e[0],a))}]),
-  ['complexConnector',e=>{e.push(edge(e[0],{groupIds:['g']}));},groupId]
  ]){
    const src=pair();mk(src);const bef=structuredClone(src),z=S.plan(src,['aL'],opts(),measure,locks);
    assert.equal(z.result.changed,0,why);assert.equal(z.result.reasons[why],1,why);assert.equal(z.patches.size,0,why);assert.deepEqual(src,bef,why);
  }
+});
+test('unlocked shape can resize beside protected connectors; manual waypoints and far end remain fixed',()=>{
+ const protectedCases=[{locked:true},{elbowed:true},{fixedSegments:[{}]},{angle:.3},
+    {boundElements:[{type:'text',id:'arrow-label'}]},{groupIds:['g']},{frameId:'lockedFrame'}];
+ for(const extra of protectedCases){
+   const src=pair(),arrow=edge(src[0],extra),frame=base('lockedFrame','frame',{locked:true});
+   const scene=[...src,arrow,frame],old=structuredClone(scene);
+   const z=S.plan(scene,['aL'],opts(),measure,groupId),n=material(scene,z);
+   assert.deepEqual(z.result,{changed:1,unchanged:0,skipped:0,reasons:{}});
+   assert.strictEqual(n[2],arrow);assert.deepEqual(scene,old);
+   near(n[0].width,250);
+ }
+ const src=pair(),arrow=edge(src[0],{y:125,points:[[0,0],[40,-25],[80,40],[173,30]]});
+ src[0].boundElements.push({id:'ghost',type:'arrow'});
+ const original=structuredClone([...src,arrow]),before=world(arrow);
+ const z=S.plan([...src,arrow],['aL'],opts(),measure),n=material([...src,arrow],z);
+ assert.equal(z.result.changed,1);near(n[0].width,250);
+ const resized=n[2];assert.equal(resized.points.length,4);near(world(resized)[0][0],328);
+ assert.deepEqual(world(resized).slice(1),before.slice(1));
+ assert.deepEqual(resized.startBinding,arrow.startBinding);
+ assert.deepEqual([...src,arrow],original);
+});
+test('many manual connectors reuse one projected scene for native tip adjustments',()=>{
+ const scene=pair(),a=scene[0],previous=globalThis.RevFitMetrics,maps=new Set();
+ const count=240;
+ for(let i=0;i<count;i++){
+   const id='w'+i;
+   a.boundElements.push({id,type:'arrow'});
+   scene.push(base(id,'arrow',{x:304,y:125,width:230,height:22,points:[[0,0],[100,-22],[230,0]],
+     startBinding:{elementId:a.id,mode:'orbit',fixedPoint:[1,.5001],gap:4}}));
+ }
+ globalThis.RevFitMetrics={canonicalRoute(arrow,map,fields){
+   maps.add(map);assert.deepEqual(fields,['startBinding']);
+   const host=map.get('a');assert.equal(host.width,250);
+   return {...arrow,x:329,points:[[0,0],[75,-22],[205,0]]};
+ }};
+ try{
+   const z=S.plan(scene,['aL'],opts(),measure),n=material(scene,z);
+   assert.equal(maps.size,1);
+   assert.equal(z.patches.size,count+2);
+   for(let i=2;i<n.length;i++)assert.deepEqual(world(n[i]).slice(1),world(scene[i]).slice(1));
+ }finally{globalThis.RevFitMetrics=previous;}
 });
 test('clip/size limits leave pairs alone, no partial clamp; shape-only shrink does not change font to force a fit',()=>{
  for(const [why,dir,mode,sp,lp] of [
@@ -165,11 +204,18 @@ test('a managed bent route scales with its hub, retaining waypoints, bindings, a
     assert.ok(org.isManagedRoute(down[4]));
     const edited=structuredClone(after);edited[4].points[2][1]+=1;
     assert.equal(org.isManagedRoute(edited[4]),false);
-    const no=S.plan(edited,['a'],opts(),measure);assert.equal(no.patches.size,0);assert.equal(no.result.reasons.complexConnector,1);
+    function assertEditedResizes(src){
+      const plan=S.plan(src,['a'],opts(),measure),n=material(src,plan);
+      assert.equal(plan.result.changed,1);assert.equal(plan.result.skipped,0);assert.equal(plan.managed.size,0);
+      assert.equal(org.isManagedRoute(n[4]),false);
+      assert.deepEqual(world(n[4]).slice(1),world(src[4]).slice(1));
+      assert.deepEqual(n[4].startBinding,src[4].startBinding);assert.deepEqual(n[4].endBinding,src[4].endBinding);
+    }
+    assertEditedResizes(edited);
     const manual=structuredClone(after);delete manual[4].customData.revampedMindMapRouteV1;
-    assert.equal(S.plan(manual,['a'],opts(),measure).result.reasons.complexConnector,1);
+    assertEditedResizes(manual);
     for(const tweak of [a=>{a.roughness=2;},a=>{a.endArrowhead='triangle';},a=>{a.startBinding.gap=9;}]){
-      const edited=structuredClone(after);tweak(edited[4]);assert.equal(S.plan(edited,['a'],opts(),measure).result.reasons.complexConnector,1);
+      const edited=structuredClone(after);tweak(edited[4]);assertEditedResizes(edited);
     }
     const coincident=organizedPoly(org,{tip:176});const hit=S.plan(coincident,['a'],opts(),measure);
     assert.equal(hit.result.changed,1);
@@ -177,12 +223,12 @@ test('a managed bent route scales with its hub, retaining waypoints, bindings, a
     const oblique=organizedPoly(org,{tip:172});
     oblique[4].points[2][0]=-30;oblique[4].points[2][1]=0;
     oblique[4].customData=org.stampRoute(oblique[4]);
-    const blocked=S.plan(oblique,['a'],opts(),measure);assert.equal(blocked.patches.size,0);assert.equal(blocked.result.reasons.routeCollision,1);
+    const blocked=S.plan(oblique,['a'],opts(),measure);assert.equal(blocked.result.changed,1);assert.equal(blocked.patches.has('w'),false);
     const inside=organizedPoly(org,{inside:true}),safe=material(inside,S.plan(inside,['a'],opts(),measure));
     assert.deepEqual(world(safe[4])[0],[80,50]);assert.deepEqual(safe[4].startBinding,inside[4].startBinding);
   }finally{globalThis.RevEditorOrganize=prior;}
 });
-test('managed failure/cancellation is atomic even when the native visual verifier yields; one checked transaction on success',async()=>{
+test('managed ink failure leaves only the path untouched, while stale operations still cancel atomically',async()=>{
  const old=globalThis.RevFitMetrics,prior=globalThis.RevEditorOrganize,org=globalThis.RevEditorOrganize=syntheticRoutes();
  globalThis.RevFitMetrics={font:e=>e.fontSize+'px Helvetica',wrap:(e,w)=>measure(e).wrap(w)};
  try{
@@ -191,7 +237,7 @@ test('managed failure/cancellation is atomic even when the native visual verifie
     let proceed,scope;
     org.verifyRoutes=async(els,patches,affected,guard)=>{
       scope={els,patches,affected};await new Promise(r=>{proceed=r});guard();
-      if(outcome==='obstacle')throw Error('The rendered arrow would cross an obstacle. Nothing was resized.');
+      if(outcome==='obstacle')throw Object.assign(Error('The rendered arrow would cross an obstacle.'),{organizeInkConflict:true,arrowId:'w'});
     };
     const p=h.editor.command({type:'scaleText',...opts()});assert.ok(p instanceof Promise);assert.equal(h.history.length,0);assert.deepEqual([...scope.affected],['w']);
     assert.equal(world({...h.src[4],...scope.patches.get('w')})[1][0],212);
@@ -199,8 +245,12 @@ test('managed failure/cancellation is atomic even when the native visual verifie
     proceed();
     if(outcome==='ok'){
       const r=await p;assert.equal(r.changed,1);assert.equal(h.history.length,1);assert.equal(h.history[0].captureUpdate,'IMMEDIATELY');assert.ok(org.isManagedRoute(h.get()[4]));
+    }else if(outcome==='obstacle'){
+      const r=await p;assert.equal(r.changed,1);assert.equal(h.history.length,1);
+      assert.strictEqual(h.get()[4],h.src[4], 'unsafe connector was left unchanged');
+      near(h.get()[0].width,h.src[0].width*1.25);
     }else{
-      await assert.rejects(p,/obstacle|canceled/);assert.equal(h.history.length,0);assert.strictEqual(h.get(),h.src);
+      await assert.rejects(p,/canceled/);assert.equal(h.history.length,0);assert.strictEqual(h.get(),h.src);
     }
   }
  }finally{globalThis.RevFitMetrics=old;globalThis.RevEditorOrganize=prior;}

@@ -33,10 +33,10 @@ def fixture_pdf():
     return data+f'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n'.encode()
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--browser',required=True);parser.add_argument('--baseline',type=pathlib.Path,default=ROOT)
-    parser.add_argument('--evidence',type=pathlib.Path);parser.add_argument('--site-isolation',action='store_true');args=parser.parse_args()
+    parser.add_argument('--extension',type=pathlib.Path,help='Test only the extracted package at this path');parser.add_argument('--pdf-drop-side',choices=['left','right']);parser.add_argument('--evidence',type=pathlib.Path);parser.add_argument('--site-isolation',action='store_true');args=parser.parse_args()
     overlay=ROOT/'extension';base=args.baseline.resolve()/'extension';reports=[]
     def source(name):
-        for root in (overlay,base):
+        for root in ((args.extension.resolve(),) if args.extension else (overlay,base)):
             f=(root/name).resolve()
             if f.is_relative_to(root.resolve()) and f.is_file():return f
         raise FileNotFoundError(name)
@@ -146,8 +146,20 @@ def main():
         def disk():return ev('qaDisk().scene')
         def crop_images(sc):return [x for x in sc['elements'] if x['type']=='image' and not x.get('isDeleted')]
         # First document may be a reference; it doesn't replace or auto-save a board.
-        row('refs');row('diagram.pdf')
+        row('refs')
+        if args.pdf_drop_side:
+            # The local pointer gesture is the only source of the relative path.
+            # Neither the cross-origin PDF nor a host-supplied payload chooses a file.
+            start=until(lambda:ev('''(()=>{const row=[...qaShadow.querySelectorAll(".item")].find(e=>e.querySelector(".name")?.textContent==="diagram.pdf");if(!row)return false;const r=row.getBoundingClientRect();return[r.x+r.width*.5,r.y+r.height*.5];})()'''))
+            dest=460 if args.pdf_drop_side=='left' else 1200
+            pg.mouse.move(*start);pg.mouse.down();pg.mouse.move(start[0]+10,start[1]+1,steps=3)
+            pg.mouse.move(dest,310,steps=22);pg.mouse.move(dest+1,311);pg.mouse.up()
+        else:row('diagram.pdf')
         f=until(ff);until(lambda:paint(f),30)
+        if args.pdf_drop_side:
+            side=ev('''(()=>{const p=qaShadow.querySelector(".split").getBoundingClientRect(),b=document.querySelector("#root").getBoundingClientRect();return p.right<=b.left+1?"left":b.right<=p.left+1?"right":"overlapping";})()''')
+            assert side==args.pdf_drop_side,side
+            observe('trusted PDF file drag preserves physical '+side+' pane')
         if args.site_isolation:
             gpu=browser.new_browser_cdp_session()
             assert any(x['type']=='iframe' and x['url'].endswith('/pdf-pane.html') for x in gpu.send('Target.getTargets')['targetInfos'])
@@ -212,6 +224,11 @@ def main():
         ev=setup();until(lambda:len(crop_images(native()))==2)
         assert native()['files'][fid]['dataURL']==png and ff() is None
         observe('saved scene reload restores image bytes and IDs without opening old PDF')
+        if args.pdf_drop_side:
+            observe('reloaded board kept crops; reference was not reopened')
+            assert not unexpected,unexpected
+            if args.evidence:(args.evidence/'split-pdf-checks.json').write_text(json.dumps(reports,indent=2))
+            browser.close();return
         # Distinct, unopenable files must not be treated as boards or templates.
         row('readme.txt',action='right');assert ev('!Array.from(qaShadow.querySelectorAll("[role=menuitem]")).some(e=>e.textContent.includes("Open whiteboard"))')
         assert ev('Array.from(qaShadow.querySelectorAll("[role=menuitem]")).find(e=>e.textContent==="Rename").disabled')

@@ -44,7 +44,12 @@
     }
     return hi>lo;
   }
-  function reproject(a,byId,resized){
+  function resizedMap(byId,resized){
+    const map=new Map(byId);
+    for(const [id,e] of resized)map.set(id,e);
+    return map;
+  }
+  function reproject(a,byId,resized,projectedMap){
     if(!isManagedArrow(a)||!Array.isArray(a.points)||a.points.length<2||a.points.length>256||
        !a.points.every(xy)||a.elbowed||a.locked||a.boundElements?.length||Math.abs(a.angle||0)>EPS)fail("complexConnector");
     const canon=globalThis.RevFitMetrics?.canonicalRoute;
@@ -104,8 +109,8 @@
       height=pts=>Math.max(...pts.map(p=>p[1]))-Math.min(...pts.map(p=>p[1]));
     let out=spine;
     if(canon){
-      const [x,y]=spine[0],points=spine.map(p=>[p[0]-x,p[1]-y]),map=new Map(byId);
-      for(const [id,e] of resized)map.set(id,e);
+      const [x,y]=spine[0],points=spine.map(p=>[p[0]-x,p[1]-y]);
+      const map=projectedMap?.()||resizedMap(byId,resized);
       const transformed=canon({...a,x,y,points,width:width(points),height:height(points)},map);
       if(!transformed)fail("routeCollision");
       out=ABS({...a,...transformed});
@@ -133,12 +138,61 @@
     if(!isManagedArrow({...stale,customData:delta.customData}))fail("routeCollision");
     return delta;
   }
+  function repositionManualArrow(a,byId,resized,resizeEndpoint,projectedMap){
+    // The resize command never rewrites a locked arrow, elbow geometry, or
+    // the anchors of an unsupported/labeled connector. For a normal edited
+    // polyline, recalculate only the tips at resized targets.
+    if(a.locked||a.elbowed||a.fixedSegments?.length||a.boundElements?.length||a.lastCommittedPoint||Math.abs(a.angle||0)>EPS||
+       !Array.isArray(a.points)||a.points.length<2||a.points.length>256||!a.points.every(xy)||
+       ![a.x,a.y,a.width,a.height].every(finite)||Math.abs(a.points[0][0])>EPS||Math.abs(a.points[0][1])>EPS)return null;
+    const abs=ABS(a),last=abs.length-1;
+    const ends=[["startBinding",0],["endBinding",last]].filter(([field])=>resized.has(a[field]?.elementId));
+    if(!ends.length||ends.some(([f])=>a[f].mode!=null&&!["orbit","inside"].includes(a[f].mode)))return null;
+    const canon=globalThis.RevFitMetrics?.canonicalRoute;
+    if(canon&&ends.every(([field])=>xy(a[field]?.fixedPoint))){
+      try{
+        const native=canon(a,projectedMap(),ends.map(([f])=>f));
+        const world=ABS({...a,...native});
+        for(const [,i] of ends)if(xy(world[i]))abs[i]=world[i];
+      }catch{return null;}
+    }else{
+      for(const [f,i] of ends){
+        const b=a[f];
+        abs[i]=resizeEndpoint(abs[i],byId.get(b.elementId),resized.get(b.elementId),b);
+      }
+    }
+    if(!abs.every(xy)||ends.some(([,i])=>Math.hypot(abs[i][0]-abs[i===0?1:last-1][0],abs[i][1]-abs[i===0?1:last-1][1])<=EPS))return null;
+    const old=ABS(a);
+    if(ends.every(([,i])=>Math.hypot(abs[i][0]-old[i][0],abs[i][1]-old[i][1])<=EPS))return null;
+    const [x,y]=abs[0],points=abs.map(p=>[p[0]-x,p[1]-y]),xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+    return {x,y,width:Math.max(...xs)-Math.min(...xs),height:Math.max(...ys)-Math.min(...ys),points};
+  }
   function requiresVerification(elements,plan){
-    return !!plan.patches.size&&(!!plan.managed?.size||elements.some(e=>!e.isDeleted&&isManagedArrow(e)));
+    return !!plan.patches.size&&(!!plan.managed?.size||!plan.permissiveConnectors&&elements.some(e=>!e.isDeleted&&isManagedArrow(e)));
   }
   async function verifyRoutes(elements,plan,guard){
-    if(!org()?.verifyRoutes)throw Error("The editor cannot verify the organized route. Nothing was resized.");
-    await org().verifyRoutes(elements,plan.patches,plan.managed??new Set(),guard);
+    if(!plan.permissiveConnectors){
+      if(!org()?.verifyRoutes)throw Error("The editor cannot verify the organized route. Nothing was resized.");
+      return org().verifyRoutes(elements,plan.patches,plan.managed??new Set(),guard);
+    }
+    // The explicit resize can go through even if one managed path no longer
+    // clears surrounding items. Keep existing geometry for any unverified
+    // connector. A scene/selection change remains an atomic cancellation.
+    for(let attempt=0;plan.managed.size&&attempt<3;attempt++){
+      try{
+        if(org()?.verifyRoutes){
+          await org().verifyRoutes(elements,plan.patches,plan.managed,guard,[],{includeUnpatchedManaged:false});
+          return;
+        }
+        break;
+      }catch(err){
+        guard();
+        if(!err.organizeInkConflict||!plan.managed.delete(err.arrowId))break;
+        plan.patches.delete(err.arrowId);
+      }
+    }
+    for(const id of plan.managed)plan.patches.delete(id);
+    plan.managed.clear();
   }
   // The two old keyboard commands still compute the same common-center
   // transform. Apply only changes that operation can make, using the native
@@ -222,8 +276,8 @@
         x:px+cs*dx-sn*dy-actual.width/2,y:py+sn*dx+cs*dy-actual.height/2};
       return {shape:box,text};
     }
-    return Object.assign(resize,{canResizeArrow:(a,simple)=>hasRoute(a)?isManagedArrow(a):simple,
-      isManagedArrow,repositionManagedArrow:reproject});
+    return Object.assign(resize,{permissiveConnectors:true,
+      isManagedArrow,repositionManagedArrow:reproject,repositionManualArrow});
   }
   function plan(elements,ids,opts,measurer,lockedGroups){
     return globalThis.RevEditorFit.plan(elements,ids,null,measurer,lockedGroups,strategy(options(opts)));
