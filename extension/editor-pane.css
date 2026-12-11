@@ -1,1 +1,0 @@
-html,body,#board{width:100%;height:100%;margin:0;padding:0;overflow:hidden}body{color-scheme:light dark}#notice:empty{display:none}#notice{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);font:13px system-ui;padding:6px 10px;border-radius:6px;background:Canvas;color:CanvasText;box-shadow:0 1px 5px #8886}

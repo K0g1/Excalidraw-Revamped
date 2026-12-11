@@ -1,1 +1,0 @@
-{"name":"revamped-official-pane","version":"1.0.0","private":true,"type":"module","description":"Build-time dependencies for the offline, official Excalidraw split pane.","dependencies":{"@excalidraw/excalidraw":"0.18.0-02fbf77","esbuild":"0.25.12","react":"18.3.1","react-dom":"18.3.1"}}
