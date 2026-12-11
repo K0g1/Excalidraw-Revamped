@@ -110,11 +110,28 @@ def organize(h,drive,target,doc,p=''):
     pg,ax=drive.pg,drive.ax;gids=[p+i for i in ['hub','leaf-a','leaf-b','leaf-c','detail']]
     ids=gids+[e['id'] for e in h.native_elements(target) if e['type']=='arrow' and all(k in gids for k in bound_targets(e))]
     prev=baseline(h,target,pg);h.select_native(target,ids);drive.capture(('secondary' if p else 'primary')+'-map-before')
+    diagnostic=drive.r.runtime.setdefault('firstOrganizeCommand',{})['secondary' if p else 'primary']={
+        'selectedPrior':sorted(active_ids(target,h)),
+        'expectedSelection':sorted(ids),
+        'statusNotices':[],
+    }
+    def capture_notices():
+        nodes={node['nodeId']:node for node in ax.nodes()}
+        for item in list(nodes.values()):
+            if item.get('role',{}).get('value')!='status':continue
+            for child in item.get('childIds',[]):
+                value=nodes.get(child,{}).get('name',{}).get('value','')
+                if value and value not in diagnostic['statusNotices']:
+                    diagnostic['statusNotices'].append(value[:240]);drive.r.flush()
+    capture_notices()
     ax.click('Organize mind map','button',20);old=get(prev)
     def done():
+        capture_notices()
         cur=h.native_elements(target);a=get(cur)
         return cur if any((a[k]['x'],a[k]['y'])!=(old[k]['x'],old[k]['y']) for k in gids) else None
-    out=h.eventually(done,22);A,B=get(prev),get(out);assert_identity(prev,out,p);assert active_ids(target,h)==set(ids),'selection changed'
+    try:out=h.eventually(done,22)
+    finally:drive.r.flush()
+    A,B=get(prev),get(out);assert_identity(prev,out,p);assert active_ids(target,h)==set(ids),'selection changed'
     did=[]
     for k in gids:
         assert A[k+'-label']['fontSize']==B[k+'-label']['fontSize'],('Organize changed type size',k)
