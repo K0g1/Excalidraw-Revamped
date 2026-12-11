@@ -1,5 +1,14 @@
 # Verification notes
 
+## v0.4.0: workspace, Organize, ordered arrows, exports and palettes
+
+All **24 installed Chromium tracks and 172 named cases passed** in the [hosted run](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48738410701). The Linux desktop tests installed the **26,249,592-byte** archive with SHA-256 `b288c4f5b07ae74253b5c5e0cea9b59c17228dde1ea66072d44b223ee37845b4`. [Per-track evidence](../tests/acceptance/evidence/release-0.4.0.json).
+
+The suite reused the published v0.3.0 install directory, Chrome profile and extension ID, then verified existing files and settings and an edit to the restored board. It separately checked real disk saves and folder rename failure, ordered arrows and Undo, selected-only and repeat layout, export bytes in both panes, and palette changes in light and dark mode. It is not native macOS/Windows certification.
+
+On 16 additional synthetic diagrams, median nearest-box spacing rose from 19 to 32 canvas units while median layout area fell about 10%. Straight arrows rose from 293 to 295 of 298; unrelated crossings went from seven to six. Some shapes and arrows cannot be safely moved without a wider selection. No global optimum or universally crossing-free layout is claimed.
+
+
 ## Cumulative v0.3.0: Organize, fit and scale, PDF crops, and folder imports
 
 The released ZIP is **26,172,251 bytes** with SHA-256 `787e2033c46f40e8341c3cd8a54aad1948004648a29de86d74fa1f4e6b336901`. All **20 installed tracks and 146 named cases passed** across three immutable runs that built byte-identical archives. [Per-track evidence (JSON)](../tests/acceptance/evidence/release-0.3.0.json).

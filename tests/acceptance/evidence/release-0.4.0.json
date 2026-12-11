@@ -1,0 +1,231 @@
+{
+  "candidateCommit": "c650c0b57dbd848c36e1486213d0a0ebea38fa93",
+  "workflowRun": "https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48738410701",
+  "archive": "excalidraw-revamped-v0.4.0.zip",
+  "archiveBytes": 26249592,
+  "archiveSHA256": "b288c4f5b07ae74253b5c5e0cea9b59c17228dde1ea66072d44b223ee37845b4",
+  "trackCount": 24,
+  "caseCount": 172,
+  "tracks": {
+    "basic": [
+      "automatic_return_to_drawing_boards",
+      "host_origin_boundary_initial",
+      "host_origin_boundary_mounted",
+      "installed_mv3_onboarding",
+      "installed_shortcut_conflict_remap_reload_reset",
+      "live_native_canvas",
+      "native_share_and_promo",
+      "onboarding_shortcuts_search",
+      "real_extension_origin_folder_picker",
+      "settings_persist_after_reload",
+      "theme_rerender_and_controls"
+    ],
+    "components": [
+      "import_standard_library",
+      "persistence_across_keyboard_controller_reinit",
+      "remove_component_with_confirmation",
+      "rename_component",
+      "save_named_component",
+      "search_and_stamp_component"
+    ],
+    "conflict": [
+      "automatic_return_to_drawing_boards",
+      "disk_autosave",
+      "external_conflict_preserves_both",
+      "host_origin_boundary_initial",
+      "host_origin_boundary_mounted",
+      "installed_mv3_onboarding",
+      "live_native_canvas",
+      "real_extension_origin_folder_picker"
+    ],
+    "fit-geometry": [
+      "cold_font_board_switch_protects_both_files",
+      "fit_settings_change_output",
+      "installed_candidate_and_native_workspace",
+      "native_roundtrip_and_pane_isolation",
+      "primary_shortcut_readability",
+      "primary_undo_repeat_and_disk",
+      "protected_board_without_fit",
+      "secondary_shortcut_readability",
+      "secondary_undo_repeat_and_disk"
+    ],
+    "fit-updates": [
+      "installed_candidate_update_surface",
+      "no_update_action_changes_drawings",
+      "private_unpacked_status_honest",
+      "release_action_uses_fixed_trusted_destination"
+    ],
+    "fit-upgrade": [
+      "chrome_ordinary_reload_same_id",
+      "installed_baseline_and_real_workspace",
+      "legacy_metadata_and_file_bytes_preserved",
+      "legacy_preferences_files_tabs_seeded",
+      "retained_workspace_reopens_and_remap_works"
+    ],
+    "lifecycle": [
+      "automatic_return_to_drawing_boards",
+      "host_origin_boundary_initial",
+      "host_origin_boundary_mounted",
+      "installed_mv3_onboarding",
+      "keeper_close_and_real_permission_recovery",
+      "live_native_canvas",
+      "real_extension_origin_folder_picker"
+    ],
+    "map-interaction": [
+      "cancel_inflight_board",
+      "cancel_inflight_selection",
+      "installed",
+      "native_multipoint_reopen",
+      "organize_then_scale_routed_node",
+      "panes_isolated",
+      "primary_organize",
+      "primary_resize",
+      "secondary_organize",
+      "secondary_resize"
+    ],
+    "map-upgrade-v01": [
+      "installed_baseline",
+      "legacy_remap_and_setting",
+      "same_id_real_chrome_upgrade",
+      "settings_files_and_command"
+    ],
+    "map-upgrade-v02": [
+      "installed_baseline",
+      "legacy_remap_and_setting",
+      "same_id_real_chrome_upgrade",
+      "settings_files_and_command"
+    ],
+    "organize": [
+      "automatic_return_to_drawing_boards",
+      "duplicate_move_trash_restore",
+      "explorer_create_rename",
+      "favorites_and_templates",
+      "host_origin_boundary_initial",
+      "host_origin_boundary_mounted",
+      "installed_mv3_onboarding",
+      "live_native_canvas",
+      "multiselect_drag_drop_real_files",
+      "new_nested_whiteboard_and_file_rename",
+      "real_extension_origin_folder_picker"
+    ],
+    "pdf-capture": [
+      "installed_pdf_workspace",
+      "local_parser_and_unrelated_files",
+      "native_drag_embeds_only_correct_pixels",
+      "native_split_renders_local_chart",
+      "one_step_undo_redo_autosaves",
+      "persistent_box_and_corner_resize",
+      "reopen_in_unmodified_excalidraw",
+      "zoom_rotation_page_restore"
+    ],
+    "pdf-files": [
+      "copy_without_overwrite",
+      "installed_import_workspace",
+      "native_desktop_drop_nested_pdf_and_binary",
+      "private_import_origin_boundary_and_native_canvas_positive_control",
+      "size_limit_partial_failure",
+      "stored_pdf_opens_without_changing_board",
+      "unknown_files_and_directory_context"
+    ],
+    "pdf-upgrade": [
+      "internal_c7_seeded_through_ui",
+      "known_files_and_preferences_retained",
+      "old_workspace_still_opens_including_pdf",
+      "unpacked_same_id_ordinary_upgrade"
+    ],
+    "performance": [
+      "automatic_return_to_drawing_boards",
+      "host_origin_boundary_initial",
+      "host_origin_boundary_mounted",
+      "installed_mv3_onboarding",
+      "large_scene_frame_sampling",
+      "live_native_canvas",
+      "real_extension_origin_folder_picker",
+      "thousand_file_search"
+    ],
+    "permission": [
+      "automatic_return_to_drawing_boards",
+      "host_origin_boundary_initial",
+      "host_origin_boundary_mounted",
+      "installed_mv3_onboarding",
+      "live_native_canvas",
+      "read_only_disk_permission_recovery",
+      "real_extension_origin_folder_picker"
+    ],
+    "rich": [
+      "automatic_return_to_drawing_boards",
+      "host_origin_boundary_initial",
+      "host_origin_boundary_mounted",
+      "installed_mv3_onboarding",
+      "live_native_canvas",
+      "real_extension_origin_folder_picker",
+      "selected_disk_board_preserves_png_and_sticky",
+      "unmodified_excalidraw_import"
+    ],
+    "split": [
+      "automatic_return_to_drawing_boards",
+      "disk_autosave",
+      "host_origin_boundary_initial",
+      "host_origin_boundary_mounted",
+      "installed_mv3_onboarding",
+      "live_native_canvas",
+      "real_extension_origin_folder_picker",
+      "split_fsa_independent_writes",
+      "split_keyboard_and_pointer_resize"
+    ],
+    "tabs": [
+      "automatic_return_to_drawing_boards",
+      "host_origin_boundary_initial",
+      "host_origin_boundary_mounted",
+      "installed_mv3_onboarding",
+      "live_native_canvas",
+      "pin_reorder_restore_real_tabs",
+      "real_extension_origin_folder_picker"
+    ],
+    "v04-canvas": [
+      "installed_workspace",
+      "legacy_mark_and_apply",
+      "ordered_shift_click_and_single_undo",
+      "partial_organize_and_boundary",
+      "reselect_moves_to_end",
+      "whole_organize_and_idempotence"
+    ],
+    "v04-presentation": [
+      "installed_workspace",
+      "pdf_paints_scene",
+      "png_exact_custom_pixels",
+      "split_exports_other_board",
+      "svg_correct_scene",
+      "theme_changes_interface_not_drawing",
+      "theme_survives_reload"
+    ],
+    "v04-upgrade": [
+      "actual_same_id_upgrade",
+      "installed_shipped_v03",
+      "restored_file_autosaves_after_upgrade",
+      "retained_preferences_workspace_and_bytes",
+      "seed_old_preferences_and_files"
+    ],
+    "v04-workspace": [
+      "close_reopen_reattaches_and_saves",
+      "collision_cancel_and_failed_rename_preserve_bytes",
+      "installed_workspace",
+      "reload_reattaches_and_saves",
+      "rename_active_board_and_populated_folder",
+      "rename_pdf_and_ordinary_file",
+      "tab_highlight_matches_destination",
+      "workspace_privacy"
+    ],
+    "workspaces": [
+      "automatic_return_to_drawing_boards",
+      "automatic_return_to_drawing_other-boards",
+      "host_origin_boundary_initial",
+      "host_origin_boundary_mounted",
+      "installed_mv3_onboarding",
+      "live_native_canvas",
+      "native_folder_permission_denial_preserves_original",
+      "real_extension_origin_folder_picker",
+      "two_user_selected_disk_workspaces"
+    ]
+  }
+}

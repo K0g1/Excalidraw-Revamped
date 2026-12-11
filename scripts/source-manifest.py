@@ -51,6 +51,7 @@ extension/organize-layout.js
 extension/organize-worker.js
 tests/acceptance/map-contract.json
 tests/acceptance/evidence/release-0.3.0.json
+tests/acceptance/evidence/release-0.4.0.json
 tests/acceptance/map-corpus.cjs
 tests/acceptance/map-fuzz.cjs
 tests/acceptance/map-installed.py
