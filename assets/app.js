@@ -645,7 +645,9 @@ function Gv({ route: r, openPalette: A }) {
     [g, x] = L.useState(!1),
     [k, y] = L.useState(!1),
     [w, T] = L.useState(!1),
-    M = L.useRef(null);
+    M = L.useRef(null),
+    menuTrigger = L.useRef(null),
+    menuPanel = L.useRef(null);
   return (
     L.useEffect(() => {
       const N = () => T(window.scrollY > 24);
@@ -673,6 +675,29 @@ function Gv({ route: r, openPalette: A }) {
         window.removeEventListener("keydown", esc);
       };
     }, [g]),
+    L.useEffect(() => {
+      if (!k) return;
+      const insideMenu = (event) => {
+        const path = event.composedPath();
+        return path.includes(menuTrigger.current) || path.includes(menuPanel.current);
+      };
+      const dismissOnEscape = (event) => {
+        if (event.key !== "Escape" || event.defaultPrevented || !insideMenu(event)) return;
+        event.preventDefault();
+        y(false);
+        menuTrigger.current?.focus({ preventScroll: true });
+      };
+      const dismissOutside = (event) => {
+        // Leave the pointer's native focus and click action to the tapped control.
+        if (!insideMenu(event)) y(false);
+      };
+      document.addEventListener("keydown", dismissOnEscape);
+      document.addEventListener("pointerdown", dismissOutside, true);
+      return () => {
+        document.removeEventListener("keydown", dismissOnEscape);
+        document.removeEventListener("pointerdown", dismissOutside, true);
+      };
+    }, [k]),
     L.useEffect(() => y(!1), [r]),
     c.jsx("header", {
       className:
@@ -897,8 +922,10 @@ function Gv({ route: r, openPalette: A }) {
               }),
               c.jsx("button", {
                 onClick: () => y((N) => !N),
+                ref: menuTrigger,
                 "aria-label": "Menu",
                 "aria-expanded": k,
+                "aria-controls": k ? "mobile-navigation" : undefined,
                 className:
                   "grid h-9 w-9 place-items-center rounded-xl border border-line text-mute lg:hidden",
                 children: c.jsx(de, { name: k ? "x" : "menu", size: 17 }),
@@ -907,6 +934,8 @@ function Gv({ route: r, openPalette: A }) {
           }),
           k &&
             c.jsxs("div", {
+              id: "mobile-navigation",
+              ref: menuPanel,
               className:
                 "glass absolute inset-x-0 top-[calc(100%+8px)] rounded-2xl p-3 lg:hidden",
               style: {
