@@ -235,7 +235,7 @@
       doc()?.addEventListener('visibilitychange',visibility);
       W.addEventListener?.('pointerdown',pointer,true);W.addEventListener?.('wheel',interruptPan,{capture:true,passive:true});
       if(ed()?.onChange) sceneUnsub=ed().onChange(changed=>{const p=typeof changed==='string'?changed:changed?.pane||pane(),st=state(p);st.memo=null;st.generation=(st.generation||0)+1;queueFocusRefresh(p);});
-      if(ed()?.onView) optUnsub=ed().onView(({pane:p,view})=>{if(!p||!view)return;const s=state(p);s.viewSerial=(s.viewSerial||0)+1;s.view=view;if(s.box)drawRing(p);});
+      if(ed()?.onView) optUnsub=ed().onView(({pane:p,view})=>{if(!p||!view)return;const s=state(p);s.viewSerial=(s.viewSerial||0)+1;observeView(p,view);if(s.box)drawRing(p);});
     }return API;
   }
   let optUnsub=null,sceneUnsub=null;
@@ -253,7 +253,7 @@
     // Native pointer selection runs after this capture listener.
     const board=s.boardEpoch||0,seq=s.pointerSerial=(s.pointerSerial||0)+1,view=s.viewSerial||0;
     const current=()=>mounted&&pane()===p&&board===(s.boardEpoch||0)&&seq===s.pointerSerial&&view===(s.viewSerial||0);
-    W.setTimeout(()=>{if(current())ed()?.getView?.(p).then?.(v=>{if(current())s.view=v;}).catch?.(()=>{});},40);
+    W.setTimeout(()=>{if(current())ed()?.getView?.(p).then?.(v=>{if(current())observeView(p,v);}).catch?.(()=>{});},40);
   }
   function canHandle(e){
     if(!e?.isTrusted||e.defaultPrevented||triggers.has(e)||options.isActive?.()===false||overlay||guarded(e))return false;
@@ -297,13 +297,58 @@
   function releaseAll(){held.clear();finishMotion();closeType();}
   const viewData=v=>({...v,viewModeEnabled:!!(v?.viewModeEnabled||v?.readOnly),zoom:typeof v?.zoom==='number'?v.zoom:v?.zoom?.value||1});
   const selection=v=>Object.keys(v?.selectedElementIds||{}).filter(id=>v.selectedElementIds[id]);
-  const sceneEls=async (p,forNavigation=false)=>{const s=state(p),generation=s.generation||0;
+  class ChangedDrawing extends Error {constructor(){super('The drawing changed before the command finished.');}}
+  function assertEpoch(p,epoch=activeRun?.p===p?activeRun.epoch:undefined){
+    if(epoch!==undefined&&epoch!==(state(p).boardEpoch||0))throw new ChangedDrawing();
+  }
+  function resetBoard(p,s,owner){
+    s.boardEpoch=(s.boardEpoch||0)+1;
+    if(motion?.p===p&&motion!==owner)releaseAll();
+    closeDialog();clearRing(p);s.marks=[];s.selectMode=false;s.view=null;s.memo=null;s.generation=(s.generation||0)+1;
+  }
+  function observeView(p,v,owner){
+    const s=state(p),generation=v.sceneGeneration;
+    // Loading a drawing deliberately does not dirty it. Its new view still
+    // tells both keyboard worlds to drop previous geometry and marks, even
+    // when the next drawing happens to reuse the same element IDs.
+    if(Number.isSafeInteger(generation)){
+      if(s.loadedScene!==undefined&&s.loadedScene!==generation){
+        resetBoard(p,s,owner);
+        // A new key can discover the replacement before its view event. Only
+        // its initial live-view read may adopt the new board, never later work.
+        if(owner)owner.epoch=s.boardEpoch;
+      }
+      s.loadedScene=generation;
+    }
+    return s.view=v;
+  }
+  async function readInitialView(p,owner){
+    const epoch=owner.epoch;assertEpoch(p,epoch);
+    const v=await ed().getView(p);assertEpoch(p,epoch);
+    return observeView(p,viewData(v),owner);
+  }
+  async function sceneEls(p,forNavigation=false){
+    const s=state(p),epoch=s.boardEpoch||0;assertEpoch(p);
     if(forNavigation&&sceneUnsub&&s.memo)return s.memo;
-    let a=ed()?.getElements?await ed().getElements(p):(await ed().getScene(p)).elements;
-    const result=(a?.elements||a||[]).filter(e=>!e.isDeleted);
-    if(forNavigation&&sceneUnsub&&generation===(s.generation||0))s.memo=result;return result;};
-  const cmd=(p,data)=>{if(activeRun?.p===p&&activeRun.epoch!==(state(p).boardEpoch||0))return Promise.reject(Error('The board changed; the previous command was cancelled.'));
-    if(data.type==='fitText'||data.type==='scaleText'||data.type==='legacyScale'||data.type==='patch'||data.type==='translate'){const s=state(p);s.memo=null;s.generation=(s.generation||0)+1;}return Promise.resolve(ed()?.command(p,data)).then(result=>{if(result===false||result?.ok===false)throw Error(result?.error||'The editor could not apply the change.');return result;});};
+    for(let attempt=0;attempt<2;attempt++){
+      const revision=s.generation||0;
+      const a=ed()?.getElements?await ed().getElements(p):(await ed().getScene(p)).elements;
+      assertEpoch(p,epoch);
+      if(revision!==(s.generation||0))continue;
+      const result=(a?.elements||a||[]).filter(e=>!e.isDeleted);
+      if(forNavigation&&sceneUnsub)s.memo=result;return result;
+    }
+    throw new ChangedDrawing();
+  }
+  async function cmd(p,data){
+    const s=state(p),epoch=s.boardEpoch||0;assertEpoch(p);
+    if(['fitText','scaleText','legacyScale','patch','translate','createBranch'].includes(data.type)){s.memo=null;s.generation=(s.generation||0)+1;}
+    // A pane may already have replaced its scene before its view reaches the
+    // keyboard. Check the scene identity again where the command actually runs.
+    const result=await ed()?.command(p,Number.isSafeInteger(s.loadedScene)?{...data,expectedSceneGeneration:s.loadedScene}:data);
+    assertEpoch(p,epoch);
+    if(result===false||result?.ok===false)throw Error(result?.error||'The editor could not apply the change.');return result;
+  }
   function vector(values){let x=0,y=0;for(const t of values){const d=dirs[t.dir];x+=d[0];y+=d[1];}
     x=Math.sign(x);y=Math.sign(y);const n=Math.hypot(x,y);return n?[x/n,y/n]:[0,0];}
   function startMove(code,dir,p,mode){
@@ -311,13 +356,14 @@
     held.set(code,{dir,mode});const newGesture=!motion;
     if(newGesture){motion={p,gesture:uid(),epoch:state(p).boardEpoch||0,start:now,last:now,dx:0,dy:0,active:true,first:true,pending:false,wasTicked:false,ending:false,step:0};
       const m=motion;busy=busy.catch(()=>{}).then(async()=>{
-        const s=state(p),v=viewData(await ed().getView(p));if((s.boardEpoch||0)!==m.epoch)return;s.view=v;
+        const s=state(p),v=await readInitialView(p,m);
         if(v.editing||v.editingElementId||v.viewModeEnabled)return;
         m.ids=selection(v);if(!m.ids.length&&s.focus)m.ids=[s.focus];
         if(!m.ids.length)return;
         m.started=true;await cmd(p,{type:'translate',ids:m.ids,dx:0,dy:0,phase:'start',gesture:m.gesture});
+        if(m.epoch!==(s.boardEpoch||0))return;
         if(m.ending)await drain(m);else if(!raf)raf=rafFn(t=>tick(t,m));
-      }).catch(err=>notice(err.message));}
+      }).catch(err=>{if(!(err instanceof ChangedDrawing))notice(err.message);});}
     // A tap should move once even when keyup lands before the first frame.
     const step=mode==='fine'?settings.fineStep:mode==='coarse'?settings.coarseStep:settings.step;
     // Coalesce simultaneously pressed directions into one normalized initial step.
@@ -333,7 +379,7 @@
       const speed=Math.min(settings.speed*4,settings.speed+settings.acceleration*(elapsed-settings.holdDelay)/1000)*scale;
       m.dx+=vec[0]*speed*dt;m.dy+=vec[1]*speed*dt;
     }
-    m.wasTicked=true;drain(m).catch(err=>{notice(err.message);releaseAll();});raf=rafFn(t2=>tick(t2,m));
+    m.wasTicked=true;drain(m).catch(err=>{if(m.epoch!==(state(m.p).boardEpoch||0))return;notice(err.message);if(motion===m)releaseAll();});raf=rafFn(t2=>tick(t2,m));
   }
   async function drain(m){
     if(m.epoch!==(state(m.p).boardEpoch||0)){m.ended=true;return;}if(!m.started||m.pending||m.ended)return m.flight;
@@ -347,7 +393,7 @@
   }
   function finishMotion(){
     if(raf)cancel(raf);raf=0;if(!motion)return;const m=motion;motion=null;m.ending=true;
-    busy=busy.catch(()=>{}).then(()=>drain(m)).catch(err=>notice(err.message));
+    busy=busy.catch(()=>{}).then(()=>drain(m)).catch(err=>{if(m.epoch===(state(m.p).boardEpoch||0))notice(err.message);});
   }
   // The focus rectangle is presentation only. Marked IDs, not the rectangle,
   // become Excalidraw's selection. User drawing data never lives in the overlay.
@@ -411,11 +457,11 @@
       .catch(()=>{if(s.glide===token)s.glide=null;});
   }
   async function focus(p,e,{select=false,ensure=true}={}){
-    if(!e)return false;const s=state(p);if(s.focus!==e.id){s.previous=s.focus;s.focusSerial=(s.focusSerial||0)+1;}
+    assertEpoch(p);if(!e)return false;const s=state(p);if(s.focus!==e.id){s.previous=s.focus;s.focusSerial=(s.focusSerial||0)+1;}
     s.focus=e.id;s.box=bounds(e);
     if(s.selectMode&&!s.marks.includes(e.id))s.marks.push(e.id);
     if(s.selectMode||select){await cmd(p,{type:'select',ids:s.selectMode?s.marks:[e.id]});}
-    drawRing(p);if(ensure)viewportTo(p,s,e);return true;
+    assertEpoch(p);drawRing(p);if(ensure)viewportTo(p,s,e);return true;
   }
   function make(type,x,y,width,height,template={},v={}){
     const now=Date.now();
@@ -444,11 +490,7 @@
     return {...make('arrow',pa.x,pa.y,Math.abs(dx),Math.abs(dy),{},v),points:[[0,0],[dx,dy]],startArrowhead:null,endArrowhead:'arrow',elbowed:false,
       startBinding:{elementId:a.id,mode:'orbit',fixedPoint:pa.fixedPoint,focus:0,gap:4},endBinding:{elementId:b.id,mode:'orbit',fixedPoint:pb.fixedPoint,focus:0,gap:4}};
   }
-  function connect(a,b,v={}){
-    const link=arrowBetween(a,b,v);
-    const attach=e=>({...e,boundElements:[...(e.boundElements||[]).filter(x=>x.id!==link.id),{type:'arrow',id:link.id}]});
-    return [attach(a),attach(b),link];
-  }
+  const endpointStamp=e=>[e.id,e.type,e.x,e.y,e.width,e.height,e.angle||0];
   function stepList(list,id,n){if(!list.length)return null;const i=list.findIndex(e=>e.id===id);return list[i<0?(n>0?0:list.length-1):(i+n+list.length)%list.length];}
   function drawingOrder(els,parts=false){
     const groups=new Set();return els.filter(e=>{if(e.containerId)return false;if(parts||!e.groupIds?.length)return true;
@@ -527,17 +569,17 @@
     if(!base.some(e=>e.id===id))return Promise.resolve().then(()=>options.onAppCommand?.(id,{pane:p}));
     const epoch=state(p).boardEpoch||0;const task=busy.catch(()=>{}).then(async()=>{
       if(epoch!==(state(p).boardEpoch||0))return false;activeRun={p,epoch};
-      try{return await perform(r,p);}finally{activeRun=null;}});busy=task.catch(()=>{});return task;
+      try{return await perform(r,p);}catch(e){if(e instanceof ChangedDrawing)return false;throw e;}finally{activeRun=null;}});busy=task.catch(()=>{});return task;
   }
   async function perform(r,p){
     const id=r.id;
     if(!base.some(x=>x.id===id))return options.onAppCommand?.(id,{pane:p});
     if(!ed())throw Error('The drawing editor is not ready.');
     if(r.native){
-      if(id==='native.label'){const s=state(p),v=await ed().getView(p);if(s.focus&&!s.marks.length&&!v.selectedElementIds?.[s.focus])await cmd(p,{type:'select',ids:[s.focus]});}
+      if(id==='native.label'){const s=state(p),v=await readInitialView(p,activeRun);if(s.focus&&!s.marks.length&&!v.selectedElementIds?.[s.focus])await cmd(p,{type:'select',ids:[s.focus]});}
       return nativeKey(p,r.native);
     }
-    const s=state(p),v=s.view=viewData(await ed().getView(p));if(v.editing||v.editingElementId)return false;
+    const s=state(p),v=await readInitialView(p,activeRun);if(v.editing||v.editingElementId)return false;
     if(v.viewModeEnabled&&!readActions.has(id)&&!id.startsWith('walk.')){notice('Leave view mode to edit the drawing.');return false;}
     if(scaling.has(id)&&profileState!=='ready'){notice(profileNotice());return false;}
     if(id==='scaleUp'||id==='scaleDown'){
@@ -632,8 +674,11 @@
         }
       }
       const shape=make(anchor&&['rectangle','diamond','ellipse'].includes(anchor.type)?anchor.type:'rectangle',x,y,w,h,anchor||{},v);
-      const changes=(kind==='branch'&&anchor)?connect(anchor,shape,v):[shape];s.marks=[];
-      await cmd(p,{type:'patch',elements:changes,selectedIds:[shape.id]});return focus(p,shape);
+      if(kind==='branch'&&anchor){
+        await cmd(p,{type:'createBranch',cameraToken:v.cameraToken??null,sceneGeneration:v.sceneGeneration,
+          anchor:endpointStamp(anchor),shape,arrow:arrowBetween(anchor,shape,v)});
+      }else await cmd(p,{type:'patch',elements:[shape],selectedIds:[shape.id]});
+      s.marks=[];return focus(p,shape);
     }
     if(id==='focus.first'){
       await cmd(p,{type:'focus'});const e=all.find(el=>visible(el,v))||all[0];return focus(p,e);
@@ -660,7 +705,7 @@
       if(!s.marks.length&&v.clickChain){
         const chosen=v.clickChain.ids.map(k=>by.get(k));
         if(chosen.some(e=>!bindable(e)||e.locked)){notice('Shift-click unlocked shapes or standalone text, one at a time.');return false;}
-        const nodes=chosen.map(e=>[e.id,e.type,e.x,e.y,e.width,e.height,e.angle||0]);
+        const nodes=chosen.map(endpointStamp);
         const arrows=chosen.slice(1).map((e,i)=>arrowBetween(chosen[i],e,v));
         const result=await cmd(p,{type:'connectSelection',serial:v.clickChain.serial,nodes,arrows});
         if(!Number.isInteger(result?.created))throw Error('The editor could not confirm the connections.');
@@ -668,7 +713,7 @@
       }
       const pair=(s.marks.length>=2?s.marks.slice(-2):[s.previous,current?.id]).map(x=>by.get(x));
       if(pair.some(x=>!bindable(x))||pair[0].id===pair[1].id){notice('Shift-click shapes in order, or mark two with '+display(byId.get('mark.toggle').binding)+'.');return false;}
-      const a=arrowBetween(...pair,v),nodes=pair.map(e=>[e.id,e.type,e.x,e.y,e.width,e.height,e.angle||0]);
+      const a=arrowBetween(...pair,v),nodes=pair.map(endpointStamp);
       const result=await cmd(p,{type:'connectMarks',cameraToken:v.cameraToken??null,nodes,arrows:[a]});
       if(!Number.isInteger(result?.created))throw Error('The editor could not confirm the connection.');
       if(!result.created){notice('These shapes are already connected in that order.');return true;}
@@ -902,7 +947,7 @@
   }
   reindex();
   const API=Object.freeze({init,destroy,commands:()=>records.map(({id,label,category,binding,defaultBinding,remappable,limitation})=>({id,label,category,binding,defaultBinding,remappable:remappable!==false,limitation:limitation||''})),bind,reset,configure,
-    prefs:()=>({...settings}),chord,display,run,clearFocus:(p=pane())=>{if(motion?.p===p)releaseAll();closeDialog();clearRing(p);const s=state(p);s.boardEpoch=(s.boardEpoch||0)+1;s.marks=[];s.selectMode=false;s.view=null;s.memo=null;s.generation=(s.generation||0)+1;},
+    prefs:()=>({...settings}),chord,display,run,clearFocus:(p=pane())=>{const s=state(p);resetBoard(p,s);s.loadedScene=undefined;},
     defaults:()=>({...defaults}),flush:()=>Promise.all([busy,persistence]),
     search:(q='')=>records.filter(r=>(r.label+' '+r.category+' '+r.binding).toLowerCase().includes(q.toLowerCase())).map(r=>r.id)});
   W.RevKeyboard=API;

@@ -12,11 +12,11 @@ function fixture(elements=[],selected=[], extra={}){
   const raf=new Map(),listeners=new Map(),log=[],notices=[],database=extra.database||{},appLog=[];
   const root={focus(){},dispatchEvent(e){input(e.type,e);return true;},matches:()=>false},fakeNode=()=>({style:{},setAttribute(){},dataset:{},remove(){},focus(){},matches:()=>false});
   const canvasDocument={body:{append(el){if('exrKeyboardFocus' in el.dataset)ring=el;}},activeElement:root,querySelector(s){if(s==='.excalidraw, [data-exr-editor], canvas'||s==='.excalidraw, [data-exr-editor]')return root;return null;},addEventListener(){},removeEventListener(){},createElement:fakeNode};
-  const v={scrollX:0,scrollY:0,zoom:1,width:900,height:600,offsetLeft:0,offsetTop:0,selectedElementIds:Object.fromEntries(selected.map(id=>[id,true])),...extra.view};
+  const v={cameraToken:null,sceneGeneration:0,scrollX:0,scrollY:0,zoom:1,width:900,height:600,offsetLeft:0,offsetTop:0,selectedElementIds:Object.fromEntries(selected.map(id=>[id,true])),...extra.view};
   const data=new Map(elements.map(e=>[e.id,e])),changes=new Set();
   const editor={getView:async()=>({...v}),getElements:async()=>{fullReads++;return [...data.values()].filter(x=>!x.isDeleted);},
     getScene:async()=>({elements:[...data.values()],files:{}}),onView(fn){onView=fn;return ()=>{onView=null;};},
-    async command(p,c){log.push(structuredClone(c));if(c.type==='connectMarks'){
+    async command(p,c){log.push(structuredClone(c));if(c.type==='connectMarks'||c.type==='createBranch'){
       const adapter=RevEditorCore.adapter({getAppState:()=>v,getSceneElements:()=>[...data.values()],getFiles:()=>({}),onChange(){},addFiles(){},updateScene(u){for(const e of u.elements||[])data.set(e.id,e);Object.assign(v,u.appState);}}, {querySelector:()=>null},()=>{});
       return adapter.command(c);}
       if(c.type==='focusGeometry'){const e=data.get(c.id);return e&&!e.isDeleted?{x:e.x,y:e.y,width:e.width,height:e.height,angle:e.angle||0}:null;}if(c.type==='scaleText'){
@@ -75,11 +75,11 @@ test('text inputs, native controls, shell UI, IME and untrusted website-dispatch
   assert.notEqual(f.press('z',{ctrlKey:true}).stopped,true);await f.K.flush();assert.equal(f.log.length,0);
 });
 test('first shape, disconnected neighbor, directional branch and bidirectional links use standard scene objects',async()=>{
-  const {K,data,log}=fixture();await K.run('create.right');const [a]=[...data.values()];assert.equal(a.type,'rectangle');
+  const {K,data,log,v}=fixture();await K.run('create.right');const [a]=[...data.values()];assert.equal(a.type,'rectangle');
   await K.run('create.right');const b=[...data.values()][1];assert.ok(b.x>a.x);assert.equal(data.size,2);
   await K.run('branch.down');const n=[...data.values()].find(e=>e.type==='rectangle'&&e.id!==a.id&&e.id!==b.id),l=[...data.values()].find(e=>e.type==='arrow');
   assert.ok(n.y>b.y);assert.equal(l.startBinding.elementId,b.id);assert.equal(l.endBinding.elementId,n.id);assert.equal(data.get(b.id).boundElements[0].id,l.id);
-  assert.ok(l.points.flat().every(Number.isFinite));assert.ok(log.some(e=>e.type==='patch'&&e.selectedIds?.includes(n.id)));
+  assert.ok(l.points.flat().every(Number.isFinite));assert.ok(log.some(e=>e.type==='createBranch'&&e.shape.id===n.id));assert.deepEqual(Object.keys(v.selectedElementIds),[n.id]);
 });
 test('focus does not select; marks are ordered and independently select multiple; follow walks through the edge',async()=>{
   const {K,data,v,log}=fixture([box('a'),box('b',230),box('c',450)]);await K.run('focus.first');assert.deepEqual(v.selectedElementIds,{});
@@ -231,4 +231,60 @@ test('movement is captured immediately after native selection changes, before th
   f.v.selectedElementIds={};f.camera();const before=f.log.length;
   const empty=f.press('ArrowRight');f.up('ArrowRight');await f.K.flush();
   assert.equal(empty.stopped,true);assert.equal(f.log.length,before);assert.equal(f.data.get('a').x,21);
+});
+
+test('silent same-ID board loads discard navigation memo, ring and marks even before a view event',async()=>{
+  const f=fixture([box('a'),box('b',220)],[],{observe:true,view:{sceneGeneration:1}});
+  await f.K.run('focus.first');await f.K.run('focus.next');await f.K.run('mark.toggle');
+  assert.deepEqual(Object.keys(f.v.selectedElementIds),['b']);const reads=f.fullReads();
+  // Loading is not a drawing edit: no change notification and same element IDs.
+  f.data.set('b',box('b',3300));f.v.sceneGeneration++;f.v.selectedElementIds={};
+  await f.K.run('focus.first');await f.K.run('focus.next');
+  assert.equal(f.fullReads(),reads+1);assert.equal(f.ring().hidden,true);
+  assert.ok(f.log.some(e=>e.type==='animateViewport'&&e.target==='b'));
+  assert.deepEqual(f.v.selectedElementIds,{});
+  // The view event also clears old marks/ring without needing a command.
+  await f.K.run('focus.first');assert.equal(f.ring().hidden,false);
+  f.v.sceneGeneration++;f.camera();assert.equal(f.ring().hidden,true);
+});
+
+test('connected branches refuse a locked focus but a detached shape can still be placed beside it',async()=>{
+  const a=box('a',20,20,{locked:true}),f=fixture([a]);await f.K.run('focus.first');
+  await assert.rejects(f.K.run('branch.right'),/anchor is locked/);
+  assert.deepEqual([...f.data.values()],[a]);assert(f.log.some(e=>e.type==='createBranch'));
+  await f.K.run('create.right');assert.equal(f.data.size,2);assert.equal(f.data.get('a'),a);
+  assert.ok([...f.data.values()].every(e=>e.type==='rectangle'&&!e.boundElements.length));
+  const empty=fixture();await empty.K.run('branch.right');
+  assert.deepEqual([...empty.data.values()].map(e=>[e.type,e.boundElements.length]),[['rectangle',0]]);
+});
+
+test('an in-flight lookup, queued edit and held key cannot cross a silent board replacement',async()=>{
+  for(const reuse of [false,true]){
+    const f=fixture([box('old')],[],{observe:true,view:{sceneGeneration:1}});f.camera();
+    let begin,release;
+    const reached=new Promise(resolve=>begin=resolve),gate=new Promise(resolve=>release=resolve);
+    const original=f.ctx.RevEditor.getElements;
+    f.ctx.RevEditor.getElements=async()=>{const snapshot=await original();begin();await gate;return snapshot;};
+    const late=f.K.run('focus.first');await reached;
+    const queued=f.K.run('branch.right');f.press('ArrowRight');
+    const id=reuse?'old':'fresh';f.data.clear();f.data.set(id,box(id,500));f.v.sceneGeneration=2;
+    f.v.selectedElementIds={[id]:true};f.camera();release();f.up('ArrowRight');
+    assert.equal(await late,false);assert.equal(await queued,false);await f.K.flush();await f.frame(180);
+    assert.ok(!f.ring()||f.ring().hidden);assert.equal(f.data.size,1);assert.equal(f.data.get(id).x,500);
+    assert.ok(!f.log.some(c=>['focus','patch','createBranch','translate','animateViewport'].includes(c.type)));
+    assert.equal(await f.K.run('focus.first'),true);assert.equal(f.ring().style.left,'496px');
+  }
+});
+
+test('a delayed initial view or focus acknowledgement cannot revert the active board or repaint its ring',async()=>{
+ for(const delay of ['view','focus']){
+  const f=fixture([box('a')],[],{observe:true,view:{sceneGeneration:8}});f.camera();
+  let begin,release;const arrived=new Promise(r=>begin=r),gate=new Promise(r=>release=r);
+  if(delay==='view'){const original=f.ctx.RevEditor.getView;f.ctx.RevEditor.getView=async()=>{const v=await original();begin();await gate;return v;};}
+  else{const cmd=f.ctx.RevEditor.command;f.ctx.RevEditor.command=async(p,c)=>{const result=await cmd(p,c);if(c.type==='focus'){begin();await gate;}return result;};}
+  const old=f.K.run('focus.first');await arrived;
+  f.v.sceneGeneration++;f.data.clear();f.data.set('b',box('b',270));f.camera();release();
+  assert.equal(await old,false);assert.ok(!f.ring()||f.ring().hidden);
+  assert.equal(await f.K.run('focus.first'),true);assert.equal(f.ring().style.left,'266px');
+ }
 });

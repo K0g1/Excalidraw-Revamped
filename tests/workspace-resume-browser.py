@@ -63,6 +63,9 @@ def main():
         ctx=pw.chromium.launch_persistent_context(tmp,**opts)
         def serve(rt):
             u=urlsplit(rt.request.url)
+            # Let the installed extension load its own checked package, never
+            # route its pages through the mock web host or abort their scripts.
+            if args.installed and u.scheme=='chrome-extension':return rt.continue_()
             if u.hostname not in ('excalidraw.com','reference.test'):return rt.abort()
             if u.hostname=='excalidraw.com' and u.path=='/':return rt.fulfill(content_type='text/html',body=HTML)
             if u.path=='/seed':return rt.fulfill(content_type='text/html',body='<title>Disposable setup</title>')

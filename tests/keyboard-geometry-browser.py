@@ -54,6 +54,29 @@ with sync_playwright() as pw:
     reset(fixture({'locked':True},{}));key('Alt+Enter');assert ring() is not None
     before=xy('a');key('ArrowRight');assert xy('a')==before and 'locked' in notice(),(xy('a'),notice())
     records['locked_focus_trusted_arrow_key']=True
+    before=ask('scene');key('Control+ArrowRight');assert ask('scene')==before and 'locked' in notice(),notice()
+    records['locked_focus_cannot_create_branch']={'before':len(before['elements']),'after':len(ask('scene')['elements'])}
+    reset(fixture({},{}));key('Alt+Enter');branch_before=qa.native_elements(f)
+    key('Control+ArrowRight');created=qa.native_elements(f)
+    assert len(created)==len(branch_before)+2 and len([e for e in created if e['type']=='arrow'])==1,(len(created),notice())
+    edge=next(e for e in created if e['type']=='arrow');target=edge['endBinding']['elementId']
+    assert edge['startBinding']['elementId']=='a' and all(any(r['id']==edge['id'] for r in next(e for e in created if e['id']==i)['boundElements']) for i in ['a',target])
+    key('Control+z');undone=qa.native_elements(f)
+    assert [e['id'] for e in undone]==[e['id'] for e in branch_before] and not next(e for e in undone if e['id']=='a')['boundElements']
+    key('Control+Shift+z');redone=qa.native_elements(f)
+    assert [e['id'] for e in redone]==[e['id'] for e in created] and next(e for e in redone if e['id']==edge['id'])['endBinding']['elementId']==target
+    records['unlocked_connected_branch_one_undo_redo']=[len(branch_before),len(created),len(undone),len(redone)]
+    # Hold only the result of a real native read. All drawing replacements
+    # still use the packaged renderer, and focus is issued by a trusted key.
+    reset(fixture({'id':'old','x':20}));f.evaluate("""()=>{const ed=RevEditor,read=ed.getElements;window.looked=false;
+      ed.getElements=async(...args)=>{const old=await read.apply(ed,args);ed.getElements=read;window.looked=true;
+        await new Promise(resolve=>window.finishRead=resolve);return old;};}""")
+    tab.keyboard.press('Alt+Enter');f.wait_for_function('window.looked===true')
+    reset(fixture({'id':'fresh','x':500}));before=ask('scene')
+    f.evaluate('()=>finishRead()');f.evaluate('()=>RevKeyboard.flush()')
+    assert ring() is None and ask('scene')==before,(ring(),notice())
+    key('Alt+Enter');expected=eventually(lambda:(r if (r:=ring()) is not None and abs(r-496)<.6 else False),4)
+    records['held_native_read_cannot_paint_old_ring']={'oldRingOnNewBoard':False,'newRing':expected,'newSceneUnchanged':ask('scene')==before}
     reset(fixture({},{}));key('Alt+Enter');old=ring();assert old is not None
     native_update("""a.updateScene({elements:a.getSceneElements().map(e=>e.id==='a'?{...e,x:e.x+123,version:e.version+1,versionNonce:e.versionNonce+1}:e),captureUpdate:'IMMEDIATELY'});""")
     moved=eventually(lambda:(v if (v:=ring()) is not None and abs(v-old-123)<.6 else False),4)
@@ -77,7 +100,8 @@ with sync_playwright() as pw:
     records['stacked_marked_shapes_no_invisible_arrow']=True
     # Make the next element genuinely off-screen, then drive the normal navigation
     # shortcut rather than a camera command. The native destination must be exact.
-    reset(fixture({},{'x':3100,'y':1500}));key('Alt+Enter');before_scene=ask('scene')
+    reset(fixture({},{'x':3100,'y':1500}));assert ring() is None
+    key('Alt+Enter');before_scene=ask('scene')
     v=ask('view');target=(v['width']/(2*v['zoom'])-3150,v['height']/(2*v['zoom'])-1533)
     tab.keyboard.press('Alt+n')
     def reached():

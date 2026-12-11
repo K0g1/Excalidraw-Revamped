@@ -101,6 +101,36 @@
       return moved(e,{x:e.x+ox*ca-oy*sa,y:e.y+ox*sa+oy*ca,points:pts,width:maxX-minX,height:maxY-minY});
     });
   }
+  const connectionTypes=new Set(['rectangle','ellipse','diamond','image','text','frame','magicframe','embeddable']);
+  const branchTypes=new Set(['rectangle','ellipse','diamond']);
+  function connectionIndex(elements,nativeLocks={}) {
+    const by=new Map(),lockGroups=new Set();
+    for(const e of elements){
+      by.set(e.id,e);
+      if(!e.isDeleted&&e.locked)for(const id of e.groupIds||[])lockGroups.add(id);
+    }
+    const locked=id=>own(nativeLocks,id)&&nativeLocks[id];
+    function protectedNode(e){
+      const seen=new Set();while(e){
+        if(e.isDeleted||e.locked||locked(e.id)||seen.has(e.id)||(e.groupIds||[]).some(g=>lockGroups.has(g)||locked(g)))return true;
+        if(!e.frameId)return false;
+        seen.add(e.id);e=by.get(e.frameId);
+      }
+      return true; // broken frame ancestry
+    }
+    return {by,protectedNode};
+  }
+  function checkedEndpoint(index,n,id,unavailable,changed) {
+    const e=index.by.get(id);
+    if(!Array.isArray(n)||!e||index.protectedNode(e)||e.containerId||!connectionTypes.has(e.type))fail(unavailable);
+    if(n.length!==7||![e.id,e.type,e.x,e.y,e.width,e.height,e.angle||0].every((x,j)=>x===n[j]))fail(changed);
+    return e;
+  }
+  function checkConnector(e,src,dst,by) {
+    if(e.type!=='arrow'||e.isDeleted||e.startBinding?.elementId!==src||e.endBinding?.elementId!==dst||
+       e.startArrowhead!==null||e.endArrowhead!=='arrow'||by.has(e.id)||e.points?.length!==2||
+       Math.hypot(e.points[1][0]-e.points[0][0],e.points[1][1]-e.points[0][1])<.5)fail('Invalid chain connector.');
+  }
   // Observe real, completed pointer picks in the native editor's own realm.
   // Selection object enumeration is *never* interpreted as an ordering. A
   // pick must change exactly one member. Lasso, group expansion, data loads,
@@ -157,7 +187,7 @@
     // to the separate visible-only array falsely dirties an untouched file on
     // the first post-load pan/zoom (and writes native defaults to disk).
     const observedElements=()=>api.getSceneElementsIncludingDeleted?.()||api.getSceneElements();
-    let closed=false,suppress=0,changeRaf=0,viewRaf=0,motion=null,lastEls=observedElements(),lastFiles=api.getFiles(),lastState="",lastView="",extraState={},sequence=0,fitRevision=0;
+    let closed=false,suppress=0,changeRaf=0,viewRaf=0,motion=null,lastEls=observedElements(),lastFiles=api.getFiles(),lastState="",lastView="",extraState={},sequence=0,sceneGeneration=0,fitRevision=0;
     let cameraToken=null; // Opaque scene generation; never a workspace name or file path.
     let imageBindings=new Map, nativeImageIds=new Map, hasAliases=false;
     const recentAliases=new Map;
@@ -210,7 +240,12 @@
       if(span)job.raf=clock.requestAnimationFrame(step);else step(started);
       return true;
     }
-    const getView=()=>{const a=api.getAppState();return {...cameraView(a),inputGeneration,selectedElementIds:{...a.selectedElementIds},clickChain:picks.read(),editing:!!(a.editingTextElement||a.editingElement||a.editingLinearElement&&a.editingLinearElement.isEditing||a.openDialog||a.activeEmbeddable?.state==="active"||root.querySelector("textarea.excalidraw-wysiwyg")),offsetLeft:a.offsetLeft||0,offsetTop:a.offsetTop||0,theme:a.theme==="dark"?"dark":"light",readOnly:!!a.viewModeEnabled,activeTool:a.activeTool?.type||"selection"};};
+    const getView=()=>{const a=api.getAppState();return {...cameraView(a),inputGeneration,sceneGeneration,selectedElementIds:{...a.selectedElementIds},clickChain:picks.read(),editing:!!(a.editingTextElement||a.editingElement||a.editingLinearElement&&a.editingLinearElement.isEditing||a.openDialog||a.activeEmbeddable?.state==="active"||root.querySelector("textarea.excalidraw-wysiwyg")),offsetLeft:a.offsetLeft||0,offsetTop:a.offsetTop||0,theme:a.theme==="dark"?"dark":"light",readOnly:!!a.viewModeEnabled,activeTool:a.activeTool?.type||"selection"};};
+    function emitView(){
+      if(closed||!canEdit())return;
+      const v=getView(),sig=JSON.stringify(v);
+      if(sig!==lastView){lastView=sig;emit("view",v);}
+    }
     const stateSignature=a=>JSON.stringify(exportState(a));
     lastState=stateSignature(api.getAppState());
     function callback(elements,appState,files) {
@@ -220,7 +255,7 @@
       if(glide&&elements!==lastEls)glide.sceneIndexChanged=true;
       lastEls=elements;lastFiles=files;lastState=s;
       if(changed&&!suppress&&!changeRaf)changeRaf=requestAnimationFrame(()=>{changeRaf=0;if(!closed&&!suppress)emit("change");});
-      if(!viewRaf)viewRaf=requestAnimationFrame(()=>{viewRaf=0;if(closed)return;const v=getView(),sig=JSON.stringify(v);if(sig!==lastView){lastView=sig;emit("view",v);}});
+      if(!viewRaf)viewRaf=requestAnimationFrame(()=>{viewRaf=0;emitView();});
     }
     const off=api.onChange(callback);
     const offScroll=typeof api.onScrollChange==="function"?api.onScrollChange(()=>{if(!viewRaf)viewRaf=requestAnimationFrame(()=>{viewRaf=0;if(!closed&&canEdit())emit("view",getView());});}):null;
@@ -335,11 +370,15 @@
             api.updateScene({elements:[],captureUpdate:"NEVER"});
         }
         api.updateScene({elements,appState:{gridSize:null,gridModeEnabled:false,viewBackgroundColor:"#ffffff",lockedMultiSelections:{},...exportState(s.appState||{}),selectedElementIds:{},editingGroupId:null,selectedGroupIds:{},...viewport},captureUpdate:"NEVER"});
-        cameraToken=linked?packet.cameraToken:null;bindImages(next);extraState=extra;
+        cameraToken=linked?packet.cameraToken:null;sceneGeneration=current;bindImages(next);extraState=extra;
         if(!haveView&&elements.some(e=>!e.isDeleted)&&typeof api.scrollToContent==="function") api.scrollToContent(elements.filter(e=>!e.isDeleted),{fitToContent:true,animate:false});
         await afterPaint();
         if(current===sequence){api.history?.clear?.();lastEls=observedElements();lastFiles=api.getFiles();lastState=stateSignature(api.getAppState());}
-      }finally{suppress--;}return linked?{previous,current:cameraView()}:true;}
+      }finally{suppress--;}
+      // Attaching a file changes the keyboard's scene, not the file itself.
+      // Notify even with the same camera and no native scene-change event.
+      if(current===sequence)emitView();
+      return linked?{previous,current:cameraView()}:true;}
     function afterPaint(){return new Promise(r=>{const timer=setTimeout(r,90);requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(timer);r();}));});}
     const focus=()=>{const target=root.matches(".excalidraw")?root:root.querySelector(".excalidraw")||root;target.focus({preventScroll:true});return true;};
     const elementsNow=()=>api.getSceneElementsIncludingDeleted?.()||api.getSceneElements();
@@ -473,6 +512,8 @@
     }
     function command(c) {
       if(!dict(c)||typeof c.type!=="string")fail("Invalid editor command.");
+      if(c.expectedSceneGeneration!==undefined&&c.expectedSceneGeneration!==sceneGeneration)
+        fail("The drawing changed before the command finished.");
       if(c.type==="focusGeometry")return focusGeometry(c.id);
       if(c.type==="stopViewport"){
         if(c.cameraToken===cameraToken&&(!c.request||c.request===glide?.request))interruptGlide();
@@ -480,10 +521,30 @@
       }
       if(c.type==="translate"&&(closed||!canEdit()||api.getAppState().viewModeEnabled))motion=null;
       editable();
-      if(["fitText","scaleText","legacyScale","cancelFit","insertCrop","connectSelection","connectMarks","select","patch","translate","editText","undo","redo","penMode"].includes(c.type))fitRevision++;
+      if(["fitText","scaleText","legacyScale","cancelFit","insertCrop","connectSelection","connectMarks","createBranch","select","patch","translate","editText","undo","redo","penMode"].includes(c.type))fitRevision++;
       if(c.type==="prepareOrganize"){fitRevision++;cancelOrganize();}
       if(c.type==="cancelFit"||(c.type==="cancelOrganize"&&(!c.token||activeOrganize?.token===c.token)))cancelOrganize();
       switch(c.type){
+        case "createBranch": {
+          const a=api.getAppState(),shape=c.shape,arrow=c.arrow;
+          if(c.cameraToken!==cameraToken||c.sceneGeneration!==sceneGeneration||resizeBusy(a))
+            fail("The drawing changed. Select the anchor and try adding the branch again.");
+          const old=elementsNow(),index=connectionIndex(old,a.lockedMultiSelections||{}),{by}=index;
+          const anchor=checkedEndpoint(index,c.anchor,c.anchor?.[0],
+            "The anchor is locked or unavailable. Select an unlocked shape to add a branch.",
+            "The anchor moved. Try adding the branch again.");
+          validateElements([shape,arrow]);
+          if(!branchTypes.has(shape.type)||shape.locked||shape.isDeleted||shape.containerId||shape.frameId||shape.groupIds?.length||by.has(shape.id)||
+             shape.width<=0||shape.height<=0)fail("Invalid branch shape.");
+          checkConnector(arrow,anchor.id,shape.id,by);
+          if(old.some(e=>!e.isDeleted&&!e.containerId&&e.type!=='arrow'&&shape.x+shape.width>e.x+2&&shape.x<e.x+e.width-2&&
+             shape.y+shape.height>e.y+2&&shape.y<e.y+e.height-2))fail("The space next to this shape changed. Try adding the branch again.");
+          // Only the anchor's backlink changes. Never overwrite it with a
+          // stale snapshot or create the branch without its arrow.
+          const link={id:arrow.id,type:'arrow'},next=old.map(e=>e===anchor?bump(e,{boundElements:[...(e.boundElements||[]),link]}):e);
+          api.updateScene({elements:next.concat({...shape,boundElements:[link]},arrow),appState:{selectedElementIds:selection([shape.id])},captureUpdate:"IMMEDIATELY"});
+          return true;
+        }
         case "connectSelection": case "connectMarks": {
           const marked=c.type==="connectMarks",a=api.getAppState(),nodes=c.nodes,arrows=c.arrows;
           // The explicit mark path supplies its last two IDs in mark order. The
@@ -493,34 +554,19 @@
              !marked&&order.serial!==c.serial||!Array.isArray(nodes)||!Array.isArray(arrows)||
              order.ids.length!==nodes.length||arrows.length!==nodes.length-1||resizeBusy(a)||getView().editing)
             fail(marked?"The marked shapes changed. Mark two shapes again.":"The selection changed. Shift-click the shapes again.");
-          const old=elementsNow(),by=new Map(old.map(e=>[e.id,e])),directed=new Map,add=new Map,append=[];
+          const old=elementsNow(),index=connectionIndex(old,a.lockedMultiSelections||{}),{by}=index,directed=new Map,add=new Map,append=[];
           const remember=(x,y)=>{if(!directed.has(x))directed.set(x,new Set);directed.get(x).add(y);};
           for(const e of old)if(!e.isDeleted&&e.type==='arrow'&&e.startBinding&&e.endBinding){
             const src=e.startBinding.elementId,dst=e.endBinding.elementId;
             if(e.endArrowhead)remember(src,dst);if(e.startArrowhead)remember(dst,src);
           }
           const attach=(node,id)=>{if(!add.has(node))add.set(node,[]);add.get(node).push({type:'arrow',id});};
-          const eligible=new Set(['rectangle','ellipse','diamond','image','text','frame','magicframe','embeddable']);
-          const lockGroups=new Set(old.filter(e=>!e.isDeleted&&e.locked).flatMap(e=>e.groupIds||[]));
-          const inLockedGroup=id=>lockGroups.has(id)||own(a.lockedMultiSelections||{},id)&&a.lockedMultiSelections[id];
-          function protectedNode(e){
-            const seen=new Set();while(e){if(e.isDeleted||e.locked||seen.has(e.id)||(e.groupIds||[]).some(inLockedGroup))return true;
-              if(!e.frameId)return false;seen.add(e.id);e=by.get(e.frameId);}
-            return true; // broken frame ancestry
-          }
-          for(let i=0;i<nodes.length;i++){
-            const n=nodes[i],e=by.get(order.ids[i]);
-            if(!Array.isArray(n)||!e||protectedNode(e)||e.containerId||!eligible.has(e.type))
-              fail(marked?"Mark two unlocked shapes or standalone text.":"Shift-click unlocked shapes or standalone text, one at a time.");
-            if(n.length!==7||![e.id,e.type,e.x,e.y,e.width,e.height,e.angle||0].every((x,j)=>x===n[j]))
-              fail("A selected shape moved. Try connecting it again.");
-          }
+          const unavailable=marked?"Mark two unlocked shapes or standalone text.":"Shift-click unlocked shapes or standalone text, one at a time.";
+          for(let i=0;i<nodes.length;i++)checkedEndpoint(index,nodes[i],order.ids[i],unavailable,"A selected shape moved. Try connecting it again.");
           validateElements(arrows);
           for(let i=0;i<arrows.length;i++){
             const src=order.ids[i],dst=order.ids[i+1],e=arrows[i];
-            if(e.type!=='arrow'||e.startBinding?.elementId!==src||e.endBinding?.elementId!==dst||
-               e.startArrowhead!==null||e.endArrowhead!=='arrow'||by.has(e.id)||e.points?.length!==2||
-               Math.hypot(e.points[1][0]-e.points[0][0],e.points[1][1]-e.points[0][1])<.5)fail('Invalid chain connector.');
+            checkConnector(e,src,dst,by);
             if(directed.get(src)?.has(dst))continue;
             remember(src,dst);append.push(e);attach(src,e.id);attach(dst,e.id);
           }

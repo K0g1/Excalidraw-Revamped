@@ -76,3 +76,16 @@ test("split cold restore uses the displayed half-width pane while the native res
   await new Promise(r=>setTimeout(r,15));
   assert.deepEqual(centre(f.ed.getView()),[243,473.5,1]);assert.equal(f.calls.length,n+3);
 });
+
+test("legacy and linked loads publish a new keyboard-view generation without a drawing edit",async()=>{
+  const sent=[];let current=[];
+  const state={width:900,height:700,zoom:{value:1}};
+  const api={getAppState:()=>state,getSceneElements:()=>current,getFiles:()=>({}),addFiles(){},onChange(){},
+    updateScene(u){if(u.elements)current=u.elements;Object.assign(state,u.appState);}};
+  const ed=RevEditorCore.adapter(api,{querySelector:()=>null},(t,v)=>sent.push([t,v]));
+  assert.equal(ed.getView().sceneGeneration,0);
+  await ed.load(scene("same"));await ed.load(scene("same"));
+  await ed.load({scene:scene("same"),cameraToken:"one",camera:[0,0,1]});
+  assert.deepEqual(sent.map(([t,v])=>[t,v.sceneGeneration,v.cameraToken]),
+    [["view",1,null],["view",2,null],["view",3,"one"]]);
+});

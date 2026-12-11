@@ -54,3 +54,51 @@ test('the explicit mark pair uses the same direction/lock guards, preserves reve
   const repeat=cmd();repeat.arrows[0].id='second-attempt';assert.deepEqual(h.ed.command(repeat),{created:0,existing:1});assert.equal(h.emits.length,1);
   assert.throws(()=>h.ed.command({...repeat,cameraToken:'old'}),/changed/);h.close();
 });
+
+const branch=h=>{
+  const e=h.els().find(e=>e.id==='10'),v=h.ed.getView();return {type:'createBranch',cameraToken:v.cameraToken,sceneGeneration:v.sceneGeneration,
+    anchor:[e.id,e.type,e.x,e.y,e.width,e.height,e.angle||0],shape:node('branch',400),arrow:arrow('br','10','branch')};
+};
+test('connected branch rejects a live lock, locked group/frame, moved anchor, stale scene or newly occupied space without any write',async()=>{
+  for(const mode of ['lock','native-lock','group','peer','parent','broken-parent','moved','deleted','board','crowded','collision','edit']){
+    const h=harness(),c=branch(h),anchor=h.els().find(e=>e.id==='10');
+    if(mode==='lock')anchor.locked=true;
+    if(mode==='native-lock')h.a.lockedMultiSelections['10']=true;
+    if(mode==='group'){anchor.groupIds=['g'];h.a.lockedMultiSelections.g=true;}
+    if(mode==='peer'){anchor.groupIds=['g'];h.els()[0].groupIds=['g'];h.els()[0].locked=true;}
+    if(mode==='parent'){anchor.frameId='x';h.els().at(-1).type='frame';h.els().at(-1).locked=true;}
+    if(mode==='broken-parent')anchor.frameId='missing';
+    if(mode==='moved')anchor.x++;
+    if(mode==='deleted')anchor.isDeleted=true;
+    if(mode==='board')await h.ed.load({type:'excalidraw',version:2,elements:structuredClone(h.els()),appState:{},files:{}});
+    if(mode==='crowded')h.els().push(node('crowded',400));
+    if(mode==='collision')h.els().push(node('branch',10,{isDeleted:true}));
+    if(mode==='edit')h.a.openDialog='library';
+    const before=JSON.stringify(h.els()),writes=h.emits.length;
+    assert.throws(()=>h.ed.command(c),/locked|moved|changed|Invalid/,mode);
+    assert.equal(h.emits.length,writes,mode);assert.equal(JSON.stringify(h.els()),before,mode);h.close();
+  }
+});
+test('a connected branch adds a shape and reciprocal arrow in one undo transaction without rewriting fresh anchor properties',()=>{
+  const h=harness(),c=branch(h),before=h.els().find(e=>e.id==='10');
+  before.strokeColor='fresh-color';before.boundElements=[{id:'label',type:'text'}];
+  assert.equal(h.ed.command(c),true);assert.equal(h.emits.length,1);assert.equal(h.emits[0].captureUpdate,'IMMEDIATELY');
+  assert.deepEqual(h.a.selectedElementIds,{branch:true});
+  assert.deepEqual(h.els().map(e=>e.id),['2','10','1','x','branch','br']);
+  const a=h.els().find(e=>e.id==='10'),b=h.els().find(e=>e.id==='branch'),e=h.els().at(-1);
+  assert.equal(a.strokeColor,'fresh-color');
+  assert.deepEqual(a.boundElements,[{id:'label',type:'text'},{id:'br',type:'arrow'}]);
+  assert.deepEqual(b.boundElements,[{id:'br',type:'arrow'}]);assert.deepEqual([e.startBinding.elementId,e.endBinding.elementId],['10','branch']);h.close();
+});
+
+test('the actual renderer refuses an old keyboard generation before selection or generic scene mutation',async()=>{
+  const h=harness(),old=h.ed.getView().sceneGeneration;
+  await h.ed.load({type:'excalidraw',version:2,elements:[node('10',500)],appState:{},files:{}});
+  const before=JSON.stringify(h.els()),writes=h.emits.length;
+  for(const c of [{type:'select',ids:['10']},{type:'patch',elements:[node('10',0)]}]){
+    assert.throws(()=>h.ed.command({...c,expectedSceneGeneration:old}),/drawing changed/);
+    assert.equal(JSON.stringify(h.els()),before);assert.equal(h.emits.length,writes);
+  }
+  h.ed.command({type:'select',ids:['10'],expectedSceneGeneration:h.ed.getView().sceneGeneration});
+  assert.deepEqual(h.a.selectedElementIds,{'10':true});h.close();
+});
