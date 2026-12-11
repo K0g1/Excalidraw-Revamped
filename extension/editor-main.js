@@ -30,7 +30,7 @@
   async function obtain(){
     for(let t=0;t<45;t++){if(!guarded()||!enabled)throw Error("Shared, read-only and non-local boards are not supported.");
       const seen=discover();
-      if(seen){if(seen.api.getAppState().viewModeEnabled)throw Error("This board is in view-only mode.");
+      if(seen && !seen.api.getAppState().isLoading){if(seen.api.getAppState().viewModeEnabled)throw Error("This board is in view-only mode.");
         if(!current||api!==seen.api||root!==seen.root){current?.close();api=seen.api;root=seen.root;current=RevEditorCore.adapter(api,root,(name,value)=>channel?.postMessage({type:name,value}),()=>enabled&&guarded()&&!!root?.isConnected);}
         return current;
       }await new Promise(r=>setTimeout(r,140));

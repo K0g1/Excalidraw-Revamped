@@ -79,7 +79,7 @@ async function beginPick(db,source,id,args){
   startingPicker=true;
   try{return await startPicker(db,source,id,args);}finally{startingPicker=false;}
 }
-const actions=new Set(["workspaces","list","listEntries","entryInfo","search","searchEntries","read","save","changed","createFile","createFolder","rename","move","duplicate","remove","saveCopy","listTrash","restore","getMeta","setMeta"]);
+const actions=new Set(["workspaces","list","listEntries","entryInfo","search","searchEntries","read","save","changed","createFile","createFolder","rename","renameEntry","archiveCanvas","listCanvasBackups","recoverCanvas","move","duplicate","remove","saveCopy","listTrash","restore","getMeta","setMeta"]);
 let sessionPromise;
 function browserSession(){
   if(!sessionPromise)sessionPromise=(async()=>{
@@ -97,6 +97,11 @@ async function draftActor(source){
     try{return Boolean(await chrome.tabs.get(id));}catch{return false;}
   }};
 }
+let pendingSession=Promise.resolve();
+function serializedSession(fn){
+  const next=pendingSession.catch(()=>{}).then(fn);
+  pendingSession=next.catch(()=>{});return next;
+}
 async function handle(source,packet,abort) {
   if(!trustedSite(source))throw fault("PERMISSION","Only the main private Excalidraw canvas may use the workspace.");
   const {op,args,id}=packet||{};
@@ -109,10 +114,44 @@ async function handle(source,packet,abort) {
     if(r.state==="pending"&&r.expires<Date.now())return {state:"expired",code:"CANCELLED",message:"The folder request timed out. Open it again."};
     return {state:r.state,workspaceId:r.workspaceId,message:r.message,code:r.code};
   }
-  if(op==="state")return (await Manager.open(db)).state();
+  const tabKey="exr-workspace-tab-v1:"+source.tab.id;
+  if(op==="state"){
+    let id; try{id=(await chrome.storage.session.get(tabKey))[tabKey]?.activeId;}catch{}
+    if(knownId(id)){const own=await Manager.open(db,id);if(own.activeId)return own.state();}
+    return (await Manager.open(db)).state();
+  }
   const manager=await Manager.open(db,id);
-  if(op==="use"){if(!knownId(args[0]))throw fault("NOT_FOUND","Unknown workspace.");return manager.use(args[0]);}
+  if(op==="use"){if(!knownId(args[0]))throw fault("NOT_FOUND","Unknown workspace.");
+    return serializedSession(async()=>{
+      const info=await manager.use(args[0]);
+      await db.put("meta","last-active-workspace-time",Date.now());
+      try{await chrome.storage.session.set({[tabKey]:info});}catch{}return info;
+    });}
   if(op==="permission")return manager.permission(false);
+  // A browser tab should reopen its own board after a reload. A newly opened
+  // tab (and a fresh browser session) falls back to the durable last workspace UI.
+  // Store no canvas bytes/file handles in chrome.storage.session.
+  if(op==="getUiSession"||op==="setUiSession"){
+    if(!manager.activeId)throw fault("NO_WORKSPACE","Choose a workspace folder first.");
+    const key="exr-tab-ui-v1:"+source.tab.id;
+    if(op==="getUiSession"){
+      let own;try{own=(await chrome.storage.session.get(key))[key];}catch{}
+      return own?.id===manager.activeId ? own.state : manager.getMeta("workspace-ui-v1",{});
+    }
+    const value=args[0];
+    if(!value||typeof value!=="object"||Array.isArray(value))throw fault("INVALID_PATH","Invalid workspace session.");
+    return serializedSession(async()=>{
+      const at=Number.isFinite(value._activityAt)?Math.max(0,Math.min(Date.now(),value._activityAt)):Date.now();
+      const previous=await manager.getMeta("workspace-ui-v2-time",0);
+      if(at>=previous){
+        await manager.setMeta("workspace-ui-v1",value);await manager.setMeta("workspace-ui-v2-time",at);
+      }
+      if(at>=(await db.get("meta","last-active-workspace-time")||0)){
+        await db.put("meta","lastWorkspace",manager.activeId);await db.put("meta","last-active-workspace-time",at);
+      }
+      try{await chrome.storage.session.set({[key]:{id:manager.activeId,state:value},[tabKey]:manager.state()});}catch{}return true;
+    });
+  }
   if(["keepDraft","getDraft","clearDraft"].includes(op)){
     const {actor,live}=await draftActor(source);
     if(op==="keepDraft")return manager.keepDraft(args[0],args[1],args[2],actor);
@@ -247,6 +286,7 @@ chrome.runtime.onMessage.addListener((msg,sender,sendResponse)=>{
   return true;
 });
 chrome.tabs.onRemoved.addListener(tabId=>{
+  if(chrome.storage.session.remove)void chrome.storage.session.remove(["exr-workspace-tab-v1:"+tabId,"exr-tab-ui-v1:"+tabId]).catch(()=>{});
   void(async()=>{
     const db=await database();
     for(const r of await db.all("tickets"))if(r.state==="pending"&&r.pickerTab===tabId){

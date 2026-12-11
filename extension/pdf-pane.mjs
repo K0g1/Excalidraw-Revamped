@@ -293,7 +293,10 @@ async function request(m){
   const p=port;
   try{
     let val;if(m.op==='open')val=await openPDF(m.value);
-    else if(m.op==='take')val=await takeCrop(m.value);
+    else if(m.op==='rename'){
+      const name=String(m.value?.name||'Reference.pdf').split(/[\\/]/).pop().slice(0,180);
+      $('name').textContent=name;$('name').title=name;val=true;
+    }else if(m.op==='take')val=await takeCrop(m.value);
     else throw Error('Unknown PDF operation.');
     if(p===port)p.postMessage({id:m.id,ok:true,value:val},m.op==='take'?[val.bytes]:[]);
   }catch(e){if(p===port)p.postMessage({id:m.id,ok:false,error:String(e.message||'PDF operation failed.').slice(0,240)});}

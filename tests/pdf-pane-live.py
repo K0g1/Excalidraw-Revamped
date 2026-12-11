@@ -40,6 +40,7 @@ document.getElementById('open').onclick=async()=>{
  try{const c=await RevPdfPane.mount(pane,{onInsert:paint,onPointerDrop:async ({clientX,clientY,take})=>{out.dataset.pointerReleased=clientX+','+clientY;if(document.elementFromPoint(clientX,clientY)!==drop)return;const x=await take();await paint(x);},onError:failed,onClose:()=>{out.dataset.closed='yes'},onFocusBoard:()=>drop.focus()});
  drop.addEventListener('dragover',e=>{out.dataset.over=Array.from(e.dataTransfer.types).join('|');if(RevPdfPane.isDrag(e)){e.preventDefault();e.dataTransfer.dropEffect='copy';}});
  drop.addEventListener('drop',async e=>{out.dataset.dropped=Array.from(e.dataTransfer.types).join('|');if(RevPdfPane.isDrag(e)){e.preventDefault();try{const x=await c.takeDrop(e);if(x)await paint(x);}catch(x){failed(x);}}});
+ document.getElementById('rename').onclick=async()=>{try{await c.rename('Course reference.pdf');}catch(e){failed(e);}};
  const open=async(name,data)=>c.open({name,bytes:Uint8Array.from(atob(data),c=>c.charCodeAt(0))});
  for(const [id,name,data] of [['restricted','Copy-restricted.pdf','RESTRICTEDDATA'],['protected','Locked.pdf','LOCKEDDATA'],['replace','Replacement.pdf',DATA]]){
    document.getElementById(id).onclick=async()=>{try{const r=await open(name,data);out.dataset.lastOpen=id+':'+r.canCrop;}catch(e){out.dataset.lastError=String(e.message||e);}};
@@ -47,7 +48,7 @@ document.getElementById('open').onclick=async()=>{
  await open('Synthetic color quadrants.pdf',DATA);out.dataset.ready='yes';
  }catch(e){failed(e);}};
 })()""".replace('RAWDATA',raw).replace('RESTRICTEDDATA',read_only).replace('LOCKEDDATA',locked)
-html="""<!doctype html><meta charset=utf-8><style>body{margin:0;display:flex;width:100vw;height:100vh;font:16px system-ui}#left{width:50%;display:flex;flex-direction:column}#board{flex:1;background:#f1f4fc;padding:30px}#panel{width:50%;height:100%}</style><section id=left><button id=open>Open synthetic PDF</button><div id=board tabindex=0>Drop test whiteboard</div><section><button id=restricted>Copy-restricted PDF</button><button id=protected>Password-locked PDF</button><button id=replace>Replace reference</button></section><output></output></section><article id=panel></article>"""
+html="""<!doctype html><meta charset=utf-8><style>body{margin:0;display:flex;width:100vw;height:100vh;font:16px system-ui}#left{width:50%;display:flex;flex-direction:column}#board{flex:1;background:#f1f4fc;padding:30px}#panel{width:50%;height:100%}</style><section id=left><button id=open>Open synthetic PDF</button><div id=board tabindex=0>Drop test whiteboard</div><section><button id=rename>Rename reference</button><button id=restricted>Copy-restricted PDF</button><button id=protected>Password-locked PDF</button><button id=replace>Replace reference</button></section><output></output></section><article id=panel></article>"""
 def main():
   binary=os.getenv('REV_CHROMIUM','/tmp/chromium')
   args=os.getenv('REV_CHROME_ARGS','').split()
@@ -100,6 +101,8 @@ def main():
     old=sel.bounding_box();ne=frame.locator('.ne').bounding_box()
     drag((ne['x']+ne['width']/2,ne['y']+ne['height']/2),at(.78,.08))
     new=sel.bounding_box();check('upper-right corner changes both dimensions',new['width']>old['width']+25 and new['height']>old['height']+8)
+    page.locator('#rename').click();frame.locator('#name',has_text='Course reference.pdf').wait_for()
+    check('rename preserves rendered page and adjusted crop',sel.bounding_box()==new and frame.locator('#page').input_value()=='1')
     evidence=os.environ.get('REV_PDF_EVIDENCE')
     if evidence:
       folder=pathlib.Path(evidence);folder.mkdir(exist_ok=True,parents=True)

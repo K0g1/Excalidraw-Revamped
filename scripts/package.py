@@ -114,9 +114,9 @@ def validate(root: Path = EXT) -> Result:
                 ref=fp.parent/url
                 require(ref.is_file() and not ref.is_symlink(),f'missing HTML dependency: {rel} -> {url}')
             if rel=='workspace-drop.html':
-                require(parser.scripts == ['workspace.js','workspace-drop-frame.js'], 'private file-drop frame may only load its local entries')
+                require(parser.scripts == ['appearance.js','workspace.js','workspace-drop-frame.js'], 'private file-drop frame may only load its local entries')
             if rel=='pdf-pane.html':
-                require(parser.scripts == ['pdf-pane.mjs'], 'the PDF frame may only load its local entry point')
+                require(parser.scripts == ['appearance.js','pdf-pane.mjs'], 'the PDF frame may only load its local entry point')
             if rel=='editor-pane.html':
                 for module in ('editor-vendor/fit-metrics.js','editor-fit.js','editor-scale.js','editor-organize.js','editor-core.js'):
                     require(parser.scripts.count(module)==1, 'split editor is missing or duplicating a geometry/bridge script')

@@ -19,8 +19,8 @@ class PackageTests(unittest.TestCase):
         for e in self.m.get('web_accessible_resources',[]):
             for p in e['resources']:(self.root/p).write_text('<!doctype html><title>fixture</title>')
         (self.root/'editor-pane.html').write_text('<script src="editor-vendor/fit-metrics.js"></script><script src="editor-fit.js"></script><script src="editor-scale.js"></script><script src="editor-organize.js"></script><script src="editor-core.js"></script>')
-        (self.root/'pdf-pane.html').write_text('<script type="module" src="pdf-pane.mjs"></script>')
-        (self.root/'workspace-drop.html').write_text('<script src="workspace.js"></script><script src="workspace-drop-frame.js"></script>')
+        (self.root/'pdf-pane.html').write_text('<script src="appearance.js"></script><script type="module" src="pdf-pane.mjs"></script>')
+        (self.root/'workspace-drop.html').write_text('<script src="appearance.js"></script><script src="workspace.js"></script><script src="workspace-drop-frame.js"></script>')
         shutil.copytree(package.EXT/'pdf-renderer-assets',self.root/'pdf-renderer-assets')
         for p in ('organize-layout.js','organize-worker.js','workspace-drop-auth.js','workspace-drop-frame.js','workspace-drop.css','pdf-pane-auth.js','pdf-pane-geometry.mjs','pdf-pane.mjs','pdf-pane.css','update-core.js','update-worker.js','updates.html','updates-page.js','updates.css'):(self.root/p).write_text('/* fixture */')
         (self.root/self.m['background']['service_worker']).write_text('/* fake worker */\n')

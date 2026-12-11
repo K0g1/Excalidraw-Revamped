@@ -31,8 +31,20 @@ docs/media/wordmark.svg
 docs/releases/0.1.0.md
 docs/releases/0.2.0.md
 docs/releases/0.3.0.md
+docs/releases/0.4.0.md
 docs/PDF-WORKSPACE.md
 docs/ORGANIZE.md
+docs/APPEARANCE.md
+docs/DRAWING-EXPORTS.md
+editor-deps/export-native.mjs
+extension/export-policy.js
+extension/export-ui.js
+tests/export-policy.test.cjs
+tests/export-browser.py
+extension/appearance.css
+extension/appearance.js
+tests/appearance.test.cjs
+tests/appearance-browser.py
 extension/editor-scale.js
 extension/editor-organize.js
 extension/organize-layout.js
@@ -139,11 +151,16 @@ tests/acceptance/fit-upgrade-contract.json
 tests/acceptance/live.py
 tests/acceptance/gestures.py
 tests/acceptance/tracks.py
+tests/acceptance/v04-installed.py
+tests/acceptance/v04-contract.json
+tests/acceptance/v04-layout-compare.cjs
 tests/acceptance/native_component.py
 tests/acceptance/native_file_consent.py
 tests/acceptance/visual_component.py
 tests/editor-live.py
 tests/keyboard.test.mjs
+tests/ordered-clicks.test.cjs
+tests/ordered-clicks-browser.py
 tests/fit-keysettings.test.mjs
 tests/editor-fit.test.cjs
 tests/update.test.cjs
@@ -151,6 +168,7 @@ tests/keyboard_components_live.py
 tests/workspace.test.cjs
 tests/workspace-rpc.test.cjs
 tests/workspace-browser.cjs
+tests/workspace-resume-browser.py
 tests/ui_browser.py
 '''.split()
 # Add only individually reviewed source or purpose-made, anonymized documentation images.

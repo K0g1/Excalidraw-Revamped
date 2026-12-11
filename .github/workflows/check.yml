@@ -109,6 +109,17 @@ jobs:
           old=$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.insert(0,"tests/acceptance"); from tracks import BASELINE_SHA256; print(BASELINE_SHA256)')
           printf '%s  %s\n' "$old" "$RUNNER_TEMP/old-release/excalidraw-revamped-v0.1.0.zip" | sha256sum -c -
           echo "EXR_V01_SHA=$old" >> "$GITHUB_ENV"
+      - name: Fetch the exact published v0.3.0 upgrade baseline
+        if: matrix.track == 'v04-upgrade'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = K0g1/Excalidraw-Revamped
+          mkdir -p "$RUNNER_TEMP/old-release"
+          gh release download v0.3.0 --repo "$GITHUB_REPOSITORY" --pattern 'excalidraw-revamped-v0.3.0.zip' --dir "$RUNNER_TEMP/old-release"
+          old=$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.insert(0,"tests/acceptance"); from tracks import V03_BASELINE_SHA256; print(V03_BASELINE_SHA256)')
+          printf '%s  %s\n' "$old" "$RUNNER_TEMP/old-release/excalidraw-revamped-v0.3.0.zip" | sha256sum -c -
       - name: Read the pinned, private C7 source for the supplemental compatibility test
         if: matrix.track == 'pdf-upgrade' || matrix.track == 'map-upgrade-v02'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -134,9 +145,9 @@ jobs:
       - name: Prepare dedicated Linux desktop
         run: |
           python3 -m venv "$RUNNER_TEMP/rev-py"
-          "$RUNNER_TEMP/rev-py/bin/pip" --disable-pip-version-check install 'playwright==1.56.0'
+          "$RUNNER_TEMP/rev-py/bin/pip" --disable-pip-version-check install 'playwright==1.56.0' 'Pillow==12.0.0'
           "$RUNNER_TEMP/rev-py/bin/python" -m playwright install --with-deps chromium
-          sudo apt-get install --no-install-recommends -y xvfb xauth xdotool openbox at-spi2-core dbus-x11 x11-utils imagemagick tesseract-ocr tesseract-ocr-eng python3-pil
+          sudo apt-get install --no-install-recommends -y xvfb xauth xdotool openbox at-spi2-core dbus-x11 x11-utils imagemagick tesseract-ocr tesseract-ocr-eng python3-pil poppler-utils
       - name: Exercise the single scenario on the live site
         run: |
           py="$RUNNER_TEMP/rev-py/bin/python"
@@ -151,6 +162,10 @@ jobs:
             openbox >"$RUNNER_TEMP/rev-openbox.log" 2>&1 &
             if [ "$EXR_TRACK" = components ]; then
               exec "$EXR_PY" tests/keyboard_components_live.py --extension "$RUNNER_TEMP/checked-extension" --browser "$EXR_BROWSER" --output "$RUNNER_TEMP/revamped-evidence" --headed
+            elif [[ "$EXR_TRACK" == v04-* ]]; then
+              old=()
+              if [ "$EXR_TRACK" = v04-upgrade ]; then old=(--old-zip "$RUNNER_TEMP/old-release/excalidraw-revamped-v0.3.0.zip"); fi
+              exec "$EXR_PY" tests/acceptance/v04-installed.py --track "$EXR_TRACK" "${old[@]}" --zip "$EXR_ZIP" --version "$EXR_VERSION" --evidence "$RUNNER_TEMP/revamped-evidence"
             elif [[ "$EXR_TRACK" == map-* ]]; then
               old=(); scenario=interaction
               case "$EXR_TRACK" in

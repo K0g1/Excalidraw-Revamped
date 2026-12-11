@@ -159,6 +159,9 @@
         cancelPointerDrag();const epoch=++lastOpen;pendingToken=null;const result=await call('open',{name:String(name||'Reference.pdf').split(/[\\/]/).pop().slice(0,180),bytes:buffer},[buffer],90000);
         if(!live()||epoch!==lastOpen)throw Error('A different PDF was opened.');return result;
       },
+      async rename(name){
+        return call('rename',{name:String(name||'Reference.pdf').split(/[\\/]/).pop().slice(0,180)});
+      },
       async takeDrop(event){
         if(!live()||event?.type!=='drop'||!isDrag(event))return null;
         // The drag data store is only readable synchronously in this event.

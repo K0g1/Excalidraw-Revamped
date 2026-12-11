@@ -13,7 +13,7 @@
 })(typeof globalThis === "object" ? globalThis : this, function (extraClear) {
   "use strict";
   const LIMITS = Object.freeze({nodes:512,edges:1024,obstacles:600,work:8000000});
-  const EPS=1e-7, CLEAR=6+extraClear, NODE_GAP=13+2*extraClear, Q=1000;
+  const EPS=1e-7, CLEAR=9+extraClear, NODE_GAP=28+2*extraClear, Q=1000;
   const cmp=(a,b)=>a<b?-1:a>b?1:0;
   const clip=(v,a,b)=>Math.max(a,Math.min(b,v));
   const snap=v=>Math.round(v*Q)/Q || 0;
@@ -101,8 +101,8 @@
       let max=0,min=Infinity;for(const k of queue){max=Math.max(max,crowd[k]);min=Math.min(min,crowd[k]);}
       for(const k of queue){
         const v=ns[k],closeness=max===min?.5:(max-crowd[k])/(max-min);
-        v.weight=2.2*Math.log2(1+v.adj.size)+1.03*Math.log2(Math.max(1,v.fontSize)/16)
-          +.12*Math.log2(1+v.degree)+.75*closeness+((v.incoming===0||v.outgoing===0)&&v.adj.size>=2?.62:0);
+        v.weight=2.14*Math.log2(1+v.adj.size)+1.08*Math.log2(Math.max(1,v.fontSize)/16)
+          +.12*Math.log2(1+v.degree)+.2*Math.log2(1+v.outgoing)+.98*closeness+((v.incoming===0||v.outgoing===0)&&v.adj.size>=2?.62:0);
       }
       const rank=(a,b)=>ns[b].weight-ns[a].weight||ns[b].outgoing-ns[a].outgoing||a-b;
       const hub=queue.slice().sort(rank)[0], depths=walk(hub);
@@ -175,7 +175,7 @@
     const n=ns.length,main=k=>vertical?ns[k].height:ns[k].width,cross=k=>vertical?ns[k].width:ns[k].height;
     const along=new Float64Array(n),across=new Float64Array(n),centerByLevel=new Map([[0,0]]),sizes=new Map();
     const typical=c.members.map(k=>ns[k].fontSize).sort((a,b)=>a-b)[c.members.length>>1];
-    const rung=clip(1.9*typical,32,86)+2*extraClear,gap=clip(1.15*typical,20,60)+2*extraClear;
+    const rung=clip(2.65*typical,54,104)+2*extraClear,gap=clip(1.72*typical,32,74)+2*extraClear;
     for(const t of T.levels){const a=T.layers.get(t);sizes.set(t,Math.max(...a.map(main)));}
     for(const sign of [-1,1]){
       for(let t=sign;T.layers.has(t);t+=sign){const p=t-sign;
@@ -313,6 +313,80 @@
     }
     return results.map(a=>new Map(V.map((v,i)=>[v,a[i]])));
   }
+  // Deterministic force proposals. Start from graph topology rather than the
+  // scrambled canvas. Weighted sectors give each branch room; springs then
+  // measure the free space *between box outlines*, not center-to-center
+  // distance. Near-field collisions separate full label rectangles. Hubs have
+  // greater mass and the chosen hub never drifts. A fixed integration schedule
+  // and stable traversal order replace the timing/randomness of an animation.
+  function compassFields(c,ns,T,tick){
+    const V=c.members,N=V.length;if(N<3||N>280)return [];
+    const local=new Map(V.map((k,i)=>[k,i])),H=local.get(c.hub),kids=V.map(()=>[]),mass=new Float64Array(N),sectors=new Float64Array(N),maxD=Math.max(...V.map(k=>c.depths[k]));
+    for(let i=0;i<N;i++){const k=V[i],v=ns[k];mass[i]=1+Math.max(0,v.weight)*.7+.36*Math.sqrt(v.outgoing);if(i!==H)kids[local.get(T.parent[k])].push(i);}
+    const order=V.map((_,i)=>i).sort((u,v)=>c.depths[V[v]]-c.depths[V[u]]||u-v);
+    for(const i of order){
+      kids[i].sort((a,b)=>sectors[b]-sectors[a]||c.rank(V[a],V[b]));
+      // Angular demand includes subtree size and typographic width, while
+      // central importance still does not depend on the painted box area.
+      const v=ns[V[i]];sectors[i]=Math.max(1,Math.sqrt(v.width*v.height)/96,Math.pow(kids[i].reduce((s,k)=>s+sectors[k],0),.94));
+    }
+    const links=c.edges.filter(e=>e.u!==e.v).map(e=>[local.get(e.u),local.get(e.v)]),
+      typical=V.map(k=>ns[k].fontSize).sort((a,b)=>a-b)[N>>1],gap=clip(2.55*typical,47,90)+2*extraClear,
+      diam=V.map(k=>Math.hypot(ns[k].width,ns[k].height)).sort((a,b)=>a-b)[N>>1],pitch=Math.max(36,diam*.73+gap);
+    const tree=c.edges.length===N-1,fields=[];
+    // Near-linear broad-phase work for large graphs; budget per candidate is
+    // bounded independently, so a dense layout cannot starve final routing.
+    const trials=N<=75?[0,1]:[0];
+    for(const trial of trials){
+      let effort=0;const charge=k=>{effort+=k;if(effort>Math.min(580000,N<=75?250000:580000)||tick.remaining()<90000)return false;tick(k);return true;};
+      const seed=Array(N),phi=trial?-.71:-Math.PI/2;
+      function sector(i,start,span){
+        const angle=start+span/2,d=c.depths[V[i]],r=d*pitch;
+        seed[i]=i===H?[0,0]:[Math.cos(angle)*r,Math.sin(angle)*r];
+        const K=kids[i],sum=K.reduce((s,x)=>s+sectors[x],0);let used=0;
+        for(const k of K){const s=span*sectors[k]/sum;sector(k,start+used,s);used+=s;}
+      }
+      sector(H,phi,Math.PI*2);
+      const p=seed.map(q=>q.slice()),vel=V.map(()=>[0,0]),iterations=N>130?46:67;
+      let clipped=false;
+      for(let pass=0;pass<iterations;pass++){
+        const f=V.map(()=>[0,0]),idx=new Index(),boxes=V.map((k,i)=>at(ns[k],p[i][0]-ns[k].width/2,p[i][1]-ns[k].height/2));
+        for(let i=0;i<N;i++){const box=boxes[i];idx.insert(i,bounds(box,gap*.68));}
+        let steps=N+links.length,phase=pass/(iterations-1);
+        for(let i=0;i<N;i++){
+          const a=ns[V[i]],b=boxes[i],reach=gap*(trial?.84:.70);
+          for(const j of idx.query(bounds(b,reach))){
+            if(j<=i)continue;steps++;const q=boxes[j],other=ns[V[j]],dx=p[j][0]-p[i][0],dy=p[j][1]-p[i][1],
+              bx=(a.width+other.width)/2+reach-Math.abs(dx),by=(a.height+other.height)/2+reach-Math.abs(dy);
+            if(bx<=0||by<=0)continue;
+            const axis=bx<by?0:1,delta=axis?dy:dx,sign=delta>0?1:delta<0?-1:((i+j+axis)%2?1:-1),
+              force=Math.min(pitch,(axis?by:bx)*(.48+phase*.28))*sign;
+            f[i][axis]-=force;f[j][axis]+=force;
+          }
+        }
+        for(const [i,j] of links){
+          let dx=p[j][0]-p[i][0],dy=p[j][1]-p[i][1],r=Math.hypot(dx,dy);
+          if(r<.001){dx=(j>i?1:-1);dy=(i+j)%2?.3:-.3;r=Math.hypot(dx,dy);}
+          const ux=dx/r,uy=dy/r,a=ns[V[i]],b=ns[V[j]],
+            radial=n=>1/Math.max(Math.abs(ux)*2/n.width,Math.abs(uy)*2/n.height),
+            rest=radial(a)+radial(b)+gap*(1+.14*Math.log2(1+Math.max(a.adj.size,b.adj.size))),
+            force=clip((r-rest)*.24,-pitch*.7,pitch);
+          f[i][0]+=ux*force;f[i][1]+=uy*force;f[j][0]-=ux*force;f[j][1]-=uy*force;
+        }
+        if(!charge(steps)){clipped=true;break;}
+        const stepCap=pitch*(.15*(1-phase)+.023),pull=tree?.052:.019;
+        for(let i=0;i<N;i++)if(i!==H){
+          // Preserve a weak topological compass; no force is derived from
+          // the user's old non-hub coordinates, preserving replay stability.
+          for(let d=0;d<2;d++)vel[i][d]=.57*vel[i][d]+(f[i][d]+(seed[i][d]-p[i][d])*pull)/(mass[i]+.15*Math.abs(ns[V[i]].degree));
+          const v=vel[i],s=Math.min(1,stepCap/(Math.hypot(...v)||1));p[i][0]+=v[0]*s;p[i][1]+=v[1]*s;
+        }
+      }
+      if(!clipped)fields.push(new Map(V.map((k,i)=>[k,p[i]])));
+    }
+    return fields;
+  }
+
   function candidateCost(c,ns,p,walls,idx,tick) {
     // Deterministic stratified estimates for comparing large maps rather than
     // O(E²V) work on every orientation. Full route checks happen after selection.
@@ -346,7 +420,7 @@
     if(!tree)return null;
     const {hub,members}=c, kids=new Map(members.map(k=>[k,[]]));
     for(const k of members)if(k!==hub)kids.get(T.parent[k]).push(k);
-    if(members.length>=25&&members.every(k=>ns[k].adj.size<=2)){
+    if(members.length>=10&&members.every(k=>ns[k].adj.size<=2)){
       // Fold a long unbranched concept chain into reading rows instead of a
       // 50-screen-long strip. Directional arrowheads still follow each original
       // edge. The row turns join the same outside column with zero crossings.
@@ -359,7 +433,7 @@
         const cols=new Float64Array(count),rows=new Float64Array(Math.ceil(order.length/count)),cells=[];
         order.forEach((k,i)=>{const r=Math.floor(i/count),col=r%2?count-1-i%count:i%count;
           cells.push([col,r]);cols[col]=Math.max(cols[col],ns[k].width);rows[r]=Math.max(rows[r],ns[k].height);});
-        const mid=arr=>{let s=0;return arr.map((w,i)=>{const v=s+w/2;s+=w+35+2*extraClear;return v;});},X=mid(cols),Y=mid(rows),centers=new Map(),channels=[];
+        const mid=arr=>{let s=0;return arr.map((w,i)=>{const v=s+w/2;s+=w+47+2*extraClear;return v;});},X=mid(cols),Y=mid(rows),centers=new Map(),channels=[];
         order.forEach((k,i)=>{const [a,b]=cells[i];centers.set(k,[X[a],Y[b]]);if(i){
           const [x,y]=cells[i-1],side=b!==y?1:a>x?0:2;channels.push({u:order[i-1],v:k,side,lane:0});}});
         const base=centers.get(hub);for(const [k,v] of centers)centers.set(k,[v[0]-base[0],v[1]-base[1]]);result.push({centers,channels});
@@ -396,7 +470,7 @@
       return plans;
     }
     const typical=members.map(k=>ns[k].fontSize).sort((a,b)=>a-b)[members.length>>1],
-      gutter=clip(typical*2.1,38,82)+2*extraClear,gap=clip(typical*1.05,19,46)+2*extraClear,choices=new Map();
+      gutter=clip(typical*3.15,61,112)+2*extraClear,gap=clip(typical*1.72,32,68)+2*extraClear,choices=new Map();
     function choose(raw,cap){
       raw.sort((a,b)=>a.w-b.w||a.h-b.h||a.wire-b.wire);
       const frontier=[];let h=Infinity;for(const o of raw){if(o.h<h-.001){frontier.push(o);h=o.h;}}
@@ -470,9 +544,9 @@
     }
     return result;
   }
-  function placeGraph(ns,comps,obs,tick){
+  function placeGraph(ns,comps,obs,tick,packSelected=false){
     const walls=new Index(),p=ns.map(n=>at(n,n.x,n.y)),skipped=ns.filter(n=>!n.degree).length;
-    const fixed=[...obs,...p.filter((r,i)=>ns[i].locked||!ns[i].degree)];
+    const fixed=[...obs,...p.filter((r,i)=>ns[i].locked||!ns[i].degree&&!packSelected)];
     for(const a of fixed)walls.insert(a,bounds(a));
     const stats=[],channelMap=new Map();
     for(const c of comps){
@@ -480,7 +554,7 @@
         hCenter=[pos[0]+hub.width/2,pos[1]+hub.height/2];
       const topo=topology(c,ns);
       const order=c.members.filter(k=>!ns[k].locked&&k!==c.hub).sort((a,b)=>c.depths[a]-c.depths[b]||c.rank(a,b));
-      let best=null,bestCost=Infinity,bestChannels=null;const finalists=new Map();
+      let best=null,bestCost=Infinity,bestChannels=null,bestKind=null;const finalists=new Map();
       function offer(centerOf,channels,bias,kind){
         const q=p.slice(),local=new Index();q[c.hub]=at(hub,...pos);if(!hub.locked)local.insert(q[c.hub],bounds(q[c.hub]));
         for(const k of order){
@@ -489,9 +563,9 @@
         }
         const rough=candidateCost(c,ns,q,walls,local,tick);
         let score=rough.base+rough.movement+bias;
-        if(kind&&c.members.length<=72&&c.edges.length<=132){
+        if(kind&&(channels||c.members.length<=72&&c.edges.length<=132||c.edges.length===c.members.length-1)){
           if(!finalists.has(kind))finalists.set(kind,[]);
-          finalists.get(kind).push({q,base:rough.base+bias,movement:rough.movement});
+          finalists.get(kind).push({q,kind,channels,base:rough.base+bias,movement:rough.movement});
         }
         if(channels){
           let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,density=0;
@@ -499,40 +573,66 @@
           const sx=maxX-minX,sy=maxY-minY;
           score+=97*Math.abs(Math.log2(sx/sy/1.45))+20*Math.sqrt(sx*sy/density);
         }
-        if(score<bestCost-1e-7){bestCost=score;best=q;bestChannels=channels;}
+        if(score<bestCost-1e-7){bestCost=score;best=q;bestChannels=channels;bestKind=kind||"terraces";}
       }
       const plans=treeFloorplans(c,ns,topo);
       if(plans){
         for(const z of plans)for(const sx of [1,-1])for(const sy of [1,-1]){
           const flipped=z.channels.map(q=>({...q,side:q.side%2?(sy>0?q.side:(q.side+2)%4):(sx>0?q.side:(q.side+2)%4),lane:q.lane*(q.side%2?sx:sy)}));
-          offer(k=>{const a=z.centers.get(k);return [a[0]*sx,a[1]*sy];},flipped,0);
+          offer(k=>{const a=z.centers.get(k);return [a[0]*sx,a[1]*sy];},flipped,0,"terraces");
         }
       }else for(const vertical of (c.members.length<=190?[false,true]:[false])){
         const grid=coordinates(c,topo,ns,vertical);
         for(const alongSign of [1,-1])for(const crossSign of [1,-1]){
           offer(k=>{const u=grid.along[k]*alongSign,v=grid.across[k]*crossSign;return vertical?[v,u]:[u,v];},null,vertical?9:0,vertical?"layer-y":"layer-x");}
       }
-      if(!plans)for(const [trial,m] of stressLayouts(c,ns,tick).entries())for(const sx of [1,-1])for(const sy of [1,-1]){
-        offer(k=>{const [x,y]=m.get(k);return [sx*x,sy*y];},null,0,"stress"+trial);
+      // Compare deterministic collision/mass fields with topological terraces
+      // and stress layouts using route geometry, not a scatterplot aesthetic.
+      const force=compassFields(c,ns,topo,tick);
+      for(const [trial,m] of force.entries())for(const sx of [1,-1])for(const sy of [1,-1]){
+        offer(k=>{const [x,y]=m.get(k);return [sx*x,sy*y];},null,0,"compass"+trial);
+      }
+      if(!plans)for(const [trial,m] of stressLayouts(c,ns,tick).entries())for(const expansion of (c.edges.length>=c.members.length*1.24&&c.members.length<=72?[1,1.23]:[1]))for(const sx of [1,-1])for(const sy of [1,-1]){
+        offer(k=>{const [x,y]=m.get(k);return [sx*x*expansion,sy*y*expansion];},null,0,"stress"+trial+"-"+expansion);
       }
       if(finalists.size&&tick.remaining()>50000){
         // Estimate with centerlines then test actual routed candidates. Choose
         // finalists ONLY from structural scores (never based on input node
         // motion), so choosing a finalist cannot change the field next click.
-        const eligible=[...finalists.values()].sort((a,b)=>Math.min(...a.map(q=>q.base))-Math.min(...b.map(q=>q.base))).slice(0,c.members.length<14?5:4);
-        const ids=new Set(c.members.map(k=>ns[k].id)),outside=walls.all.map(e=>e.item).filter(r=>!ids.has(r.id)),perTry=Math.min(110000,Math.floor(tick.remaining()*.4/(eligible.length*4)));
+        const isTree=!!plans,small=c.members.length<=72,orders=[...finalists.values()].map(group=>
+          group.sort((a,b)=>a.base-b.base)).sort((a,b)=>a[0].base-b[0].base);
+        const groups=orders.slice(0,isTree?4:14),limit=isTree?(small?7:3):2;
+        const ids=new Set(c.members.map(k=>ns[k].id)),outside=walls.all.map(e=>e.item).filter(r=>!ids.has(r.id)),
+          allowance=Math.min(2800000,Math.floor(tick.remaining()*.52)),perTry=Math.min(isTree?700000:185000,Math.floor(allowance/(groups.length*limit)));
         let bestExact=Infinity;
-        for(const group of eligible)for(const f of group){
+        for(const group of groups)for(const f of group.slice(0,limit)){
           let effort=0;const probe=n=>{if((effort+=n)>perTry)fail("probe-limit");tick(n);};
-          let rr;try{rr=routeGraph(ns,c.edges,f.q,[],probe,new Map(),false,[...outside,...c.members.map(k=>f.q[k])]).stats;}
+          const ch=new Map((f.channels||[]).map(q=>[Math.min(q.u,q.v)+":"+Math.max(q.u,q.v),q]));
+          let rr;try{rr=routeGraph(ns,c.edges,f.q,[],probe,ch,false,[...outside,...c.members.map(k=>f.q[k])]).stats;}
           catch(e){if(["no-clear-route","probe-limit"].includes(e.organizeReason))continue;throw e;}
-          const actual=(rr.lineLength+215*rr.crossings+1.6*rr.overlapLength+13*rr.bends)/c.edges.length+f.movement;
-          if(actual<bestExact-1e-7){bestExact=actual;best=f.q;}
+          const xs=c.members.map(k=>f.q[k]),w=Math.max(...xs.map(n=>n.x+n.width))-Math.min(...xs.map(n=>n.x)),
+            h=Math.max(...xs.map(n=>n.y+n.height))-Math.min(...xs.map(n=>n.y)),area=xs.reduce((s,n)=>s+n.width*n.height,0);
+          const space=(isTree?13:7)*Math.sqrt(w*h/Math.max(1,area))+82*Math.max(0,Math.abs(Math.log(w/h))-.85);
+          const crossing=isTree?(rr.crossings?1e6+rr.crossings*1000:0):0,shared=isTree&&rr.overlapLength>.1?40000+rr.overlapLength:0;
+          const actual=crossing+shared+(rr.lineLength*.53+455*rr.crossings+4.2*rr.overlapLength+90*rr.bends)/c.edges.length+space+f.movement;
+          if(actual<bestExact-1e-7){bestExact=actual;best=f.q;bestChannels=f.channels;bestKind=f.kind;}
         }
       }
       if(bestChannels)for(const ch of bestChannels)channelMap.set(Math.min(ch.u,ch.v)+":"+Math.max(ch.u,ch.v),ch);
       for(const k of c.members){p[k]=best[k];if(!ns[k].locked)walls.insert(p[k],bounds(p[k]));}
-      stats.push({size:c.members.length,hub:hub.id,hubMoved:Math.hypot(hub.x-p[c.hub].x,hub.y-p[c.hub].y)>EPS});
+      stats.push({size:c.members.length,solver:bestKind,hub:hub.id,hubMoved:Math.hypot(hub.x-p[c.hub].x,hub.y-p[c.hub].y)>EPS});
+    }
+    if(packSelected){
+      const loose=ns.filter(n=>!n.locked&&!n.degree).sort((a,b)=>b.fontSize-a.fontSize||a.i-b.i);
+      if(loose.length){
+        // Sort by actual text emphasis then stable ID. A fixed leader, not the
+        // previous bounding-box midpoint, makes the grid a true fixed point.
+        const root=loose[0],xy=freeLocation(root,[root.x,root.y],walls,null,tick),
+          cols=Math.ceil(Math.sqrt(loose.length)),w=Array(cols).fill(0),h=Array(Math.ceil(loose.length/cols)).fill(0);
+        loose.forEach((n,i)=>{w[i%cols]=Math.max(w[i%cols],n.width);h[Math.floor(i/cols)]=Math.max(h[Math.floor(i/cols)],n.height);});
+        const offsets=(size,start)=>{let x=start;return size.map(z=>{const a=x;x+=z+NODE_GAP+10;return a;});},X=offsets(w,xy[0]),Y=offsets(h,xy[1]);
+        loose.forEach((n,i)=>{const v=freeLocation(n,[X[i%cols],Y[Math.floor(i/cols)]],walls,null,tick);p[n.i]=at(n,...v);walls.insert(p[n.i],bounds(p[n.i]));});
+      }
     }
     return {p,stats,skipped,channelMap};
   }
@@ -614,7 +714,7 @@
           length+=dist(a,b);
         }
         const bends=path.length-2,lead=bends?Math.max(0,24-dist(path[0],path[1]))+Math.max(0,24-dist(path.at(-2),path.at(-1))):0;
-        const score=length+23*bends+130*ix+1.4*over+3.2*lead;
+        const score=length+68*bends+168*ix+2.3*over+3.2*lead;
         if(!bestGeom||hits<bestGeom.hits||(hits===bestGeom.hits&&score<bestScore-1e-6)){
           best=path;bestScore=score;bestGeom={hits,ix,over,length,bends};
         }
@@ -639,6 +739,26 @@
           const sa=e.startPort?fromPort(source,e.startPort):sCtr,ta=e.endPort?fromPort(target,e.endPort):tCtr;
           measure([e.startPort?sa:outline(source,ta[0]-sCtr[0],ta[1]-sCtr[1]),e.endPort?ta:outline(target,sa[0]-tCtr[0],sa[1]-tCtr[1])]);
         }else measure([sidePort(source,facing,e.slots[0][facing],e.startPort),sidePort(target,opposite(facing),e.slots[1][opposite(facing)],e.endPort)]);
+      }
+      if(!self&&!clearFan&&(!bestGeom||bestGeom.hits||bestGeom.ix||bestGeom.over>.01)){
+        // A wide label has many possible legal straight connections. Try
+        // sliding its port before inventing a corner. Existing inside ports
+        // are immutable. Distinct parallel edges cannot share an identical ray.
+        for(const l of [0,-.42,.42])for(const r of [0,-.42,.42]){
+          const v=sidePort(source,facing,clip(e.slots[0][facing]+l*.7,-.65,.65),e.startPort);
+          const w=sidePort(target,opposite(facing),clip(e.slots[1][opposite(facing)]+r*.7,-.65,.65),e.endPort);
+          measure([v,w]);
+          if(!bestGeom.hits&&!bestGeom.ix&&bestGeom.over<.01)break;
+        }
+        if(e.bundle===1&&bestGeom.hits&&edges.length<=210){
+          // Short visibility detours: try one corner of a blocking box before
+          // falling back to a multi-elbow orthogonal corridor.
+          const blocked=blocks.query(pointBounds(sCtr,tCtr,CLEAR)).filter(b=>b!==source&&b!==target&&crossesBox(sCtr,tCtr,b,CLEAR));
+          for(const q of blocked.slice(0,4))for(const x of [q.x-CLEAR-6,q.x+q.width+CLEAR+6])for(const y of [q.y-CLEAR-6,q.y+q.height+CLEAR+6]){
+            const v=e.startPort?fromPort(source,e.startPort):outline(source,x-sCtr[0],y-sCtr[1]),w=e.endPort?fromPort(target,e.endPort):outline(target,x-tCtr[0],y-tCtr[1]);
+            measure([v,[x,y],w]);
+          }
+        }
       }
       if(!clearFan&&(self||!bestGeom||bestGeom.hits||bestGeom.ix||bestGeom.over>.01)){
         const opts=self?[[0,0],[1,1],[2,2],[3,3],[0,3],[1,0],[2,1],[3,2],[0,1],[2,3]]:
@@ -728,11 +848,11 @@
   function layoutMindmap(input){
     let work=0;const tick=n=>{if(n>LIMITS.work-work){work=LIMITS.work;fail("work-limit");}work+=n;};tick.remaining=()=>LIMITS.work-work;
     try{
-      const {ns,edges,obstacles}=parse(input),cs=analyze(ns,edges),{p,stats,skipped,channelMap}=placeGraph(ns,cs,obstacles,tick);
+      const {ns,edges,obstacles}=parse(input),cs=analyze(ns,edges),{p,stats,skipped,channelMap}=placeGraph(ns,cs,obstacles,tick,input.packSelected===true);
       for(const b of p)if(!validRect(b))fail("outside-scene");
       let result=routeGraph(ns,edges,p,obstacles,tick,channelMap);
       if(edges.length<=155&&result.stats.crossings>=4&&work<LIMITS.work*.72){
-        const quality=r=>r.lineLength+195*r.crossings+1.6*r.overlapLength+14*r.bends;
+        const quality=r=>r.lineLength+230*r.crossings+2*r.overlapLength+62*r.bends;
         try{const alt=routeGraph(ns,edges,p,obstacles,tick,channelMap,true);if(quality(alt.stats)<quality(result.stats)-EPS)result=alt;}
         catch(e){if(!["no-clear-route","work-limit"].includes(e.organizeReason))throw e;}
       }

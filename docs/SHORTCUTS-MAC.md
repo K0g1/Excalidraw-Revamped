@@ -16,6 +16,10 @@ The defaults use **Command (⌘)** and **Option (⌥)**. They do not substitute 
 
 4. To connect two existing shapes, focus the first and press `Option + M`. Focus and mark the second the same way, then press `Option + K`. The arrow points from the first mark to the second.
 
+5. To connect a chain with the mouse, use the Selection tool. Click (or Shift-click) the first shape, then Shift-click each next shape in order. Press `Option + K`: selecting A, C, B makes A → C → B. A single Undo removes the newly added arrows. The shapes stay selected. Repeating the shortcut skips arrows that already point the same way.
+
+Shift-click a selected shape to remove it; Shift-click it again to put it last. A marquee or Select All has no click order. Click one shape to start fresh. Keyboard marks still take precedence and connect the last two marks as before.
+
 The dashed outline is keyboard focus. Marks are a separate, ordered selection. In select mode (`Option + Shift + M`), navigation adds each target to the marks. Leave text fields and dialogs before using canvas shortcuts; their own keyboard controls take precedence.
 
 ## Canvas shortcuts
@@ -34,7 +38,7 @@ The dashed outline is keyboard focus. Marks are a separate, ordered selection. I
 | Add a connected shape on the left | `Command + ←` |
 | Mark or unmark the focused element | `Option + M` |
 | Add elements to the selection while navigating | `Option + Shift + M` |
-| Connect marked elements in order | `Option + K` |
+| Connect marks or Shift-clicked shapes | `Option + K` |
 | Delete the focused element | `Option + Delete` |
 | Enlarge shape and text | `Option + E` |
 | Shrink shape and text | `Option + C` |
@@ -165,6 +169,7 @@ The library manager can rename or remove a saved component without deleting copi
 | Focus other pane | `Option + Shift + P` |
 | Refresh files | Unassigned |
 | Review save status | Unassigned |
+| Export drawing as PNG, SVG or PDF | Unassigned |
 
 **In the file tree:** Up/Down, Home/End and Page Up/Page Down navigate. Right Arrow expands a folder or moves into it; Left Arrow collapses it or moves to its parent. `Return` opens the current board or toggles a folder. Space toggles selection; Shift plus a navigation key extends a range, and `Command + A` selects the listed items. Use `Shift + F10` (use Fn or Globe if needed) for file and tab context menus. `Forward Delete` or `Delete` opens the move-to-Trash confirmation in the file tree. On Apple keyboards, Delete alone works there because the tree accepts backspace as well.
 

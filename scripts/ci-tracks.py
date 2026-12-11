@@ -3,10 +3,10 @@
 import json,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tests'/'acceptance'))
-from tracks import TRACKS,FIT_TRACKS,PDF_TRACKS,MAP_TRACKS
-PREFERRED=['map-interaction','map-upgrade-v01','map-upgrade-v02','pdf-capture','pdf-files','pdf-upgrade','fit-upgrade','fit-geometry','fit-updates','conflict','organize','workspaces','components','split','rich','permission','lifecycle','basic','tabs','performance']
+from tracks import TRACKS,FIT_TRACKS,PDF_TRACKS,MAP_TRACKS,V04_TRACKS
+PREFERRED=['v04-workspace','v04-canvas','v04-presentation','v04-upgrade','map-interaction','map-upgrade-v01','map-upgrade-v02','pdf-capture','pdf-files','pdf-upgrade','fit-upgrade','fit-geometry','fit-updates','conflict','organize','workspaces','components','split','rich','permission','lifecycle','basic','tabs','performance']
 def select(branch):
-    if set(PREFERRED)!=set(TRACKS)|set(FIT_TRACKS)|set(PDF_TRACKS)|set(MAP_TRACKS)|{'components'}:raise ValueError('track inventory differs from matrix')
+    if set(PREFERRED)!=set(TRACKS)|set(FIT_TRACKS)|set(PDF_TRACKS)|set(MAP_TRACKS)|set(V04_TRACKS)|{'components'}:raise ValueError('track inventory differs from matrix')
     if branch.startswith('proof/'):
         names=branch.removeprefix('proof/').split('+')
         if len(names)!=len(set(names)) or not all(n in PREFERRED for n in names):raise ValueError('unknown proof track')

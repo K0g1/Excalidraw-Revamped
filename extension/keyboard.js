@@ -37,7 +37,7 @@
   ].forEach(([i,l,k])=>def(i,l,'Navigation',k));
   [
     ['mark.toggle','Mark or unmark the focused element','Alt+M'],['mark.mode','Add elements to the selection while navigating','Alt+Shift+M'],
-    ['connect','Connect marked elements in order','Alt+K'],['remove','Delete the focused element','Alt+Backspace'],
+    ['connect','Connect marks or Shift-clicked shapes','Alt+K'],['remove','Delete the focused element','Alt+Backspace'],
     ['scaleUp','Enlarge shape and text','Alt+E'],['scaleDown','Shrink shape and text','Alt+C'],
     // Preserve these v0.1 command IDs: older explicit remaps must still resize the shape only.
     ['grow','Enlarge shape only','Alt+]'],['shrink','Shrink shape only','Alt+['],
@@ -320,14 +320,14 @@
   function closeType(){if(typeBadge)typeBadge.remove();typeBadge=null;}
   function typeName(e){return e.type==='arrow'?(e.elbowed?'Elbow arrow':e.roundness?'Curved arrow':'Straight arrow'):e.type[0].toUpperCase()+e.type.slice(1);}
   function showType(e,v){if(!doc()?.body)return;
-    if(!typeBadge){typeBadge=doc().createElement('div');typeBadge.setAttribute('role','status');typeBadge.style.cssText='position:fixed;z-index:25;pointer-events:none;border-radius:6px;padding:3px 9px;font:12px/1.5 system-ui;background:var(--color-primary,#625ccd);color:#fff;';doc().body.append(typeBadge);}
+    if(!typeBadge){typeBadge=doc().createElement('div');typeBadge.setAttribute('role','status');typeBadge.style.cssText='position:fixed;z-index:25;pointer-events:none;border-radius:6px;padding:3px 9px;font:12px/1.5 system-ui;background:var(--exr-ui-accent,var(--color-primary,#625ccd));color:var(--exr-ui-onbrand,#fff);';doc().body.append(typeBadge);}
     typeBadge.dataset.exrShape=e.id;typeBadge.textContent=typeName(e);const b=bounds(e),z=v.zoom||1;
     typeBadge.style.left=Math.min((W.innerWidth||v.width||900)-120,Math.max(v.offsetLeft||0,(b.x+(v.scrollX||0))*z+(v.offsetLeft||0)))+'px';
     typeBadge.style.top=Math.max(v.offsetTop||0,(b.y+(v.scrollY||0))*z+(v.offsetTop||0)-30)+'px';
   }
   function drawRing(p) {
     const s=state(p),v=s.view,b=s.box;if(!v||!b||!doc()?.body||p!==pane())return;
-    if(!ring){ring=doc().createElement('div');ring.setAttribute('aria-hidden','true');ring.dataset.exrKeyboardFocus='';ring.style.cssText='position:fixed;pointer-events:none;z-index:24;border:2px dashed var(--color-primary,#6965db);box-sizing:border-box;border-radius:5px;transform-origin:center;';doc().body.append(ring);}
+    if(!ring){ring=doc().createElement('div');ring.setAttribute('aria-hidden','true');ring.dataset.exrKeyboardFocus='';ring.style.cssText='position:fixed;pointer-events:none;z-index:24;border:2px dashed var(--exr-ui-accent,var(--color-primary,#6965db));box-sizing:border-box;border-radius:5px;transform-origin:center;';doc().body.append(ring);}
     const z=viewData(v).zoom,ox=finite(v.offsetLeft,0),oy=finite(v.offsetTop,0),x=ox+(b.x+finite(v.scrollX,0))*z,y=oy+(b.y+finite(v.scrollY,0))*z,w=Math.max(8,b.width*z+8),h=Math.max(8,b.height*z+8);
     ring.hidden=x+w<ox||y+h<oy||x>ox+(v.width||W.innerWidth)||y>oy+(v.height||W.innerHeight);
     if(!ring.hidden)Object.assign(ring.style,{left:(x-4)+'px',top:(y-4)+'px',width:w+'px',height:h+'px',transform:'rotate('+(b.angle||0)+'rad)'});
@@ -376,10 +376,13 @@
     const gx=lx+gap*dx/dist,gy=ly+gap*dy/dist;
     return {x:cx+gx*cos-gy*sin,y:cy+gx*sin+gy*cos,fixedPoint:[0.5+lx/(2*w),0.5+ly/(2*h)]};
   }
-  function connect(a,b,v={}){
+  function arrowBetween(a,b,v={}){
     const pa=endpoint(a,b),pb=endpoint(b,a),dx=pb.x-pa.x,dy=pb.y-pa.y;
-    const link={...make('arrow',pa.x,pa.y,Math.abs(dx),Math.abs(dy),{},v),points:[[0,0],[dx,dy]],startArrowhead:null,endArrowhead:'arrow',elbowed:false,
+    return {...make('arrow',pa.x,pa.y,Math.abs(dx),Math.abs(dy),{},v),points:[[0,0],[dx,dy]],startArrowhead:null,endArrowhead:'arrow',elbowed:false,
       startBinding:{elementId:a.id,mode:'orbit',fixedPoint:pa.fixedPoint,focus:0,gap:4},endBinding:{elementId:b.id,mode:'orbit',fixedPoint:pb.fixedPoint,focus:0,gap:4}};
+  }
+  function connect(a,b,v={}){
+    const link=arrowBetween(a,b,v);
     const attach=e=>({...e,boundElements:[...(e.boundElements||[]).filter(x=>x.id!==link.id),{type:'arrow',id:link.id}]});
     return [attach(a),attach(b),link];
   }
@@ -516,7 +519,7 @@
       if(profileState!=='ready'){notice(profileNotice());return false;}
       // Selection scopes the command. An old navigation ring is not a native
       // selection and must not silently replace the promised whole-board scope.
-      const ids=s.marks.length?[...s.marks]:selection(v);
+      const ids=selection(v);
       notice('Organizing the mind map…');
       const prep=await cmd(p,{type:'prepareOrganize',ids,settings:{paddingEm:settings.fitPaddingEm,maxWidthEm:settings.fitMaxWidthEm,aspectRatio:settings.fitAspectRatio}});
       if(prep?.empty){notice(prep.message);return false;}
@@ -583,8 +586,19 @@
       await cmd(p,{type:'select',ids:[...s.marks]});return true;
     }
     if(id==='connect'){
+      // Explicit Alt+M marks keep their original last-pair semantics. A native
+      // click chain is proven inside its own editor, not inferred from z-order.
+      if(!s.marks.length&&v.clickChain){
+        const chosen=v.clickChain.ids.map(k=>by.get(k));
+        if(chosen.some(e=>!bindable(e)||e.locked)){notice('Shift-click unlocked shapes or standalone text, one at a time.');return false;}
+        const nodes=chosen.map(e=>[e.id,e.type,e.x,e.y,e.width,e.height,e.angle||0]);
+        const arrows=chosen.slice(1).map((e,i)=>arrowBetween(chosen[i],e,v));
+        const result=await cmd(p,{type:'connectSelection',serial:v.clickChain.serial,nodes,arrows});
+        if(!Number.isInteger(result?.created))throw Error('The editor could not confirm the connections.');
+        notice(result.created?`Added ${result.created} arrow${result.created===1?'':'s'}.`:'These shapes are already connected in that order.');return true;
+      }
       const pair=(s.marks.length>=2?s.marks.slice(-2):[s.previous,current?.id]).map(x=>by.get(x));
-      if(pair.some(x=>!bindable(x))||pair[0].id===pair[1].id){notice('Mark two different shapes with '+display(byId.get('mark.toggle').binding)+'.');return false;}
+      if(pair.some(x=>!bindable(x))||pair[0].id===pair[1].id){notice('Shift-click shapes in order, or mark two with '+display(byId.get('mark.toggle').binding)+'.');return false;}
       const changes=connect(...pair,v);s.marks=[];const a=changes.at(-1);
       await cmd(p,{type:'patch',elements:changes,selectedIds:[a.id]});return focus(p,a);
     }
@@ -671,7 +685,7 @@
       const before=d.activeElement,host=d.createElement('div');host.setAttribute('data-exr-key-dialog','');
       const shadow=host.attachShadow({mode:'closed'}),style=d.createElement('style');
       const dark=doc().querySelector('.theme--dark,.excalidraw.theme--dark,[data-theme="dark"]');
-      style.textContent=':host{position:fixed;inset:0;display:grid;place-items:center;z-index:2147483638;background:#15151a66;font:14px/1.45 system-ui;color:'+(dark?'#f1f0f5':'#1b1b1f')+'}section{box-sizing:border-box;width:min(420px,calc(100vw - 32px));max-height:min(70vh,600px);padding:18px;border:1px solid '+(dark?'#43434a':'#d7d7df')+';border-radius:14px;background:'+(dark?'#25252b':'#fff')+';box-shadow:0 12px 40px #0003}h2{font-size:16px;margin:0 0 12px}input,button{font:inherit;color:inherit}input{box-sizing:border-box;width:100%;background:transparent;border:1px solid #9998;padding:8px;border-radius:7px}ul{max-height:36vh;overflow:auto;padding:0;list-style:none}li button{width:100%;text-align:left;background:none;border:none;border-radius:6px;padding:7px}li button[aria-selected=true],button:focus-visible,input:focus-visible{outline:2px solid #8580e8}footer{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}footer button{border:0;border-radius:7px;padding:6px 12px;background:#7772}footer button:last-child:not(:first-child){background:#625ccd;color:white}';
+      style.textContent=':host{position:fixed;inset:0;display:grid;place-items:center;z-index:2147483638;background:#15151a66;font:14px/1.45 system-ui;color:'+(dark?'#f1f0f5':'#1b1b1f')+'}section{box-sizing:border-box;width:min(420px,calc(100vw - 32px));max-height:min(70vh,600px);padding:18px;border:1px solid '+(dark?'#43434a':'#d7d7df')+';border-radius:14px;background:'+(dark?'#25252b':'#fff')+';box-shadow:0 12px 40px #0003}h2{font-size:16px;margin:0 0 12px}input,button{font:inherit;color:inherit}input{box-sizing:border-box;width:100%;background:transparent;border:1px solid #9998;padding:8px;border-radius:7px}ul{max-height:36vh;overflow:auto;padding:0;list-style:none}li button{width:100%;text-align:left;background:none;border:none;border-radius:6px;padding:7px}li button[aria-selected=true],button:focus-visible,input:focus-visible{outline:2px solid var(--exr-ui-accent,#8580e8)}footer{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}footer button{border:0;border-radius:7px;padding:6px 12px;background:#7772}footer button:last-child:not(:first-child){background:var(--exr-ui-accent,#625ccd);color:var(--exr-ui-onbrand,white)}';
       const el=(tag,t)=>{const x=d.createElement(tag);if(t)x.textContent=t;return x;};
       const section=el('section');section.setAttribute('role','dialog');section.setAttribute('aria-modal','true');section.setAttribute('aria-label',title);
       const h=el('h2',title),input=el('input'),ul=el('ul'),footer=el('footer'),cancelBtn=el('button','Cancel');input.type='text';input.placeholder=placeholder;input.setAttribute('aria-label',placeholder);

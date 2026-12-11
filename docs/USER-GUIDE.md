@@ -29,11 +29,29 @@ In this version, **Settings → Extension updates** helps you compare a publishe
 
 The included [Field notes sample](examples/field-notes.excalidraw) is a disposable board with two shapes, labels, and an arrow. Download it into your test folder if you'd rather start with something to navigate.
 
+To download PNG, SVG or PDF, click **Export drawing** in the toolbar. See [Drawing export settings](DRAWING-EXPORTS.md) for resolution, backgrounds and print options.
+
+## Choose interface colors
+
+In **Settings → Appearance**, select a palette or enter a [custom accent](APPEARANCE.md). The drawing and its exports keep their own colors.
+
 ## Find your way around
 
 The sidebar is the file explorer for the current local folder. If it is collapsed, use **Workspace** to bring it back. Opening a board shows it in a tab. Open another board for a split rather than trying to edit the same file on both sides: keeping two write targets for one file would invite conflicts.
 
 Use the [Windows shortcuts](SHORTCUTS-WINDOWS.md) or [Mac shortcuts](SHORTCUTS-MAC.md) for Revamped’s actual defaults. The location of keyboard focus matters. If you are typing into an element, a search field, or a rename dialog, ordinary typing belongs there, not to a board command. Exit text entry before trying a spatial command.
+
+### Resume the last file
+
+Reload a tab to reopen its whiteboard and save subsequent edits back to the same file. Switch board tabs to see the explorer follow the active board. Split panes keep their own file targets. A new browser tab opens the last active workspace board. If Chrome asks for permission again, click **Reconnect folder**. Once Chrome grants access, the extension resumes the pending file.
+
+If the site's last canvas or an unsaved draft differs from the workspace file, the extension keeps a private snapshot before reopening the disk version. Choose **Workspace options → Recover a previous canvas** to save a snapshot as a separate whiteboard. If a snapshot cannot be verified, the original drawing stays on screen. If the file has been moved outside the extension, pick its new location in the explorer. A missing file is never recreated automatically.
+
+### Rename files and folders
+
+Right-click the item in **Files** and choose **Rename** at the top of the menu. The editable name initially excludes the suffix. Leaving the suffix off keeps it. Folder renames preserve nested whiteboards, PDFs, other files, and hidden files. When you rename an open whiteboard or its parent folder, subsequent edits in that tab save to the new path. Other open browser tabs protect their old revision and may need to reopen the renamed board.
+
+Chrome does not guarantee an atomic rename on every picked folder. Revamped copies and verifies file contents before removing the source. Leave both names alone while a rename is running. A collision or detected external edit stops the operation; if it stopped partway through, inspect the retained copies before retrying. Pending recovery drafts must be resolved before renaming their board or folder.
 
 ### Organize boards without a mouse
 
@@ -42,7 +60,7 @@ Use the [Windows shortcuts](SHORTCUTS-WINDOWS.md) or [Mac shortcuts](SHORTCUTS-M
 | Create a board or nested folder | In **Files**, select the destination folder. Open **New…** and choose **New whiteboard** or **New folder**. The name dialog handles the `.excalidraw` suffix for boards. |
 | Navigate the tree | With **Files** focused, use ↑/↓ to move and ←/→ to collapse or expand. Enter opens the selected board or folder. Home and End jump to the first or last item. |
 | Act on several files | Shift+↑/↓ extends a range; Space toggles a row. Open the context menu with Shift+F10 (or right-click). Choose **Duplicate**, **Move to folder**, or the trash action. You can also drag selected rows onto a folder. |
-| Rename or find a board | F2 renames the focused tree item. Enter part of a name in **Search files**; the sort button switches between A–Z and Z–A. Use **Refresh files** from the workspace menu after reorganizing files outside Chrome. |
+| Rename or find an item | Right-click a file, folder or board tab and choose **Rename**. F2 opens Rename for the focused tree item. Enter part of a name in **Search files** or use **Refresh files** after reorganizing files outside Chrome. |
 | Keep something handy | Use the row’s context menu to **Add to favorites** or **Use as template**. Open **Templates** to make a new board from a marked file rather than editing the template. **Recent** lists boards you have opened. |
 | Change workspaces | In **Workspace folders**, choose **Add workspace folder** or a previously connected folder. Each folder remembers its own tabs and layout. |
 | Restore a removed board | Go to **Workspace folders → Workspace trash**. Recovery copies also live inside the selected directory’s hidden `.excalidraw-revamped-trash` folder. This is not your OS Trash. Moves/deletes of folders with unrelated or hidden files are refused rather than touching those files. |
@@ -56,6 +74,10 @@ Open one board, then use **Split view** to pick a different board for the second
 On an open board, **Alt + Enter** on Windows/Linux or **Option + Return** on Mac focuses the first visible element. Hold **Alt** (Windows/Linux) or **Option** (Mac) with an arrow to navigate. Hold **Ctrl** (Windows/Linux) or **Command** (Mac) with an arrow to create a connected shape. Hold two perpendicular move arrows together for a diagonal. These are canvas commands, not text-editing commands; click or focus the drawing first. Some browser or OS shortcuts cannot be intercepted. Native clipboard and file-picker commands that require a trusted browser gesture are labeled read-only: use their native keys or the native menu instead of trying to reassign them. [Command-by-command coverage](keyboard-coverage.csv) distinguishes documented mappings from host and browser limitations.
 
 Go to **Settings → Customize shortcuts** and search for a command. Activate its current binding, press the replacement combination, then read the conflict message if another command uses it. Escape cancels recording. You can also type a chord or clear the assigned shortcut in the binding editor. Reset an individual binding or use **Restore all defaults** for shortcuts and movement settings together. In **Settings**, tune move/resize increments, fine/coarse modifiers, hold delay, speed, acceleration, and transition duration. Turn off **Animate navigation** if you prefer immediate jumps.
+
+### Connect shapes in a chosen order
+
+Click the first shape, then Shift-click each additional shape in the order you want to connect them. Press **Option+K** on Mac or **Alt+K** on Windows. The existing **Option/Alt+M** marking workflow is still available.
 
 ### Fit a shape to its text
 
@@ -75,7 +97,7 @@ Fit works on rectangles, diamonds, and ellipses with a bound label. You can sele
 
 ### Organize and resize a mind map
 
-Click **Organize** in the workspace toolbar, or choose **Organize mind map** in the command palette. To work on just one map, select a shape, label, or connector in that map first. With no selection, the command considers all connected maps on the active whiteboard. The organizer fits labels without changing font size, spaces branches, and reroutes eligible arrows. Locked or otherwise unsupported items stay where they are. Use one Undo if you prefer the original layout. [Which objects can move →](ORGANIZE.md)
+Click **Organize** in the workspace toolbar or choose **Organize mind map** in the command palette. Select the boxes you want to move and the connectors you want to reroute. Unselected neighbors stay put. Clear the selection to consider every connected map on the active whiteboard. The organizer fits labels at their current font size and leaves more space around the arrows. Use one Undo to restore the prior layout. [Which objects can move →](ORGANIZE.md)
 
 Use **Option/Alt+E** to enlarge a shape and its label together and **Option/Alt+C** to shrink both. Use **Option/Alt+]** or **Option/Alt+[** to resize the shape without changing the font, or use **Fit shape to text** to fit its existing words. Old custom bindings retain their original action. See the [Mac](SHORTCUTS-MAC.md) or [Windows](SHORTCUTS-WINDOWS.md) shortcut reference.
 

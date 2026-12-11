@@ -138,6 +138,22 @@ def run():
         assert [relevant(e) for e in opened]==[relevant(e) for e in redone]
         click('[aria-label="Organize mind map"]');wait(lambda:iv("qaShadow.querySelector('.toast').textContent").startswith('Already organized'))
         assert native()==opened;found('physical close/reopen preserves stacking order, managed curved paths, arrows and exact second-click metadata')
+        # Select a genuine three-node subtree within the still-connected larger
+        # map. This is a *native selection*, not a stored mark. Its neighbors
+        # and their label/connector geometry must survive the physical click.
+        chosen=['node4','node9','node10','arrow8','arrow9']
+        iv("RevEditor.command('primary',{type:'select',ids:"+json.dumps(chosen)+"})")
+        pre=native();notices=len(iv('qaNotices'));click('[aria-label="Organize mind map"]')
+        wait(lambda:any(n.startswith(('Organized:','Already organized.')) for n in iv('qaNotices')[notices:]),18)
+        post=native();byid={e['id']:e for e in post};allowed=set(chosen+['lbl4','lbl9','lbl10','arrow3'])
+        for old in pre:
+            if old['id'] not in allowed:assert old==byid[old['id']],('selection escaped subtree',old['id'])
+        assert iv("qaGraph.nodes.map(e=>e.id).sort()")==sorted(['node4','node9','node10'])
+        for k in ['node4','node9','node10']:
+            assert byid[k]['width']>0 and byid[k]['height']>0
+        notices=len(iv('qaNotices'));click('[aria-label="Organize mind map"]');wait(lambda:any(n.startswith('Already organized') for n in iv('qaNotices')[notices:]),18)
+        assert native()==post, [(e['id'],[k for k in e if e.get(k)!=byid[e['id']].get(k)]) for e in native() if e!=byid[e['id']]]
+        found('localized toolbar scopes a connected 15-node graph to exactly three selected boxes; neighboring native records and repeat unchanged',{'selected':chosen,'changed':[e['id'] for e in pre if byid[e['id']]!=e]})
         assert not failures,failures
         if a.out:(a.out/'results.json').write_text(json.dumps({'scope':'offline browser component; not installed','checks':results,'errors':failures},indent=2)+'\n')
         browser.close()

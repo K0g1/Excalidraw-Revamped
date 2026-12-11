@@ -25,3 +25,7 @@ The [Chrome File System Access guide](https://developer.chrome.com/docs/capabili
 ### What happens when you open a PDF
 
 The extension reads the PDF you chose into its own viewer. The parser, its worker, fonts and character maps ship in the ZIP; it does not send PDFs or file listings to a remote conversion service. The ordinary website does not receive the PDF bytes or directory handle. A crop you deliberately drop on the drawing **does** enter the editor as image pixels and can be included wherever you save or share that drawing. The PDF is not embedded wholesale. Desktop imports belong on the labeled, extension-owned drop area. Do not drop a private file elsewhere on the website; its own canvas may have independent file handlers. Files of other types dropped into the private area are copied, not run. No additional Chrome, Finder, native messaging or Downloads permission is requested by this feature.
+
+### What a drawing export includes
+
+Drawing exports are rendered locally without a conversion service. SVG can retain the original bytes of embedded images, including parts clipped by a crop and source metadata. For a flattened image or printed page, use PNG or PDF and preview the result before sharing. See [drawing export options](DRAWING-EXPORTS.md).

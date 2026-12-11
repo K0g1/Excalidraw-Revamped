@@ -1,3 +1,4 @@
+import {exportMode} from "./export-native.mjs";
 import React from "react";
 import {createRoot} from "react-dom/client";
 import {Excalidraw} from "@excalidraw/excalidraw";
@@ -26,7 +27,7 @@ function draw(){app.render(React.createElement(Excalidraw,{
   onLinkOpen:(_e,ev)=>ev.preventDefault(),
 }));}
 async function ready(){for(let i=0;i<150;i++){if(editor){safeKeyboard();return {available:true};}await new Promise(r=>setTimeout(r,70));}throw Error("Bundled Excalidraw did not start.");}
-window.addEventListener("message",ev=>{
+if(!exportMode()) window.addEventListener("message",ev=>{
   if(ev.source!==parent||ev.origin!=="https://excalidraw.com"||ev.data?.kind!=="excalidraw-revamped:secondary-v1"||!ev.ports[0]||port)return;
   port=ev.ports[0];enabled=true;
   port.onmessage=async({data:m})=>{if(!m||!Number.isSafeInteger(m.id)||m.id<1||typeof m.op!=="string")return;

@@ -107,7 +107,8 @@ def baseline(h,target,pg):
     pg.wait_for_timeout(200);pg.keyboard.press('Control+z');pg.wait_for_timeout(500)
     return h.native_elements(target)
 def organize(h,drive,target,doc,p=''):
-    pg,ax=drive.pg,drive.ax;ids=[p+'leaf-b-label'];gids=[p+i for i in ['hub','leaf-a','leaf-b','leaf-c','detail']]
+    pg,ax=drive.pg,drive.ax;gids=[p+i for i in ['hub','leaf-a','leaf-b','leaf-c','detail']]
+    ids=gids+[e['id'] for e in h.native_elements(target) if e['type']=='arrow' and all(k in gids for k in bound_targets(e))]
     prev=baseline(h,target,pg);h.select_native(target,ids);drive.capture(('secondary' if p else 'primary')+'-map-before')
     ax.click('Organize mind map','button',20);old=get(prev)
     def done():
@@ -130,8 +131,21 @@ def organize(h,drive,target,doc,p=''):
     undone=h.native_elements(target);eq_native,detail=h.native_equivalence(prev,undone);assert eq_native,('one undo did not restore entire baseline',detail)
     pg.keyboard.press('Control+Shift+z');h.eventually(lambda:all(canonical(get(h.native_elements(target))[k])==canonical(B[k]) for k in gids),12)
     redo=h.native_elements(target);assert h.native_equivalence(out,redo)[0],('redo differs',h.native_equivalence(out,redo)[1]);readback(h,target,doc)
+    # Independently exercise a *proper* subset of a live connected component
+    # with an unselected boundary arrow. Refitting only one native object
+    # must not move its bound neighbor (the v0.3 behavior being replaced).
+    pick=p+'other-b';before_local=h.native_elements(target);old_local=get(before_local)
+    h.select_native(target,[pick]);ax.click('Organize mind map','button')
+    local=h.eventually(lambda:cur if canonical(get(cur:=h.native_elements(target))[pick])!=canonical(old_local[pick]) else None,16)
+    local_index=get(local);allowed={pick,pick+'-label',p+'edge-other-a--other-b'}
+    for k in old_local:
+        if k not in allowed:assert old_local[k]==local_index[k],('localized Organize touched unselected neighbor',k)
+    assert active_ids(target,h)=={pick} and bound_targets(local_index[p+'edge-other-a--other-b'])==(p+'other-a',pick)
+    readback(h,target,doc);ax.click('Organize mind map','button');pg.wait_for_timeout(800);assert h.native_elements(target)==local
+    target.evaluate("()=>document.querySelector('.excalidraw').focus({preventScroll:true})");pg.keyboard.press('Control+z')
+    h.eventually(lambda:h.native_equivalence(before_local,h.native_elements(target))[0],12);readback(h,target,doc)
     h.show_shapes(target,gids);pg.wait_for_timeout(200);drive.capture(('secondary' if p else 'primary')+'-map-organized-native')
-    return {'selectedBoundLabel':ids,'componentNodeCount':len(gids),'fitted':len(did),'zeroNodeOverlaps':True,'skippedUnrelated':8,'stableFileBytesOnRepeat':True,'oneNativeUndoAndRedo':True,'preservedSelection':True}
+    return {'explicitlySelectedShapesAndArrows':ids,'componentNodeCount':len(gids),'fitted':len(did),'zeroNodeOverlaps':True,'skippedUnrelated':8,'stableFileBytesOnRepeat':True,'oneNativeUndoAndRedo':True,'preservedSelection':True}
 def resize(h,drive,target,doc,p=''):
     pg=drive.pg;ids=[p+'mix-small',p+'mix-large-label',p+'locked'];initial=h.native_elements(target)
     def press(keys,selection):
@@ -155,7 +169,7 @@ def resize(h,drive,target,doc,p=''):
     return {'mixedFontActualRatios':ratios,'inverseReturnedOriginalSizes':True,'physicalBracketShapeOnlyStep':20,'lockedPairUnchanged':True,'sameFileReadback':True}
 def open_routed(h,drive,folder):
     pg=drive.pg;doc=folder/'Routed map.excalidraw';h.opened(pg,drive.ax,folder,'Routed map')
-    prev=h.native_elements(pg);h.select_native(pg,['node0']);drive.ax.click('Organize mind map','button');h.eventually(lambda:any(e.get('type')=='arrow' and len(e.get('points') or [])>=3 and (e.get('customData') or {}).get('revampedMindMapRouteV1') for e in h.native_elements(pg)),20)
+    prev=h.native_elements(pg);h.select_native(pg,[]);drive.ax.click('Organize mind map','button');h.eventually(lambda:any(e.get('type')=='arrow' and len(e.get('points') or [])>=3 and (e.get('customData') or {}).get('revampedMindMapRouteV1') for e in h.native_elements(pg)),20)
     result=routed_scale(h,drive,pg,doc);h.opened(pg,drive.ax,folder,'Alpha');return result
 def routed_scale(h,drive,target,doc):
     pg=drive.pg;initial=h.native_elements(target);nodes=get(initial);routes=[e for e in initial if e['type']=='arrow' and len(e.get('points') or [])>=3]
@@ -240,14 +254,14 @@ def reopen(h,drive,folder):
     pg,ax=drive.pg,drive.ax;ax.click('Split view','button')
     h.opened(pg,ax,folder,'Beta');h.opened(pg,ax,folder,'Routed map');doc=folder/'Routed map.excalidraw'
     # Scale followed by inverse may reroute; first get a canonical native Organize, then close/reopen.
-    h.select_native(pg,['node0']);ax.click('Organize mind map','button');pg.wait_for_timeout(1500);readback(h,pg,doc)
+    h.select_native(pg,[]);ax.click('Organize mind map','button');pg.wait_for_timeout(1500);readback(h,pg,doc)
     baseline=h.native_elements(pg);files=doc.read_bytes();lookup=get(baseline)
     routes=[e for e in baseline if e['type']=='arrow' and len(e.get('points') or [])>=3 and e.get('endArrowhead')=='arrow'];assert routes,'Missing routed arrowhead geometry'
     opt=max(routes,key=lambda e:len(e['points']));ax.click('Close Routed map','button');h.eventually(lambda:'Routed map' not in ax.names(['tab']),12)
     h.opened(pg,ax,folder,'Routed map')
     seen=h.native_elements(pg);assert_identity(baseline,seen,'');assert h.native_equivalence(baseline,seen)[0],('saved native path changed on reopen',h.native_equivalence(baseline,seen)[1]);assert doc.read_bytes()==files
     ids=[opt['id'],*bound_targets(opt)];h.show_shapes(pg,ids);pg.wait_for_timeout(220);drive.capture('reopened-native-arrowhead-and-bends')
-    h.select_native(pg,['node0']);before=h.native_elements(pg);ax.click('Organize mind map','button');pg.wait_for_timeout(1600)
+    h.select_native(pg,[]);before=h.native_elements(pg);ax.click('Organize mind map','button');pg.wait_for_timeout(1600)
     assert h.native_elements(pg)==before and doc.read_bytes()==files,'reopening caused a second organize to alter the result'
     return {'physicalFileReopened':True,'tabClosedBeforePhysicalRead':True,'stackingOrderStable':True,'multiPointArrowID':opt['id'],'pointCount':len(opt['points']),'renderedNativeArrowheadCloseup':'reopened-native-arrowhead-and-bends.png','styleAndBindingsUnchanged':True,'repeatAfterReloadExact':True}
 def stale(h,drive,folder,which):

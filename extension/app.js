@@ -49,6 +49,7 @@
       '<path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10"/><circle cx="12" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>',
     sort: '<path d="M3 6h13M3 11h9M3 16h5m9-7v11m-3-3 3 3 3-3"/>',
     pin: '<path d="M8 4h8l-1 7 3 3H6l3-3Z M12 14v6"/>',
+    download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>',
     keys: '<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1m3 0h.1m3 0h.1m3 0h.1m3 0h.1M7 12h.1m3 0h.1m3 0h.1m3 0h.1M8 15h8"/>',
     check: '<path d="m4 12 5 5L20 6"/>',
     dots: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
@@ -189,6 +190,8 @@
     refreshTimer = 0,
     menuOwner = null,
     sessionWrite = Promise.resolve(),
+    lastActivityAt = 0,
+    pendingResume = null,
     initComplete = false,
     blocked = false,
     sorter = new Intl.Collator(undefined, {
@@ -336,6 +339,26 @@
         : limit(Number(prefs.animationMs) || 130, 0, 700)) + "ms",
     );
   }
+  // This is a profile preference, not part of a workspace or Excalidraw file.
+  const A = window.RevAppearance;
+  function syncPaletteFields(v) {
+    const select = sh.querySelector("#exr-interface-palette");
+    if (!select) return;
+    select.value = v.palette;
+    const line = sh.querySelector("#exr-accent-row");
+    if (line) {
+      line.hidden = v.palette !== "custom";
+      line.querySelector('input[type=color]').value = v.accent;
+      line.querySelector('input[type=text]').value = v.accent;
+    }
+  }
+  const appearance = A?.observe(chrome.storage, (v) => {
+    if (!clean()) return;
+    A.paint(document.documentElement, v);
+    if (v.palette === "classic") host.removeAttribute("data-palette");
+    else host.dataset.palette = v.palette;
+    syncPaletteFields(v);
+  });
   function secondaryCfg() {
     return {
       theme: host.dataset.theme === "dark" ? "dark" : "light",
@@ -352,6 +375,7 @@
       ".excalidraw.theme--dark,.excalidraw.theme--dark-background-none,html.dark,html.theme--dark,body.theme--dark",
     );
     const next = dark ? "dark" : "light";
+    if (clean()) document.documentElement.dataset.exrInterface = next;
     if (host.dataset.theme !== next) {
       host.dataset.theme = next;
       if (panel.split) void E.secondaryConfig(secondaryCfg()).catch(() => {});
@@ -666,7 +690,7 @@
       c.append(b);
     });
   }
-  function getName(title, initial, submit = "Create", text = "Name") {
+  function getName(title, initial, submit = "Create", text = "Name", keepSuffix = false) {
     return dialog(title, (c, end) => {
       const f = node("form");
       const l = node("label", "", text),
@@ -674,7 +698,7 @@
       i.type = "text";
       i.required = true;
       i.value = initial;
-      i.maxLength = 175;
+      i.maxLength = submit === "Rename" ? 255 : 175;
       i.autocomplete = "off";
       i.setAttribute("autofocus", "");
       l.append(i);
@@ -697,7 +721,10 @@
         end(v);
       });
       i.addEventListener("input", () => i.setCustomValidity(""));
-      queueMicrotask(() => i.select());
+      queueMicrotask(() => {
+        const dot=keepSuffix?initial.lastIndexOf("."):-1;
+        if(dot>0)i.setSelectionRange(0,dot); else i.select();
+      });
     });
   }
   function status() {
@@ -723,6 +750,7 @@
       issue = true;
     } else if (p.saving || p.edited !== p.saved)
       t = p.saving ? "Saving…" : "Unsaved changes";
+    else if (!p.path && pendingResume?.primary) { t = "Resume " + base(pendingResume.primary); issue=true; }
     else if (!p.path) t = "No file open";
     for (const s of [statusA, statusB]) {
       s.textContent = t;
@@ -739,6 +767,7 @@
     const p = panes[panel.active];
     if (!ws?.activeId) return chooseFolder();
     if (permission !== "granted") return reconnect();
+    if (!p.path && pendingResume?.primary) return exclusive(()=>restoreSession(true));
     if (p.conflict || p.error || p.replaced) return recover(panel.active);
     if (p.path) {
       await flush(panel.active);
@@ -795,8 +824,9 @@
         await E.focus(pane);
     });
     organizeButton.setAttribute("aria-label", "Organize mind map");
-    organizeButton.title = "Organize selected connected maps, or all maps if nothing is selected";
+    organizeButton.title = "Organize only the selected shapes and arrows. With nothing selected, organize every connected map.";
     bar.append(organizeButton);
+    bar.append(iconBtn("Export drawing", "download", exportDrawing));
     bar.append(iconBtn("Open whiteboard", "search", () => quickOpen()));
     splitBtn = iconBtn("Split view", "split", () => toggleSplit());
     updateNotice = btn("Extension update available", openUpdates, {icon:"down"});
@@ -910,12 +940,12 @@
     });
     tree.addEventListener("contextmenu", (ev) => {
       if (!ev.isTrusted) return;
-      ev.preventDefault();
+      ev.preventDefault();ev.stopPropagation();
       const r = ev.target.closest(".item");
       if (r) {
         const x = rowObj.get(r);
         if (!panel.selected.has(x.entry.path)) selectRow(x.index, false, false);
-        fileMenu(tree, { x: ev.clientX, y: ev.clientY });
+        fileMenu(tree, { x: ev.clientX, y: ev.clientY }, x.entry.path);
       } else newMenu(tree, { x: ev.clientX, y: ev.clientY });
     });
     tree.addEventListener("dragstart", (ev) => {
@@ -1198,6 +1228,7 @@
         "current",
         pdf?.path === e.path || Object.values(panes).some((p) => p.path === e.path),
       );
+      r.setAttribute("aria-current",String(panes[panel.active]?.path===e.path));
       r.draggable = canManage(e);
       r.style.paddingLeft = 5 + Math.min(15, e.depth) * 13 + "px";
       if (dir) r.setAttribute("aria-expanded", String(panel.folds.has(e.path)));
@@ -1243,6 +1274,7 @@
         "current",
         pdf?.path === p || Object.values(panes).some((q) => q.path === p),
       );
+      r.setAttribute("aria-current",String(panes[panel.active]?.path===p));
       const cursor = x.index === panel.cursor;
       r.classList.toggle("focused", tree === sh.activeElement && cursor);
       if (cursor) {
@@ -1251,6 +1283,27 @@
       }
     }
     if (!live) tree.removeAttribute("aria-activedescendant");
+  }
+  function followBoard(path) {
+    // Explorer multi-selection is intentional until an open or explicit pane
+    // switch. After that, tab, selection, scroll position and drop target agree.
+    panel.selected=new Set(path?[path]:[]);
+    const i=panel.rows.findIndex(r=>r.path===path);
+    panel.anchor=i;
+    if(i>=0)setCursor(i);
+    else {panel.cursor=-1;treeIndicators();}
+    // A top tab may point into a collapsed folder. Expose its ancestors only
+    // in the normal Files tree; do not clear a user's search or Favorites view.
+    if(path && i<0 && panel.view==="files" && !panel.filter) {
+      for(let d=parent(path);d;d=parent(d))panel.folds.add(d);
+      const e=epoch,target=panes[panel.active];
+      void perform(async()=>{
+        await rebuild();
+        if(epoch!==e||panes[panel.active]!==target||target.path!==path||!panel.selected.has(path))return;
+        const j=panel.rows.findIndex(r=>r.path===path);
+        if(j>=0){panel.anchor=j;setCursor(j);}
+      });
+    }
   }
   function setCursor(i, select = false) {
     panel.cursor = limit(i, 0, panel.rows.length - 1);
@@ -1368,7 +1421,7 @@
     } else if ((k === "ContextMenu" || (k === "F10" && ev.shiftKey)) && r) {
       ev.preventDefault();
       if (!panel.selected.size) selectRow(panel.cursor, false, false);
-      fileMenu(tree);
+      fileMenu(tree, null, r.path);
     } else if ((ev.ctrlKey || ev.metaKey) && k.toLowerCase() === "a") {
       ev.preventDefault();
       panel.selected = new Set(panel.rows.map((x) => x.path));
@@ -1394,6 +1447,7 @@
     if (!ws?.activeId) return;
     const id = ws.activeId;
     const state = {
+      _activityAt:lastActivityAt,
       tabs: [...panel.tabs],
       pins: [...panel.pins],
       favs: [...panel.favs],
@@ -1403,10 +1457,10 @@
       side: panel.side,
       width: panel.width,
       ratio: panel.ratio,
-      split: panel.split,
-      active: panel.active,
-      primary: panes.primary.path,
-      secondary: panes.secondary.path,
+      split: pendingResume ? pendingResume.split : panel.split,
+      active: pendingResume ? pendingResume.active : panel.active,
+      primary: panes.primary.path || pendingResume?.primary || null,
+      secondary: panes.secondary.path || pendingResume?.secondary || null,
       sort: panel.sort,
       view: panel.view,
     };
@@ -1414,7 +1468,7 @@
     sessionWrite = sessionWrite
       .catch(() => {})
       .then(() => {
-        if (ws.activeId === id) return ws.setMeta("workspace-ui-v1", state);
+        if (ws.activeId === id) return ws.setUiSession ? ws.setUiSession(state) : ws.setMeta("workspace-ui-v1", state);
       })
       .catch((e) =>
         showMessage("Could not remember this session: " + errorMessage(e)),
@@ -1425,7 +1479,7 @@
     await sessionWrite;
   }
   async function readSavedSession() {
-    const s = await ws.getMeta("workspace-ui-v1", {}),
+    const s = ws.getUiSession ? await ws.getUiSession() : await ws.getMeta("workspace-ui-v1", {}),
       paths = (k) =>
         Array.isArray(s?.[k])
           ? uniq(
@@ -1449,6 +1503,7 @@
       ? s.view
       : "files";
     panel.session = s || {};
+    lastActivityAt=Number.isFinite(s?._activityAt)?s._activityAt:0;
   }
   function renderTabs() {
     if (!barTabs) return;
@@ -1498,6 +1553,7 @@
           ],
           ["Move tab left", () => reorder(path, panel.tabs.indexOf(path) - 1)],
           ["Move tab right", () => reorder(path, panel.tabs.indexOf(path) + 1)],
+          ["Rename", () => renameEntry(path)],
           ["Open in other pane", () => toggleSplit(path)],
           ["Close tab", () => closeTab(path)],
         ]);
@@ -1561,6 +1617,8 @@
       // Cancel an Organize result computed for the pane the user just left.
       if(E.allowed())void E.command(panel.active,{type:"cancelOrganize"}).catch(()=>{});
       panel.active = id;
+      if(!pendingResume)lastActivityAt=Date.now();
+      followBoard(panes[id].path);
       renderTabs();
       paintTree();
       record();
@@ -1620,7 +1678,7 @@
   function changed(id) {
     const p = panes[id];
     if (!p?.path || p.loading || !clean() || !panel.open) return;
-    p.edited++;
+    p.edited++;lastActivityAt=Date.now();
     cancelTimer(p);
     p.timer = setTimeout(
       () =>
@@ -1706,7 +1764,12 @@
         if([...nextIDs].some(id=>!p.cropOnlyIds.has(id)))p.cropOnlyIds.clear();
         p.cropUndoUntil = 0;
         p.allowReplace = false;
-        if (n === p.edited) await clearCheckpoint(p, path);
+        if (n === p.edited) {
+          await clearCheckpoint(p,path);
+          // A user may edit an older browser tab without switching its board.
+          // Promote this verified save for fresh tabs; reloads keep their own.
+          await persistNow();
+        }
       }
     })()
       .catch((e) => {
@@ -1745,21 +1808,46 @@
     if (opened && !automatic) await E.focus(panel.active);
     return opened;
   }
+  function sameDrawing(a,b) {
+    // Compare actual content, not key insertion order or file size. Excalidraw
+    // may materialize default settings and refresh an image's retrieval time
+    // on reload. Do not discard any difference in drawing or image content.
+    const eq=(a,b)=>{
+      if(a===b)return true;
+      if(!a||!b||typeof a!=="object"||typeof b!=="object"||Array.isArray(a)!==Array.isArray(b))return false;
+      const keys=Object.keys(a);
+      return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&eq(a[k],b[k]));
+    };
+    const active=s=>(s.elements||[]).filter(x=>!x.isDeleted);
+    const st=s=>({gridSize:null,gridStep:5,gridModeEnabled:false,viewBackgroundColor:"#ffffff",lockedMultiSelections:{},...s.appState});
+    const files=s=>Object.fromEntries(Object.entries(s.files||{}).map(([k,v])=>{const {lastRetrieved,...f}=v;return [k,f];}));
+    return eq(active(a),active(b))&&eq(st(a),st(b))&&eq(files(a),files(b));
+  }
   async function openLocked(path, id, automatic = false) {
     ensureWorkspace();
     const p = panes[id];
     if (p.path === path) {
-      markActive(id);
+      if(!automatic)lastActivityAt=Date.now();
+      markActive(id);followBoard(path);if(!automatic)await persistNow();
       return true;
     }
     if (!automatic && panes[other(id)].path === path) {
-      markActive(other(id));
+      lastActivityAt=Date.now();markActive(other(id));followBoard(path);await persistNow();
       return true;
     }
     const original = ws.activeId,
       source = epoch;
+    let file=await ws.read(path);
     const draft = ws.getDraft ? await ws.getDraft(path) : null;
-    if (draft) {
+    let backedUp=false;
+    if(draft && automatic && pendingResume?.fromStartup && ws.archiveCanvas){
+      // No silent draft disposal even when another program edited the disk
+      // version. Archive independently of the rolling write-ahead draft.
+      if(!sameDrawing(draft.scene,file.scene)){
+        await ws.archiveCanvas(path,draft.scene,"draft");backedUp=true;
+      }
+      if(!await ws.clearDraft(path,draft.token))throw Error("The recovery draft changed during restore. Retry opening this whiteboard.");
+    }else if (draft) {
       if (automatic) {
         showMessage(
           "A recovery draft is available for " +
@@ -1783,77 +1871,48 @@
       if (how === "copy") {
         const recovered = await ws.saveCopy(path, draft.scene);
         await ws.clearDraft(path, draft.token);
-        path = recovered.path;
+        path = recovered.path;file=await ws.read(path);
         panel.cache.clear();
         await rebuild();
       } else if (how === "discard") await ws.clearDraft(path, draft.token);
     }
-    const file = await ws.read(path);
     if (original !== ws.activeId || source !== epoch) return false;
     await E.ready(id);
     await protect([id]);
     if (id === "primary" && !p.path && (await E.hasUnsavedNativeScene())) {
       const scene = await E.getScene(id);
-      function sameElements(a, b) {
-        const x = (a.elements || []).filter((v) => !v.isDeleted),
-          y = (b.elements || []).filter((v) => !v.isDeleted);
-        if (
-          x.length !== y.length ||
-          x.length > 1000 ||
-          Object.values(a.files || {}).reduce(
-            (n, f) => n + String(f.dataURL || "").length,
-            0,
-          ) > 2_000_000
-        )
-          return false;
-        function equal(l, r) {
-          if (l === r) return true;
-          if (
-            !l ||
-            !r ||
-            typeof l !== "object" ||
-            typeof r !== "object" ||
-            Array.isArray(l) !== Array.isArray(r)
-          )
+      if (!sameDrawing(scene, file.scene)) {
+        if (automatic && pendingResume?.fromStartup && ws.archiveCanvas) {
+          // Preserve, then replace, never merge an unidentified native canvas
+          // into the last workspace file. Failure to verify stops the restore.
+          await ws.archiveCanvas(path,scene,"native");backedUp=true;
+        } else {
+          if (automatic) {
+            showMessage("Your current canvas was kept. Select a tab to resume.");
             return false;
-          const keys = Object.keys(l);
-          return (
-            keys.length === Object.keys(r).length &&
-            keys.every((k) => Object.hasOwn(r, k) && equal(l[k], r[k]))
+          }
+          const c = await choice(
+            "Keep the current drawing?",
+            "This Excalidraw canvas is not linked to a workspace file. Save a copy before opening " +
+              base(path) +
+              ".",
+            [
+              ["Cancel", null],
+              ["Open without saving", "discard"],
+              ["Save a copy", "copy", "primary"],
+            ],
           );
-        }
-        return (
-          equal(x, y) &&
-          equal(a.files || {}, b.files || {}) &&
-          equal(a.appState || {}, b.appState || {})
-        );
-      }
-      if (!sameElements(scene, file.scene)) {
-        if (automatic) {
-          showMessage("Your current canvas was kept. Select a tab to resume.");
-          return false;
-        }
-        const c = await choice(
-          "Keep the current drawing?",
-          "This Excalidraw canvas is not linked to a workspace file. Save a copy before opening " +
-            base(path) +
-            ".",
-          [
-            ["Cancel", null],
-            ["Open without saving", "discard"],
-            ["Save a copy", "copy", "primary"],
-          ],
-        );
-        if (!c) return false;
-        if (c === "copy") {
-          const nm = await getName(
-            "Save the current drawing",
-            "Current drawing",
-            "Save",
-          );
-          if (!nm) return false;
-          await ws.createFile(join("", nm), scene);
-          panel.cache.clear();
+          if (!c) return false;
+          if (c === "copy") {
+            const nm = await getName(
+              "Save the current drawing",
+              "Current drawing",
+              "Save",
+            );
+            if (!nm) return false;
+            await ws.createFile(join("", nm), scene);
+            panel.cache.clear();
+          }
         }
       }
     }
@@ -1882,14 +1941,15 @@
       p.loading = false;
     }
     if (!panel.tabs.includes(path)) panel.tabs.push(path);
-    panel.recent = [path, ...panel.recent.filter((x) => x !== path)].slice(
+    if (!automatic) panel.recent = [path, ...panel.recent.filter((x) => x !== path)].slice(
       0,
       100,
     );
+    if(!automatic){pendingResume=null;lastActivityAt=Date.now();}
     markActive(id);
-    renderTabs();
-    paintTree();
-    record();
+    followBoard(path);
+    renderTabs();paintTree();await persistNow();
+    if(backedUp)showMessage("Reopened "+base(path)+". Earlier edits are safe under Workspace options → Recover a previous canvas.");
     return true;
   }
   const openDoc = (p, id = panel.active) =>
@@ -1929,7 +1989,8 @@
           }
         }
       }
-      panel.tabs = panel.tabs.filter((x) => x !== path);
+      if(pendingResume && [pendingResume.primary,pendingResume.secondary].includes(path))pendingResume=null;
+      lastActivityAt=Date.now();panel.tabs = panel.tabs.filter((x) => x !== path);
       panel.pins = panel.pins.filter((x) => x !== path);
       renderTabs();
       paintTree();
@@ -2225,6 +2286,7 @@
     panes.secondary = newPane();
     panel.split = false;
     panel.active = "primary";
+    followBoard(panes.primary.path);
     layout();
     renderTabs();
     if (save) record();
@@ -2292,6 +2354,7 @@
         } else {
           permission = await ws.permission(false);
           await refresh();
+          if(permission==="granted" && pendingResume)await restoreSession();
         }
         workspaces = await ws.workspaces();
         closeModal(true);
@@ -2311,15 +2374,17 @@
   }
   async function reconnect() {
     if (!ws?.activeId) return chooseFolder();
+    if(opBusy)return;
     permission = await ws.permission(true);
     if (permission !== "granted") throw Error("Folder access was not granted.");
     panel.cache.clear();
     await rebuild(true);
     status();
-    showMessage("Workspace reconnected.");
+    if(pendingResume && !panes.primary.path)await exclusive(()=>restoreSession());
+    else showMessage("Workspace reconnected.");
   }
   async function activateWorkspace(restore) {
-    stopPdf(false); closePrivateDrop();
+    stopPdf(false); closePrivateDrop();pendingResume=null;
     ++epoch;
     ++lookupSeq;
     for (const p of Object.values(panes)) cancelTimer(p);
@@ -2336,6 +2401,12 @@
     ids.clear();
     idCounter = 0;
     await readSavedSession();
+    const previous=panel.session;
+    // v0.3 could persist tabs with a null primary after an unsuccessful
+    // restore. Recover the most recent *still open* board, never a closed tab.
+    const last=panel.tabs.includes(previous.primary)?previous.primary:
+      [...panel.recent,...panel.tabs].find(p=>panel.tabs.includes(p) && /\.excalidraw$/i.test(p));
+    pendingResume=last?{...previous,primary:last,fromStartup:!!restore}:null;
     permission = await ws.permission(false);
     try {
       await E.setEnabled(true);
@@ -2353,7 +2424,11 @@
       showMessage("Reconnect your folder to load these whiteboards.");
       return;
     }
-    const s = { ...panel.session };
+    await restoreSession();
+  }
+  async function restoreSession() {
+    if(!pendingResume||!clean()||!ws?.activeId||permission!=="granted")return;
+    const s=pendingResume;
     if (s.primary && panel.tabs.includes(s.primary)) {
       let loaded = false;
       try {
@@ -2376,7 +2451,7 @@
           await E.mountSecondary(split);
           await E.ready("secondary");
           await E.secondaryConfig(secondaryCfg());
-          await protectedOpen(s.secondary, "secondary", true);
+          if(!await protectedOpen(s.secondary, "secondary", true))throw Error("Select its tab to recover it.");
           markActive(s.active === "secondary" ? "secondary" : "primary");
         } catch (e) {
           try {
@@ -2385,6 +2460,7 @@
           showMessage("Could not restore the split view. " + errorMessage(e));
         }
       }
+      if(loaded && pendingResume===s){pendingResume=null;await persistNow();}
     }
     status();
   }
@@ -2419,7 +2495,9 @@
       ["Add workspace folder", chooseFolder, { icon: "plus" }],
       ["Reconnect folder", reconnect, { disabled: !ws?.activeId }],
       ["Refresh files", refresh, { disabled: !ws?.activeId }],
+      ["Export drawing", exportDrawing, { icon: "download" }],
       ["Export a copy", exportCopy, { icon: "board" }],
+      ["Recover a previous canvas", browseCanvasBackups, { icon:"clock",disabled:!ws?.activeId||!ws.listCanvasBackups }],
       ["Workspace trash", trash, { icon: "trash", disabled: !ws?.activeId }],
       null,
       ["Keyboard shortcuts", () => shortcutDialog(), { icon: "keys" }],
@@ -2427,6 +2505,22 @@
       ["Hide workspace", hideShell],
     );
     menu(anchor, items);
+  }
+  async function browseCanvasBackups() {
+    return exclusive(async()=>{
+      ensureWorkspace();
+      const root=ws.activeId,gen=epoch,items=await ws.listCanvasBackups();
+      if(!items.length){showMessage("No previous canvases to recover.");return;}
+      const token=await dialog("Recover a previous canvas",(card,end)=>{
+        card.append(node("p","","Choose a snapshot to save as a separate whiteboard. Your open file will not be changed."));
+        const list=node("div","list");card.append(list);
+        for(const r of items)list.append(option(r.reason+" · "+base(r.path),()=>end(r.token),new Date(r.time).toLocaleString(),"board"));
+        card.append(btn("Cancel",()=>end(null)));
+      });
+      if(!token||root!==ws.activeId||gen!==epoch||!clean())return;
+      const copy=await ws.recoverCanvas(token);panel.cache.clear();await rebuild();
+      showMessage("Recovered "+copy.name+".");
+    });
   }
   const chosen = () =>
     panel.selected.size
@@ -2488,7 +2582,17 @@
     panel.selected = new Set(
       [...panel.selected].map(transform).filter(Boolean),
     );
-    if (pdf && within(pdf.path,path)) stopPdf(false);
+    if(pdf&&within(pdf.path,path)){
+      const next=transform(pdf.path),state=pdf;
+      if(next && /\.pdf$/i.test(next) && state.controller?.rename){
+        state.path=next;
+        void state.controller.rename(base(next)).catch(()=>{if(pdf===state)stopPdf(false);});
+      }else stopPdf(false);
+    }
+    if(pendingResume){
+      const primary=pendingResume.primary&&transform(pendingResume.primary);
+      pendingResume=primary?{...pendingResume,primary,secondary:pendingResume.secondary&&transform(pendingResume.secondary)}:null;
+    }
     if (to != null)
       for (const p of Object.values(panes))
         if (p.path && within(p.path, path)) p.path = transform(p.path);
@@ -2512,12 +2616,14 @@
       point,
     );
   }
-  function fileMenu(anchor, point) {
+  function fileMenu(anchor, point, targetPath) {
     const paths = chosen(),
       one = paths.length === 1 ? paths[0] : null,
       entry = panel.rows.find((r) => r.path === one),
       isFile = entry?.kind === "file";
     const items = [], type=fileType(entry), mutable=manageable(paths);
+    const renameTarget=targetPath||one;
+    if(renameTarget)items.push(["Rename",()=>renameEntry(renameTarget),{disabled:permission!=="granted"}]);
     if (one && entry) {
       if(type!=="other")items.push([
         type==="pdf" ? "Open PDF beside whiteboard" : isFile ? "Open whiteboard" : "Open folder",
@@ -2545,7 +2651,6 @@
     );
     if (one)
       items.push(
-        ["Rename", () => renameEntry(one), {disabled:!mutable}],
         [
           (panel.favs.includes(one) ? "Remove from" : "Add to") + " favorites",
           () => toggleFlag("favs", one),
@@ -2662,6 +2767,21 @@
       }
     });
   }
+  async function exportDrawing() {
+    return exclusive(async () => {
+      const id = panel.active, pane = panes[id], path = pane?.path, workspace = ws?.activeId, opened = epoch;
+      // Capture identity before the first await, including for the split editor.
+      const valid = () => clean() && panel.open && opened === epoch && panel.active === id &&
+        ws?.activeId === workspace && panes[id] === pane && pane.path === path && !pane.loading && !pane.replaced &&
+        !pendingPdf && (id !== "secondary" || (panel.split && !pdf));
+      if (!pane || !valid()) throw Error("Open an editable workspace drawing before exporting.");
+      const stem = (path ? label(path) : "Untitled") || "Untitled";
+      return RevExportUI.open({
+        sh, dialog, node, btn, stem, valid, notify:showMessage, scene:() => E.getScene(id),
+        loadPrefs:() => gstore("exr.visualExport.v1"), savePrefs:v => gstore("exr.visualExport.v1",v),
+      });
+    });
+  }
   async function exportCopy() {
     return exclusive(() =>
       lockEditors(async () => {
@@ -2717,33 +2837,46 @@
   function manageable(paths) {
     return paths.length>0 && paths.every(p=>{
       const e=panel.rows.find(r=>r.path===p);
-      // Open (but currently filtered-out) board tabs are still renameable.
+      // Board-only move/duplicate/trash commands can also start from tabs.
       return e?canManage(e):panel.tabs.includes(p) && /\.excalidraw$/i.test(p);
     });
   }
   function guardManaged(paths) {
-    if(!manageable(paths))throw Error("Only whiteboards and folders can be changed here. Other files are kept as originals.");
+    if(!manageable(paths))throw Error("Move, duplicate and trash apply only to whiteboards or folders of whiteboards.");
   }
   async function renameEntry(p) {
     if (!p) return;
-    guardManaged([p]);
     return exclusive(async () => {
       ensureWorkspace();
-      const n = await getName("Rename", base(p), "Rename");
-      if (!n || n === base(p)) return;
-      await protect();
-      const e = await ws.rename(p, n);
-      remap(p, e.path);
-      await rebaseOpen(e.path);
-      await rebuild();
-      showMessage("Renamed to " + e.name + ".");
+      const root=ws.activeId,gen=epoch,e=panel.rows.find(r=>r.path===p);
+      const n=await getName("Rename",base(p),"Rename","Name",e?.kind==="file"||(!e&&panel.tabs.includes(p)));
+      if(!n||n===base(p)||ws.activeId!==root||epoch!==gen||!clean())return;
+      await lockEditors(async()=>{
+        ensureWorkspace();await protect();
+        let renamed=null;
+        try{
+          const result=await (ws.renameEntry||ws.rename).call(ws,p,n);
+          if(ws.activeId!==root||epoch!==gen||!clean())return;
+          renamed=result.path;remap(p,renamed);
+          // Renaming copies bytes exactly. Never rebase a dirty native
+          // drawing on an outside writer's different revision.
+          await rebaseOpen(result.path);await persistNow();
+          showMessage("Renamed to "+result.name+".");
+        } finally {
+          panel.cache.clear();await rebuild();
+          const active=panes[panel.active].path;
+          if(renamed&&active&&within(active,renamed))followBoard(active);
+        }
+      });
     });
   }
   async function rebaseOpen(dst) {
     for (const p of Object.values(panes))
       if (p.path && within(p.path, dst)) {
-        const file = await ws.read(p.path);
-        p.revision = file.revision;
+        try{
+          const file = await ws.read(p.path);
+          if(file.revision!==p.revision){p.conflict=true;status();}
+        }catch(e){p.conflict=true;status();throw e;}
       }
   }
   async function duplicateEntries(paths) {
@@ -3403,6 +3536,51 @@
           l.append(node("span", "grow", name), control);
           body.append(l);
         };
+        if (appearance) {
+          body.append(node("h3", "section", "Appearance"));
+          const select = node("select"); select.id = "exr-interface-palette";
+          for (const [id, title] of A.choices) {
+            const opt = node("option", "", title);
+            opt.value = id; select.append(opt);
+          }
+          const help = node("p", "muted", "Colors follow the editor’s light or dark mode. Drawings and exports keep their own colors.");
+          help.id = "exr-palette-help";
+          select.setAttribute("aria-describedby", help.id);
+          row("Interface palette", select);
+          const line = node("div", "field"); line.id = "exr-accent-row";
+          const controls = node("span", "accent-controls");
+          const chip = node("input"); chip.type = "color";
+          chip.setAttribute("aria-label", "Accent color");
+          const hex = node("input"); hex.type = "text"; hex.maxLength = 7;
+          hex.autocomplete = "off"; hex.spellcheck = false;
+          hex.setAttribute("aria-label", "Accent hex");
+          controls.append(chip, hex);
+          line.append(node("span", "grow", "Custom accent"), controls);
+          body.append(line, help);
+          function paintControls(v) {
+            select.value = v.palette; line.hidden = v.palette !== "custom";
+            chip.value = hex.value = v.accent;
+          }
+          paintControls(appearance.get());
+          async function save(value) {
+            try { await appearance.set(value); feedback.textContent = ""; }
+            catch { feedback.textContent = "Could not save the interface color."; }
+            if (select.isConnected) paintControls(appearance.get());
+          }
+          select.addEventListener("change", (ev) => {
+            if (ev.isTrusted) void save({...appearance.get(), palette: select.value});
+          });
+          for (const control of [chip, hex]) control.addEventListener("change", (ev) => {
+            if (!ev.isTrusted) return;
+            let value = control.value.trim();
+            if (!value.startsWith("#")) value = "#" + value;
+            if (!A.isHex(value)) {
+              feedback.textContent = "Enter six hex digits, for example #167C80.";
+              return;
+            }
+            void save({palette:"custom", accent:value});
+          });
+        }
         const fitHeading = node("h3", "section", "Fit shape to text");
         const fitHelp = node("p", "muted", "1 em equals the label’s font size. Increase padding for more space around the text, or increase the preferred width / height for wider shapes.");
         fitHelp.id = "exr-fit-help";
@@ -3496,6 +3674,7 @@
     ["app.open", "Open whiteboard", "Mod+Alt+O", quickOpen],
     ["app.import", "Import whiteboard", "Mod+O", importBoard],
     ["app.export", "Export a copy", "Mod+Shift+E", exportCopy],
+    ["app.exportDrawing", "Export drawing", "", exportDrawing],
     ["app.new", "New whiteboard", "Mod+Alt+N", () => createBoard()],
     ["app.folder", "New folder", "Mod+Shift+F", createFolder],
     [
@@ -3687,6 +3866,10 @@
     layout();
     launch.hidden = true;
     host.hidden = true;
+    appearance?.close();
+    A?.paint(document.documentElement, A.defaults);
+    document.documentElement.removeAttribute("data-exr-interface");
+    host.removeAttribute("data-palette");
     document.documentElement.removeAttribute("data-exr-promos");
   }
   async function start() {
@@ -3765,7 +3948,7 @@
     workspaces = await ws.workspaces();
     initComplete = true;
     if (ws.activeId) {
-      await activateWorkspace(true);
+      await exclusive(()=>activateWorkspace(true));
     } else {
       layout();
       if (!(await gstore("exr-dismissed-v1"))) void welcome();

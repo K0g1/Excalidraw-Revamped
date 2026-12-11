@@ -33,10 +33,36 @@ test("all map: real solver, native fit, single write, same geometry yields no se
  const first=structuredClone(t.get());assert.equal((await t.commit(await t.prepare())).changed,0);assert.deepEqual(t.get(),first);assert.equal(t.writes.length,1);
  const reload=adapter(structuredClone(first));assert.equal((await reload.commit(await reload.prepare())).changed,0);assert.equal(reload.writes.length,0);
 });
-test("selection of a bound label, free text shape or edge expands only the connected component; ignores disconnected decoration",async()=>{
- const a=scene(),other=scene().map(e=>({...e,id:"Z"+e.id,containerId:e.containerId?"Z"+e.containerId:undefined,x:e.x+3400,boundElements:e.boundElements.map(r=>({...r,id:"Z"+r.id})),startBinding:e.startBinding&&{...e.startBinding,elementId:"Z"+e.startBinding.elementId},endBinding:e.endBinding&&{...e.endBinding,elementId:"Z"+e.endBinding.elementId}}));
- for(const selection of [["label2"],["edgeA"],["child"]]){const t=adapter([...a,...other]),p=await t.prepare(selection);assert.equal(p.graph.nodes.length,3);await t.commit(p);assert.deepEqual(t.get().slice(a.length),other);}
- assert.equal((await adapter(a).prepare(["figure"])).empty,true);
+test("native selection never implies consent to reorganize a connected neighbor or an unselected label owner",async()=>{
+ const a=scene();for(const n of a){if(n.id==="child2"||n.id==="label2"){n.x+=900;n.y+=300;}if(n.id==="child"||n.id==="label1")n.x+=300;}const t=adapter(a);for(const chosen of [["figure"],["label2"],["nonexistent"]]){
+  const p=await t.prepare(chosen);assert.equal(p.empty,true);assert.equal(t.writes.length,0);
+ }
+ const p=await t.prepare(["child"]);assert.deepEqual(p.graph.nodes.map(n=>n.id),["child"]);assert.deepEqual(p.graph.edges,[]);
+ const r=await t.commit(p);assert.ok(r.changed);const after=t.get();
+ for(const old of a)if(!["child","label1","edgeA"].includes(old.id))assert.equal(after.find(n=>n.id===old.id),old,old.id);
+ assert.equal(after.find(n=>n.id==="edgeA").points.length,2);
+ assert.deepEqual(after.find(n=>n.id==="edgeA").startBinding,a.find(n=>n.id==="edgeA").startBinding);
+});
+test("an explicitly selected edge alone can reroute without moving or fitting either endpoint", async()=>{
+ const a=scene(),remain=new Set(["anchor","child","edgeA","label0","label1"]);const base=a.filter(e=>remain.has(e.id));
+ base.find(n=>n.id==="anchor").boundElements=base.find(n=>n.id==="anchor").boundElements.filter(r=>r.id!=="edgeB");
+ base.find(n=>n.id==="child").x+=400;
+ const t=adapter(base),p=await t.prepare(["edgeA"]);assert.ok(p.graph.nodes.every(n=>n.locked));
+ const r=await t.commit(p);assert.equal(r.moved,0);assert.equal(r.fit,0);assert.ok(r.rerouted);
+ for(const old of base)if(old.id!=="edgeA")assert.equal(t.get().find(e=>e.id===old.id),old);
+ assert.equal((await t.commit(await t.prepare(["edgeA"]))).changed,0);
+});
+test("selected disconnected nodes form a stable nonoverlapping grid; no arrows invented or unselected objects moved",async()=>{
+ const a=[blank("one","rectangle"),blank("two","rectangle"),blank("three","diamond"),blank("untouched","image",1010,1200)];
+ const t=adapter(a),p=await t.prepare(["one","two","three"]),r=await t.commit(p);
+ assert.ok(r.moved>=2);const b=t.get();assert.equal(b.length,4);assert.equal(b[3],a[3]);assert.ok(b.slice(0,3).every((n,i)=>b.slice(i+1,3).every(m=>n.x+n.width<=m.x||m.x+m.width<=n.x||n.y+n.height<=m.y||m.y+m.height<=n.y)));
+ assert.equal((await t.commit(await t.prepare(["three","two","one"]))).changed,0);
+});
+test("selecting both ends of an unselected hand-routed arrow preserves its waypoint count, world-space bends and style",async()=>{
+ const a=[blank("one","rectangle",0,0),blank("two","rectangle",240,0)];
+ const arrow={...blank("by-hand","arrow",100,30),width:140,height:120,strokeStyle:"dashed",points:[[0,0],[48,-100],[90,-120],[140,0]],startBinding:{elementId:"one",mode:"orbit",fixedPoint:[1,.5],gap:4},endBinding:{elementId:"two",mode:"orbit",fixedPoint:[0,.5],gap:4}};
+ a.forEach(s=>s.boundElements=[{id:arrow.id,type:"arrow"}]);a.push(arrow);const t=adapter(a),p=await t.prepare(["one","two"]);await t.commit(p);
+ const r=t.get().find(e=>e.id===arrow.id),m=e=>e.points.slice(1,-1).map(([x,y])=>[e.x+x,e.y+y]);assert.deepEqual(m(r),m(arrow));assert.equal(r.points.length,4);assert.equal(r.strokeStyle,arrow.strokeStyle);assert.equal(r.customData,undefined);
 });
 test("concurrent board changes, native edits, selection, native lock, supersession and cancellation fail closed before committing",async()=>{
  for(const change of [(t)=>{t.get()[0].version++;},(t)=>{t.ui.selectedElementIds.new=true;},(t)=>{t.ui.lockedMultiSelections.x=true;},(t)=>{t.ui.viewModeEnabled=true;},

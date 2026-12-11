@@ -241,6 +241,12 @@
     createFile(p,scene){return rpc("createFile",scene===undefined?[p]:[p,scene],this.activeId);}
     createFolder(p){return rpc("createFolder",[p],this.activeId);}
     rename(p,n){return rpc("rename",[p,n],this.activeId);}
+    renameEntry(p,n){return rpc("renameEntry",[p,n],this.activeId);}
+    archiveCanvas(p,s,reason){return rpc("archiveCanvas",[p,s,reason],this.activeId);}
+    listCanvasBackups(){return rpc("listCanvasBackups",[],this.activeId);}
+    recoverCanvas(token){return rpc("recoverCanvas",[token],this.activeId);}
+    getUiSession(){return rpc("getUiSession",[],this.activeId);}
+    setUiSession(s){return rpc("setUiSession",[s],this.activeId);}
     move(p,d){return rpc("move",[p,d],this.activeId);}
     duplicate(p,d){return rpc("duplicate",d===undefined?[p]:[p,d],this.activeId);}
     remove(p){return rpc("remove",[p],this.activeId);}

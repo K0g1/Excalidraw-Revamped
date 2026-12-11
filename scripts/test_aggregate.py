@@ -8,20 +8,21 @@ sp=spec_from_file_location('exr_aggregate',Path(__file__).with_name('aggregate-a
 class Evidence(unittest.TestCase):
     def setUp(self):
         t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.root=Path(t.name);self.git='a'*40;self.sha='b'*64;self.version='3.14.15'
-        for name in [*mod.TRACKS,'components',*mod.FIT_TRACKS,*mod.PDF_TRACKS,*mod.MAP_TRACKS]:
-            folder=self.root/f'acceptance-{name}-{self.git}';folder.mkdir();checks=mod.COMPONENTS if name=='components' else mod.MAP_TRACKS[name] if name in mod.MAP_TRACKS else mod.PDF_TRACKS[name] if name in mod.PDF_TRACKS else mod.FIT_TRACKS[name] if name in mod.FIT_TRACKS else mod.COMMON|mod.TRACKS[name]
+        for name in [*mod.TRACKS,'components',*mod.FIT_TRACKS,*mod.PDF_TRACKS,*mod.MAP_TRACKS,*mod.V04_TRACKS]:
+            folder=self.root/f'acceptance-{name}-{self.git}';folder.mkdir();checks=mod.COMPONENTS if name=='components' else mod.MAP_TRACKS[name] if name in mod.MAP_TRACKS else mod.PDF_TRACKS[name] if name in mod.PDF_TRACKS else mod.FIT_TRACKS[name] if name in mod.FIT_TRACKS else mod.V04_TRACKS[name] if name in mod.V04_TRACKS else mod.COMMON|mod.TRACKS[name]
             if name=='components':meta={'scope':'separate focused VM'}
             else:meta={'artifact_sha256':self.sha,'version':self.version}
             if name=='fit-upgrade':meta['baseline_sha256']=mod.BASELINE_SHA256
-            if name in mod.PDF_TRACKS:meta['isolated_track']=name
+            if name in mod.PDF_TRACKS or name in mod.V04_TRACKS:meta['isolated_track']=name
             if name=='pdf-upgrade':meta['baseline_sha256']=mod.PDF_BASELINE_SHA256
+            if name=='v04-upgrade':meta['baseline_sha256']=mod.V03_BASELINE_SHA256
             if name in mod.MAP_TRACKS:meta['track']='interaction' if name=='map-interaction' else 'upgrade'
             if name in mod.MAP_BASELINES:meta['baseline'],meta['baseline_sha256']=mod.MAP_BASELINES[name]
             (folder/'observations.json').write_text(json.dumps({'metadata':meta,'cases':{x:{'status':'pass'} for x in checks}}))
             (folder/'SHA256SUMS.txt').write_text(f'{self.sha}  excalidraw-revamped-v{self.version}.zip\n')
     def go(self):return mod.aggregate(self.root,self.git,self.sha,self.version)
     def test_all_unique_receipts_and_hashes_required(self):
-        self.assertTrue(self.go()['passed']);self.assertEqual(len(self.go()['tracks']),20)
+        self.assertTrue(self.go()['passed']);self.assertEqual(len(self.go()['tracks']),24)
         (self.root/f'acceptance-components-{self.git}'/'observations.json').unlink();self.assertFalse(self.go()['passed'])
     def test_missing_blocked_and_false_digests_do_not_pass(self):
         path=self.root/f'acceptance-split-{self.git}'/'observations.json';m=json.loads(path.read_text());m['cases']['split_fsa_independent_writes']['status']='blocked';m['cases'].pop('disk_autosave');m['metadata']['artifact_sha256']='c'*64;path.write_text(json.dumps(m))
@@ -55,4 +56,13 @@ class Evidence(unittest.TestCase):
         p=self.root/f'acceptance-fit-upgrade-{self.git}'/'observations.json';d=json.loads(p.read_text())
         d['metadata']['baseline_sha256']='f'*64;p.write_text(json.dumps(d))
         self.assertFalse(self.go()['passed'])
+    def test_v04_requires_real_checks_and_exact_published_upgrade(self):
+        name='v04-upgrade';p=self.root/f'acceptance-{name}-{self.git}'/'observations.json';d=json.loads(p.read_text())
+        d['metadata'].update(baseline_sha256=mod.PDF_BASELINE_SHA256,isolated_track='v04-workspace')
+        d['cases'].pop(next(iter(mod.V04_TRACKS[name])))
+        p.write_text(json.dumps(d))
+        r=self.go();self.assertFalse(r['passed']);problems=r['tracks'][name]['problems']
+        self.assertTrue(any('v0.3.0' in m for m in problems))
+        self.assertTrue(any('identity' in m for m in problems))
+        self.assertTrue(any('missing:' in m for m in problems))
 if __name__=='__main__':unittest.main()

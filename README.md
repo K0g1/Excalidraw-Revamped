@@ -26,10 +26,12 @@ No Node.js, Excalidraw account, or API key is needed to use a release ZIP. A pri
 ### What changes
 
 - **On the canvas:** use keyboard commands to select, create, connect, and move between elements. Open the in-app shortcut reference to see the current bindings.
-- **For a mind map:** click **Organize** to arrange a connected map, fit its labels, and reroute eligible connectors in a single undo step. Use **Option/Alt+E** or **Option/Alt+C** to scale selected shapes and their text together. [Organize and resize →](docs/ORGANIZE.md)
+- **For a mind map:** click **Organize** to arrange the selected items, fit labels, and reroute eligible connectors in one undo step. Clear the selection to organize the whole whiteboard. Use **Option/Alt+E** or **Option/Alt+C** to scale selected shapes and their text together. [Organize and resize →](docs/ORGANIZE.md)
 - **Around a label:** select a shape with bound text and press **Alt+Shift+E** on Windows or **Option+Shift+E** on Mac. The edges move to fit the words; the font size stays the same. [Fit settings and examples →](docs/USER-GUIDE.md#fit-a-shape-to-its-text)
-- **Beside the canvas:** keep nested diagrams in a local folder and open boards from the collapsible file explorer. Switch documents without losing your place.
+- **Beside the canvas:** keep nested diagrams in a local folder and open boards from the collapsible file explorer. Right-click to rename files or folders. Switch documents without losing your place, and reopen the last board with its save target intact.
 - **Beside a PDF:** box a figure on the right, adjust the corners, then drag it onto the whiteboard as an embedded image. Select an explorer folder, then drop a PDF or another file onto its private drop area. [PDF and file-drop guide →](docs/PDF-WORKSPACE.md)
+- **For sharing or printing:** export the active whiteboard as SVG, PDF or PNG. Choose the PNG size or PDF print resolution. [Export formats and limits →](docs/DRAWING-EXPORTS.md)
+- **For appearance:** choose a color theme for the editor controls without recoloring your drawing. [Appearance settings →](docs/APPEARANCE.md)
 - **On disk:** saves go back to the selected folder. Chrome asks for access; the extension does not ask you to sign into a sync service.
 
 You can [download a small sample board](docs/examples/field-notes.excalidraw) and put it in your test folder. GitHub’s file viewer has a **Download raw file** button.

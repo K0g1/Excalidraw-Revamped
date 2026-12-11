@@ -34,3 +34,10 @@ if set(_map)!={'map-interaction','map-upgrade-v01','map-upgrade-v02'} or any(not
     raise ValueError('Invalid map acceptance case contract')
 MAP_TRACKS={k:set(v) for k,v in _map.items()}
 MAP_BASELINES={'map-upgrade-v01':('0.1.0',BASELINE_SHA256),'map-upgrade-v02':('0.2.0',PDF_BASELINE_SHA256)}
+
+# Exact, previously published v0.3.0 installation archive, not a source rebuild.
+V03_BASELINE_SHA256='787e2033c46f40e8341c3cd8a54aad1948004648a29de86d74fa1f4e6b336901'
+_v04=json.loads(Path(__file__).with_name('v04-contract.json').read_text())
+if set(_v04)!={'v04-workspace','v04-canvas','v04-presentation','v04-upgrade'} or any(not isinstance(v,list) or not v or len(v)!=len(set(v)) or not all(isinstance(k,str) and k for k in v) for v in _v04.values()):
+    raise ValueError('Invalid v0.4.0 acceptance case contract')
+V04_TRACKS={k:set(v) for k,v in _v04.items()}

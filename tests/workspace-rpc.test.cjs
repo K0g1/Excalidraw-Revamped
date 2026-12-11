@@ -105,3 +105,31 @@ test('the local organizer cannot intercept picker replies or expose workspace st
  }
  assert.equal(h.tabsCreated.length,0);assert.equal((await h.call('state')).activeId,null);
 });
+
+test('same-tab reload remembers its own file and root; fresh tabs fall back to durable workspace state',async()=>{
+  const h=harness(),id=crypto.randomUUID(),second=crypto.randomUUID();
+  for(const [k,n] of [[id,'First workspace'],[second,'Second workspace']])await h.db.put('roots',k,{id:k,name:n});
+  const tab7=h.sender,tab8={...tab7,tab:{...tab7.tab,id:8},documentId:'other'},fresh={...tab7,tab:{...tab7.tab,id:9},documentId:'fresh'};
+  await h.call('use',[id],null,tab7);await h.call('setUiSession',[{primary:'A.excalidraw'}],id,tab7);
+  await h.call('use',[id],null,tab8);await h.call('setUiSession',[{primary:'B.excalidraw'}],id,tab8);
+  assert.equal((await h.call('getUiSession',[],id,{...tab7,documentId:'reload'})).primary,'A.excalidraw');
+  assert.equal((await h.call('getUiSession',[],id,fresh)).primary,'B.excalidraw');
+  await h.call('use',[second],null,tab8);await h.call('setUiSession',[{primary:'Z.excalidraw'}],second,tab8);
+  assert.equal((await h.call('state',[],null,tab7)).activeId,id);
+  assert.equal((await h.call('state',[],null,tab8)).activeId,second);
+  assert.equal((await h.call('state',[],null,fresh)).activeId,second);
+});
+
+test('a verified edit on an older tab becomes the new-tab target; an out-of-order earlier save cannot steal it back',async()=>{
+  const h=harness(),id=crypto.randomUUID(),second=crypto.randomUUID(),now=Date.now();
+  for(const [i,n] of [[id,'Current'],[second,'Other']])await h.db.put('roots',i,{id:i,name:n});
+  const a=h.sender,b={...a,tab:{...a.tab,id:15},documentId:'b'},newTab={...a,tab:{...a.tab,id:19},documentId:'new'};
+  await h.call('setUiSession',[{primary:'Old.excalidraw',_activityAt:now-20}],id,a);
+  await h.call('setUiSession',[{primary:'Other.excalidraw',_activityAt:now-10}],second,b);
+  assert.equal((await h.call('state',[],null,newTab)).activeId,second);
+  await h.call('setUiSession',[{primary:'Old.excalidraw',_activityAt:now}],id,a);
+  await h.call('setUiSession',[{primary:'Other.excalidraw',_activityAt:now-3}],second,b);
+  assert.equal((await h.call('state',[],null,newTab)).activeId,id);
+  assert.equal((await h.call('getUiSession',[],id,newTab)).primary,'Old.excalidraw');
+  assert.equal((await h.call('state',[],null,b)).activeId,second);
+});

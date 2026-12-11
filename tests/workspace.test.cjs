@@ -197,3 +197,90 @@ test('board copy/recovery/restore names keep the full suffix, reopen in the expl
  assert.equal((await diskScene(root,trash.recoveryPath)).elements[0].id,'Plan');
  const names=(await m.list()).map(x=>x.name);for(const n of [duplicate.path,second.path,conflict.path,restored.path])assert.ok(names.includes(n),n);
 }));
+
+test('explicit same-folder Rename preserves binary formats, hidden children, empty directories and old capabilities',()=>run(async({m,root})=>{
+  await m.createFolder('Lab');await m.createFolder('Lab/Empty');
+  await m.createFile('Lab/Figures',scene('real board'));
+  const payload=Buffer.from([0,13,10,255,0,173,234]);
+  for(const name of ['photo.PDF','.DS_Store','lecture.bin'])await fs.writeFile(P.join(root,'Lab',name),payload);
+  const x=await m.renameEntry('Lab/photo.PDF','Café');
+  assert.equal(x.path,'Lab/Café.PDF');assert.equal(x.fileType,'pdf');
+  await assert.rejects(m.rename('Lab/Café.PDF','old-surface'),code('UNSUPPORTED'));
+  await assert.rejects(m.renameEntry('Lab/Café.PDF','../escape'),code('INVALID_PATH'));
+  await assert.rejects(m.renameEntry('Lab','Else/where'),code('INVALID_PATH'));
+  await assert.rejects(m.renameEntry('Lab',''),code('INVALID_PATH'));
+  await assert.rejects(m.renameEntry('Lab/Café.PDF','lecture.bin'),code('EXISTS'));
+  await m.createFolder('Occupied');await assert.rejects(m.renameEntry('Lab','Occupied'),code('EXISTS'));
+  await assert.rejects(m.remove('Lab'),code('MIXED_FOLDER'));
+  const moved=await m.renameEntry('Lab','Course Notes');
+  assert.equal(moved.kind,'directory');
+  for (const n of ['Café.PDF','.DS_Store','lecture.bin'])assert.deepEqual(await fs.readFile(P.join(root,moved.path,n)),payload);
+  assert.ok((await fs.stat(P.join(root,moved.path,'Empty'))).isDirectory());
+  assert.equal((await m.read('Course Notes/Figures.excalidraw')).scene.elements[0].id,'real board');
+  assert.equal((await m.renameEntry('Course Notes/lecture.bin','lecture.bin')).path,'Course Notes/lecture.bin');
+  await assert.rejects(fs.stat(P.join(root,'Lab')),e=>e.code==='ENOENT');
+}));
+
+test('rename fallback never removes a changed original or replaces an occupied destination; partial copies are recoverable',()=>run(async({m,opts,root})=>{
+  const src=P.join(root,'Original.dat'),dst=P.join(root,'Taken.dat');
+  await fs.writeFile(src,'v1');await fs.writeFile(dst,'separate');
+  await assert.rejects(m.renameEntry('Original.dat','Taken.dat'),code('EXISTS'));
+  assert.equal(await fs.readFile(dst,'utf8'),'separate');assert.equal(await fs.readFile(src,'utf8'),'v1');
+  opts.hooks.write=async h=>{if(h.name==='New.dat'){delete opts.hooks.write;await fs.writeFile(src,'v2');}};
+  await assert.rejects(m.renameEntry('Original.dat','New.dat'),e=>e.code==='CONFLICT'&&e.details?.partial);
+  assert.equal(await fs.readFile(src,'utf8'),'v2');assert.equal(await fs.readFile(P.join(root,'New.dat'),'utf8'),'v1');
+  opts.hooks.write=async h=>{if(h.name==='Collision.dat'){delete opts.hooks.write;await fs.writeFile(h.p,'external contents');}};
+  await assert.rejects(m.renameEntry('Original.dat','Collision.dat'),code('EXISTS'));
+  assert.equal(await fs.readFile(src,'utf8'),'v2');assert.equal(await fs.readFile(P.join(root,'Collision.dat'),'utf8'),'external contents');
+}));
+
+test('rename checks source directory containment before copying and preserves pending drafts',()=>run(async({m,root,temp})=>{
+  await m.createFolder('Week');await m.createFile('Week/Notes',scene('disk'));
+  const p='Week/Notes.excalidraw',rev=(await m.read(p)).revision;
+  const d=await m.keepDraft(p,scene('draft'),rev,'otherTab');
+  await assert.rejects(m.renameEntry('Week','Block 1'),code('BUSY'));
+  assert.equal((await m.getDraft(p,'otherTab')).token,d.token);await m.clearDraft(p,d.token,'otherTab');
+  const out=P.join(temp,'not-workspace');await fs.writeFile(out,'external');await fs.symlink(out,P.join(root,'Week','external.txt'));
+  await assert.rejects(m.renameEntry('Week','Moved'),code('PERMISSION'));
+  assert.equal(await fs.readFile(out,'utf8'),'external');assert.ok(!(await fs.readdir(root)).includes('Moved'));
+}));
+
+test('case-only file and folder rename on a case-insensitive adapter uses verified staging; staging failure leaves original',()=>run(async({m,h,opts,root})=>{
+  const fold=async p=>{const x=await fs.readdir(P.dirname(p));return P.join(P.dirname(p),x.find(n=>n.toLowerCase()===P.basename(p).toLowerCase())??P.basename(p));};
+  class Fold extends Disk {
+    async child(n,k,create){const actual=P.basename(await fold(P.join(this.p,n)));const c=await super.child(actual,k,create);return new Fold(c.p,c.opts,c.kind);}
+    async *entries(){for await(const [n,c] of super.entries())yield[n,new Fold(c.p,c.opts,c.kind)];}
+  }
+  m.row.handle=new Fold(h.p,h.opts);
+  await m.createFolder('Lectures');await fs.writeFile(P.join(root,'Lectures','Sheet.pdf'),'pdf');
+  assert.equal((await m.renameEntry('Lectures/Sheet.pdf','SHEET.pdf')).path,'Lectures/SHEET.pdf');
+  assert.deepEqual(await fs.readdir(P.join(root,'Lectures')),['SHEET.pdf']);
+  await m.renameEntry('Lectures','lectures');assert.deepEqual(await fs.readdir(root),['lectures']);
+  assert.equal(await fs.readFile(P.join(root,'lectures','SHEET.pdf'),'utf8'),'pdf');
+  opts.hooks.write=async handle=>{if(handle.name==='Sheet.pdf'){delete opts.hooks.write;throw dom('QuotaExceededError');}};
+  await assert.rejects(m.renameEntry('lectures/SHEET.pdf','Sheet.pdf'),e=>['QUOTA','EXISTS'].includes(e.code));
+  const names=await fs.readdir(P.join(root,'lectures')),safe=await Promise.all(names.map(n=>fs.readFile(P.join(root,'lectures',n),'utf8')));
+  assert.ok(safe.includes('pdf'),'the verified copy must survive interrupted case-only rename');
+}));
+
+test('verified previous canvases survive a manager restart; recovery makes a separate file, never overwrites the bound file',()=>run(async({m,db,root})=>{
+  const p=(await m.createFile('Last board',scene('disk'))).path,base=(await m.read(p)).revision;
+  const a=await m.archiveCanvas(p,scene('unsaved'),'native');assert.equal((await m.archiveCanvas(p,scene('unsaved'),'native')).token,a.token);
+  const b=await m.archiveCanvas(p,scene('other draft'),'draft');assert.notEqual(a.token,b.token);
+  assert.deepEqual(await fs.readdir(root),[p]);const resumed=await Manager.open(db);
+  assert.equal((await resumed.listCanvasBackups()).length,2);
+  const copy=await resumed.recoverCanvas(a.token);
+  assert.equal((await resumed.read(copy.path)).scene.elements[0].id,'unsaved');
+  assert.equal((await resumed.read(p)).revision,base);
+  assert.deepEqual([...(await resumed.listCanvasBackups())].map(x=>x.token),[b.token]);
+  await assert.rejects(resumed.recoverCanvas('unknown'),code('INVALID_PATH'));
+}));
+
+test('recovery dedup repairs a stale same-length archive before it can discard a verified native snapshot',()=>run(async({m,db})=>{
+  const p=(await m.createFile('Draft',scene('disk'))).path,real=scene('ABCD'),other=scene('WXYZ');
+  const {token}=await m.archiveCanvas(p,real,'draft'),base=['resume-backup',m.activeId,token];
+  const bad=new Blob([JSON.stringify(other)]);
+  assert.equal(bad.size,(await db.get('meta',base)).size);
+  await db.put('meta',base,bad);assert.equal((await m.archiveCanvas(p,real,'draft')).token,token);
+  const copy=await m.recoverCanvas(token);assert.equal((await m.read(copy.path)).scene.elements[0].id,'ABCD');
+}));
