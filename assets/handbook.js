@@ -352,7 +352,7 @@ One Undo restores the whole action. The shape-and-text command skips locked elem
 
   organize: `# Organize a mind map
 
-Open a local whiteboard and click **Organize** in the toolbar. You can also run **Organize mind map** from the command palette or assign it a shortcut in Settings.
+Open a local whiteboard and click **Organize**, or press **Option/Alt + Shift + O**. Run **Optimize Connections** (**Option/Alt + Shift + K**) to shorten eligible arrows without moving their shapes. Both commands can be remapped.
 
 Everything is computed **in your browser**, deterministically — the same unchanged diagram and selection produce the same result on the next click.
 
@@ -364,7 +364,7 @@ Everything is computed **in your browser**, deterministically — the same uncha
 
 ## How the layout is chosen
 
-Eligible boxes are fitted to their existing label font using your **Fit shape to text** settings. The most connected, central topics carry more weight, with outgoing connections and text size used to separate otherwise similar topics. A large empty rectangle doesn't outrank a well-connected heading just because it takes up more space.
+Eligible boxes are fitted to their existing label font using your **Fit shape to text** settings. The most connected, central topics carry more weight, with outgoing connections and text size used to separate otherwise similar topics. A link between two headings gets more priority than a link between a heading and a small note. A large empty rectangle doesn't outrank a well-connected heading just because it takes up more space.
 
 The planner compares several arrangements, including branches laid out like **spokes** and layouts where connected boxes **pull together** while nearby labels **push apart**. It measures the space between box *edges*, not between centers. It favors clear straight arrows, but can bend a selected connector to avoid a fixed object. A long chain can wrap into reading rows rather than forcing you to pan across dozens of screens.
 
@@ -623,6 +623,17 @@ The distribution includes \`editor-vendor/THIRD-PARTY-NOTICES.txt\` and separate
   releases: `# Release notes
 
 For current release notes and the latest installable ZIP, visit [GitHub Releases](https://github.com/K0g1/Excalidraw-Revamped/releases). The notes below describe the earlier builds. Always install the \`excalidraw-revamped-v….zip\` asset and compare it against \`SHA256SUMS.txt\` — never the *Source code* archive.
+
+## v0.6.0 — Organize and connections
+
+- Keep connected large headings closer together. **Optimize Connections** straightens eligible links without moving their endpoints’ shapes.
+- Resize an unlocked shape even when an attached connector has manual bends.
+- Drag a tab or explorer file onto a side of the canvas to open a split there. Use Settings to adjust how branches inherit fill and size, whether the camera follows a new branch, and when held arrow-key movement starts.
+- Enable automatic text fitting to grow a shape with its label.
+
+## v0.5.0 — Remember your place
+
+Boards remember pan and zoom. Autosave keeps up with continuous drawing, and the explorer highlights the active board.
 
 ## v0.4.0 — the tidy-and-ship beta
 

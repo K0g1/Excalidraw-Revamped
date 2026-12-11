@@ -4377,6 +4377,9 @@ const ax = "./assets/images/workspace-dark.png",
   vp = [
     { id: "dark", label: "Dark", src: ax, w: 1380, h: 875, notes: gp },
     { id: "light", label: "Light", src: nx, w: 1380, h: 875, notes: gp },
+    { id: "map", label: "Organize", src: "./assets/images/organized-board.png", before: "./assets/images/scrambled-board.png", w: 1450, h: 820, notes: [], caption: "Organize a crowded board in one step. Larger linked headings take priority; supporting ideas gather around them." },
+    { id: "connect", label: "Connections", src: "./assets/images/optimized-links.png", before: "./assets/images/angled-links.png", w: 1450, h: 820, notes: [], caption: "Shorten a detour without moving either shape. Optimize Connections prefers facing edges and leaves blocked routes alone." },
+    { id: "settings", label: "Settings", src: "./assets/images/editor-settings.png", w: 1450, h: 820, notes: [], caption: "Fit shapes while editing their labels. Turn this on to grow a shape with the words you type, without changing their font size." },
     {
       id: "split",
       label: "Split view",
@@ -4440,12 +4443,12 @@ function lx(r) {
   };
 }
 function sx() {
-  const [r, A] = L.useState("dark"),
+  const [r, A] = L.useState("dark"), [beforeFor, setBeforeFor] = L.useState(null),
     i = vp.find((d) => d.id === r),
     s = L.useRef(null),
     u = (d) => {
       const h = s.current;
-      if (!h) return;
+      if (!h || matchMedia("(prefers-reduced-motion: reduce)").matches || !matchMedia("(hover: hover)").matches) return;
       const f = h.getBoundingClientRect(),
         m = (d.clientX - f.left) / f.width - 0.5,
         g = (d.clientY - f.top) / f.height - 0.5;
@@ -4480,14 +4483,23 @@ function sx() {
           }),
           c.jsx("div", {
             className:
-              "reveal glass inline-flex self-start rounded-2xl p-1 md:self-auto",
+              "reveal glass gallery-tabs inline-flex self-start rounded-2xl p-1 md:self-auto",
             role: "tablist",
+            "aria-label": "Workspace screenshots",
+            onKeyDown: (event) => {
+              const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+              if (!step && !["Home", "End"].includes(event.key)) return;
+              const index = vp.findIndex(item => item.id === r);
+              const next = event.key === "Home" ? 0 : event.key === "End" ? vp.length - 1 : (index + step + vp.length) % vp.length;
+              event.preventDefault(); A(vp[next].id); event.currentTarget.querySelectorAll('[role="tab"]')[next]?.focus();
+            },
             children: vp.map((d) =>
               c.jsx(
                 "button",
                 {
                   role: "tab",
                   "aria-selected": d.id === r,
+                  id: 'gallery-tab-' + d.id, "aria-controls": "gallery-view", tabIndex: d.id === r ? 0 : -1,
                   onClick: () => A(d.id),
                   className: `rounded-xl px-5 py-2.5 text-sm font-medium transition ${d.id === r ? "bg-acc/20 text-ink shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--a)_45%,transparent)]" : "text-mute hover:text-ink"}`,
                   children: d.label,
@@ -4539,16 +4551,17 @@ function sx() {
               c.jsxs(
                 "div",
                 {
-                  className: "relative",
+                  className: "relative gallery-frame",
+                  role: "tabpanel", id: "gallery-view", "aria-labelledby": 'gallery-tab-' + i.id,
                   style: {
                     aspectRatio: `${i.w} / ${i.h}`,
                     animation: "rise .6s ease both",
                   },
                   children: [
                     c.jsx("img", {
-                      src: i.src,
-                      alt: `Excalidraw Revamped — ${i.label} workspace`,
-                      className: "block h-full w-full",
+                      src: i.before && beforeFor === i.id ? i.before : i.src,
+                      alt: i.before && beforeFor === i.id ? (i.id === "map" ? "Before Organize: related topics are scattered and several arrows cross." : "Before optimizing: an arrow joins two offset boxes on a steep diagonal.") : i.caption || `Excalidraw Revamped: ${i.label} workspace`,
+                      className: "block h-full w-full", style: {objectFit:"contain"}, decoding:"async",
                       draggable: !1,
                     }),
                     c.jsx("svg", {
@@ -4609,11 +4622,15 @@ function sx() {
           }),
         ],
       }),
+      i.before ? c.jsxs("div", {className: "gallery-compare", role: "group", "aria-label": "Compare before and after", children: [
+        c.jsx("button",{type:"button","aria-pressed":beforeFor===i.id,onClick:()=>setBeforeFor(i.id),children:"Before"}),
+        c.jsx("button",{type:"button","aria-pressed":beforeFor!==i.id,onClick:()=>setBeforeFor(null),children:"After"})
+      ]}) : null,
       c.jsx("p", {
         className:
           "reveal mx-auto mt-8 max-w-2xl text-center text-sm text-mute",
         children:
-          "Real screenshots of the extension running on excalidraw.com, annotated by hand. The workspace follows Excalidraw's own light and dark themes.",
+          i.caption || "The file explorer, tabs and native canvas in a sample workspace. Choose a screenshot to explore another feature.",
       }),
     ],
   });
@@ -5177,7 +5194,7 @@ function ox({ to: r }) {
 }
 function cx() {
   const r = [
-    { n: 24, l: "installed Chrome tracks", s: "all passed in v0.4.0" },
+    { n: 24, l: "installed Chrome tracks", s: "verified for v0.5.0" },
     { n: 172, l: "named checks", s: "incl. a same-ID upgrade from v0.3.0" },
     {
       n: 179,
