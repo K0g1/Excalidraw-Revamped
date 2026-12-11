@@ -69,6 +69,7 @@ jobs:
   installed:
     name: Dedicated browser VM / ${{ matrix.track }}
     needs: build
+    if: github.ref_name != 'proof/native-v05'
     runs-on: ubuntu-24.04
     timeout-minutes: 16
     strategy:
@@ -146,6 +147,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/rev-py"
           "$RUNNER_TEMP/rev-py/bin/pip" --disable-pip-version-check install 'playwright==1.56.0' 'Pillow==12.0.0'
+          sudo --preserve-env=GITHUB_ACTIONS python3 scripts/prepare-browser-apt.py
           "$RUNNER_TEMP/rev-py/bin/python" -m playwright install --with-deps chromium
           sudo apt-get install --no-install-recommends -y xvfb xauth xdotool openbox at-spi2-core dbus-x11 x11-utils imagemagick tesseract-ocr tesseract-ocr-eng python3-pil poppler-utils
       - name: Exercise the single scenario on the live site
@@ -202,7 +204,7 @@ jobs:
   aggregate:
     name: Verify all independent receipts
     needs: [build, installed]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.ref_name != 'proof/native-v05' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -231,7 +233,7 @@ jobs:
   v05:
     name: Exact ZIP / camera, keyboard and motion
     needs: build
-    if: ${{ !startsWith(github.ref_name, 'proof/') }}
+    if: ${{ !startsWith(github.ref_name, 'proof/') || github.ref_name == 'proof/native-v05' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -257,6 +259,7 @@ jobs:
           cp dist/SHA256SUMS.txt "$RUNNER_TEMP/v05-evidence/"
           python3 -m venv "$RUNNER_TEMP/v05-py"
           "$RUNNER_TEMP/v05-py/bin/pip" --disable-pip-version-check install 'playwright==1.56.0' 'Pillow==12.0.0'
+          sudo --preserve-env=GITHUB_ACTIONS python3 scripts/prepare-browser-apt.py
           "$RUNNER_TEMP/v05-py/bin/python" -m playwright install --with-deps chromium
       - name: Exercise camera and keyboard with native rendering
         run: |
@@ -279,7 +282,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
-          name: v05-browser-evidence-${{ github.sha }}
+          name: v05-browser-evidence-${{ github.sha }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/v05-evidence/*.json
             ${{ runner.temp }}/v05-evidence/SHA256SUMS.txt
