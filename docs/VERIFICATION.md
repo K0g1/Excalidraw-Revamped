@@ -1,5 +1,15 @@
 # Verification notes
 
+## v0.5.0: camera, keyboard, and workspace polish
+
+The **26,286,779-byte** install archive used in both runs has SHA-256 **4f803045526c6b1f829c60f3ad6535838d66e0942a58452c2d4e860d550dc9a7**. Two clean source builds and the independently built CI archive were byte-identical.
+
+- [Compatibility matrix](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48755684448): **172 checks in 24 tracks** passed. An additional job in that run stopped during browser dependency setup before it tested the extension.
+- [Extra browser proof on the same ZIP](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48756123559): all 18 installed-extension cases and all five same-ID v0.4 upgrade cases passed. This run also checked installed camera/reload and continuous autosave, plus nine native keyboard and 13 motion scenarios. The rerun changed only the CI setup.
+- Offline checks: **204 JavaScript tests and 32 Python tests** passed.
+
+The browser tests use Linux Chromium, disposable workspaces, and synthetic files. The short cloud frame samples do not establish a physical display refresh rate or guarantee that every drawing will scroll without a pause.
+
 ## v0.4.0: workspace, Organize, ordered arrows, exports and palettes
 
 All **24 installed Chromium tracks and 172 named cases passed** in the [hosted run](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48738410701). The Linux desktop tests installed the **26,249,592-byte** archive with SHA-256 `b288c4f5b07ae74253b5c5e0cea9b59c17228dde1ea66072d44b223ee37845b4`. [Per-track evidence](../tests/acceptance/evidence/release-0.4.0.json).
