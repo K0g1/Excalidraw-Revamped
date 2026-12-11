@@ -78,3 +78,55 @@ test("refuses to replace current elements when the host won't stage the image by
  await assert.rejects(()=>editor.load(scene([el("blocked",{type:"image",fileId:"same"})],{same:pixels("BLOCK")})),/could not isolate/);
  assert.equal(api.getSceneElements()[0].id,"keep-current");
 });
+test("move refuses protected members before changing anything, including bound or nested shapes",()=>{
+ const f=el("f",{type:"frame"}),s=el("s",{frameId:"f"}),l=el("l",{type:"text",containerId:"s"}),dst=el("dst"),
+       a=el("a",{type:"arrow",points:[[0,0],[90,0]],startBinding:{elementId:"s"},endBinding:{elementId:"dst"}});
+ const base=[f,s,l,a,dst];
+ for (const [ids,alter,locks] of [
+   [["s"],{s:{locked:true}}],[["f"],{s:{locked:true}}],[["s"],{f:{locked:true}}],[["s"],{l:{locked:true}}],
+   [["s"],{a:{locked:true}}],[["s","dst"],{a:{locked:true}}],
+   [["s"],{s:{groupIds:["g"]},dst:{locked:true,groupIds:["g"]}}],[["s"],{s:{groupIds:["g"]}},{g:true}],
+   [["s","dst"],{dst:{locked:true}}],[["l"],{s:{locked:true}}],
+   [["s"],{s:{frameId:"absent"}}],[["f"],{f:{frameId:"s"}}],[["f"],{f:{isDeleted:true}}]
+ ]){
+   const original=base.map(e=>({...e,...alter[e.id]}));const before=JSON.stringify(original);
+   assert.throws(()=>translated(original,ids,3,4,locks),/locked|selection changed/);
+   assert.equal(JSON.stringify(original),before);
+ }
+ assert.deepEqual(translated(base,["s"],3,4).map(e=>[e.x,e.y]),[[0,0],[3,4],[3,4],[3,4],[0,0]]);
+});
+test("phased movement revalidates new native locks and discards stale gestures without adding undo steps",()=>{
+ let els=[el("a")],state={},writes=[];const api={getAppState:()=>state,getSceneElements:()=>els,getFiles:()=>({}),addFiles(){},onChange(){return()=>{};},updateScene(u){writes.push(u.captureUpdate);if(u.elements)els=u.elements;}};
+ const a=adapter(api,{querySelector:()=>null},()=>{}),send=(phase,g="g",dx=0)=>a.command({type:"translate",ids:["a"],gesture:g,phase,dx,dy:0});
+ send("start");send("move","g",1);els[0]={...els[0],locked:true};
+ assert.throws(()=>send("move","g",9),/locked/);send("end");assert.equal(els[0].x,1);assert.deepEqual(writes,["EVENTUALLY","IMMEDIATELY"]);
+ writes=[];send("start","new");assert.throws(()=>send("move","old",1),/gesture changed/);send("end","old");
+ assert.throws(()=>send("move","new",9),/locked/);send("end","new");assert.equal(els[0].x,1);assert.deepEqual(writes,[]);
+});
+test("focus read uses the native element index and returns geometry only, including negative polyline points",()=>{
+ const line=el("line",{type:"line",x:20,y:70,angle:.2,points:[[0,0],[-20,15],[10,-10]]}),by=new Map([[line.id,line]]);
+ let reads=0;const api={getAppState:()=>({viewModeEnabled:true}),getSceneElements:()=>{reads++;return[line];},getSceneElementsMapIncludingDeleted:()=>by,getFiles:()=>({}),addFiles(){},onChange(){},updateScene(){throw Error("must be read only");}};
+ const ed=adapter(api,{querySelector:()=>null},()=>{});reads=0;
+ assert.deepEqual(ed.command({type:"focusGeometry",id:"line"}),{x:0,y:60,width:30,height:25,angle:.2});
+ line.isDeleted=true;assert.equal(ed.command({type:"focusGeometry",id:"line"}),null);assert.equal(reads,0);
+});
+
+test("native movement halts when the selection or editing mode changes during a held gesture",()=>{
+ const els=[el("a"),el("b")],a={selectedElementIds:{a:true}},writes=[];
+ const api={getAppState:()=>a,getSceneElements:()=>els,getFiles:()=>({}),addFiles(){},onChange(){},updateScene:u=>writes.push(u)};
+ const ed=adapter(api,{querySelector:()=>null},()=>{}),send=phase=>ed.command({type:"translate",phase,ids:["a"],dx:phase==="move"?1:0,dy:0});
+ for(const [key,val] of [["editingTextElement",els[0]],["openDialog","library"],["isResizing",true],["selectedElementIds",{b:true}]]){
+   a.selectedElementIds={a:true};send("start");a[key]=val;assert.throws(()=>send("move"),/editing|selection changed/);send("end");delete a[key];
+ }
+ assert.equal(writes.length,0);
+});
+
+test('gesture end records only unchanged preview elements and preserves unrelated content',()=>{
+ const a=el('a'),b=el('b'),c=el('c');let els=[a,b,c],state={selectedElementIds:{a:true,b:true}},writes=[];
+ const api={getAppState:()=>state,getSceneElements:()=>els,getFiles:()=>({}),addFiles(){},onChange(){},updateScene(u){writes.push(u.captureUpdate);els=u.elements;}};
+ const ed=adapter(api,{querySelector:()=>null},()=>{}),send=(phase,dx=0)=>ed.command({type:'translate',phase,ids:['a','b'],gesture:'one',dx,dy:0});
+ send('start');send('move',1);send('move',2);
+ const beforeEnd=els[0];const external={...els[1],version:els[1].version+1,versionNonce:42,x:500};els[1]=external;
+ send('end');assert.equal(els[0].x,3);assert.equal(els[0].version,beforeEnd.version+1);
+ assert.equal(els[1],external);assert.equal(els[2],c);assert.deepEqual(writes,['EVENTUALLY','EVENTUALLY','IMMEDIATELY']);
+});

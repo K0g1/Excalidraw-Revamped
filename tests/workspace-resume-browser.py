@@ -12,6 +12,9 @@ sys.path.insert(0,str(T/'acceptance'))
 from live import Ax,eventually
 spec=importlib.util.spec_from_file_location('pdf_board_fixture',T/'pdf-board-browser.py')
 fixture=importlib.util.module_from_spec(spec);spec.loader.exec_module(fixture)
+spec=importlib.util.spec_from_file_location('native_receipt',T/'acceptance'/'fit-upgrade.py')
+native_receipt=importlib.util.module_from_spec(spec);spec.loader.exec_module(native_receipt)
+NATIVE=native_receipt.NATIVE
 HOST='https://excalidraw.com/'
 # Writable proof fixture uses a closed auxiliary channel to the native renderer.
 # The production extension has no exported test API.
@@ -24,6 +27,13 @@ await m.setMeta('workspace-ui-v1',{tabs:['Alpha.excalidraw','Nested/Beta.excalid
 UISTUB="""(async()=>{
   const manager=await RevWorkspaceCore.Manager.open(await RevWorkspaceCore.Database.open());
   const wire=Object.create(manager);
+  wire.read=async(path)=>{
+    if(sessionStorage.getItem("qa-hold-read")===path){
+      sessionStorage.setItem("qa-read-held","1");
+      while(sessionStorage.getItem("qa-hold-read"))await new Promise(r=>setTimeout(r,12));
+    }
+    return manager.read(path);
+  };
   wire.permission=async request=>{if(request)localStorage.removeItem('qa-denied');return localStorage.getItem('qa-denied')?'prompt':manager.permission(false);};
   wire.keepDraft=(p,s,r)=>manager.keepDraft(p,s,r,'qa-tab');
   wire.getDraft=p=>manager.getDraft(p,'qa-tab');
@@ -73,7 +83,7 @@ def main():
         def storage(js):
             return storepg.evaluate("async()=>{const m=await RevWorkspaceCore.Manager.open(await RevWorkspaceCore.Database.open());"+js+"}")
         if args.installed:pg.bring_to_front()
-        def open_page(fresh=False,native=None,deny=False,hold_resume=False):
+        def open_page(fresh=False,native=None,deny=False,hold_resume=False,held_width=None):
             nonlocal pg
             if fresh:pg.close();pg=ctx.new_page()
             if pg.url==HOST:pg.reload(wait_until='domcontentloaded')
@@ -81,6 +91,14 @@ def main():
             pg.locator('.excalidraw canvas').first.wait_for(timeout=25000)
             pg.evaluate("async()=>await fixtureAsk('ready')")
             if not args.installed:
+                if held_width is not None:
+                    # Reproduce a delayed ResizeObserver delivery: hold only
+                    # the native API's reported width, never render, scroll,
+                    # zoom, scene edits or actual DOM/canvas geometry.
+                    pg.evaluate('w=>{const api='+NATIVE+''', get=api.getAppState;
+                      api.getAppState=()=>({...get.call(api),width:w});
+                      window.releaseReportedWidth=()=>{api.getAppState=get;};
+                      if(api.getAppState().width!==w)throw Error("Width hold failed");}''',held_width)
                 if native:
                     s=storage("return (await m.read('Alpha.excalidraw')).scene;");s['elements'][0]['id']=native
                     pg.evaluate("s=>fixtureAsk('load',s)",s)
@@ -106,6 +124,34 @@ def main():
         def content():
             return pg.evaluate("async()=>(await fixtureAsk('scene')).elements.map(x=>x.id)")
         def disk(path):return storage("return (await m.read("+json.dumps(path)+")).scene.elements.map(x=>x.id)")
+        def camera(target=None):
+            # Independent optical geometry: native scroll/zoom plus the
+            # rendered canvas bounds, not the camera helper under test.
+            return (target or pg).evaluate('()=>{const a='+NATIVE+'''.getAppState(),
+              r=document.querySelector('.excalidraw canvas.interactive').getBoundingClientRect(),z=a.zoom.value;
+              return [r.width/(2*z)-a.scrollX,r.height/(2*z)-a.scrollY,z];}''')
+        def camera_equal(a,b,tolerance=.02):
+            return all(abs(x-y)<tolerance for x,y in zip(a[:2],b[:2])) and abs(a[2]-b[2])<1e-8
+        def camera_check(expect,target=None):
+            try:eventually(lambda:camera_equal(expect,camera(target)),8)
+            except AssertionError as e:raise AssertionError(f'visible camera mismatch: expected {expect}, observed {camera(target)}') from e
+        def pan_zoom(dx,dy,delta,target=None):
+            # Trusted middle-drag and Ctrl+wheel in the visible native canvas.
+            # Read actual scene centre afterwards instead of asserting our own
+            # test input against the same helper that writes it.
+            surf=(target or pg).locator('canvas.interactive').first.bounding_box()
+            px=surf['x']+surf['width']*.57;py=surf['y']+surf['height']*.54
+            start=camera(target)
+            pg.mouse.move(px,py);pg.mouse.down(button='middle')
+            try:pg.mouse.move(px+dx,py+dy,steps=7)
+            finally:pg.mouse.up(button='middle')
+            eventually(lambda:abs(camera(target)[0]-start[0])+abs(camera(target)[1]-start[1])>5)
+            pg.keyboard.down('Control')
+            try:pg.mouse.wheel(0,delta)
+            finally:pg.keyboard.up('Control')
+            eventually(lambda:abs(camera(target)[2]-start[2])>.005)
+            pg.evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
+            return camera(target)
         bound('Beta');assert content()==['b'];passed('legacy tabs with no primary restore under a collapsed folder and focus the matching row')
         if not args.installed:
             rec=storage('return await m.listCanvasBackups()');assert len(rec)==1 and rec[0]['reason']=='Previous canvas'
@@ -118,6 +164,94 @@ def main():
         ax.click('Alpha','tab');bound('Alpha');assert not selected('Beta','treeitem');assert content()==['a']
         ax.click('Beta','tab');bound('Beta');assert not selected('Alpha','treeitem')
         passed('top tab switches move the explorer highlight and linked canvas together')
+        # The first camera in each board is intentionally different and both
+        # files' real on-disk content revisions must remain exactly unchanged.
+        paths=['Nested/Beta.excalidraw','Alpha.excalidraw']
+        revisions=lambda:[storage("return (await m.read("+json.dumps(p)+")).revision;") for p in paths]
+        original=revisions()
+        beta_pan=pan_zoom(-143,84,190)
+        ax.click('Alpha','tab');bound('Alpha')
+        alpha_pan=pan_zoom(102,-69,-260)
+        assert not camera_equal(beta_pan,alpha_pan)
+        ax.click('Beta','tab');bound('Beta');camera_check(beta_pan)
+        ax.click('Alpha','tab');bound('Alpha');camera_check(alpha_pan)
+        ax.click('Beta','tab');bound('Beta');camera_check(beta_pan)
+        assert original==revisions()
+        passed('trusted native pan and zoom, two distinct per-file cameras restored on repeated trusted tab switches without a disk write')
+        if not args.installed:
+            pg.evaluate("sessionStorage.setItem('qa-delay-resume','1')")
+            ax.click('Alpha','tab');bound('Alpha')
+            pg.wait_for_function("sessionStorage.getItem('qa-resume-persist-held')==='1'")
+            ax.click('Beta','tab');ax.click('Gamma','tab')  # latest wins
+            assert selected('Alpha','tab') and content()==['a']
+            pg.evaluate("sessionStorage.removeItem('qa-delay-resume')")
+            bound('Gamma');assert content()==['g'];ax.click('Beta','tab');bound('Beta');camera_check(beta_pan)
+            passed('last deliberate tab click during an ordinary pending open wins, without carrying the departed view')
+            # If that open hits recovery, discard earlier clicks and honour
+            # Cancel. The following new, intentional tab click must still work.
+            storage("const p='Gamma.excalidraw',f=await m.read(p);f.scene.elements[0].x+=5;return m.keepDraft(p,f.scene,f.revision,'qa-tab');")
+            pg.evaluate("sessionStorage.setItem('qa-hold-read','Gamma.excalidraw')")
+            ax.click('Gamma','tab');pg.wait_for_function("sessionStorage.getItem('qa-read-held')==='1'")
+            ax.click('Alpha','tab');pg.evaluate("sessionStorage.removeItem('qa-hold-read')")
+            ax.find('Recover previous changes?','dialog');ax.click('Cancel','button')
+            pg.wait_for_timeout(320);bound('Beta');assert content()==['b'];camera_check(beta_pan)
+            storage("const p='Gamma.excalidraw',d=await m.getDraft(p,'qa-tab');return m.clearDraft(p,d.token,'qa-tab');")
+            ax.click('Alpha','tab');bound('Alpha');ax.click('Beta','tab');bound('Beta')
+            assert original==revisions()
+            passed('pending ordinary click is discarded once recovery appears; Cancel leaves the original board and camera untouched')
+        # A fresh browser tab uses the durable workspace record, not the API
+        # object, old renderer, or live shell cache from the closed JS realm.
+        ax=open_page(fresh=True);bound('Beta');camera_check(beta_pan)
+        ax.click('Alpha','tab');bound('Alpha');camera_check(alpha_pan)
+        ax.click('Close Alpha','button');bound('Gamma')
+        ax.click('Alpha','treeitem',contains=True);pg.keyboard.press('Enter');bound('Alpha');camera_check(alpha_pan)
+        ax.click('Beta','tab');bound('Beta');camera_check(beta_pan)
+        assert original==revisions()
+        passed('fresh browser tab, closed file and explorer reopen preserve the camera and exact disk revisions')
+        # Resize after leaving; the same scene point is centered in the new
+        # pane rather than blindly applying the previous pixel scroll offset.
+        ax.click('Alpha','tab');bound('Alpha')
+        pg.set_viewport_size({'width':1240,'height':780})
+        ax.click('Beta','tab');bound('Beta');camera_check(beta_pan)
+        pg.set_viewport_size({'width':1400,'height':850})
+        ax.click('Alpha','tab');bound('Alpha')
+        ax.click('Beta','tab');bound('Beta');beta_pan=camera()
+        passed('world centre and zoom restored across different viewport sizes')
+        # The actual cross-origin secondary editor should restore the same
+        # *world* centre in its smaller viewport, not the primary's scroll.
+        ax.click('Alpha','tab');bound('Alpha');previous_alpha=camera()
+        ax.click('Beta','tab');bound('Beta')
+        ax.click('Alpha','tab',button='right');ax.click('Open in other pane','menuitem');bound('Alpha')
+        def secondary():
+            frame=eventually(lambda:next((f for f in pg.frames if f.url.endswith('/editor-pane.html')),None))
+            frame.locator('canvas.interactive').first.wait_for();return frame
+        frame=secondary();camera_check(previous_alpha,frame)
+        split_alpha=pan_zoom(48,-37,135,frame)
+        ax.click('Beta','tab');bound('Beta');split_beta=pan_zoom(-60,48,-150)
+        eventually(lambda:camera_equal(split_beta,dict(storage("return (await m.getMeta('workspace-ui-v1',{})).cameras;"))['Nested/Beta.excalidraw']))
+        ax=open_page();bound('Beta');frame=secondary()
+        camera_check(split_beta);camera_check(split_alpha,frame)
+        if not args.installed:
+            # Keep the stale reported width through both board bindings.
+            # A delayed resize must not become a second, late camera write.
+            visible=pg.locator('.excalidraw canvas.interactive').first.bounding_box()['width']
+            held=visible*2
+            ax=open_page(held_width=held);bound('Beta');frame=secondary();camera_check(split_alpha,frame)
+            reported,actual=pg.evaluate('()=>['+NATIVE+'''.getAppState().width,
+              document.querySelector('.excalidraw canvas.interactive').getBoundingClientRect().width]''')
+            assert reported==held and actual==visible and actual<held
+            camera_check(split_beta);pg.evaluate('()=>releaseReportedWidth()');camera_check(split_beta)
+            passed(f'split reload restores the visible centre with native width held at {reported:g}px and canvas at {actual:g}px')
+        # The control can already be visible while the split startup still
+        # waits on the recovery/session receipt. Do not drop a click into that lock.
+        eventually(lambda:not any(x.get('name')=='busy' and x['value'].get('value')
+            for x in ax.find('Open whiteboards','tablist').get('properties',[])))
+        with pg.expect_event('framedetached',predicate=lambda detached:detached==frame,timeout=10000):
+            ax.click('Split view','button')
+        ax.click('Alpha','tab');bound('Alpha');camera_check(split_alpha)
+        ax.click('Beta','tab');bound('Beta')
+        assert original==revisions()
+        passed('real second renderer retains separate cameras across split reload and a move back to the full-width pane')
         # Make an actual native gesture, not a synthetic call to save().
         pg.keyboard.press('r');pg.mouse.move(780,380);pg.mouse.down();pg.mouse.move(875,460,steps=12);pg.mouse.up();pg.keyboard.press('v')
         after=eventually(lambda:(v if len(v:=disk('Nested/Beta.excalidraw'))==2 else None),12)
@@ -141,8 +275,11 @@ def main():
             ax.find('Name','textbox');pg.keyboard.press('Control+a');pg.keyboard.insert_text(to);pg.keyboard.press('Enter')
         rename('Paper.PDF','Study handout');eventually(lambda:exists('Nested/Study handout.PDF'))
         assert storage("return [...new Uint8Array(await (await (await (await m.folder('Nested')).getFileHandle('Study handout.PDF')).getFile()).arrayBuffer())];")==[37,80,68,70,45,49,46,52,10,0,190]
+        rename_camera=camera()
         rename('Beta','Class notes');bound('Class notes');assert disk('Nested/Class notes.excalidraw')==after
         rename('Nested','Week 2');eventually(lambda:exists('Week 2/Class notes.excalidraw'));bound('Class notes');assert disk('Week 2/Class notes.excalidraw')==after
+        ax.click('Alpha','tab');bound('Alpha');ax.click('Class notes','tab');bound('Class notes');camera_check(rename_camera)
+        passed('both file and ancestor folder renames keep the camera under the new key')
         pg.locator('.excalidraw canvas').last.click(position={'x':330,'y':260});pg.keyboard.press('r');pg.mouse.move(730,500);pg.mouse.down();pg.mouse.move(810,568,steps=7);pg.mouse.up();pg.keyboard.press('v')
         eventually(lambda:len(disk('Week 2/Class notes.excalidraw'))==3);assert disk('Alpha.excalidraw')==['a'];ax=open_page();bound('Class notes');assert len(content())==3
         passed('right-click PDF, active board and ancestor renames retain bytes and the autosave target after reload')

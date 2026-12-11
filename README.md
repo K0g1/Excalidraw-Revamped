@@ -2,7 +2,7 @@
 
 **Keep your boards in a folder, not a pile of browser tabs.** Revamped adds a local file explorer and keyboard navigation to [excalidraw.com](https://excalidraw.com/). Your drawings are ordinary `.excalidraw` files, so you can open them in the original editor without this extension.
 
-[Download a release](https://github.com/K0g1/Excalidraw-Revamped/releases) · [User guide](docs/USER-GUIDE.md) · [Windows shortcuts](docs/SHORTCUTS-WINDOWS.md) · [Mac shortcuts](docs/SHORTCUTS-MAC.md) · [Privacy](docs/PRIVACY.md)
+[Project site](https://k0g1.github.io/Excalidraw-Revamped/) · [Download a release](https://github.com/K0g1/Excalidraw-Revamped/releases) · [User guide](docs/USER-GUIDE.md) · [Windows shortcuts](docs/SHORTCUTS-WINDOWS.md) · [Mac shortcuts](docs/SHORTCUTS-MAC.md) · [Privacy](docs/PRIVACY.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/workspace-dark.png">
@@ -11,7 +11,7 @@
 
 *Revamped on Excalidraw with a sample workspace. [What was tested →](docs/VERIFICATION.md)*
 
-**Current beta: v0.4.0.** [Archive-specific results and their limits](docs/VERIFICATION.md) · [Screenshot of both installed panes](docs/media/installed-split.png).
+**Current beta: v0.5.0.** [Archive-specific results and their limits](docs/VERIFICATION.md) · [Screenshot of both installed panes](docs/media/installed-split.png).
 
 **Beta scope:** This is a local-first workspace, not a complete Blankpaper port. The [keyboard compatibility table](docs/keyboard-coverage.csv) distinguishes the supported shortcuts, browser-managed bindings, and features that are not implemented.
 
@@ -21,7 +21,7 @@
 2. Open `chrome://extensions` in desktop Chrome. Turn on **Developer mode**, select **Load unpacked**, and choose the extracted folder that directly contains `manifest.json`.
 3. Open or reload [excalidraw.com](https://excalidraw.com/). Select **Choose folder** and start with an empty folder or a copy of your drawings. Keep the **Workspace access** tab open while drawing. Prefer to look first? Select **Continue without a folder**.
 
-No Node.js, Excalidraw account, or API key is needed to use a release ZIP. A private GitHub download still requires repository access. A managed browser may disable unpacked extensions. [Installing, updating, and uninstalling →](docs/USER-GUIDE.md#install-or-update)
+No Node.js, Excalidraw account, or API key is needed to use a release ZIP. A managed browser may disable unpacked extensions. [Installing, updating, and uninstalling →](docs/USER-GUIDE.md#install-or-update)
 
 ### What changes
 
@@ -43,7 +43,7 @@ You can [download a small sample board](docs/examples/field-notes.excalidraw) an
 | [Start here](docs/USER-GUIDE.md) | Install the extension, connect a folder, and recover from a save problem. |
 | [Windows shortcuts](docs/SHORTCUTS-WINDOWS.md) · [Mac shortcuts](docs/SHORTCUTS-MAC.md) | Default keys, focus contexts, and where a browser or host shortcut takes precedence. |
 | [Privacy and permissions](docs/PRIVACY.md) | What can read a board, where files live, and how to remove local access. |
-| [Check for an update](docs/UPDATES.md) | Compare a private GitHub release with your installed version. An unpacked Chrome extension still needs a manual ZIP update in the original folder. |
+| [Check for an update](docs/UPDATES.md) | Compare a GitHub release with your installed version. An unpacked Chrome extension still needs a manual ZIP update in the original folder. |
 | [Build and verify](docs/DEVELOPMENT.md) | Runtime structure, local checks, reproducible ZIPs, and release verification. |
 | [Release history](https://github.com/K0g1/Excalidraw-Revamped/releases) | Installable archives, checksums, and notes for each version. |
 

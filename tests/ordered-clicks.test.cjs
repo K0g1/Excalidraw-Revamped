@@ -43,3 +43,14 @@ test('a drag returning to its origin, cancelled pointer, untrusted events and gr
 test('orders stay per adapter and vanish on Escape, undo, select-all or external selection',()=>{
   const one=harness(),two=harness();one.ordinary();assert.equal(two.order(),null);two.pick(['2'],false);two.pick(['1','2']);assert.deepEqual(two.order().ids,['2','1']);for(const key of [{key:'Escape'},{key:'z',code:'KeyZ',metaKey:true},{key:'a',code:'KeyA',ctrlKey:true}]){one.select([]);one.ordinary();one.evt('keydown',key);assert.equal(one.order(),null);}assert.deepEqual(two.order().ids,['2','1']);one.close();two.close();
 });
+
+test('the explicit mark pair uses the same direction/lock guards, preserves reverse edges and selects one new arrow',()=>{
+  const h=harness(),source='10',target='2';
+  const cmd=()=>({type:'connectMarks',cameraToken:null,nodes:[source,target].map(id=>{const e=h.els().find(z=>z.id===id);return [id,e.type,e.x,e.y,e.width,e.height,e.angle||0];}),arrows:[arrow('added',source,target)]});
+  h.mutate(es=>es.push(arrow('reverse',target,source)));const c=cmd();
+  h.mutate(es=>es.find(e=>e.id===source).locked=true);assert.throws(()=>h.ed.command(c),/unlocked/);
+  assert(!h.emits.length);h.mutate(es=>es.find(e=>e.id===source).locked=false);
+  assert.deepEqual(h.ed.command(c),{created:1,existing:0});assert.deepEqual(h.emits[0].appState.selectedElementIds,{added:true});
+  const repeat=cmd();repeat.arrows[0].id='second-attempt';assert.deepEqual(h.ed.command(repeat),{created:0,existing:1});assert.equal(h.emits.length,1);
+  assert.throws(()=>h.ed.command({...repeat,cameraToken:'old'}),/changed/);h.close();
+});

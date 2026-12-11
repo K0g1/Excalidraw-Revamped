@@ -230,10 +230,10 @@
       return rpc("permission",[],oldId);
     }
     list(p=""){return rpc("list",[p],this.activeId);}
-    search(q,options={}){const {signal,...rest}=options||{};return rpc("search",[q,{limit:rest.limit,dir:rest.dir}],this.activeId,signal);}
+    search(q,options={}){const {signal,...rest}=options||{};return rpc("search",[q,{limit:rest.limit,dir:rest.dir,kind:rest.kind}],this.activeId,signal);}
     listEntries(p=""){return rpc("listEntries",[p],this.activeId);}
     entryInfo(p){return rpc("entryInfo",[p],this.activeId);}
-    searchEntries(q,options={}){const {signal,limit,dir}=options||{};return rpc("searchEntries",[q,{limit,dir}],this.activeId,signal);}
+    searchEntries(q,options={}){const {signal,limit,dir,kind}=options||{};return rpc("searchEntries",[q,{limit,dir,kind}],this.activeId,signal);}
     readPdf(p,{signal}={}){return receivePdf(this.activeId,p,signal);}
     read(p){return rpc("read",[p],this.activeId);}
     save(p,scene,revision){return rpc("save",[p,scene,revision],this.activeId);}

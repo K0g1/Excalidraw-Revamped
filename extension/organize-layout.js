@@ -33,20 +33,23 @@
   function pointBounds(a,b,pad=0){return [Math.min(a[0],b[0])-pad,Math.min(a[1],b[1])-pad,Math.max(a[0],b[0])+pad,Math.max(a[1],b[1])+pad];}
   // Coarse spatial buckets for blockers and committed segments. Very large items go
   // on one shared list, never into a million grid buckets.
+  // Checked coordinates fit in these axes, including safety margins. Falling
+  // back outside that range keeps the identity valid if input limits change.
+  const gridKey=(x,y)=>x>=-524288&&x<524288&&y>=-524288&&y<524288 ? x*1048576+y : x+":"+y;
   class Index {
     constructor(){this.rows=new Map();this.big=[];this.all=[];this.stamp=0;}
     insert(item,bb){
       const entry={item,bb,seen:0};this.all.push(entry);
-      const [a,b,c,d]=bb.map(v=>Math.floor(v/192));
+      const a=Math.floor(bb[0]/192),b=Math.floor(bb[1]/192),c=Math.floor(bb[2]/192),d=Math.floor(bb[3]/192);
       if((c-a+1)*(d-b+1)>100){this.big.push(entry);return;}
-      for(let x=a;x<=c;x++)for(let y=b;y<=d;y++){const k=x+":"+y;let row=this.rows.get(k);if(!row)this.rows.set(k,row=[]);row.push(entry);}
+      for(let x=a;x<=c;x++)for(let y=b;y<=d;y++){const k=gridKey(x,y);let row=this.rows.get(k);if(!row)this.rows.set(k,row=[]);row.push(entry);}
     }
     query(bb){
-      const out=[], stamp=++this.stamp, [a,b,c,d]=bb.map(v=>Math.floor(v/192));
+      const out=[], stamp=++this.stamp, a=Math.floor(bb[0]/192),b=Math.floor(bb[1]/192),c=Math.floor(bb[2]/192),d=Math.floor(bb[3]/192);
       const append=e=>{if(e.seen===stamp)return;e.seen=stamp;const r=e.bb;
         if(r[0]<=bb[2]+EPS&&r[1]<=bb[3]+EPS&&r[2]>=bb[0]-EPS&&r[3]>=bb[1]-EPS)out.push(e.item);};
       if((c-a+1)*(d-b+1)>120){this.all.forEach(append);return out;}
-      for(let x=a;x<=c;x++)for(let y=b;y<=d;y++){const row=this.rows.get(x+":"+y);if(row)row.forEach(append);}
+      for(let x=a;x<=c;x++)for(let y=b;y<=d;y++){const row=this.rows.get(gridKey(x,y));if(row)row.forEach(append);}
       this.big.forEach(append);return out;
     }
   }
@@ -670,7 +673,7 @@
       return crossesBox(f(a),f(b),{x:-1,y:-1,width:2,height:2},-1e-5);}
     return crossesBox(a,b,n,-.00001);
   }
-  function routeGraph(ns,edges,p,obs,tick,channelMap,reverseOrder=false,visible=null){
+  function routeGraph(ns,edges,p,obs,tick,channelMap,reverseOrder=false,visible=null,rescue=false){
     const blocks=new Index(),traces=new Index(),groups=new Map(),routed=[],right=new Map();
     for(const box of visible||[...obs,...p])blocks.insert(box,bounds(box,CLEAR));
     for(const e of edges){const key=Math.min(e.u,e.v)+":"+Math.max(e.u,e.v);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(e);}
@@ -786,11 +789,17 @@
         if(!bestGeom||bestGeom.hits){
           // Orthogonal visibility-grid A* for walls requiring several turns.
           // Try a few port pairs. Exposed corner tracks are sorted deterministically.
-          for(const o of ports.slice(0,busy?3:6)){
-            stats.gridSearches++;const way=findDetour(o.a,o.b,blocks,tick);
+          const candidates=ports.slice(0,busy?3:6);
+          const tryGrid=wide=>{for(const o of candidates){
+            stats.gridSearches++;const way=findDetour(o.a,o.b,blocks,tick,wide);
             if(way)measure([o.start,...way,o.end]);
             if(bestGeom&&!bestGeom.hits)break;
-          }
+          }};
+          tryGrid(false);
+          // Only a real routing failure gets a broader visibility grid. Do
+          // not change routes that already work, speculative placement scores,
+          // or the optional reverse-order refinement. All attempts share tick.
+          if(rescue&&(!bestGeom||bestGeom.hits))tryGrid(true);
         }
       }
       // If no safe route was found within the explicit search bound, never apply
@@ -804,20 +813,24 @@
     stats.overlapLength=snap(stats.overlapLength);stats.lineLength=snap(stats.lineLength);
     return {routed,stats};
   }
-  function findDetour(start,goal,blocks,tick){
+  function findDetour(start,goal,blocks,tick,wide){
     const sep=CLEAR+.22;
-    for(const margin of [90,420]){
+    for(const margin of wide?[1800]:[90,420]){
       const region=pointBounds(start,goal,margin),near=blocks.query(region),cen=[(start[0]+goal[0])/2,(start[1]+goal[1])/2];
       near.sort((a,b)=>dist(center(a),cen)-dist(center(b),cen)||a.x-b.x||a.y-b.y);
-      const subset=near.slice(0,margin===90?15:26),xs=new Set([start[0],goal[0],region[0],region[2]]),ys=new Set([start[1],goal[1],region[1],region[3]]);
+      const subset=near.slice(0,wide?90:margin===90?15:26),xs=new Set([start[0],goal[0],region[0],region[2]]),ys=new Set([start[1],goal[1],region[1],region[3]]);
       for(const r of subset){xs.add(r.x-sep);xs.add(r.x+r.width+sep);ys.add(r.y-sep);ys.add(r.y+r.height+sep);}
       const X=[...xs].sort((a,b)=>a-b),Y=[...ys].sort((a,b)=>a-b),nx=X.length,ny=Y.length;
+      // Charge the wider grid allocation and queue visits to the request's
+      // existing deterministic budget. Individual searches are capped too.
+      if(wide)tick(nx*ny*3);
       const first=X.indexOf(start[0])+nx*Y.indexOf(start[1]),last=X.indexOf(goal[0])+nx*Y.indexOf(goal[1]);
       const metric=p=>Math.abs(X[p%nx]-goal[0])+Math.abs(Y[Math.floor(p/nx)]-goal[1]);
       const heap=new Heap(),cost=new Float64Array(nx*ny*3),prev=new Int32Array(cost.length),checked=new Map();
       cost.fill(Infinity);prev.fill(-1);cost[first*3]=0;heap.push(metric(first),[first*3,0]);
       let result=-1,steps=0;
-      while(heap.a.length&&steps++<9600){
+      while(heap.a.length&&steps++<(wide?60000:9600)){
+        if(wide)tick(1);
         const [index,g]=heap.pop().obj;if(g>cost[index]+EPS)continue;
         const spot=Math.floor(index/3),old=index%3,x=spot%nx,y=Math.floor(spot/nx);if(spot===last){result=index;break;}
         for(const [dx,dy,d] of [[1,0,1],[0,1,2],[-1,0,1],[0,-1,2]]){
@@ -841,7 +854,7 @@
   function routeFixedMindmap(input){
     let work=0;const tick=n=>{if(n>LIMITS.work-work){work=LIMITS.work;fail("work-limit");}work+=n;};tick.remaining=()=>LIMITS.work-work;
     try{
-      const {ns,edges,obstacles}=parse(input),p=ns.map(n=>at(n,n.x,n.y)),{routed,stats}=routeGraph(ns,edges,p,obstacles,tick,new Map());
+      const {ns,edges,obstacles}=parse(input),p=ns.map(n=>at(n,n.x,n.y)),{routed,stats}=routeGraph(ns,edges,p,obstacles,tick,new Map(),false,null,true);
       return {ok:true,positions:p.map(asOutput),routes:routed,metrics:{...stats,work},warnings:[]};
     }catch(e){if(!e.organizeReason)throw e;return {ok:false,reason:e.organizeReason,positions:[],routes:[],metrics:{work},warnings:[]};}
   }
@@ -850,7 +863,7 @@
     try{
       const {ns,edges,obstacles}=parse(input),cs=analyze(ns,edges),{p,stats,skipped,channelMap}=placeGraph(ns,cs,obstacles,tick,input.packSelected===true);
       for(const b of p)if(!validRect(b))fail("outside-scene");
-      let result=routeGraph(ns,edges,p,obstacles,tick,channelMap);
+      let result=routeGraph(ns,edges,p,obstacles,tick,channelMap,false,null,true);
       if(edges.length<=155&&result.stats.crossings>=4&&work<LIMITS.work*.72){
         const quality=r=>r.lineLength+230*r.crossings+2*r.overlapLength+62*r.bends;
         try{const alt=routeGraph(ns,edges,p,obstacles,tick,channelMap,true);if(quality(alt.stats)<quality(result.stats)-EPS)result=alt;}

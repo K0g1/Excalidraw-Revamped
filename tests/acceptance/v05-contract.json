@@ -1,0 +1,8 @@
+{
+  "v05-browser": [
+    "installed_manifest_identity", "camera_beta_restore", "camera_alpha_restore", "camera_fresh_board",
+    "camera_rapid_last_intent", "camera_reload", "camera_rename_in_place", "camera_rename_restore", "camera_file_bytes",
+    "camera_full_scenario", "simple_highlight_light", "simple_highlight_dark", "simple_highlight_narrow", "simple_highlight_reduced",
+    "cloud_frame_observation", "camera_split_secondary_isolation", "locked_nudge_invariant", "keyboard_focus_geometry_and_delete"
+  ]
+}

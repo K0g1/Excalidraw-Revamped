@@ -133,3 +133,19 @@ test('a verified edit on an older tab becomes the new-tab target; an out-of-orde
   assert.equal((await h.call('getUiSession',[],id,newTab)).primary,'Old.excalidraw');
   assert.equal((await h.call('state',[],null,b)).activeId,second);
 });
+
+test('two browser tabs may keep different cameras for the same file; a late camera-only checkpoint cannot steal new-tab state',async()=>{
+  const h=harness(),id=crypto.randomUUID(),other=crypto.randomUUID(),now=Date.now()-50;
+  for(const key of [id,other])await h.db.put('roots',key,{id:key,name:'Disposable workspace'});
+  const a=h.sender,b={...a,tab:{...a.tab,id:15},documentId:'b'},fresh={...a,tab:{...a.tab,id:19},documentId:'c'};
+  const board='same.excalidraw',record=(x,t)=>({primary:board,cameras:[[board,[x,x+2,1.75]]],_activityAt:t});
+  await h.call('setUiSession',[record(10,now)],id,a);
+  await h.call('setUiSession',[record(30,now+1)],id,b);
+  await h.call('setUiSession',[record(13,now)],id,a); // later storage completion, older navigation
+  const read=async(s,ws=id)=>(await h.call('getUiSession',[],ws,s)).cameras?.[0]?.[1]?.[0];
+  assert.equal(await read({...a,documentId:'reload-A'}),13);
+  assert.equal(await read({...b,documentId:'reload-B'}),30);assert.equal(await read(fresh),30);
+  await h.call('setUiSession',[record(-200,now+3)],other,b);
+  assert.equal(await read(fresh,other),-200);assert.equal(await read(fresh,id),30);
+  assert.equal(await read(a,id),13);
+});

@@ -14,7 +14,7 @@ args=sys.argv[1:]; root=pathlib.Path.cwd(); state=root/'simulated-stage'; mode=o
 def stage():return state.read_text().strip() if state.exists() else ''
 def value(opt):return args[args.index(opt)+1]
 if args[:2]==['repo','view']:
-    print('PUBLIC' if mode=='wrong-visibility' else 'PRIVATE')
+    print('PUBLIC' if mode in ('wrong-visibility','approved-public') else 'PRIVATE')
 elif args[:2]==['release','view']:
     if '--json' not in args:
         sys.exit(0 if mode=='existing' or stage() else 1)
@@ -43,7 +43,7 @@ else:sys.exit(3)
 '''
 
 class PublishProtocol(unittest.TestCase):
-    def scenario(self, mode, branch='main'):
+    def scenario(self, mode, branch='main', visibility=None):
         src=Path(__file__).resolve().parent
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); helper=root/'bin'
@@ -54,7 +54,7 @@ class PublishProtocol(unittest.TestCase):
             (root/'extension/manifest.json').write_text('{"version":"0.1.0"}')
             (root/'docs/releases/0.1.0.md').write_text('release fixture')
             (root/'dist'/name).write_bytes(data);(root/'dist/SHA256SUMS.txt').write_text(f'{sha}  {name}\n')
-            (root/'.github/release-request.json').write_text(json.dumps({'version':'0.1.0','archive_sha256':sha}))
+            (root/'.github/release-request.json').write_text(json.dumps({'version':'0.1.0','archive_sha256':sha,**({'repository_visibility':visibility} if visibility is not None else {})}))
             env={'PATH':str(helper)+os.pathsep+os.defpath,'GH_TOKEN':'offline-fixture','GITHUB_REPOSITORY':'K0g1/Excalidraw-Revamped','GITHUB_REF':'refs/heads/'+branch,'GITHUB_SHA':'1'*40,'RUNNER_TEMP':str(root/'runner'),'TEST_MODE':mode}
             p=subprocess.run(['bash','scripts/publish-release.sh'],cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
             marker=root/'simulated-stage'
@@ -62,6 +62,12 @@ class PublishProtocol(unittest.TestCase):
     def test_clean_repeated_downloads_publish_only_a_beta(self):
         code,stage,receipt=self.scenario('ok')
         self.assertEqual((code,stage),(0,'published'),receipt);self.assertIn('Published install asset matches audited SHA-256',receipt)
+    def test_public_requires_an_explicit_matching_marker(self):
+        code,stage,receipt=self.scenario('approved-public',visibility='PUBLIC')
+        self.assertEqual((code,stage),(0,'published'),receipt)
+        for mode,visibility in [('approved-public',None),('ok','PUBLIC'),('ok','ANY')]:
+            code,stage,_=self.scenario(mode,visibility=visibility)
+            self.assertNotEqual(code,0);self.assertEqual(stage,'')
     def test_preexisting_or_unreadable_state_not_touched(self):
         for mode in ('existing','existing-tag','no-read','wrong-visibility'):
             with self.subTest(mode):

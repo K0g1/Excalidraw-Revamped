@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Real Chrome/pinned Excalidraw component: keyboard locks, focus, and connector guards.
+Serves only packaged local assets and synthetic boards; does not require user data.
+"""
+import argparse, importlib.util, json, mimetypes, os, pathlib, sys
+from urllib.parse import urlsplit, unquote
+from playwright.sync_api import sync_playwright
+T=pathlib.Path(__file__).resolve().parent
+sys.path.insert(0,str(T/'acceptance'))
+from live import rectangle, blank, eventually
+spec=importlib.util.spec_from_file_location('fitqa',T/'acceptance'/'fit-upgrade.py');qa=importlib.util.module_from_spec(spec);spec.loader.exec_module(qa)
+p=argparse.ArgumentParser();p.add_argument('--extension',type=pathlib.Path,default=T.parent/'extension');p.add_argument('--out',type=pathlib.Path,required=True);p.add_argument('--browser',default=os.environ.get('CHROMIUM_PATH'));args=p.parse_args();ext=args.extension.resolve();args.out.mkdir(exist_ok=True,parents=True)
+site='https://excalidraw.com/'; origin='https://local-editor.test'; records={}
+with sync_playwright() as pw:
+    b=pw.chromium.launch(headless=True,executable_path=args.browser,args=['--disable-dev-shm-usage']);c=b.new_context(viewport={'width':1240,'height':850});tab=c.new_page()
+    def route(r):
+        u=r.request.url
+        if u==site: return r.fulfill(content_type='text/html',body=f'<style>*{{margin:0}}iframe{{width:100vw;height:100vh;border:0;display:block}}</style><iframe src="{origin}/editor-pane.html"></iframe>')
+        if u.startswith(origin+'/'):
+            f=(ext/unquote(urlsplit(u).path).lstrip('/')).resolve()
+            if f.is_relative_to(ext) and f.is_file():return r.fulfill(content_type=mimetypes.guess_type(str(f))[0] or 'application/octet-stream',body=f.read_bytes())
+        return r.abort()
+    c.route('**/*',route);tab.goto(site);f=next(f for f in tab.frames if f.url.startswith(origin))
+    tab.evaluate('''origin=>{const c=new MessageChannel(),pending=new Map();let i=0;
+       window.ask=(op,value)=>new Promise((ok,no)=>{const id=++i;pending.set(id,[ok,no]);c.port1.postMessage({id,op,value});});
+       c.port1.onmessage=({data:m})=>{if(!m.id)return;const h=pending.get(m.id);pending.delete(m.id);m.ok?h[0](m.result):h[1](Error(m.error));};
+       document.querySelector('iframe').contentWindow.postMessage({kind:'excalidraw-revamped:secondary-v1'},origin,[c.port2]);}''',origin)
+    def ask(op,v=None):return tab.evaluate('([o,v])=>ask(o,v)',[op,v])
+    assert ask('ready')['available'];qa.await_native(f)
+    
+
+    def fixture(*specs):
+        sc=blank()
+        for i,spec in enumerate(specs):
+            e=rectangle(i+1);e.update(id='a' if not i else 'b',x=330+i*190,y=260,width=100,height=66,backgroundColor='#9ed6bf',locked=False,boundElements=[],groupIds=[])
+            e.update(spec);sc['elements'].append(e)
+        return sc
+    def reset(sc):
+        ask('load',sc)
+        f.evaluate('()=>'+qa.NATIVE+'.updateScene({appState:{scrollX:0,scrollY:0,zoom:{value:1}},captureUpdate:"NEVER"})')
+        tab.wait_for_timeout(100);ask('focus');tab.keyboard.press('v')
+    def key(k):
+        tab.keyboard.press(k);tab.wait_for_timeout(75)
+    def xy(id):
+        e=next(e for e in qa.native_elements(f) if e['id']==id);return e['x'],e['y']
+    def ring():
+        return f.evaluate("()=>{const el=document.querySelector('[data-exr-keyboard-focus]');return el&&!el.hidden?el.getBoundingClientRect().x:null;}")
+    def native_update(code):
+        return f.evaluate('()=>{const a='+qa.NATIVE+';'+code+'}')
+    def notice():
+        return f.locator('#notice').inner_text() if f.locator('#notice').count() else ''
+    # A keyboard focus ring can reach a locked shape even though a normal native
+    # pointer click would not select it. Only the test fixtures use the native API.
+    reset(fixture({'locked':True},{}));key('Alt+Enter');assert ring() is not None
+    before=xy('a');key('ArrowRight');assert xy('a')==before and 'locked' in notice(),(xy('a'),notice())
+    records['locked_focus_trusted_arrow_key']=True
+    reset(fixture({},{}));key('Alt+Enter');old=ring();assert old is not None
+    native_update("""a.updateScene({elements:a.getSceneElements().map(e=>e.id==='a'?{...e,x:e.x+123,version:e.version+1,versionNonce:e.versionNonce+1}:e),captureUpdate:'IMMEDIATELY'});""")
+    moved=eventually(lambda:(v if (v:=ring()) is not None and abs(v-old-123)<.6 else False),4)
+    key('Control+z');eventually(lambda:(v:=ring()) is not None and abs(v-old)<.6,4)
+    key('Control+Shift+z');eventually(lambda:(v:=ring()) is not None and abs(v-moved)<.6,4)
+    native_update("""a.updateScene({elements:a.getSceneElements().map(e=>e.id==='a'?{...e,isDeleted:true,version:e.version+1,versionNonce:e.versionNonce+1}:e),captureUpdate:'IMMEDIATELY'});""")
+    eventually(lambda:ring() is None,4)
+    records['focus_native_move_undo_redo_delete']={'before':old,'after':moved,'deletedRing':ring()}
+    reset(fixture({},{}));key('Alt+Enter');before=xy('a');old=ring();tab.keyboard.down('ArrowRight');tab.wait_for_timeout(260);tab.keyboard.up('ArrowRight');tab.wait_for_timeout(160)
+    new=xy('a');assert new[0]>before[0]+1 and abs((ring()-old)-(new[0]-before[0]))<.65,(new,before,ring(),old,notice())
+    key('Control+z');assert xy('a')==before
+    key('Control+Shift+z');assert xy('a')==new
+    records['held_move_tracks_geometry_and_one_undo_redo']={'before':before,'after':new}
+    # Keep the IDs of the preceding board but give its copy a distinct native
+    # history baseline. Undo must not erase the shape or restore its old file.
+    reset(fixture({'x':720},{}));key('Alt+Enter');old=xy('a');key('ArrowLeft');assert xy('a')==(old[0]-1,old[1])
+    key('Control+z');assert xy('a')==old
+    records['reused_ids_older_board_undo_uses_current_drawing']=True
+    reset(fixture({},{'x':330}));key('Alt+Enter');key('Alt+m');key('Alt+n');key('Alt+m');key('Alt+k')
+    assert 'farther apart' in notice() and not any(e['type']=='arrow' for e in qa.native_elements(f)),notice()
+    records['stacked_marked_shapes_no_invisible_arrow']=True
+    # Make the next element genuinely off-screen, then drive the normal navigation
+    # shortcut rather than a camera command. The native destination must be exact.
+    reset(fixture({},{'x':3100,'y':1500}));key('Alt+Enter');before_scene=ask('scene')
+    v=ask('view');target=(v['width']/(2*v['zoom'])-3150,v['height']/(2*v['zoom'])-1533)
+    tab.keyboard.press('Alt+n')
+    def reached():
+        at=ask('view');return at if abs(at['scrollX']-target[0])<.25 and abs(at['scrollY']-target[1])<.25 else False
+    final=eventually(reached,6);assert ask('scene')==before_scene
+    records['native_focus_navigation_destination']={'x':final['scrollX'],'y':final['scrollY'],'unchangedScene':True}
+
+    print(json.dumps({'chromium':b.version,**records},indent=2))
+    (args.out/'keyboard-observations.json').write_text(json.dumps({'chromium':b.version,**records},indent=2)+'\n')
+    b.close()

@@ -228,3 +228,67 @@ jobs:
           path: result.json
           if-no-files-found: warn
           retention-days: 7
+  v05:
+    name: Exact ZIP / camera, keyboard and motion
+    needs: build
+    if: ${{ !startsWith(github.ref_name, 'proof/') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      EXR_DIGEST: ${{ needs.build.outputs.digest }}
+      EXR_VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: checked-beta-${{ github.sha }}
+          path: dist
+      - name: Recheck exact bytes and install the pinned browser
+        run: |
+          set -euo pipefail
+          [[ "$EXR_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$EXR_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          zip="dist/excalidraw-revamped-v$EXR_VERSION.zip"
+          printf '%s  %s\n' "$EXR_DIGEST" "$zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/v05-evidence" "$RUNNER_TEMP/v05-unpacked"
+          python3 -m zipfile -e "$zip" "$RUNNER_TEMP/v05-unpacked"
+          cp dist/SHA256SUMS.txt "$RUNNER_TEMP/v05-evidence/"
+          python3 -m venv "$RUNNER_TEMP/v05-py"
+          "$RUNNER_TEMP/v05-py/bin/pip" --disable-pip-version-check install 'playwright==1.56.0' 'Pillow==12.0.0'
+          "$RUNNER_TEMP/v05-py/bin/python" -m playwright install --with-deps chromium
+      - name: Exercise camera and keyboard with native rendering
+        run: |
+          set -euo pipefail
+          py="$RUNNER_TEMP/v05-py/bin/python"
+          browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          unpacked="$RUNNER_TEMP/v05-unpacked"
+          failed=0
+          "$py" tests/workspace-resume-browser.py --installed --extension "$unpacked" --browser "$browser" --out "$RUNNER_TEMP/v05-evidence/camera.json" || failed=1
+          "$py" tests/keyboard-geometry-browser.py --extension "$unpacked" --browser "$browser" --out "$RUNNER_TEMP/v05-evidence/keyboard" || failed=1
+          "$py" tests/ui-motion-browser.py --extension "$unpacked" --browser "$browser" --out "$RUNNER_TEMP/v05-evidence/motion" || failed=1
+          "$py" tests/autosave-window-browser.py --installed --extension "$unpacked" --browser "$browser" --out "$RUNNER_TEMP/v05-evidence/autosave.json" || failed=1
+          export EXR_ZIP="dist/excalidraw-revamped-v$EXR_VERSION.zip" EXR_BROWSER="$browser"
+          "$py" tests/acceptance/v05-hosted.py || failed=1
+          export EXR_V04_ZIP="$RUNNER_TEMP/excalidraw-revamped-v0.4.0.zip"
+          curl --fail --silent --show-error --location --retry 2 --max-time 90 \
+            'https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.4.0/excalidraw-revamped-v0.4.0.zip' -o "$EXR_V04_ZIP"
+          "$py" tests/acceptance/v05-upgrade.py || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: v05-browser-evidence-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/v05-evidence/*.json
+            ${{ runner.temp }}/v05-evidence/SHA256SUMS.txt
+            ${{ runner.temp }}/v05-evidence/keyboard/*.json
+            ${{ runner.temp }}/v05-evidence/keyboard/*.png
+            ${{ runner.temp }}/v05-evidence/motion/*.json
+            ${{ runner.temp }}/v05-evidence/motion/*.png
+            ${{ runner.temp }}/revamped-evidence/observations.json
+            ${{ runner.temp }}/revamped-evidence/explorer-*.png
+            ${{ runner.temp }}/v05-upgrade-evidence/*.json
+          if-no-files-found: warn
+          retention-days: 7

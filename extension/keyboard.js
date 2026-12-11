@@ -100,7 +100,7 @@
   let loaded=false,profileState='loading',typeBadge=null,activeRun=null;
   const profileNotice=()=>profileState==='failed'?'Saved shortcuts could not be read. Reload the tab and try again.':'Your saved shortcuts are loading. Try again in a moment.';
   const triggers=new WeakSet(), states=new Map(), held=new Map();
-  function state(p){if(!states.has(p))states.set(p,{focus:null,previous:null,marks:[],selectMode:false,view:null,box:null,raf:0,anim:0});return states.get(p);}
+  function state(p){if(!states.has(p))states.set(p,{focus:null,previous:null,marks:[],selectMode:false,view:null,box:null,refresh:0,glide:null});return states.get(p);}
   const pane=()=>options.getPane?.()||'primary', ed=()=>W.RevEditor;
   function notice(msg) {if(options.notify) options.notify(msg);else {try{W.dispatchEvent(new CustomEvent('exr-keyboard-notice',{detail:msg}));}catch{}}}
   function isMac(){return /Mac|iPad|iPhone/i.test(W.navigator?.userAgentData?.platform||W.navigator?.platform||'');}
@@ -151,27 +151,56 @@
       if((priorOwner[id]&&Object.hasOwn(overrides,priorOwner[id]))||
          records.some(other=>other!==rec&&other.binding===rec.binding))rec.binding='';
     }
-    for(const r of records)if(r.binding&&!keyMap.has(r.binding))keyMap.set(r.binding,r);
+    // Stored profiles can contain duplicates that the settings dialog would
+    // reject. Keep trusted browser chords first, then the historical dispatch
+    // order. Both the displayed row and event dispatcher now have the same owner.
+    for(const r of [...records.filter(x=>x.remappable===false),...records.filter(x=>x.remappable!==false)]){
+      if(!r.binding)continue;
+      const owner=keyMap.get(r.binding);
+      if(owner){r.limitation=display(r.binding)+' belongs to '+owner.label+'. Choose another shortcut.';r.binding='';}
+      else keyMap.set(r.binding,r);
+    }
   }
   const signal=()=>{try{W.dispatchEvent(new CustomEvent('exr-keymap-change'));}catch{}};
   const store=()=>W.chrome?.storage?.local;
   let persistence=Promise.resolve();
   function persist(){const payload={overrides:{...overrides},settings:{...settings}};persistence=persistence.catch(()=>{}).then(()=>store()?.set({[KEY]:payload})).catch(()=>notice('Could not save keyboard settings.'));return persistence;}
-  function applySettings(input,partial=false){const next=partial?{...settings}:{...defaults};for(const [key,value] of Object.entries(input||{})){
-    if(key in limits){const [lo,hi]=limits[key],fit=Object.hasOwn(fitFieldNames,key),v=fit?fitNumber(value):Number(value);if(!Number.isFinite(v)||v<lo||v>hi)throw Error((fit?fitFieldNames[key]:key)+' must be between '+lo+' and '+hi+'.');next[key]=v;}
-    else if(key==='animations')next[key]=!!value;
-    else if(key==='coarseModifier'||key==='fineModifier'){if(!['Shift','Alt','Mod','Alt+Shift','Mod+Shift','Mod+Alt','Mod+Alt+Shift'].includes(value))throw Error('Choose a valid modifier combination.');next[key]=value;}
-  } if(next.coarseModifier===next.fineModifier)throw Error('Choose different fine and coarse modifiers.');return next;}
+  function readSetting(key,value) {
+    if(Object.hasOwn(limits,key)){
+      const [lo,hi]=limits[key],v=fitNumber(value);
+      if(!Number.isFinite(v)||v<lo||v>hi)throw Error((fitFieldNames[key]||key)+' must be between '+lo+' and '+hi+'.');
+      return v;
+    }
+    if(key==='animations'){
+      if(typeof value!=='boolean')throw Error('Choose on or off for animations.');
+      return value;
+    }
+    if(key==='coarseModifier'||key==='fineModifier'){
+      if(!['Shift','Alt','Mod','Alt+Shift','Mod+Shift','Mod+Alt','Mod+Alt+Shift'].includes(value))throw Error('Choose a valid modifier combination.');
+      return value;
+    }
+  }
+  function applySettings(input,partial=false){
+    const next=partial?{...settings}:{...defaults};
+    for(const [key,value] of Object.entries(input||{}))if(Object.hasOwn(defaults,key))next[key]=readSetting(key,value);
+    if(next.coarseModifier===next.fineModifier)throw Error('Choose different fine and coarse modifiers.');
+    return next;
+  }
   function accept(value){
     profileState='ready';if(value===undefined)return;
     overrides={...value?.overrides};
-    const saved={...value?.settings};
-    // Bad new fit preferences must never reset the user's pre-existing movement settings.
-    for(const k of Object.keys(fitFieldNames)){
-      const [lo,hi]=limits[k],v=fitNumber(saved[k]);
-      if(!Number.isFinite(v)||v<lo||v>hi)delete saved[k];
+    const next={...defaults};
+    for(const [key,input] of Object.entries(value?.settings||{}))if(Object.hasOwn(defaults,key)){
+      // Salvage unrelated settings in a partial or legacy profile. Never turn
+      // on animations from an unrecognized stored value or rewrite the profile.
+      try{next[key]=readSetting(key,key==='animations'&&input==='false'?false:key==='animations'&&input==='true'?true:input);}
+      catch{if(key==='animations')next.animations=false;}
     }
-    try{settings=applySettings(saved);}catch{settings={...defaults};}reindex();signal();
+    if(next.coarseModifier===next.fineModifier){
+      if(next.coarseModifier!==defaults.fineModifier)next.fineModifier=defaults.fineModifier;
+      else next.coarseModifier=defaults.coarseModifier;
+    }
+    settings=next;reindex();signal();
   }
   function bind(id,k){try{
     const row=byId.get(id);if(!row)throw Error('Unknown command.');
@@ -191,7 +220,7 @@
     if(patch.coarseModifier||patch.fineModifier){for(const mod of [next.coarseModifier,next.fineModifier])for(const dir of Object.keys(dirs)){
       const candidate=norm(mod+'+Arrow'+names[dir]),other=records.find(r=>r.binding===candidate&&!r.id.startsWith('coarse.')&&!r.id.startsWith('fine.'));
       if(other)throw Error(display(candidate)+' is already used by '+other.label+'. Rebind it first.');}}
-    settings=next;reindex();persist();signal();return {ok:true};}catch(e){return {ok:false,error:e.message};}}
+    if(settings.animations&&!next.animations)interruptPan();settings=next;reindex();persist();signal();return {ok:true};}catch(e){return {ok:false,error:e.message};}}
   const storageChanged=(changes,area)=>{if(area==='local'&&changes[KEY])accept(changes[KEY].newValue||{});};
   function init(opts={}){
     options={...options,...opts};
@@ -205,12 +234,12 @@
       W.addEventListener?.('blur',releaseAll);W.addEventListener?.('pagehide',releaseAll);
       doc()?.addEventListener('visibilitychange',visibility);
       W.addEventListener?.('pointerdown',pointer,true);W.addEventListener?.('wheel',interruptPan,{capture:true,passive:true});
-      if(ed()?.onChange) sceneUnsub=ed().onChange(p=>{const st=state(typeof p==='string'?p:p?.pane||pane());st.memo=null;st.generation=(st.generation||0)+1;});
-      if(ed()?.onView) optUnsub=ed().onView(({pane:p,view})=>{if(!p||!view)return;const s=state(p);s.view=view;if(s.box)drawRing(p);});
+      if(ed()?.onChange) sceneUnsub=ed().onChange(changed=>{const p=typeof changed==='string'?changed:changed?.pane||pane(),st=state(p);st.memo=null;st.generation=(st.generation||0)+1;queueFocusRefresh(p);});
+      if(ed()?.onView) optUnsub=ed().onView(({pane:p,view})=>{if(!p||!view)return;const s=state(p);s.viewSerial=(s.viewSerial||0)+1;s.view=view;if(s.box)drawRing(p);});
     }return API;
   }
   let optUnsub=null,sceneUnsub=null;
-  function destroy(){mounted=false;syncVersion++;if(profileState!=='ready')loaded=false;releaseAll();for(const s of states.values())if(s.anim)cancel(s.anim);optUnsub?.();optUnsub=null;sceneUnsub?.();sceneUnsub=null;
+  function destroy(){mounted=false;syncVersion++;if(profileState!=='ready')loaded=false;releaseAll();interruptPan();for(const s of states.values()){if(s.refresh)cancel(s.refresh);s.refresh=0;s.focusSerial=(s.focusSerial||0)+1;}optUnsub?.();optUnsub=null;sceneUnsub?.();sceneUnsub=null;
     W.chrome?.storage?.onChanged?.removeListener(storageChanged);W.removeEventListener?.('keydown',keyDown,true);W.removeEventListener?.('keyup',keyUp,true);W.removeEventListener?.('blur',releaseAll);W.removeEventListener?.('pagehide',releaseAll);W.removeEventListener?.('pointerdown',pointer,true);W.removeEventListener?.('wheel',interruptPan,true);doc()?.removeEventListener('visibilitychange',visibility);ring?.remove();ring=null;closeDialog();}
   function visibility(){if(doc()?.hidden)releaseAll();}
   const ctl='input,textarea,select,button,a[href],[role="textbox"],[role="combobox"],[role="menu"],[role="dialog"],[role="listbox"],[role="button"],[role="tree"],[role="slider"],[role="tablist"],[aria-modal="true"],[contenteditable]:not([contenteditable="false"]),#exr-shell,[data-exr-ui],[data-exr-key-dialog]';
@@ -219,10 +248,12 @@
     const path=e?.composedPath?.()||[e?.target];
     return path.some(el=>el?.matches?.(ctl)||el?.isContentEditable)||!!doc()?.activeElement?.matches?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])');
   }
-  function interruptPan(e){if(e&&!e.isTrusted)return;for(const s of states.values()){if(s.anim)cancel(s.anim);s.anim=0;s.animationId=(s.animationId||0)+1;}}
+  function interruptPan(e){if(e&&!e.isTrusted)return;for(const [p,s] of states)stopViewport(p,s);}
   function pointer(e){if(!e.isTrusted)return;closeType();if(guarded(e))return;interruptPan(e);const p=pane(),s=state(p);clearRing(p);s.marks=[];s.selectMode=false;
     // Native pointer selection runs after this capture listener.
-    W.setTimeout(()=>{ed()?.getView?.(p).then?.(v=>{s.view=v;}).catch?.(()=>{});},40);
+    const board=s.boardEpoch||0,seq=s.pointerSerial=(s.pointerSerial||0)+1,view=s.viewSerial||0;
+    const current=()=>mounted&&pane()===p&&board===(s.boardEpoch||0)&&seq===s.pointerSerial&&view===(s.viewSerial||0);
+    W.setTimeout(()=>{if(current())ed()?.getView?.(p).then?.(v=>{if(current())s.view=v;}).catch?.(()=>{});},40);
   }
   function canHandle(e){
     if(!e?.isTrusted||e.defaultPrevented||triggers.has(e)||options.isActive?.()===false||overlay||guarded(e))return false;
@@ -248,7 +279,11 @@
     const editFocused=r.id==='native.label'&&s.focus&&!s.marks.length&&s.view&&!s.view.selectedElementIds?.[s.focus]&&(!s.view.activeTool||s.view.activeTool==='selection');
     if(r.remappable===false||(r.native&&k===norm(r.native)&&!editFocused))return;
     if(s.view?.editing||s.view?.editingElementId)return;
-    if((r.id==='convert'||directionIds.has(r.id))&&!s.focus&&s.view&&!Object.keys(s.view.selectedElementIds||{}).length)return;
+    // The cached view can trail a native selection by one frame. Never use
+    // its empty selection to hand a movement key to the native fallback,
+    // which nudges even locked elements when selected programmatically.
+    // startMove reads the current selection; no selection is a no-op.
+    if(r.id==='convert'&&!s.focus&&s.view&&!Object.keys(s.view.selectedElementIds||{}).length)return;
     if(r.id==='convert'&&!s.focus&&!s.view)return; // preserve native Tab navigation until a drawing has a target
     e.preventDefault();e.stopImmediatePropagation();
     if(directionIds.has(r.id)){
@@ -274,13 +309,13 @@
   function startMove(code,dir,p,mode){
     const now=performance.now();if(motion&&motion.p!==p)releaseAll();
     held.set(code,{dir,mode});const newGesture=!motion;
-    if(newGesture){motion={p,epoch:state(p).boardEpoch||0,start:now,last:now,dx:0,dy:0,active:true,first:true,pending:false,wasTicked:false,ending:false,step:0};
+    if(newGesture){motion={p,gesture:uid(),epoch:state(p).boardEpoch||0,start:now,last:now,dx:0,dy:0,active:true,first:true,pending:false,wasTicked:false,ending:false,step:0};
       const m=motion;busy=busy.catch(()=>{}).then(async()=>{
         const s=state(p),v=viewData(await ed().getView(p));if((s.boardEpoch||0)!==m.epoch)return;s.view=v;
         if(v.editing||v.editingElementId||v.viewModeEnabled)return;
         m.ids=selection(v);if(!m.ids.length&&s.focus)m.ids=[s.focus];
         if(!m.ids.length)return;
-        m.started=true;await cmd(p,{type:'translate',ids:m.ids,dx:0,dy:0,phase:'start'});
+        m.started=true;await cmd(p,{type:'translate',ids:m.ids,dx:0,dy:0,phase:'start',gesture:m.gesture});
         if(m.ending)await drain(m);else if(!raf)raf=rafFn(t=>tick(t,m));
       }).catch(err=>notice(err.message));}
     // A tap should move once even when keyup lands before the first frame.
@@ -304,10 +339,10 @@
     if(m.epoch!==(state(m.p).boardEpoch||0)){m.ended=true;return;}if(!m.started||m.pending||m.ended)return m.flight;
     m.pending=true;m.flight=(async()=>{
       do{const dx=m.dx,dy=m.dy;m.dx=0;m.dy=0;
-        if(dx||dy){await cmd(m.p,{type:'translate',ids:m.ids,dx,dy,phase:'move'});
-          const s=state(m.p);if(s.box&&m.ids.includes(s.focus)){s.box={...s.box,x:s.box.x+dx,y:s.box.y+dy};drawRing(m.p);}}}
+        if(dx||dy){await cmd(m.p,{type:'translate',ids:m.ids,dx,dy,phase:'move',gesture:m.gesture});
+          const s=state(m.p);if(!sceneUnsub&&s.box&&m.ids.includes(s.focus)){s.box={...s.box,x:s.box.x+dx,y:s.box.y+dy};drawRing(m.p);}}}
       while(m.ending&&(m.dx||m.dy));
-      if(m.ending&&!m.ended){m.ended=true;await cmd(m.p,{type:'translate',ids:m.ids,dx:0,dy:0,phase:'end'});}
+      if(m.ending&&!m.ended){m.ended=true;await cmd(m.p,{type:'translate',ids:m.ids,dx:0,dy:0,phase:'end',gesture:m.gesture});}
     })().finally(()=>{m.pending=false;});return m.flight;
   }
   function finishMotion(){
@@ -316,7 +351,29 @@
   }
   // The focus rectangle is presentation only. Marked IDs, not the rectangle,
   // become Excalidraw's selection. User drawing data never lives in the overlay.
-  function clearRing(p){closeType();const s=state(p);s.focus=null;s.previous=null;s.box=null;if(s.anim)cancel(s.anim);s.anim=0;if(ring)ring.hidden=true;}
+  function clearRing(p){
+    const s=state(p);if(p===pane())closeType();s.focus=null;s.previous=null;s.box=null;
+    if(s.refresh)cancel(s.refresh);s.refresh=0;s.focusSerial=(s.focusSerial||0)+1;
+    stopViewport(p,s);
+    if(ring?.dataset.exrPane===p)ring.hidden=true;
+  }
+  // Camera notifications repaint the cached box without fetching the scene. Only
+  // drawing edits request fresh bounds, and at most one such request is in flight.
+  function queueFocusRefresh(p){
+    const s=state(p);if(!mounted||!s.focus||s.refresh||s.readingFocus)return;
+    s.refresh=rafFn(async()=>{
+      s.refresh=0;if(!mounted||!s.focus)return;
+      const id=s.focus,life=s.focusSerial||0,generation=s.generation||0;
+      s.readingFocus=true;
+      try{
+        const box=await ed().command(p,{type:'focusGeometry',id});
+        if(!mounted||s.focus!==id||life!==(s.focusSerial||0)||generation!==(s.generation||0))return;
+        if(box===null){s.marks=s.marks.filter(x=>x!==id);clearRing(p);}
+        else if(box&&[box.x,box.y,box.width,box.height].every(Number.isFinite)){s.box=box;drawRing(p);}
+      }catch{/* The pane might have been closed while the request was in flight. */}
+      finally{s.readingFocus=false;if(mounted&&s.focus&&generation!==(s.generation||0))queueFocusRefresh(p);}
+    });
+  }
   function closeType(){if(typeBadge)typeBadge.remove();typeBadge=null;}
   function typeName(e){return e.type==='arrow'?(e.elbowed?'Elbow arrow':e.roundness?'Curved arrow':'Straight arrow'):e.type[0].toUpperCase()+e.type.slice(1);}
   function showType(e,v){if(!doc()?.body)return;
@@ -328,7 +385,7 @@
   function drawRing(p) {
     const s=state(p),v=s.view,b=s.box;if(!v||!b||!doc()?.body||p!==pane())return;
     if(!ring){ring=doc().createElement('div');ring.setAttribute('aria-hidden','true');ring.dataset.exrKeyboardFocus='';ring.style.cssText='position:fixed;pointer-events:none;z-index:24;border:2px dashed var(--exr-ui-accent,var(--color-primary,#6965db));box-sizing:border-box;border-radius:5px;transform-origin:center;';doc().body.append(ring);}
-    const z=viewData(v).zoom,ox=finite(v.offsetLeft,0),oy=finite(v.offsetTop,0),x=ox+(b.x+finite(v.scrollX,0))*z,y=oy+(b.y+finite(v.scrollY,0))*z,w=Math.max(8,b.width*z+8),h=Math.max(8,b.height*z+8);
+    ring.dataset.exrPane=p;const z=viewData(v).zoom,ox=finite(v.offsetLeft,0),oy=finite(v.offsetTop,0),x=ox+(b.x+finite(v.scrollX,0))*z,y=oy+(b.y+finite(v.scrollY,0))*z,w=Math.max(8,b.width*z+8),h=Math.max(8,b.height*z+8);
     ring.hidden=x+w<ox||y+h<oy||x>ox+(v.width||W.innerWidth)||y>oy+(v.height||W.innerHeight);
     if(!ring.hidden)Object.assign(ring.style,{left:(x-4)+'px',top:(y-4)+'px',width:w+'px',height:h+'px',transform:'rotate('+(b.angle||0)+'rad)'});
   }
@@ -339,19 +396,22 @@
   }
   const center=e=>{const b=bounds(e);return [b.x+b.width/2,b.y+b.height/2];};
   function visible(e,v){const b=bounds(e),z=v.zoom;return b.x+b.width>=-v.scrollX&&b.y+b.height>=-v.scrollY&&b.x<-v.scrollX+(v.width||W.innerWidth||800)/z&&b.y<-v.scrollY+(v.height||W.innerHeight||600)/z;}
+  function stopViewport(p,s){
+    const glide=s.glide;if(!glide)return;s.glide=null;
+    void ed()?.command?.(p,{type:'stopViewport',...glide}).catch?.(()=>{});
+  }
   function viewportTo(p,s,e){
-    if(s.anim)cancel(s.anim);
-    const v=s.view;if(visible(e,v))return;
-    const [cx,cy]=center(e),z=v.zoom,vw=v.width||W.innerWidth||800,vh=v.height||W.innerHeight||600,start=performance.now(),oldX=v.scrollX||0,oldY=v.scrollY||0;
-    const toX=vw/(2*z)-cx,toY=vh/(2*z)-cy,animate=settings.animations&&!W.matchMedia?.('(prefers-reduced-motion: reduce)').matches&&settings.animationMs>0;
-    const id=s.animationId=(s.animationId||0)+1;
-    const paint=async t=>{if(id!==s.animationId||s.focus!==e.id)return;const u=animate?Math.min(1,(t-start)/settings.animationMs):1, eased=1-(1-u)**3;
-      try{await cmd(p,{type:'viewport',scrollX:oldX+(toX-oldX)*eased,scrollY:oldY+(toY-oldY)*eased});
-      if(id===s.animationId&&s.focus===e.id&&u<1)s.anim=rafFn(paint);else s.anim=0;}catch{s.anim=0;}};
-    if(animate)s.anim=rafFn(paint);else void paint(start+1);
+    const v=s.view;if(!v)return;
+    if(visible(e,v)&&!s.glide)return;
+    const token={cameraToken:v.cameraToken,request:uid()},duration=settings.animations?settings.animationMs:0;
+    s.glide=token;
+    // The renderer checks the actual live viewport, cancels any predecessor,
+    // respects reduced motion and accepts only the originating board/input epoch.
+    void cmd(p,{type:'animateViewport',...token,inputGeneration:v.inputGeneration,target:e.id,duration})
+      .catch(()=>{if(s.glide===token)s.glide=null;});
   }
   async function focus(p,e,{select=false,ensure=true}={}){
-    if(!e)return false;const s=state(p);if(s.focus!==e.id)s.previous=s.focus;
+    if(!e)return false;const s=state(p);if(s.focus!==e.id){s.previous=s.focus;s.focusSerial=(s.focusSerial||0)+1;}
     s.focus=e.id;s.box=bounds(e);
     if(s.selectMode&&!s.marks.includes(e.id))s.marks.push(e.id);
     if(s.selectMode||select){await cmd(p,{type:'select',ids:s.selectMode?s.marks:[e.id]});}
@@ -378,6 +438,9 @@
   }
   function arrowBetween(a,b,v={}){
     const pa=endpoint(a,b),pb=endpoint(b,a),dx=pb.x-pa.x,dy=pb.y-pa.y;
+    const [ax,ay]=center(a),[bx,by]=center(b);
+    if(Math.hypot(ax-bx,ay-by)<0.5||!Number.isFinite(dx)||!Number.isFinite(dy)||Math.hypot(dx,dy)<0.5)
+      throw Error('Move the two shapes farther apart before connecting them.');
     return {...make('arrow',pa.x,pa.y,Math.abs(dx),Math.abs(dy),{},v),points:[[0,0],[dx,dy]],startArrowhead:null,endArrowhead:'arrow',elbowed:false,
       startBinding:{elementId:a.id,mode:'orbit',fixedPoint:pa.fixedPoint,focus:0,gap:4},endBinding:{elementId:b.id,mode:'orbit',fixedPoint:pb.fixedPoint,focus:0,gap:4}};
   }
@@ -561,7 +624,13 @@
       let x=vw/(2*v.zoom)-(v.scrollX||0)-w/2,y=vh/(2*v.zoom)-(v.scrollY||0)-h/2;
       if(anchor){x=anchor.x+d[0]*(Math.abs(anchor.width)+70);y=anchor.y+d[1]*(Math.abs(anchor.height)+70);}
       // Keep a branch visible: do not stack a second sibling on top of the first.
-      if(anchor){for(let i=0;i<60&&els.some(e=>!e.containerId&&e.type!=='arrow'&&x+w>e.x+2&&x<e.x+e.width-2&&y+h>e.y+2&&y<e.y+e.height-2);i++){if(d[0])y+=h+36;else x+=w+36;}}
+      if(anchor){
+        const occupied=()=>els.some(e=>!e.containerId&&e.type!=='arrow'&&x+w>e.x+2&&x<e.x+e.width-2&&y+h>e.y+2&&y<e.y+e.height-2);
+        let attempts=0;while(occupied()){
+          if(attempts++===60){notice('No free space next to this shape. Clear some room or choose another direction.');return false;}
+          if(d[0])y+=h+36;else x+=w+36;
+        }
+      }
       const shape=make(anchor&&['rectangle','diamond','ellipse'].includes(anchor.type)?anchor.type:'rectangle',x,y,w,h,anchor||{},v);
       const changes=(kind==='branch'&&anchor)?connect(anchor,shape,v):[shape];s.marks=[];
       await cmd(p,{type:'patch',elements:changes,selectedIds:[shape.id]});return focus(p,shape);
@@ -599,8 +668,11 @@
       }
       const pair=(s.marks.length>=2?s.marks.slice(-2):[s.previous,current?.id]).map(x=>by.get(x));
       if(pair.some(x=>!bindable(x))||pair[0].id===pair[1].id){notice('Shift-click shapes in order, or mark two with '+display(byId.get('mark.toggle').binding)+'.');return false;}
-      const changes=connect(...pair,v);s.marks=[];const a=changes.at(-1);
-      await cmd(p,{type:'patch',elements:changes,selectedIds:[a.id]});return focus(p,a);
+      const a=arrowBetween(...pair,v),nodes=pair.map(e=>[e.id,e.type,e.x,e.y,e.width,e.height,e.angle||0]);
+      const result=await cmd(p,{type:'connectMarks',cameraToken:v.cameraToken??null,nodes,arrows:[a]});
+      if(!Number.isInteger(result?.created))throw Error('The editor could not confirm the connection.');
+      if(!result.created){notice('These shapes are already connected in that order.');return true;}
+      s.marks=[];return focus(p,a);
     }
     if(id==='focus.properties'){
       if(current&&!s.marks.length)await cmd(p,{type:'select',ids:[current.id]});await cmd(p,{type:'properties'});return true;

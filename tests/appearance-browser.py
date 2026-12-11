@@ -86,9 +86,15 @@ def main():
         iv(q('[aria-label="Accent hex"]')+'.focus()');pg.keyboard.press('Control+a');pg.keyboard.type('FFFF00');pg.keyboard.press('Tab')
         wait(lambda:iv(q('[aria-label="Accent color"]')+'.value')=='#ffff00');ok('invalid custom value rejected, keyboard-entered six-digit accent normalized and previewed',native_color());button('Done')
         assert fingerprint()==before;pg.screenshot(path=str(out/'light-custom.png'))
-        # Workspace switches this ARIA marker separately from multiselection.
-        indicator=iv("""(()=>{const tree=testShell().querySelector('.tree'),node=document.createElement('div');node.className='item';tree.append(node);node.setAttribute('aria-selected','true');const selected=getComputedStyle(node).boxShadow;node.setAttribute('aria-current','true');const active=getComputedStyle(node).boxShadow;node.classList.add('focused');const focused=getComputedStyle(node).boxShadow;node.remove();return [selected,active,focused];})()""")
-        assert len(set(indicator))==3 and '3px' in indicator[1] and '1px' in indicator[2];ok('active row, selected row and keyboard focus have distinct visual indicators')
+        # A selected-but-inactive row and the current row use different fills.
+        # Use real keyboard navigation for the focus ring. No left stripe on either.
+        pg.emulate_media(reduced_motion='reduce')
+        indicator=iv("""(()=>{const tree=testShell().querySelector('.tree'),row=document.createElement('div');row.className='item';row.innerHTML='<span class="name">Sample note</span>';row.setAttribute('aria-selected','true');tree.append(row);const snap=()=>[getComputedStyle(row).backgroundColor,getComputedStyle(row).boxShadow,getComputedStyle(row).borderLeftWidth,getComputedStyle(row.querySelector('.name')).fontWeight];const selected=snap();row.setAttribute('aria-current','true');const active=snap();row.remove();return [selected,active];})()""")
+        assert indicator[0][0]!=indicator[1][0] and all(x[1:3]==['none','0px'] for x in indicator) and int(indicator[1][3])>=600,indicator
+        pg.keyboard.press('Tab');iv(q('.tree')+'.focus()');pg.keyboard.press('Home')
+        outline=iv("getComputedStyle(testShell().querySelector('.tree .focused')).outlineWidth")
+        assert outline=='2px',outline
+        pg.emulate_media(reduced_motion='no-preference');ok('active and selected rows have distinct soft highlights, no stripe, and a separate keyboard focus ring',indicator)
         # Host UI vars are scoped: another DOM subtree never receives native tokens.
         leak=pg.evaluate("()=>{const s=document.createElement('div');document.body.append(s);const v=getComputedStyle(s).getPropertyValue('--color-primary');s.remove();return v}");assert not leak.strip();ok('native variables do not leak into the rest of the site')
         pg.evaluate("()=>qaCall('config',{theme:'dark'})");wait(lambda:pg.locator('#exr-shell').get_attribute('data-theme')=='dark')

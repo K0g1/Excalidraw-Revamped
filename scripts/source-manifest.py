@@ -32,6 +32,7 @@ docs/releases/0.1.0.md
 docs/releases/0.2.0.md
 docs/releases/0.3.0.md
 docs/releases/0.4.0.md
+docs/releases/0.5.0.md
 docs/PDF-WORKSPACE.md
 docs/ORGANIZE.md
 docs/APPEARANCE.md
@@ -153,12 +154,19 @@ tests/acceptance/live.py
 tests/acceptance/gestures.py
 tests/acceptance/tracks.py
 tests/acceptance/v04-installed.py
+tests/acceptance/v05-hosted.py
+tests/acceptance/v05-upgrade.py
+tests/acceptance/v05-independent.py
+tests/acceptance/v05-contract.json
 tests/acceptance/v04-contract.json
 tests/acceptance/v04-layout-compare.cjs
 tests/acceptance/native_component.py
 tests/acceptance/native_file_consent.py
 tests/acceptance/visual_component.py
 tests/editor-live.py
+tests/editor-camera.test.cjs
+tests/focus-motion.test.cjs
+tests/keyboard-geometry-browser.py
 tests/keyboard.test.mjs
 tests/ordered-clicks.test.cjs
 tests/ordered-clicks-browser.py
@@ -167,10 +175,13 @@ tests/editor-fit.test.cjs
 tests/update.test.cjs
 tests/keyboard_components_live.py
 tests/workspace.test.cjs
+tests/autosave-window.test.cjs
+tests/autosave-window-browser.py
 tests/workspace-rpc.test.cjs
 tests/workspace-browser.cjs
 tests/workspace-resume-browser.py
 tests/ui_browser.py
+tests/ui-motion-browser.py
 '''.split()
 # Add only individually reviewed source or purpose-made, anonymized documentation images.
 OPTIONAL='''

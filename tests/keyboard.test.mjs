@@ -3,25 +3,30 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createContext,runInContext} from 'node:vm';
 import {webcrypto} from 'node:crypto';
+import '../extension/editor-core.js';
 const code=await readFile(new URL('../extension/keyboard.js',import.meta.url),'utf8');
 const scaleCode=await Promise.all(['editor-fit.js','editor-scale.js'].map(n=>readFile(new URL('../extension/'+n,import.meta.url),'utf8')));
 const box=(id,x=20,y=20,extra={})=>({id,type:'rectangle',x,y,width:100,height:60,boundElements:[],groupIds:[],isDeleted:false,locked:false,...extra});
 function fixture(elements=[],selected=[], extra={}){
-  let now=0,seq=0,onView=null;
+  let now=0,seq=0,onView=null,onChange=null,ring=null,fullReads=0;
   const raf=new Map(),listeners=new Map(),log=[],notices=[],database=extra.database||{},appLog=[];
   const root={focus(){},dispatchEvent(e){input(e.type,e);return true;},matches:()=>false},fakeNode=()=>({style:{},setAttribute(){},dataset:{},remove(){},focus(){},matches:()=>false});
-  const canvasDocument={body:{append(){}},activeElement:root,querySelector(s){if(s==='.excalidraw, [data-exr-editor], canvas'||s==='.excalidraw, [data-exr-editor]')return root;return null;},addEventListener(){},removeEventListener(){},createElement:fakeNode};
+  const canvasDocument={body:{append(el){if('exrKeyboardFocus' in el.dataset)ring=el;}},activeElement:root,querySelector(s){if(s==='.excalidraw, [data-exr-editor], canvas'||s==='.excalidraw, [data-exr-editor]')return root;return null;},addEventListener(){},removeEventListener(){},createElement:fakeNode};
   const v={scrollX:0,scrollY:0,zoom:1,width:900,height:600,offsetLeft:0,offsetTop:0,selectedElementIds:Object.fromEntries(selected.map(id=>[id,true])),...extra.view};
   const data=new Map(elements.map(e=>[e.id,e])),changes=new Set();
-  const editor={getView:async()=>({...v}),getElements:async()=>[...data.values()].filter(x=>!x.isDeleted),
+  const editor={getView:async()=>({...v}),getElements:async()=>{fullReads++;return [...data.values()].filter(x=>!x.isDeleted);},
     getScene:async()=>({elements:[...data.values()],files:{}}),onView(fn){onView=fn;return ()=>{onView=null;};},
-    async command(p,c){log.push(structuredClone(c));if(c.type==='scaleText'){
+    async command(p,c){log.push(structuredClone(c));if(c.type==='connectMarks'){
+      const adapter=RevEditorCore.adapter({getAppState:()=>v,getSceneElements:()=>[...data.values()],getFiles:()=>({}),onChange(){},addFiles(){},updateScene(u){for(const e of u.elements||[])data.set(e.id,e);Object.assign(v,u.appState);}}, {querySelector:()=>null},()=>{});
+      return adapter.command(c);}
+      if(c.type==='focusGeometry'){const e=data.get(c.id);return e&&!e.isDeleted?{x:e.x,y:e.y,width:e.width,height:e.height,angle:e.angle||0}:null;}if(c.type==='scaleText'){
       const q=ctx.RevEditorScale.plan([...data.values()],c.ids,c,()=>{throw Error('unexpected text metrics in unlabelled fixture');});
       for(const [id,patch] of q.patches)data.set(id,{...data.get(id),...patch});return q.result;}
       if(c.type==='patch'||c.type==='legacyScale')for(const e of c.elements)data.set(e.id,e);
       if(c.type==='select'||c.selectedIds)v.selectedElementIds=Object.fromEntries((c.ids||c.selectedIds).map(id=>[id,true]));
       if(c.type==='translate'&&(c.dx||c.dy))for(const id of c.ids){const e=data.get(id);if(e)data.set(id,{...e,x:e.x+c.dx,y:e.y+c.dy});}
       if(c.type==='viewport')Object.assign(v,c);onView?.({pane:p,view:{...v}});return true;}};
+  if(extra.observe)editor.onChange=fn=>{onChange=fn;return()=>{onChange=null;};};
   const ctx=createContext({structuredClone,crypto:webcrypto,Map,Set,navigator:{platform:extra.mac?'MacIntel':'Linux x86_64'},RevEditor:editor,
     performance:{now:()=>now},document:canvasDocument,setTimeout,clearTimeout,console,Promise,
     CustomEvent:class{constructor(type){this.type=type;}},KeyboardEvent:class{constructor(type,opt){Object.assign(this,opt,{type,isTrusted:false});}},
@@ -38,7 +43,7 @@ function fixture(elements=[],selected=[], extra={}){
   function press(key,opts={}){const e=input('keydown',{key,code:key.length===1?'Key'+key.toUpperCase():key,...opts});return e;}
   function up(key){return input('keyup',{code:key,key});}
   async function frame(ms=16){now+=ms;const f=[...raf.values()];raf.clear();for(const cb of f)cb(now);await new Promise(r=>setImmediate(r));}
-  return {K,ctx,v,data,log,notices,press,up,frame,appLog,root,database,input};
+  return {K,ctx,v,data,log,notices,press,up,frame,appLog,root,database,input,ring:()=>ring,fullReads:()=>fullReads,sceneChange:()=>onChange?.('primary'),camera:()=>onView?.({pane:'primary',view:{...v}})};
 }
 test('public command inventory and recorded Blankpaper keys, including nine styles',()=>{
   const {K}=fixture(),a=K.commands(),find=id=>a.find(x=>x.id===id)?.binding;
@@ -79,11 +84,11 @@ test('first shape, disconnected neighbor, directional branch and bidirectional l
 test('focus does not select; marks are ordered and independently select multiple; follow walks through the edge',async()=>{
   const {K,data,v,log}=fixture([box('a'),box('b',230),box('c',450)]);await K.run('focus.first');assert.deepEqual(v.selectedElementIds,{});
   await K.run('mark.toggle');await K.run('focus.next');await K.run('mark.toggle');assert.deepEqual(v.selectedElementIds,{a:true,b:true});
-  await K.run('connect');const ar=[...data.values()].find(e=>e.type==='arrow');assert.equal(ar.startBinding.elementId,'a');assert.equal(ar.endBinding.elementId,'b');
+  await K.run('connect');const ar=[...data.values()].find(e=>e.type==='arrow');assert.equal(ar.startBinding.elementId,'a');assert.equal(ar.endBinding.elementId,'b');assert.deepEqual(Object.keys(v.selectedElementIds),[ar.id]);
   await K.run('focus.first');await K.run('focus.forward');await K.run('focus.forward');
   await K.run('grow');assert.ok(data.get('b').width>100);assert.equal(data.get('a').width,100);
   await K.run('focus.back');await K.run('focus.back');await K.run('style.roughness');assert.equal(data.get('a').roughness,0);
-  assert.ok(log.some(p=>p.selectedIds?.includes(ar.id)));
+  assert.ok(log.some(p=>p.type==='connectMarks'&&p.arrows[0].id===ar.id));
 });
 test('group/island and multi-select mode, styling text labels and safe deletion',async()=>{
   const a=box('a',50,30,{groupIds:['group']}),b=box('b',180,30,{groupIds:['group']}),c=box('c',350),txt=box('txt',355,32,{type:'text',containerId:'c',fontSize:20});
@@ -175,4 +180,55 @@ test('fine and coarse increments apply in all directions and functional resize r
     await f.K.run(command+'.'+dir);assert.ok(Math.abs(f.data.get('a')[axis]-20-step*sign)<1e-9);
     await f.K.run('grow');assert.equal(f.data.get('a').width,145);await f.K.run('shrink');assert.equal(f.data.get('a').width,100);
   }
+});
+test('stored partial preferences recover independently, string false disables motion and the shortcut table matches dispatch',async()=>{
+ const raw={settings:{step:9,speed:"invalid",animations:"false",coarseModifier:"Alt",fineModifier:"Alt"},overrides:{"fine.up":"F2","coarse.up":"F2","focus.first":"Mod+C"}};
+ const f=fixture([] ,[],{database:{"exr.keyboard.v1":raw}});await new Promise(r=>setImmediate(r));
+ const prefs=f.K.prefs(),rows=f.K.commands();assert.equal(prefs.step,9);assert.equal(prefs.speed,260);assert.equal(prefs.animations,false);
+ assert.equal(prefs.coarseModifier,"Alt");assert.notEqual(prefs.coarseModifier,prefs.fineModifier);
+ assert.equal(rows.filter(r=>r.binding==="F2").length,1);assert.equal(rows.find(r=>r.id==="focus.first").binding,"");
+ assert.equal(rows.find(r=>r.id==="native.copy").binding,"Mod+C");assert.equal(f.database["exr.keyboard.v1"],raw);
+ assert.equal(f.K.configure({animations:"false"}).ok,false);
+});
+test('marked coincident or nearly zero-length shape pairs produce no hidden connector',async()=>{
+ for(const dx of [0,0.001,108,108.01]){
+   const f=fixture([box('a',10,40),box('b',10+dx,40)]);
+   await f.K.run('focus.first');await f.K.run('mark.toggle');await f.K.run('focus.next');await f.K.run('mark.toggle');
+   await assert.rejects(f.K.run('connect'),/farther apart/);
+   assert.ok(![...f.data.values()].some(e=>e.type==='arrow'));assert.ok(!f.log.some(e=>e.type==='patch'));
+ }
+});
+
+test('focus follows scene edits and clears on deletion; pan frames request no element data',async()=>{
+ const f=fixture([box('a')],[],{observe:true});await f.K.run('focus.first');assert.equal(f.ring().style.left,'16px');
+ const reads=f.fullReads();f.data.get('a').x=400;f.sceneChange();f.sceneChange();await f.frame();
+ assert.equal(f.ring().style.left,'396px');assert.equal(f.log.filter(e=>e.type==='focusGeometry').length,1);
+ f.v.scrollX=-20;for(let i=0;i<100;i++)f.camera();await f.frame();assert.equal(f.ring().style.left,'376px');
+ assert.equal(f.log.filter(e=>e.type==='focusGeometry').length,1);assert.equal(f.fullReads(),reads);
+ f.data.get('a').isDeleted=true;f.sceneChange();await f.frame();assert.equal(f.ring().hidden,true);
+});
+test('delayed pointer view from an old board is discarded',async()=>{
+ const f=fixture([box('a')]);let resolve,resolveStarted;const started=new Promise(r=>resolveStarted=r);
+ f.ctx.RevEditor.getView=()=>{resolveStarted();return new Promise(r=>resolve=r);};
+ f.input('pointerdown');await started;f.K.clearFocus('primary');
+ // A false old editing flag would steal the next key from the new text editor.
+ f.v.editing=true;f.camera();resolve({...f.v,editing:false,selectedElementIds:{a:true}});await f.frame();
+ assert.equal(f.press('ArrowRight').defaultPrevented,undefined);
+});
+
+test('bounded branch search refuses an occupied 61st slot without writing or silently overlapping',async()=>{
+ const a=box("anchor",20,20),filled=Array.from({length:61},(_,i)=>box('busy'+i,190,20+96*i));
+ const f=fixture([a,...filled],["anchor"]);assert.equal(await f.K.run('branch.right'),false);
+ assert.equal(f.data.size,62);assert(f.notices.some(s=>s.includes('No free space')));assert(!f.log.some(c=>c.type==='patch'));
+ f.data.delete('busy60');await f.K.run('branch.right');const added=[...f.data.values()].find(e=>e.type==='rectangle'&&e.id!=='anchor'&&!e.id.startsWith('busy'));
+ assert.equal(added.x,190);assert.equal(added.y,20+96*60);
+});
+
+test('movement is captured immediately after native selection changes, before the next view notification',async()=>{
+  const f=fixture([box('a')]);f.camera();f.v.selectedElementIds={a:true};
+  const event=f.press('ArrowRight');f.up('ArrowRight');await f.K.flush();
+  assert.equal(event.stopped,true);assert.equal(f.data.get('a').x,21);
+  f.v.selectedElementIds={};f.camera();const before=f.log.length;
+  const empty=f.press('ArrowRight');f.up('ArrowRight');await f.K.flush();
+  assert.equal(empty.stopped,true);assert.equal(f.log.length,before);assert.equal(f.data.get('a').x,21);
 });

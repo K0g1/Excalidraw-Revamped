@@ -46,32 +46,66 @@
     return s;
   }
   const bump = (e,delta) => ({...e,...delta,version:(Number.isSafeInteger(e.version)?e.version:0)+1,versionNonce:crypto.getRandomValues(new Uint32Array(1))[0]>>>1,updated:Date.now()});
-  function translated(elements, ids, dx, dy) {
-    const moving=new Set(ids);
-    // Move labels and frame contents with their parent, but not all connected shapes.
-    let extra;
-    do {extra=false; for(const e of elements){if((moving.has(e.containerId)||moving.has(e.frameId))&&!moving.has(e.id)){moving.add(e.id);extra=true;}}} while(extra);
+  // Resolve the whole movement against the *current* native scene before writing.
+  // A locked child or connector blocks the gesture; silently skipping it would
+  // separate a label/frame or leave a bound endpoint pointing at the old box.
+  function movePlan(elements, ids, nativeLocks={}) {
+    const by=new Map(),children=new Map(),lockedGroups=new Set(),moving=new Set(ids),queue=[...moving];
+    const invalid=()=>fail("The selection changed. Select existing elements and try again.");
+    const protectedMove=()=>fail("This move includes a locked shape, label, frame, or connector. Nothing was moved.");
+    function child(parent,id){if(!parent)return;const list=children.get(parent);if(list)list.push(id);else children.set(parent,[id]);}
+    for(const e of elements)if(!e.isDeleted){
+      by.set(e.id,e);child(e.frameId,e.id);if(e.containerId!==e.frameId)child(e.containerId,e.id);
+      if(e.locked)for(const g of e.groupIds||[])lockedGroups.add(g);
+    }
+    for(let i=0;i<queue.length;i++){
+      const id=queue[i];if(!by.has(id))invalid();
+      for(const sub of children.get(id)||[])if(!moving.has(sub)){moving.add(sub);queue.push(sub);}
+    }
+    // Verify both frame and text-container ancestry. Iterative traversal also
+    // rejects cycles and broken parents without risking the JavaScript stack.
+    const checked=new Set,checking=new Set;
+    function available(id){
+      const work=[[id,false]];
+      while(work.length){
+        const [key,end]=work.pop();if(checked.has(key))continue;
+        if(end){checking.delete(key);checked.add(key);continue;}
+        const e=by.get(key);if(!e||checking.has(key))invalid();
+        if(e.locked||own(nativeLocks,key)&&nativeLocks[key]||
+           e.groupIds?.some(g=>lockedGroups.has(g)||own(nativeLocks,g)&&nativeLocks[g]))protectedMove();
+        checking.add(key);work.push([key,true]);if(e.frameId)work.push([e.frameId,false]);if(e.containerId)work.push([e.containerId,false]);
+      }
+    }
+    for(const id of moving)available(id);
+    for(const e of elements)if(!e.isDeleted&&e.type==="arrow"&&(moving.has(e.startBinding?.elementId)||moving.has(e.endBinding?.elementId))){
+      available(e.id);for(const id of children.get(e.id)||[])available(id);
+    }
+    return moving;
+  }
+  function translated(elements, ids, dx, dy, nativeLocks={}, touched=null) {
+    const moving=movePlan(elements,ids,nativeLocks);
+    const moved=(e,delta)=>{const next=bump(e,delta);touched?.set(e.id,next);return next;};
     return elements.map(e=>{
       if(e.isDeleted)return e;
-      if(moving.has(e.id)) return bump(e,{x:e.x+dx,y:e.y+dy});
+      if(moving.has(e.id)) return moved(e,{x:e.x+dx,y:e.y+dy});
       if(e.type!=="arrow"||!Array.isArray(e.points)||e.points.length<2) return e;
       const start=moving.has(e.startBinding?.elementId),end=moving.has(e.endBinding?.elementId);
       if(!start&&!end) return e;
-      if(start&&end)return bump(e,{x:e.x+dx,y:e.y+dy});
+      if(start&&end)return moved(e,{x:e.x+dx,y:e.y+dy});
       // Keep the other endpoint stationary. Freehand/multi-point bodies remain in scene space.
       const a=e.angle||0, ca=Math.cos(a),sa=Math.sin(a),sx=dx*ca+dy*sa,sy=dy*ca-dx*sa;
       let pts=e.points.map(([x,y],i)=>(start&&i===0||end&&i===e.points.length-1)?[x+sx,y+sy]:[x,y]);
       const [ox,oy]=pts[0]; pts=pts.map(([x,y])=>[x-ox,y-oy]);
       let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
       for(const [x,y] of pts){minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);}
-      return bump(e,{x:e.x+ox*ca-oy*sa,y:e.y+ox*sa+oy*ca,points:pts,width:maxX-minX,height:maxY-minY});
+      return moved(e,{x:e.x+ox*ca-oy*sa,y:e.y+ox*sa+oy*ca,points:pts,width:maxX-minX,height:maxY-minY});
     });
   }
   // Observe real, completed pointer picks in the native editor's own realm.
   // Selection object enumeration is *never* interpreted as an ordering. A
   // pick must change exactly one member. Lasso, group expansion, data loads,
   // and unobserved selection changes cannot silently invent a chain.
-  function orderedPicks(api,root,available) {
+  function orderedPicks(api,root,available,onInput) {
     const win=root.ownerDocument?.defaultView,max=1024,off=[];
     let order=[],serial=0,gesture=null,timer=0;
     const ids=(a=api.getAppState())=>Object.keys(a.selectedElementIds||{}).filter(id=>a.selectedElementIds[id]);
@@ -93,7 +127,7 @@
     function listen(type,fn){if(!win)return;win.addEventListener(type,fn,true);off.push(()=>win.removeEventListener(type,fn,true));}
     const canvas=e=>e.target?.tagName==='CANVAS'&&root.contains?.(e.target)&&!!e.target.closest?.('.excalidraw');
     listen('pointerdown',e=>{
-      if(!e.isTrusted)return;settle();
+      if(!e.isTrusted)return;onInput();settle();
       if(gesture){reset();return;}
       if(!canvas(e))return;
       const a=api.getAppState(),before=ids(a);
@@ -108,8 +142,8 @@
       gesture.ended=true;timer=setTimeout(settle,0); // native pointerup may toggle a selection
     });
     listen('pointercancel',e=>{if(e.isTrusted&&gesture?.id===e.pointerId)reset();});
-    listen('blur',e=>{if(e.target===win&&gesture)reset();});
-    listen('keydown',e=>{if(!e.isTrusted)return;
+    listen('blur',e=>{if(e.target===win){onInput();if(gesture)reset();}});
+    listen('keydown',e=>{if(!e.isTrusted)return;onInput();
       if(e.key==='Escape'||e.key==='Delete'||e.key==='Backspace'||(e.metaKey||e.ctrlKey)&&['KeyZ','KeyY','KeyA'].includes(e.code))reset();
       else settle();
     });
@@ -119,19 +153,71 @@
   }
   function adapter(api,root,emit,canEdit=()=>true) {
     if(!api||!["getSceneElements","getAppState","getFiles","addFiles","updateScene","onChange"].every(k=>typeof api[k]==="function"))fail("This editor version is not supported.");
-    let closed=false,suppress=0,changeRaf=0,viewRaf=0,motion=null,lastEls=api.getSceneElements(),lastFiles=api.getFiles(),lastState="",lastView="",extraState={},sequence=0,fitRevision=0;
+    // Native onChange supplies the including-deleted array. Comparing that
+    // to the separate visible-only array falsely dirties an untouched file on
+    // the first post-load pan/zoom (and writes native defaults to disk).
+    const observedElements=()=>api.getSceneElementsIncludingDeleted?.()||api.getSceneElements();
+    let closed=false,suppress=0,changeRaf=0,viewRaf=0,motion=null,lastEls=observedElements(),lastFiles=api.getFiles(),lastState="",lastView="",extraState={},sequence=0,fitRevision=0;
+    let cameraToken=null; // Opaque scene generation; never a workspace name or file path.
     let imageBindings=new Map, nativeImageIds=new Map, hasAliases=false;
     const recentAliases=new Map;
     const editable=()=>{if(closed||!canEdit()||api.getAppState().viewModeEnabled)fail("This board is read-only or no longer available.");};
     const active=()=>{if(closed||!canEdit())fail("Editor unavailable on this page.");};
-    const picks=orderedPicks(api,root,()=>!closed&&!suppress&&canEdit());
-    const getView=()=>{const a=api.getAppState();return {selectedElementIds:{...a.selectedElementIds},clickChain:picks.read(),editing:!!(a.editingTextElement||a.editingElement||a.editingLinearElement&&a.editingLinearElement.isEditing||a.openDialog||a.activeEmbeddable?.state==="active"||root.querySelector("textarea.excalidraw-wysiwyg")),scrollX:a.scrollX||0,scrollY:a.scrollY||0,zoom:a.zoom?.value||1,width:a.width||root.clientWidth,height:a.height||root.clientHeight,offsetLeft:a.offsetLeft||0,offsetTop:a.offsetTop||0,theme:a.theme==="dark"?"dark":"light",readOnly:!!a.viewModeEnabled,activeTool:a.activeTool?.type||"selection"};};
+    const picks=orderedPicks(api,root,()=>!closed&&!suppress&&canEdit(),interruptGlide);
+    // ResizeObserver/React can still report the old full width after the shell
+    // has already split the canvas. Use the visible pane for both recording
+    // and applying a camera (no delayed correction that could undo a new pan).
+    const cameraView=(a=api.getAppState())=>({cameraToken,scrollX:a.scrollX||0,scrollY:a.scrollY||0,zoom:a.zoom?.value||1,
+      width:root.clientWidth||a.width,height:root.clientHeight||a.height});
+    // Focus navigation runs in the native renderer's own RAF, without sending
+    // a viewport update over the bridge (and waiting for a reply) every frame.
+    const clock=root.ownerDocument?.defaultView||globalThis, motionMedia=clock.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let glide=null, inputGeneration=0;
+    const panOff=[];
+    function stopGlide(){if(glide?.raf)clock.cancelAnimationFrame(glide.raf);glide=null;}
+    function interruptGlide(){++inputGeneration;stopGlide();}
+    function watch(target,event,fn,opts){if(target?.addEventListener){target.addEventListener(event,fn,opts);panOff.push(()=>target.removeEventListener(event,fn,opts));}}
+    const directInput=e=>{if(e.isTrusted)interruptGlide();};
+    watch(clock,"wheel",directInput,{capture:true,passive:true});
+    watch(clock,"pagehide",interruptGlide,true);
+    watch(root.ownerDocument,"visibilitychange",()=>{if(root.ownerDocument.hidden)interruptGlide();},true);
+    watch(motionMedia,"change",e=>{if(e.matches)interruptGlide();});
+    function animateViewport(c){
+      // A late request may not take over after a user gesture or file switch,
+      // including two boards that happen to contain exactly the same element ID.
+      if(c.cameraToken!==cameraToken||c.inputGeneration!==inputGeneration||suppress)return true;
+      if(!validId(c.request)||!validId(c.target)||!finite(c.duration)||c.duration<0||c.duration>1000)fail("Invalid focus navigation.");
+      stopGlide();const box=focusGeometry(c.target);if(!box)return true;
+      const v=cameraView(),z=v.zoom;
+      if(![v.width,v.height,z,v.scrollX,v.scrollY,box.x,box.y,box.width,box.height].every(finite)||v.width<=0||v.height<=0||z<=0)return true;
+      if(box.x+box.width>=-v.scrollX&&box.y+box.height>=-v.scrollY&&box.x<-v.scrollX+v.width/z&&box.y<-v.scrollY+v.height/z)return true;
+      const endX=Math.max(-1e9,Math.min(1e9,v.width/(2*z)-box.x-box.width/2));
+      const endY=Math.max(-1e9,Math.min(1e9,v.height/(2*z)-box.y-box.height/2));
+      const span=motionMedia?.matches?0:c.duration,started=clock.performance.now();
+      const job=glide={request:c.request,raf:0,target:c.target,sceneIndexChanged:false};
+      const step=t=>{
+        if(glide!==job)return;
+        const cur=cameraView();
+        if(closed||!canEdit()||suppress||c.cameraToken!==cameraToken||root.ownerDocument?.hidden||api.getAppState().viewModeEnabled||
+           cur.width!==v.width||cur.height!==v.height||cur.zoom!==z){stopGlide();return;}
+        if(job.sceneIndexChanged){job.sceneIndexChanged=false;const now=focusGeometry(c.target);
+          if(!now||now.x!==box.x||now.y!==box.y||now.width!==box.width||now.height!==box.height){stopGlide();return;}}
+        const u=span?Math.min(1,Math.max(0,(t-started)/span)):1,k=u*u*(3-2*u);
+        api.updateScene({appState:{scrollX:u===1?endX:v.scrollX+(endX-v.scrollX)*k,scrollY:u===1?endY:v.scrollY+(endY-v.scrollY)*k},captureUpdate:"NEVER"});
+        if(glide!==job)return;
+        if(u===1)glide=null;else job.raf=clock.requestAnimationFrame(step);
+      };
+      if(span)job.raf=clock.requestAnimationFrame(step);else step(started);
+      return true;
+    }
+    const getView=()=>{const a=api.getAppState();return {...cameraView(a),inputGeneration,selectedElementIds:{...a.selectedElementIds},clickChain:picks.read(),editing:!!(a.editingTextElement||a.editingElement||a.editingLinearElement&&a.editingLinearElement.isEditing||a.openDialog||a.activeEmbeddable?.state==="active"||root.querySelector("textarea.excalidraw-wysiwyg")),offsetLeft:a.offsetLeft||0,offsetTop:a.offsetTop||0,theme:a.theme==="dark"?"dark":"light",readOnly:!!a.viewModeEnabled,activeTool:a.activeTool?.type||"selection"};};
     const stateSignature=a=>JSON.stringify(exportState(a));
     lastState=stateSignature(api.getAppState());
     function callback(elements,appState,files) {
       if(closed||!canEdit()) return;
       picks.changed(appState);
       const s=stateSignature(appState), changed=elements!==lastEls||files!==lastFiles||s!==lastState;
+      if(glide&&elements!==lastEls)glide.sceneIndexChanged=true;
       lastEls=elements;lastFiles=files;lastState=s;
       if(changed&&!suppress&&!changeRaf)changeRaf=requestAnimationFrame(()=>{changeRaf=0;if(!closed&&!suppress)emit("change");});
       if(!viewRaf)viewRaf=requestAnimationFrame(()=>{viewRaf=0;if(closed)return;const v=getView(),sig=JSON.stringify(v);if(sig!==lastView){lastView=sig;emit("view",v);}});
@@ -220,18 +306,40 @@
         }
       }
       return {type:"excalidraw",version:2,source:"https://excalidraw.com",elements,appState:{...extraState,...exportState(api.getAppState())},files};}
-    async function load(s){editable();validateScene(s);picks.reset();const current=++sequence;suppress++;cancelAnimationFrame(changeRaf);changeRaf=0;motion=null;
+    // Legacy callers still send a bare scene. Only the separate workspace
+    // envelope may request a camera; drawing-file appState is never trusted
+    // as a navigation instruction or written with the user's local view.
+    async function load(packet){editable();
+      const linked=dict(packet)&&!own(packet,"type")&&dict(packet.scene)&&typeof packet.cameraToken==="string"&&packet.cameraToken.length>0&&packet.cameraToken.length<=64;
+      const s=linked?packet.scene:packet;validateScene(s);
+      const previous=cameraView(),pose=linked?packet.camera:null;
+      const haveView=Array.isArray(pose)&&pose.length===3&&pose.every(finite)&&
+        Math.abs(pose[0])<=1e12&&Math.abs(pose[1])<=1e12&&pose[2]>=.1&&pose[2]<=30&&
+        finite(previous.width)&&previous.width>0&&finite(previous.height)&&previous.height>0;
+      const viewport=haveView?{scrollX:previous.width/(2*pose[2])-pose[0],scrollY:previous.height/(2*pose[2])-pose[1],zoom:{value:pose[2]}}:
+        {scrollX:0,scrollY:0,zoom:{value:1}};
+      interruptGlide();picks.reset();const current=++sequence;suppress++;cancelAnimationFrame(changeRaf);changeRaf=0;motion=null;
       try{
         // Stage and validate all bytes before replacing any drawing content.
         const next=stageFiles(s.files||{},new Map,new Map).bindings;
         const elements=s.elements.map(e=>{const mapped=next.get(fileId(e));return mapped?reidentify(e,mapped.internal):e;});
         const extra=Object.fromEntries(Object.entries(s.appState||{}).filter(([k])=>!persistent.includes(k)&&!badKey(k)));
-        api.updateScene({elements,appState:{gridSize:null,gridModeEnabled:false,viewBackgroundColor:"#ffffff",lockedMultiSelections:{},...exportState(s.appState||{}),selectedElementIds:{},editingGroupId:null,selectedGroupIds:{},scrollX:0,scrollY:0,zoom:{value:1}},captureUpdate:"NEVER"});
-        bindImages(next);extraState=extra;
-        if(elements.some(e=>!e.isDeleted)&&typeof api.scrollToContent==="function") api.scrollToContent(elements.filter(e=>!e.isDeleted),{fitToContent:true,animate:false});
+        // Two independently edited copies of a board can contain the same IDs
+        // at different versions. An explicit detach lets the native history
+        // store adopt the incoming elements, including versions older than the
+        // preceding board. Both writes happen before paint, with saves muted.
+        const previousIndex=api.getSceneElementsMapIncludingDeleted?.();
+        if(elements.length){
+          const old=previousIndex||new Map((api.getSceneElementsIncludingDeleted?.()||api.getSceneElements()).map(e=>[e.id,e]));
+          if(elements.some(e=>{const was=old.get(e.id);return was&&was!==e&&(was.version||0)>=(e.version||0);}))
+            api.updateScene({elements:[],captureUpdate:"NEVER"});
+        }
+        api.updateScene({elements,appState:{gridSize:null,gridModeEnabled:false,viewBackgroundColor:"#ffffff",lockedMultiSelections:{},...exportState(s.appState||{}),selectedElementIds:{},editingGroupId:null,selectedGroupIds:{},...viewport},captureUpdate:"NEVER"});
+        cameraToken=linked?packet.cameraToken:null;bindImages(next);extraState=extra;
+        if(!haveView&&elements.some(e=>!e.isDeleted)&&typeof api.scrollToContent==="function") api.scrollToContent(elements.filter(e=>!e.isDeleted),{fitToContent:true,animate:false});
         await afterPaint();
-        if(current===sequence){api.history?.clear?.();lastEls=api.getSceneElements();lastFiles=api.getFiles();lastState=stateSignature(api.getAppState());}
-      }finally{suppress--;}return true;}
+        if(current===sequence){api.history?.clear?.();lastEls=observedElements();lastFiles=api.getFiles();lastState=stateSignature(api.getAppState());}
+      }finally{suppress--;}return linked?{previous,current:cameraView()}:true;}
     function afterPaint(){return new Promise(r=>{const timer=setTimeout(r,90);requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(timer);r();}));});}
     const focus=()=>{const target=root.matches(".excalidraw")?root:root.querySelector(".excalidraw")||root;target.focus({preventScroll:true});return true;};
     const elementsNow=()=>api.getSceneElementsIncludingDeleted?.()||api.getSceneElements();
@@ -349,17 +457,42 @@
         throw err;
       }finally{if(!retry&&activeOrganize===h)activeOrganize=null;}
     }
+    // Return just the focused primitive's visual bounds. Native builds expose
+    // an ID index; an older host only needs one lookup per *scene change*.
+    function focusGeometry(id) {
+      active();if(!validId(id))fail("Invalid focus target.");
+      const index=api.getSceneElementsMapIncludingDeleted?.();
+      const e=index?.get?index.get(id):api.getSceneElements().find(el=>el.id===id);
+      if(!e||e.isDeleted)return null;
+      let x=e.x,y=e.y,width=Math.abs(e.width||0),height=Math.abs(e.height||0);
+      if(e.points?.length){
+        let x0=0,y0=0,x1=0,y1=0;for(const [px,py] of e.points){x0=Math.min(x0,px);x1=Math.max(x1,px);y0=Math.min(y0,py);y1=Math.max(y1,py);}
+        x+=x0;y+=y0;width=x1-x0;height=y1-y0;
+      }
+      return {x,y,width,height,angle:e.angle||0};
+    }
     function command(c) {
-      editable();if(!dict(c)||typeof c.type!=="string")fail("Invalid editor command.");
-      if(["fitText","scaleText","legacyScale","cancelFit","insertCrop","connectSelection","select","patch","translate","editText","undo","redo","penMode"].includes(c.type))fitRevision++;
+      if(!dict(c)||typeof c.type!=="string")fail("Invalid editor command.");
+      if(c.type==="focusGeometry")return focusGeometry(c.id);
+      if(c.type==="stopViewport"){
+        if(c.cameraToken===cameraToken&&(!c.request||c.request===glide?.request))interruptGlide();
+        return true;
+      }
+      if(c.type==="translate"&&(closed||!canEdit()||api.getAppState().viewModeEnabled))motion=null;
+      editable();
+      if(["fitText","scaleText","legacyScale","cancelFit","insertCrop","connectSelection","connectMarks","select","patch","translate","editText","undo","redo","penMode"].includes(c.type))fitRevision++;
       if(c.type==="prepareOrganize"){fitRevision++;cancelOrganize();}
       if(c.type==="cancelFit"||(c.type==="cancelOrganize"&&(!c.token||activeOrganize?.token===c.token)))cancelOrganize();
       switch(c.type){
-        case "connectSelection": {
-          const order=picks.read(),a=api.getAppState(),nodes=c.nodes,arrows=c.arrows;
-          if(!order||order.serial!==c.serial||!Array.isArray(nodes)||!Array.isArray(arrows)||
+        case "connectSelection": case "connectMarks": {
+          const marked=c.type==="connectMarks",a=api.getAppState(),nodes=c.nodes,arrows=c.arrows;
+          // The explicit mark path supplies its last two IDs in mark order. The
+          // native click path still *requires* a completed trusted click chain.
+          const order=marked&&Array.isArray(nodes)&&nodes.length===2?{ids:nodes.map(n=>n?.[0])}:marked?null:picks.read();
+          if(!order||marked&&(c.cameraToken!==cameraToken||!order.ids.every(validId)||order.ids[0]===order.ids[1])||
+             !marked&&order.serial!==c.serial||!Array.isArray(nodes)||!Array.isArray(arrows)||
              order.ids.length!==nodes.length||arrows.length!==nodes.length-1||resizeBusy(a)||getView().editing)
-            fail("The selection changed. Shift-click the shapes again.");
+            fail(marked?"The marked shapes changed. Mark two shapes again.":"The selection changed. Shift-click the shapes again.");
           const old=elementsNow(),by=new Map(old.map(e=>[e.id,e])),directed=new Map,add=new Map,append=[];
           const remember=(x,y)=>{if(!directed.has(x))directed.set(x,new Set);directed.get(x).add(y);};
           for(const e of old)if(!e.isDeleted&&e.type==='arrow'&&e.startBinding&&e.endBinding){
@@ -378,7 +511,7 @@
           for(let i=0;i<nodes.length;i++){
             const n=nodes[i],e=by.get(order.ids[i]);
             if(!Array.isArray(n)||!e||protectedNode(e)||e.containerId||!eligible.has(e.type))
-              fail("Shift-click unlocked shapes or standalone text, one at a time.");
+              fail(marked?"Mark two unlocked shapes or standalone text.":"Shift-click unlocked shapes or standalone text, one at a time.");
             if(n.length!==7||![e.id,e.type,e.x,e.y,e.width,e.height,e.angle||0].every((x,j)=>x===n[j]))
               fail("A selected shape moved. Try connecting it again.");
           }
@@ -386,14 +519,15 @@
           for(let i=0;i<arrows.length;i++){
             const src=order.ids[i],dst=order.ids[i+1],e=arrows[i];
             if(e.type!=='arrow'||e.startBinding?.elementId!==src||e.endBinding?.elementId!==dst||
-               e.startArrowhead!==null||e.endArrowhead!=='arrow'||by.has(e.id)||e.points?.length!==2)fail('Invalid chain connector.');
+               e.startArrowhead!==null||e.endArrowhead!=='arrow'||by.has(e.id)||e.points?.length!==2||
+               Math.hypot(e.points[1][0]-e.points[0][0],e.points[1][1]-e.points[0][1])<.5)fail('Invalid chain connector.');
             if(directed.get(src)?.has(dst))continue;
             remember(src,dst);append.push(e);attach(src,e.id);attach(dst,e.id);
           }
           // Merge only backlinks into the fresh originals. Do not replace shapes
           // with an earlier cross-world snapshot; preserve selection and files.
           if(append.length){const next=old.map(e=>add.has(e.id)?bump(e,{boundElements:[...(e.boundElements||[]),...add.get(e.id)]}):e);
-            api.updateScene({elements:next.concat(append),captureUpdate:"IMMEDIATELY"});}
+            api.updateScene({elements:next.concat(append),...(marked?{appState:{selectedElementIds:selection([append[0].id])}}:{}),captureUpdate:"IMMEDIATELY"});}
           return {created:append.length,existing:arrows.length-append.length};
         }
         case "prepareOrganize": return prepareOrganize(c);
@@ -437,7 +571,12 @@
         case "cancelFit": return true; // invalidation happens before dispatch
         case "penMode":{const a=api.getAppState();if(typeof a.penMode!=="boolean")return false;api.updateScene({appState:{penMode:typeof c.value==="boolean"?c.value:!a.penMode},captureUpdate:"NEVER"});return true;}
         case "select":api.updateScene({appState:{selectedElementIds:selection(c.ids),selectedGroupIds:{},editingGroupId:null},captureUpdate:"NEVER"});return true;
-        case "viewport":{const v={};for(const k of ["scrollX","scrollY"])if(finite(c[k]))v[k]=Math.max(-1e9,Math.min(1e9,c[k]));
+        case "animateViewport":return animateViewport(c);
+        case "viewport":{
+          // A keyboard focus glide can still have a request in transit when
+          // the next file opens. Never apply an old board's animation to it.
+          if(c.cameraToken!==undefined&&c.cameraToken!==cameraToken)return true;
+          interruptGlide();const v={};for(const k of ["scrollX","scrollY"])if(finite(c[k]))v[k]=Math.max(-1e9,Math.min(1e9,c[k]));
           if(finite(c.zoom))v.zoom={value:Math.max(.1,Math.min(30,c.zoom))};api.updateScene({appState:v,captureUpdate:"NEVER"});return true;}
         case "patch":{validateElements(c.elements??[]);if(c.files)validateFiles(c.files);
           const oldElements=api.getSceneElementsIncludingDeleted?.()||api.getSceneElements(),fresh=api.getFiles(),taken=new Map;
@@ -453,17 +592,46 @@
           const els=oldElements.map(old=>{if(!ext.has(old.id))return old;const e=ext.get(old.id);ext.delete(old.id);return bump(old,e);});
           for(const e of ext.values())els.push({...e,index:e.index??null,version:e.version||1,versionNonce:e.versionNonce||0,updated:Date.now()});
           api.updateScene({elements:els,...(sel?{appState:{selectedElementIds:sel}}:{}),captureUpdate:capture(c.capture)});bindImages(bindings);return true;}
-        case "translate":{const ids=c.ids||Object.keys(api.getAppState().selectedElementIds||{});safeIds(ids);
+        case "translate":{
+          const a=api.getAppState(),ids=c.ids||trueKeys(a.selectedElementIds);safeIds(ids);
           if(![c.dx??0,c.dy??0].every(n=>finite(n)&&Math.abs(n)<=1e7))fail("Invalid translation.");
-          if(c.phase==="start")motion={ids:[...ids]};
-          if(c.phase==="end"){if(motion){ // Commit the pending native history delta in one step.
-              api.updateScene({elements:[...(api.getSceneElementsIncludingDeleted?.()||api.getSceneElements())],captureUpdate:"IMMEDIATELY"});motion=null;}return true;}
-          if(c.dx||c.dy){const els=api.getSceneElementsIncludingDeleted?.()||api.getSceneElements();api.updateScene({elements:translated(els,motion?.ids||ids,c.dx||0,c.dy||0),captureUpdate:motion?"EVENTUALLY":"IMMEDIATELY"});}return true;}
+          if(c.gesture!=null&&!validId(c.gesture))fail("Invalid movement gesture.");
+          const finish=()=>{const m=motion;motion=null;if(!m?.wrote)return;
+            // EVENTUALLY previews do not enter undo history. The native store
+            // compares the final write to the live scene by *element version*.
+            // A copied array alone is identical, so stamp just our unchanged
+            // preview elements once to commit the entire gesture as one undo.
+            const next=elementsNow().map(e=>{const last=m.touched.get(e.id);
+              return last&&!e.isDeleted&&!e.locked&&last.version===e.version&&last.versionNonce===e.versionNonce?bump(e,{}):e;});
+            api.updateScene({elements:next,captureUpdate:"IMMEDIATELY"});};
+          const busy=()=>suppress||root.closest?.("[inert]")||a.editingTextElement||a.editingElement||
+            a.editingLinearElement?.isEditing||a.openDialog||a.activeEmbeddable?.state==="active"||a.isResizing||a.isRotating||
+            a.draggingElement||a.newElement||root.querySelector?.("textarea.excalidraw-wysiwyg");
+          if(c.phase==="start"){finish();if(busy())fail("Finish editing or dragging before moving elements.");
+            motion={ids:[...ids],selected:new Set(trueKeys(a.selectedElementIds)),gesture:c.gesture,wrote:false,touched:new Map};return true;}
+          if(c.phase==="move"||c.phase==="end"){
+            if(!motion||motion.gesture!==c.gesture){if(c.phase==="end")return true;fail("The board or movement gesture changed.");}
+            if(c.phase==="end"){finish();return true;}
+          }
+          if(c.dx||c.dy){
+            const phased=c.phase==="move";
+            if(busy()){if(phased)finish();fail("Finish editing or dragging before moving elements.");}
+            if(phased){const now=a.selectedElementIds||{};let matched=0;
+              for(const k in now)if(own(now,k)&&now[k]){if(!motion.selected.has(k)){finish();fail("The selection changed during movement.");}matched++;}
+              if(matched!==motion.selected.size){finish();fail("The selection changed during movement.");}
+            }
+            const selected=phased?motion.ids:ids;if(!selected.length)return true;
+            let next;
+            try{next=translated(elementsNow(),selected,c.dx||0,c.dy||0,a.lockedMultiSelections||{},phased?motion.touched:null);}
+            catch(e){if(phased)finish();throw e;}
+            api.updateScene({elements:next,captureUpdate:phased?"EVENTUALLY":"IMMEDIATELY"});
+            if(phased)motion.wrote=true;
+          }return true;}
         case "editText":case "undo":case "redo":{focus();const mac=/Mac|iPhone|iPad/.test(navigator.platform);const k=c.type==="editText"?"Enter":"z";const e=new KeyboardEvent("keydown",{key:k,code:k==="Enter"?"Enter":"KeyZ",bubbles:true,cancelable:true,[mac?"metaKey":"ctrlKey"]:c.type!=="editText",shiftKey:c.type==="redo"});root.dispatchEvent(e);return true;}
         case "properties":return afterPaint().then(()=>{const panel=root.querySelector('.selected-shape-actions,.panelColumn,[aria-label="Selected shape actions"]');const b=panel?.querySelector('button:not([disabled]),input:not([disabled]),[tabindex="0"]');if(b){b.focus();return true;}return false;});
         default:fail("Unknown editor command.");
       }}
-    function close(){closed=true;picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
+    function close(){closed=true;interruptGlide();panOff.forEach(remove=>remove());picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
     return {getScene,load,command,getView,focus,close,elements:()=>{active();return exportedElements(api.getSceneElements());}};
   }
   const api=Object.freeze({adapter,validateScene,translated,exportState,hasNativeContent});

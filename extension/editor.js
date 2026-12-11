@@ -64,7 +64,7 @@
   async function unmountSecondary(){if(!s)return;const old=s;s=null;old.port?.close();old.frame.remove();}
   const api={allowed,setEnabled,ready:(p="primary")=>action(p,"ready"),
     getScene:(p="primary",o)=>action(p,"scene",o?.files!==false),getElements:(p="primary")=>action(p,"elements"),
-    getView:(p="primary")=>action(p,"view"),loadScene:(p,sc)=>action(p,"load",sc),command:(p,c)=>action(p,"command",c),focus:(p="primary")=>action(p,"focus"),
+    getView:(p="primary")=>action(p,"view"),loadScene:(p,sc,view)=>action(p,"load",view?{scene:sc,cameraToken:view.token,camera:view.camera}:sc),command:(p,c)=>action(p,"command",c),focus:(p="primary")=>action(p,"focus"),
     hasUnsavedNativeScene:async()=>allowed()?(await connection().call("info")).nonempty:true,
     mountSecondary,unmountSecondary,onChange:cb=>on("change",cb),onView:cb=>on("view",cb),onFocus:cb=>on("focus",cb),onAppCommand:cb=>on("app",cb),
     secondaryConfig:(v)=>action("secondary","config",v),

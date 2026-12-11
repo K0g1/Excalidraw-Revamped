@@ -27,7 +27,7 @@ class Disk {
     if((st.isDirectory()?'directory':'file')!==kind)throw dom('TypeMismatchError');
     return new Disk(p,this.opts,kind);
   }
-  getDirectoryHandle(n,o={}){return this.child(n,'directory',o.create);}
+  getDirectoryHandle(n,o={}){this.opts.lookups=(this.opts.lookups||0)+1;return this.child(n,'directory',o.create);}
   getFileHandle(n,o={}){return this.child(n,'file',o.create);}
   async *entries(){for(const name of await fs.readdir(this.p)){const p=P.join(this.p,name);let st;try{st=await fs.stat(p);}catch{continue;}yield[name,new Disk(p,this.opts,st.isDirectory()?'directory':'file')];}}
   async getFile(){try{const contents=await fs.readFile(this.p);return new Blob([contents]);}catch(e){if(e.code==='ENOENT')throw dom('NotFoundError');throw e;}}
@@ -166,6 +166,25 @@ test('surviving dirty drafts: persist despite revoked write grant, isolate live 
  const AA=await m.keepDraft(p,scene('AA'),rev,'session:1');assert.equal(await m.clearDraft(p,A.token,'session:1'),false);
  const current=await m.getDraft(p,'newsession:4',async()=>false);assert.equal(current.own,false);assert.equal(current.scene.elements[0].id,'AA');
  assert.equal(await m.clearDraft(p,AA.token,'newsession:4',async()=>false),true);assert.equal(await m.getDraft(p,'session:1'),null);
+}));
+test('typed search caps matching results, reuses names-only cache and traverses without repeated path lookup',()=>run(async({m,root,opts})=>{
+  for(const p of ['Alpha','Alpha/Deep','Alpha/Deep/Search Folder'])await fs.mkdir(P.join(root,p));
+  for(let i=0;i<12;i++)await fs.writeFile(P.join(root,'Search-'+i+'.excalidraw'),'');
+  await fs.writeFile(P.join(root,'Alpha','Search.txt'),'');
+  await fs.writeFile(P.join(root,'Alpha','Search.pdf'),'');
+  opts.lookups=0;
+  const dirs=await m.search('search',{limit:1,kind:'directory'});
+  assert.equal(dirs[0].path,'Alpha/Deep/Search Folder');
+  assert.equal(opts.lookups,0,'child handles carry the recursive root traversal');
+  assert.equal((await m.search('search',{limit:1}))[0].kind,'file');
+  assert.equal((await m.search('search',{limit:1,dir:'Alpha',kind:'directory'}))[0].path,dirs[0].path);
+  assert.equal(opts.lookups,1,'explicit scoped base resolved only once');
+  const docs=await m.searchEntries('search',{limit:20,kind:'document'});
+  assert.equal(docs.length,13);
+  assert.equal(docs.at(-1).path,'Alpha/Search.pdf');
+  const ctrl=new AbortController();ctrl.abort();
+  await assert.rejects(m.search('search',{kind:'directory',signal:ctrl.signal}),code('CANCELLED'));
+  await assert.rejects(m.search('search',{kind:'other'}),code('WRONG_KIND'));
 }));
 test('search uses a short-lived names-only index; create and rename invalidate it immediately',()=>run(async({m})=>{
  await m.createFile('Morning');assert.equal((await m.search('mor')).length,1);await m.createFile('Morning Two');

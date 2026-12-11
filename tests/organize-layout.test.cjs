@@ -122,3 +122,38 @@ test("a bounded native ink clearance adds real room; default and retry plans sta
     sameGeometry(r,run(replay(h,r)));}
   const bad=run({...g,inkClearance:1e5});assert.equal(bad.reason,"invalid-clearance");assert.deepEqual(bad.positions,[]);
 });
+
+test('wide detours rescue large cross-linked boards without relaxing solid-body checks',()=>{
+  const {metric}=require('./acceptance/map-corpus.cjs');
+  for(const [n,seed] of [[200,731],[300,751]]){
+    const g=connected(seed,n,.24),before=JSON.stringify(g),r=run(g);
+    assert.equal(r.ok,true,r.reason);assert.equal(r.positions.length,n);assert.equal(r.routes.length,g.edges.length);
+    const m=metric(g,r);assert.equal(m.movableOverlaps,0);assert.equal(m.unrelatedBodyPenetrations,0);
+    assert.ok(r.metrics.work<=limits.work);assert.equal(JSON.stringify(g),before);
+    sameGeometry(r,run(replay(g,r)));sameGeometry(r,run({...g,nodes:g.nodes.slice().reverse(),edges:g.edges.slice().reverse()}));
+  }
+});
+test('large routes that already worked keep their pre-rescue geometry',()=>{
+  const {createHash}=require('node:crypto'),r=run(connected(731,160,.24));
+  assert.equal(r.ok,true,r.reason);
+  // Fixed synthetic fixture from v0.4.0. Extra search must not supersede
+  // an already clear port pair or change the layout candidate ranking.
+  assert.equal(createHash('sha256').update(JSON.stringify([r.positions,r.routes])).digest('hex'),'b4a7546cebc2db6413232e06e1f6f9351de141355bd4e84d4359053439f62590');
+});
+test('fixed endpoints inside a solid obstacle remain an atomic, bounded refusal',()=>{
+  const {routeFixedMindmap}=require('../extension/organize-layout.js');
+  const g={nodes:[rect('a',0,0,70,40),rect('b',280,0,70,40)],edges:[edge('ab','a','b')],obstacles:[{x:-15,y:-15,width:110,height:75}]};
+  const r=routeFixedMindmap(g);assert.equal(r.ok,false);assert.equal(r.reason,'no-clear-route');assert.deepEqual(r.positions,[]);assert.deepEqual(r.routes,[]);assert.ok(r.metrics.work<=limits.work);
+});
+
+test('spatial buckets preserve clear routes across signed cells and near scene coordinate limits',()=>{
+  const {routeFixedMindmap}=require('../extension/organize-layout.js');
+  const graph={nodes:[rect('a',-110,-25,70,40),rect('b',245,-25,70,40)],edges:[edge('e','a','b')],
+    obstacles:[{id:'wall',x:55,y:-58,width:38,height:100}]};
+  const ref=routeFixedMindmap(graph);assert.equal(ref.ok,true);assert.ok(ref.routes[0].points.length>2);
+  for(const [dx,dy] of [[-193,385],[-1100000,-6700000],[9750000,-9600000],[-9300000,9700000]]){
+    const shift=n=>({...n,x:n.x+dx,y:n.y+dy}),moved={...graph,nodes:graph.nodes.map(shift),obstacles:graph.obstacles.map(shift)},r=routeFixedMindmap(moved);
+    check(moved,r);const actual=r.routes[0].points,expected=ref.routes[0].points;assert.equal(actual.length,expected.length);
+    for(let i=0;i<actual.length;i++){assert.ok(Math.abs(actual[i][0]-dx-expected[i][0])<1e-7);assert.ok(Math.abs(actual[i][1]-dy-expected[i][1])<1e-7);}
+  }
+});

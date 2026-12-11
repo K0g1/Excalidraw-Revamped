@@ -333,13 +333,21 @@
     list(p="",signal){return this.scanNames(p,signal,false);}
     listEntries(p="",signal){return this.scanNames(p,signal,true);}
     async scanNames(p,signal,allFiles) {
-      await this.allowed(); const d=await this.folder(p), result=[];let count=0;
+      await this.allowed();
+      return this.collectNames(await this.folder(p),p,signal,allFiles);
+    }
+    async collectNames(d,p,signal,allFiles,children) {
+      const cancel=()=>{if(signal?.aborted)throw fault("CANCELLED","Search canceled.");};
+      cancel();const result=[];let count=0;
       for await (const [name,h] of d.entries()) {
-        if(++count%64===0 && signal?.aborted)throw fault("CANCELLED","Search canceled.");
+        if(++count%64===0)cancel();
         if (name.startsWith(".") || (!allFiles && h.kind==="file" && !BOARD.test(name))) continue;
         try {part(name);} catch {continue;}
-        result.push((allFiles?attachmentRecord:record)(join(p,name),h.kind));
+        const relative=join(p,name);
+        result.push((allFiles?attachmentRecord:record)(relative,h.kind));
+        if(children && h.kind==="directory")children.set(relative,h);
       }
+      cancel();
       return result.sort((a,b)=>(a.kind!==b.kind ? (a.kind==="directory"?-1:1) : collator.compare(a.name,b.name)));
     }
     search(query,opts={}){return this.searchNames(query,opts,false);}
@@ -347,27 +355,48 @@
     async searchNames(query,opts,allFiles) {
       if(typeof query!=="string" || query.length>1024) throw fault("INVALID_PATH","Enter a shorter search.");
       const needle=query.trim().toLocaleLowerCase(); if(!needle) return [];
-      if(opts.signal?.aborted)throw fault("CANCELLED","Search canceled.");
-      await this.allowed();
+      const cancel=()=>{if(opts.signal?.aborted)throw fault("CANCELLED","Search canceled.");};
+      cancel();const root=await this.allowed();cancel();
       const limit=Math.min(10000,Math.max(1,Number(opts.limit)||250)),base=path(opts.dir||"",true),id=this.activeId;
+      const kind=opts.kind;
+      if(kind!==undefined && !["directory","file","document"].includes(kind))throw fault("WRONG_KIND","Unknown search result kind.");
+      const eligible=r=>(!kind||r.kind===kind||(kind==="document"&&r.kind==="file"&&(BOARD.test(r.name)||PDF.test(r.name))))&&r.path.toLocaleLowerCase().includes(needle);
       const key=JSON.stringify([id,base,allFiles]),existing=searchIndex.get(key),start=Date.now(),generation=generations.get(id)||0;
-      const match=(rows)=>{const result=[];for(const r of rows)if(r.path.toLocaleLowerCase().includes(needle)){result.push(r);if(result.length>=limit)break;}return result;};
+      const match=(rows)=>{const result=[];for(const r of rows)if(eligible(r)){result.push(r);if(result.length>=limit)break;}return result;};
       if(existing && existing.expires>start)return match(existing.rows);
-      const todo=[base],rows=[],first=[];let cacheable=true;
+      const todo=[{path:base,handle:await this.folder(base)}],rows=[],first=[];let cacheable=true;
       for (let ix=0;ix<todo.length;ix++) {
-        if (opts.signal?.aborted) throw fault("CANCELLED","Search canceled.");
+        cancel();
+        const item=todo[ix],children=new Map();todo[ix]=null;
         let entries;
-        try { entries=await this.scanNames(todo[ix],opts.signal,allFiles); } catch(e) {
+        try {
+          // Use the handle returned by the parent, but still prove the exact
+          // workspace-relative path immediately before reading its entries.
+          let handle=item.handle;
+          if(ix>0){
+            path(item.path);await this.allowed();
+            try{await checkContained(root,handle,item.path);}
+            catch(e){
+              // A concurrent desktop rename may invalidate the enumerated
+              // handle. A fresh scoped lookup decides whether to skip, use a
+              // replacement at the same path, or refuse an out-of-scope entry.
+              if(e.code!=="PERMISSION")throw e;
+              handle=await this.folder(item.path);
+            }
+          }
+          entries=await this.collectNames(handle,item.path,opts.signal,allFiles,children);
+        } catch(e) {
           if(ix>0 && (e.name==="NotFoundError"||e.code==="NOT_FOUND")) continue; throw e;
         }
         for (const e of entries) {
           if(cacheable) {rows.push(e);if(rows.length>50000){cacheable=false;rows.length=0;}}
-          if(first.length<limit && e.path.toLocaleLowerCase().includes(needle))first.push(e);
-          if(e.kind==="directory")todo.push(e.path);
+          if(first.length<limit && eligible(e))first.push(e);
+          if(e.kind==="directory")todo.push({path:e.path,handle:children.get(e.path)});
         }
         if(!cacheable&&first.length>=limit)return first;
         if(ix%16===15)await yieldTask();
       }
+      cancel();
       if(cacheable&&(generations.get(id)||0)===generation){
         searchIndex.set(key,{id,rows,expires:Date.now()+3500});while(searchIndex.size>3)searchIndex.delete(searchIndex.keys().next().value);
       }

@@ -43,7 +43,7 @@ Use the [Windows shortcuts](SHORTCUTS-WINDOWS.md) or [Mac shortcuts](SHORTCUTS-M
 
 ### Resume the last file
 
-Reload a tab to reopen its whiteboard and save subsequent edits back to the same file. Switch board tabs to see the explorer follow the active board. Split panes keep their own file targets. A new browser tab opens the last active workspace board. If Chrome asks for permission again, click **Reconnect folder**. Once Chrome grants access, the extension resumes the pending file.
+Reload a tab to reopen its whiteboard and save subsequent edits back to the same file. Switch board tabs to see the explorer follow the active board. Each whiteboard remembers its zoom and the point at the center of the canvas when you return to it. The view is a local workspace preference and is not written to the drawing. Split panes keep their own file targets. A new browser tab opens the last active workspace board. If Chrome asks for permission again, click **Reconnect folder**. Once Chrome grants access, the extension resumes the pending file.
 
 If the site's last canvas or an unsaved draft differs from the workspace file, the extension keeps a private snapshot before reopening the disk version. Choose **Workspace options → Recover a previous canvas** to save a snapshot as a separate whiteboard. If a snapshot cannot be verified, the original drawing stays on screen. If the file has been moved outside the extension, pick its new location in the explorer. A missing file is never recreated automatically.
 

@@ -159,7 +159,7 @@ async function handle(source,packet,abort) {
     return manager.clearDraft(args[0],args[1],actor,live);
   }
   if(!actions.has(op))throw fault("UNSUPPORTED","Unknown workspace operation.");
-  if(op==="search"||op==="searchEntries"){return manager[op](args[0],{limit:args[1]?.limit,dir:args[1]?.dir,signal:abort.signal});}
+  if(op==="search"||op==="searchEntries"){return manager[op](args[0],{limit:args[1]?.limit,dir:args[1]?.dir,kind:args[1]?.kind,signal:abort.signal});}
   return manager[op](...args);
 }
 // The binary channel is a closed protocol, distinct from the legacy scene RPC.

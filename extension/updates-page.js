@@ -16,7 +16,7 @@
     "tabs-changed":"A tab opened or navigated during the check. Make sure your work is saved and try again.",
     busy:"Another apply request is already in progress.", applying:"Chrome is applying its staged update. Reopen this page to verify the installed version.",
     throttled:"Chrome is checking less often. Try later or let Chrome check automatically.",
-    no_update:"Chrome did not report a newer version on its channel. This does not check private GitHub releases.",
+    no_update:"Chrome did not report a newer version on its channel. This does not check GitHub releases.",
     manual:"This unpacked release has no Chrome update service. Compare a release on GitHub instead.",
     update_available:"Chrome reported an update.", staged:"Chrome has staged an update."
   };

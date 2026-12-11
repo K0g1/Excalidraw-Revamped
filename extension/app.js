@@ -31,6 +31,7 @@
   const icons = {
     board:
       '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 14 3-4 2 3 3-4 2 5"/>',
+    organize: '<rect x="8.5" y="3" width="7" height="5" rx="1.5"/><path d="M12 8v4m-7 4v-4h14v4"/><rect x="2" y="16" width="6" height="5" rx="1.5"/><rect x="16" y="16" width="6" height="5" rx="1.5"/>',
     desk: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16 M5 9h2 M5 12h2"/>',
     folder:
       '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
@@ -159,6 +160,8 @@
     edited: 0,
     saved: 0,
     timer: 0,
+    dirtyWake: null,
+    timedDraft: false,
     loading: false,
     saving: null,
     conflict: false,
@@ -171,6 +174,7 @@
     lastDraftEdit: -1,
     cropOnlyIds: new Set(),
     cropUndoUntil: 0,
+    cameraToken: null,
     draftSerial: Promise.resolve(),
   });
   const panes = { primary: newPane(), secondary: newPane() };
@@ -275,26 +279,28 @@
       return undefined;
     }
   }
-  async function exclusive(fn, { duringResume = false } = {}) {
+  async function exclusive(fn, { duringResume = false, fileNavigation = false } = {}) {
     if (opBusy) {
       showMessage("Finish the current action first.");
       return;
     }
     opBusy = true;
-    if (duringResume) {
-      resumeNavigation = { next: null };
+    const navigates=duringResume||fileNavigation;
+    let finished=false;
+    if (navigates) {
+      resumeNavigation = { next: null, fileNavigation, blocked: false };
       barTabs?.setAttribute("aria-busy", "true");
     }
     try {
-      return await fn();
+      const result=await fn();finished=!fileNavigation||result===true;return result;
     } finally {
       opBusy = false;
-      if (duringResume) {
-        const next = resumeNavigation.next;
+      if (navigates) {
+        const next = finished&&!resumeNavigation.blocked&&resumeNavigation.next;
         resumeNavigation = null;
         barTabs?.removeAttribute("aria-busy");
-        // Autoload can display the restored board before its session receipt
-        // settles. Retain one deliberate navigation, not a queue of mutations.
+        // Keep only the last trusted file pick during another ordinary open or
+        // initial restore. No queued mutations, failed transitions, or dialogs.
         if (next && panel.open && clean() && permission === "granted" &&
             ws?.activeId === next.workspace && epoch === next.epoch) {
           void perform(() => openDoc(next.path, next.pane));
@@ -310,12 +316,13 @@
     if (permission !== "granted")
       throw Error("Reconnect your workspace folder first.");
   }
+  const sideLimit = (vw) => limit(vw - 180, 180, 480);
+  const shownSide = (vw) => panel.side ? Math.min(panel.width, sideLimit(vw)) : 0;
   function layout() {
     const on = panel.open && clean(),
       vw = innerWidth,
       top = on ? 43 : 0;
-    const sideWidth =
-      on && panel.side ? Math.min(panel.width, Math.max(180, vw - 180)) : 0;
+    const sideWidth = on ? shownSide(vw) : 0;
     const second =
       on && (panel.split || pdf)
         ? Math.round(Math.max(0, vw - sideWidth) * panel.ratio)
@@ -335,10 +342,11 @@
     splitGrip.hidden = split.hidden;
     syncPrivateDrop();
     for (const [g, value] of [
-      [sideGrip, Math.round(panel.width)],
+      [sideGrip, Math.round(Math.min(panel.width, sideLimit(vw)))],
       [splitGrip, Math.round(panel.ratio * 100)],
     ])
       g.setAttribute("aria-valuenow", String(value));
+    sideGrip.setAttribute("aria-valuemax", String(sideLimit(vw)));
   }
   const gstore = async (k, v) => {
     try {
@@ -348,12 +356,10 @@
   };
   function settingsChanged() {
     const prefs = K?.prefs?.() || {};
-    host.style.setProperty(
-      "--ease",
-      (prefs.animations === false
-        ? 0
-        : limit(Number(prefs.animationMs) || 130, 0, 700)) + "ms",
-    );
+    // An explicit zero is a valid setting. A missing value gets the default.
+    const ms = Number.isFinite(prefs.animationMs) ? limit(prefs.animationMs, 0, 1000) : 140;
+    host.toggleAttribute("data-no-motion", prefs.animations === false || ms === 0);
+    host.style.setProperty("--ease", ms + "ms");
   }
   // This is a profile preference, not part of a workspace or Excalidraw file.
   const A = window.RevAppearance;
@@ -605,6 +611,7 @@
     build,
     { wide = false, full = false, welcome = false, esc = true } = {},
   ) {
+    if(resumeNavigation?.fileNavigation){resumeNavigation.next=null;resumeNavigation.blocked=true;}
     closeMenu();
     closeModal(null);
     const prev = sh.activeElement,
@@ -769,10 +776,14 @@
     else if (!p.path && pendingResume?.primary) { t = "Resume " + base(pendingResume.primary); issue=true; }
     else if (!p.path) t = "No file open";
     for (const s of [statusA, statusB]) {
-      s.textContent = t;
+      if (s.title !== t) {
+        s.querySelector(".clip").textContent = t;
+        s.title = t;
+        s.setAttribute("aria-label", "Save status: " + t);
+      }
       s.classList.toggle("issue", issue);
-      s.title = t;
-      s.setAttribute("aria-label", "Save status: " + t);
+      const state = issue ? "attention" : !p.path ? "empty" : p.saving || p.edited !== p.saved ? "pending" : "saved";
+      if (s.dataset.state !== state) s.dataset.state = state;
     }
     if (splitBtn) {
       splitBtn.setAttribute("aria-pressed", String(!!(panel.split || pdf)));
@@ -838,7 +849,7 @@
       // stealing focus after a tab switch or while the user edits elsewhere.
       if (panel.open && panel.active === pane && !modal && !popup && sh.activeElement === organizeButton)
         await E.focus(pane);
-    });
+    }, {icon:"organize", cls:"organize"});
     organizeButton.setAttribute("aria-label", "Organize mind map");
     organizeButton.title = "Organize only the selected shapes and arrows. With nothing selected, organize every connected map.";
     bar.append(organizeButton);
@@ -847,6 +858,7 @@
     splitBtn = iconBtn("Split view", "split", () => toggleSplit());
     updateNotice = btn("Extension update available", openUpdates, {icon:"down"});
     updateNotice.hidden = true;
+    updateNotice.dataset.updateNotice = "";
     bar.append(
       splitBtn,
       iconBtn("Settings", "settings", () => settings()),
@@ -929,7 +941,7 @@
       if (!treeHeight)
         treeHeight = requestAnimationFrame(() => {
           treeHeight = 0;
-          paintTree();
+          paintTree(true);
         });
     });
     tree.addEventListener("keydown", treeKey);
@@ -1005,6 +1017,7 @@
     statusB = btn("Save status", statusAction, { cls: "status" });
     bar.insertBefore(statusB, splitBtn);
     function grip(g, sideResize) {
+      let pointer = null, frame = 0, latest = null;
       g.setAttribute("role", "separator");
       g.setAttribute("aria-orientation", "vertical");
       g.setAttribute(
@@ -1014,50 +1027,76 @@
       g.setAttribute("aria-valuemin", sideResize ? "180" : "20");
       g.setAttribute("aria-valuemax", sideResize ? "480" : "80");
       g.tabIndex = 0;
-      const change = (x) => {
-        if (sideResize) panel.width = limit(x, 180, 480);
-        else
-          panel.ratio = limit(
-            (innerWidth - x) /
-              Math.max(1, innerWidth - (panel.side ? panel.width : 0)),
-            0.2,
-            0.8,
-          );
+      const apply = (x) => {
+        if (!Number.isFinite(x) || !panel.open || g.hidden) return;
+        const vw = innerWidth;
+        if (sideResize) {
+          const value = limit(x, 180, sideLimit(vw));
+          if (panel.width === value) return;
+          panel.width = value;
+        } else {
+          // layout() clamps the sidebar when the window is narrow. Use the
+          // visible width, not the wider saved desktop preference.
+          const shown = shownSide(vw);
+          const value = limit((vw - x) / Math.max(1, vw - shown), 0.2, 0.8);
+          if (panel.ratio === value) return;
+          panel.ratio = value;
+        }
         layout();
       };
+      const paint = () => {
+        frame = 0;
+        const x = latest;
+        latest = null;
+        if (pointer !== null) apply(x);
+      };
+      const finish = (e, commitEndpoint) => {
+        if (pointer === null || (e && e.pointerId !== pointer)) return;
+        const id = pointer;
+        pointer = null;
+        if (frame) cancelAnimationFrame(frame);
+        frame = 0;
+        latest = null;
+        // A click on the seven-pixel divider without dragging isn't a resize.
+        // A genuine drag must include its final pixel even before the next rAF.
+        if (commitEndpoint && (moved || e.clientX !== origin)) apply(e.clientX);
+        g.classList.remove("drag");
+        if (g.hasPointerCapture(id)) g.releasePointerCapture(id);
+        if (panel.open && !g.hidden) record();
+      };
+      let origin = 0, moved = false;
       g.addEventListener("pointerdown", (e) => {
-        if (!e.isTrusted || e.button !== 0) return;
+        if (!e.isTrusted || e.button !== 0 || !e.isPrimary || pointer !== null) return;
         e.preventDefault();
-        // The canceled default otherwise leaves keyboard input on the canvas.
         g.focus({ preventScroll: true });
         g.setPointerCapture(e.pointerId);
+        pointer = e.pointerId; origin = e.clientX; moved = false;
         g.classList.add("drag");
       });
       g.addEventListener("pointermove", (e) => {
-        if (g.hasPointerCapture(e.pointerId)) change(e.clientX);
+        if (!e.isTrusted || pointer !== e.pointerId || !g.hasPointerCapture(pointer)) return;
+        if (!moved && e.clientX === origin) return;
+        moved = true;
+        latest = e.clientX;
+        if (!frame) frame = requestAnimationFrame(paint);
       });
-      g.addEventListener("pointerup", (e) => {
-        if (g.hasPointerCapture(e.pointerId)) {
-          g.releasePointerCapture(e.pointerId);
-          g.classList.remove("drag");
-          record();
-        }
-      });
+      g.addEventListener("pointerup", (e) => { if (e.isTrusted) finish(e, true); });
+      for (const name of ["pointercancel", "lostpointercapture"]) {
+        g.addEventListener(name, (e) => { if (e.isTrusted) finish(e, false); });
+      }
+      window.addEventListener("blur", () => finish(null, false));
       g.addEventListener("keydown", (e) => {
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
         e.preventDefault();
         const delta = e.key === "ArrowLeft" ? -1 : 1;
-        if (sideResize)
+        if (sideResize) {
+          const max = sideLimit(innerWidth);
           panel.width = limit(
-            e.key === "Home"
-              ? 180
-              : e.key === "End"
-                ? 480
-                : panel.width + delta * (e.shiftKey ? 36 : 12),
-            180,
-            480,
+            e.key === "Home" ? 180 : e.key === "End" ? max :
+              Math.min(panel.width, max) + delta * (e.shiftKey ? 36 : 12),
+            180, max,
           );
-        else
+        } else
           panel.ratio = limit(
             e.key === "Home"
               ? 0.2
@@ -1074,7 +1113,7 @@
     grip(sideGrip, true);
     grip(splitGrip, false);
     new ResizeObserver(() => {
-      if (panel.open && !tree.hidden) paintTree();
+      if (panel.open && !tree.hidden) paintTree(true);
     }).observe(tree);
   }
   async function view(v) {
@@ -1194,87 +1233,95 @@
     for (const b of nav.children)
       b.setAttribute("aria-pressed", String(b.dataset.view === panel.view));
   }
-  function paintTree() {
+  let renderedTree = null;
+  function treeRow(i) {
+    const e = panel.rows[i],
+      dir = e.kind === "directory",
+      r = node("div", "item");
+    rowObj.set(r, { entry: e, index: i });
+    r.id = domId(e.path);
+    r.setAttribute("role", "treeitem");
+    r.setAttribute("aria-level", e.depth + 1);
+    r.setAttribute("aria-selected", String(panel.selected.has(e.path)));
+    r.classList.toggle(
+      "focused",
+      tree === sh.activeElement && i === panel.cursor,
+    );
+    r.classList.toggle(
+      "current",
+      pdf?.path === e.path || Object.values(panes).some((p) => p.path === e.path),
+    );
+    r.setAttribute("aria-current",String(panes[panel.active]?.path===e.path));
+    r.draggable = canManage(e);
+    r.style.paddingLeft = 5 + Math.min(15, e.depth) * 13 + "px";
+    if (dir) r.setAttribute("aria-expanded", String(panel.folds.has(e.path)));
+    const arrow = node("span", "arrow");
+    if (dir) arrow.append(ico(panel.folds.has(e.path) ? "down" : "right"));
+    const name = node("span", "clip name", dir ? e.name : label(e.path));
+    name.title = e.path;
+    r.append(arrow, ico(dir ? "folder" : fileType(e) === "board" ? "board" : "file"), name);
+    if (e.hint) r.append(node("small", "clip muted", e.hint));
+    if (panel.favs.includes(e.path)) {
+      const s = node("span", "star");
+      s.append(ico("star"));
+      r.append(s);
+    }
+    return r;
+  }
+  function rowSpacer() {
+    const el = node("div");
+    el.setAttribute("aria-hidden", "true");
+    return el;
+  }
+  function paintTree(geometryOnly = false) {
     if (!tree) return;
-    syncPrivateDrop();
-    const n = panel.rows.length;
+    if (!geometryOnly) syncPrivateDrop();
+    const rows = panel.rows, n = rows.length, rowH = 30;
     if (!n) {
-      const empty = node(
-        "div",
-        "empty",
-        permission !== "granted" && ws?.activeId
-          ? "Reconnect your folder to open files."
-          : panel.filter
-            ? "No matching files."
-            : panel.view === "files"
-              ? "Drop files here, or create a whiteboard."
-              : "No " + panel.view + " yet.",
-      );
-      tree.replaceChildren(empty);
+      if (geometryOnly && renderedTree?.rows === rows) return;
+      const text = permission !== "granted" && ws?.activeId ? "Reconnect your folder to open files." :
+        panel.filter ? "No matching files." : panel.view === "files" ?
+        "Drop files here, or create a whiteboard." : "No " + panel.view + " yet.";
+      renderedTree = {rows, start:0, end:0};
+      tree.replaceChildren(node("div", "empty", text));
       tree.removeAttribute("aria-activedescendant");
       return;
     }
-    const rowH = 30,
-      start = Math.max(0, Math.floor(tree.scrollTop / rowH) - 6),
-      end = Math.min(
-        n,
-        start + Math.ceil((tree.clientHeight || 450) / rowH) + 15,
-      );
-    const frag = document.createDocumentFragment();
-    if (start) {
-      const spacer = node("div");
-      spacer.style.height = start * rowH + "px";
-      spacer.setAttribute("aria-hidden", "true");
-      frag.append(spacer);
-    }
-    for (let i = start; i < end; i++) {
-      const e = panel.rows[i],
-        dir = e.kind === "directory",
-        r = node("div", "item");
-      rowObj.set(r, { entry: e, index: i });
-      r.id = domId(e.path);
-      r.setAttribute("role", "treeitem");
-      r.setAttribute("aria-level", e.depth + 1);
-      r.setAttribute("aria-selected", String(panel.selected.has(e.path)));
-      r.classList.toggle(
-        "focused",
-        tree === sh.activeElement && i === panel.cursor,
-      );
-      r.classList.toggle(
-        "current",
-        pdf?.path === e.path || Object.values(panes).some((p) => p.path === e.path),
-      );
-      r.setAttribute("aria-current",String(panes[panel.active]?.path===e.path));
-      r.draggable = canManage(e);
-      r.style.paddingLeft = 5 + Math.min(15, e.depth) * 13 + "px";
-      if (dir) r.setAttribute("aria-expanded", String(panel.folds.has(e.path)));
-      const arrow = node("span", "arrow");
-      if (dir) arrow.append(ico(panel.folds.has(e.path) ? "down" : "right"));
-      r.append(
-        arrow,
-        ico(dir ? "folder" : fileType(e) === "board" ? "board" : "file"),
-        node("span", "clip name", dir ? e.name : label(e.path)),
-      );
-      if (e.hint) r.append(node("small", "clip muted", e.hint));
-      if (panel.favs.includes(e.path)) {
-        const s = node("span", "star");
-        s.append(ico("star"));
-        r.append(s);
+    const start = limit(Math.floor(tree.scrollTop / rowH) - 6, 0, n - 1);
+    const end = Math.min(n, start + Math.ceil((tree.clientHeight || 450) / rowH) + 15);
+    let w = renderedTree;
+    const reuse = geometryOnly && w?.rows === rows && w.start < end && start < w.end;
+    if (reuse && start === w.start && end === w.end) return;
+    if (!reuse) {
+      w = {rows, nodes:new Map(), top:rowSpacer(), bottom:rowSpacer()};
+      const fragment = document.createDocumentFragment();
+      fragment.append(w.top);
+      for (let i = start; i < end; i++) {
+        const el = treeRow(i);
+        w.nodes.set(i, el); fragment.append(el);
       }
-      frag.append(r);
+      fragment.append(w.bottom); tree.replaceChildren(fragment);
+      renderedTree = w;
+    } else {
+      // Preserve the DOM and hit targets for all rows still on screen. Newly
+      // visible entries alone need SVGs, labels, bindings and drag attributes.
+      for (const [i, el] of w.nodes) {
+        if (i < start || i >= end) { el.remove(); w.nodes.delete(i); }
+      }
+      for (let i = w.start - 1; i >= start; i--) {
+        const el = treeRow(i);
+        w.nodes.set(i, el); w.top.after(el);
+      }
+      for (let i = w.end; i < end; i++) {
+        const el = treeRow(i);
+        w.nodes.set(i, el); w.bottom.before(el);
+      }
     }
-    if (end < n) {
-      const sp = node("div");
-      sp.style.height = (n - end) * rowH + "px";
-      sp.setAttribute("aria-hidden", "true");
-      frag.append(sp);
-    }
-    tree.replaceChildren(frag);
+    w.top.style.height = start * rowH + "px";
+    w.bottom.style.height = (n - end) * rowH + "px";
+    w.start = start; w.end = end;
     if (panel.cursor >= start && panel.cursor < end)
-      tree.setAttribute(
-        "aria-activedescendant",
-        domId(panel.rows[panel.cursor].path),
-      );
+      tree.setAttribute("aria-activedescendant", domId(rows[panel.cursor].path));
     else tree.removeAttribute("aria-activedescendant");
   }
   function treeIndicators() {
@@ -1459,11 +1506,85 @@
       E.focus(panel.active);
     }
   }
+  // Per-board camera poses are private workspace UI state, not properties of
+  // a drawing. Store its scene-space centre and zoom, so opening it in a
+  // differently sized pane still shows the same point. Bound both key count
+  // and serialized size; no selection, elements, images or absolute paths.
+  let cameras=new Map(),cameraTimer=0,cameraFirst=0,cameraLast=0;
+  const cameraLimit=128,cameraCharLimit=32768;
+  const cameraPath=p=>typeof p==="string"&&p.length<=4096&&/\.excalidraw$/i.test(p)&&
+    !p.startsWith("/")&&!p.split("/").some(part=>!part||part==="."||part==="..");
+  const validPose=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)&&
+    Math.abs(v[0])<=1e12&&Math.abs(v[1])<=1e12&&v[2]>=.1&&v[2]<=30;
+  function setCamera(path,pose,touch){
+    const prev=cameras.get(path);
+    if(prev&&prev[0]===pose[0]&&prev[1]===pose[1]&&prev[2]===pose[2]) {
+      if(touch){cameras.delete(path);cameras.set(path,prev);}
+      return false;
+    }
+    cameras.delete(path);cameras.set(path,pose);
+    if(cameras.size>cameraLimit)cameras.delete(cameras.keys().next().value);
+    return true;
+  }
+  function cameraRows(){
+    let chars=0;const rows=[];
+    for(const row of [...cameras].reverse()){
+      chars+=JSON.stringify(row).length+1;
+      if(chars>cameraCharLimit)break;
+      rows.push(row);
+    }
+    return rows.reverse();
+  }
+  function stopCameraTimer(){
+    if(cameraTimer)clearTimeout(cameraTimer);
+    cameraTimer=cameraFirst=cameraLast=0;
+  }
+  function queueCameraRecord(){
+    // No storage traffic at frame rate: write after 400 ms of quiet, or at
+    // most once every two seconds during sustained panning.
+    cameraLast=performance.now();if(cameraTimer)return;
+    cameraFirst=cameraLast;
+    const due=()=>{const now=performance.now(),left=Math.min(400-(now-cameraLast),2000-(now-cameraFirst));
+      if(left>1){cameraTimer=setTimeout(due,left);return;}
+      stopCameraTimer();if(panel.open&&clean()&&ws?.activeId)record();
+    };cameraTimer=setTimeout(due,400);
+  }
+  function rememberCamera(p,view,touch=false){
+    if(!p?.cameraToken||p.cameraToken!==view?.cameraToken||!p.path)return false;
+    const {width,height,scrollX,scrollY,zoom}=view;
+    if(![width,height,scrollX,scrollY,zoom].every(Number.isFinite)||width<=0||height<=0||zoom<=0)return false;
+    const pose=[width/(2*zoom)-scrollX,height/(2*zoom)-scrollY,zoom];
+    return validPose(pose)&&setCamera(p.path,pose,touch);
+  }
+  function onCameraView({pane,view}){
+    const p=panes[pane];
+    if(p&&!p.loading&&panel.open&&clean()&&ws?.activeId&&rememberCamera(p,view))queueCameraRecord();
+  }
+  async function snapshotCamera(id){
+    const p=panes[id],workspace=ws?.activeId,gen=epoch;
+    if(!workspace||!p?.cameraToken||p.loading||!panel.open||!clean())return;
+    // A camera preference can never block saving, recovering, or closing a file.
+    try{const v=await E.getView(id);
+      if(ws?.activeId===workspace&&epoch===gen&&panes[id]===p&&clean())rememberCamera(p,v,true);
+    }catch{}
+  }
+  async function loadLinkedScene(id,file,path){
+    const p=panes[id],token=crypto.randomUUID(),camera=cameras.get(path)||null;
+    const result=await E.loadScene(id,file,{token,camera});
+    // This readback samples the outgoing camera in the renderer at the
+    // exact moment of replacement. No last-frame pan can fall between two
+    // independent RPCs, and a failed load cannot reassign the old board.
+    rememberCamera(p,result?.previous,true);
+    p.path=path;p.cameraToken=token;
+    rememberCamera(p,result?.current,true);
+  }
   function record() {
+    stopCameraTimer();
     if (!ws?.activeId) return;
     const id = ws.activeId;
     const state = {
       _activityAt:lastActivityAt,
+      cameras:cameraRows(),
       tabs: [...panel.tabs],
       pins: [...panel.pins],
       favs: [...panel.favs],
@@ -1510,6 +1631,11 @@
           : [];
     for (const k of ["tabs", "pins", "favs", "recent", "templates"])
       panel[k] = paths(k);
+    cameras=new Map();stopCameraTimer();
+    if(Array.isArray(s?.cameras))for(const row of s.cameras.slice(-cameraLimit)){
+      if(Array.isArray(row)&&row.length===2&&cameraPath(row[0])&&validPose(row[1]))
+        setCamera(row[0],[...row[1]],true);
+    }
     panel.folds = new Set(paths("folds"));
     panel.side = s?.side ?? innerWidth > 650;
     panel.width = limit(+s?.width || 264, 180, 480);
@@ -1592,16 +1718,32 @@
     barTabs.replaceChildren(frag);
     updateTabHighlight();
   }
+  let revealTabFrame = 0, lastRevealedTab = null;
   function updateTabHighlight() {
     if (!barTabs) return;
     const current = panes[panel.active].path;
     // Keep existing buttons through a highlight-only change so mouse up or
     // keyboard focus isn't lost while startup has just opened a board.
+    let activeTab = null;
     for (const tab of barTabs.children) {
       const b = tab.firstElementChild;
       const selected = String(current === b.title);
+      if (selected === "true") activeTab = tab;
       tab.setAttribute("aria-current", selected);
       b.setAttribute("aria-selected", selected);
+    }
+    if (activeTab !== lastRevealedTab) {
+      lastRevealedTab = activeTab;
+      if (revealTabFrame) cancelAnimationFrame(revealTabFrame);
+      revealTabFrame = 0;
+      if (activeTab) revealTabFrame = requestAnimationFrame(() => {
+        revealTabFrame = 0;
+        if (bar.hidden || activeTab.parentNode !== barTabs) return;
+        const left = activeTab.offsetLeft, right = left + activeTab.offsetWidth;
+        const x = barTabs.scrollLeft, width = barTabs.clientWidth;
+        if (left < x || activeTab.offsetWidth > width) barTabs.scrollLeft = left;
+        else if (right > x + width) barTabs.scrollLeft = right - width;
+      });
     }
     status();
   }
@@ -1639,7 +1781,10 @@
       return;
     if (panel.active !== id) {
       // Cancel an Organize result computed for the pane the user just left.
-      if(E.allowed())void E.command(panel.active,{type:"cancelOrganize"}).catch(()=>{});
+      if(E.allowed()){
+        void E.command(panel.active,{type:"cancelOrganize"}).catch(()=>{});
+        void E.command(panel.active,{type:"stopViewport",cameraToken:panes[panel.active].cameraToken}).catch(()=>{});
+      }
       panel.active = id;
       if(!pendingResume)lastActivityAt=Date.now();
       followBoard(panes[id].path);
@@ -1652,6 +1797,7 @@
   function cancelTimer(p) {
     clearTimeout(p.timer);
     p.timer = 0;
+    p.dirtyWake = null;
   }
   async function checkpointDraft(p, path, scene, n, revision) {
     if (!ws.keepDraft || p.path !== path) return;
@@ -1688,7 +1834,7 @@
   async function preserveDirty(id) {
     const p = panes[id],
       path = p.path,
-      n = p.edited;
+      n = p.edited, revision = p.revision, workspace = ws?.activeId, opened = epoch;
     if (
       !clean() ||
       !path ||
@@ -1697,31 +1843,56 @@
       p.lastDraftEdit === n
     )
       return;
-    await checkpointDraft(p, path, await E.getScene(id), n, p.revision);
+    const scene=await E.getScene(id);
+    if(panes[id]!==p||epoch!==opened||ws?.activeId!==workspace||p.path!==path||p.loading||p.revision!==revision||!clean())return;
+    await checkpointDraft(p,path,scene,n,revision);
+  }
+  // Debounce short bursts, but don't postpone a continuously edited drawing
+  // forever. Keep at most one timer and one background snapshot per pane.
+  const saveQuietMs=650, saveMaxWaitMs=5000;
+  function scheduleAutosave(id, delay=saveQuietMs) {
+    const p=panes[id], now=performance.now(), path=p.path, workspace=ws?.activeId, opened=epoch;
+    if(!path||!workspace||p.loading||!panel.open||!clean())return;
+    let wake=p.dirtyWake;
+    if(!wake||wake.path!==path||wake.workspace!==workspace||wake.opened!==opened){
+      cancelTimer(p);
+      p.dirtyWake=wake={path,workspace,opened,deadline:now+saveMaxWaitMs};
+    }
+    const due=Math.min(now+delay,wake.deadline);
+    // A completed save/draft will arm the pending wake if edits arrived during I/O.
+    if(p.saving||p.timedDraft){wake.due=due;return;}
+    if(p.timer&&wake.due===due)return;
+    clearTimeout(p.timer);wake.due=due;
+    const timer=setTimeout(()=>{
+      if(p.timer!==timer||p.dirtyWake!==wake)return;
+      cancelTimer(p);
+      if(panes[id]!==p||epoch!==opened||ws?.activeId!==workspace||p.path!==path||p.loading||!panel.open||!clean()||p.edited===p.saved)return;
+      if(p.conflict||p.error||p.replaced){
+        p.timedDraft=true;
+        void perform(()=>preserveDirty(id)).finally(()=>{
+          p.timedDraft=false;
+          if(panes[id]===p&&epoch===opened&&ws?.activeId===workspace&&p.path===path&&p.dirtyWake)scheduleAutosave(id);
+        });
+      }else void perform(()=>flush(id,true));
+    },Math.max(0,due-now));
+    p.timer=timer;
   }
   function changed(id) {
     const p = panes[id];
     if (!p?.path || p.loading || !clean() || !panel.open) return;
     p.edited++;lastActivityAt=Date.now();
-    cancelTimer(p);
-    p.timer = setTimeout(
-      () =>
-        void perform(() =>
-          p.conflict || p.error || p.replaced ? preserveDirty(id) : flush(id),
-        ),
-      650,
-    );
+    scheduleAutosave(id);
     status();
   }
-  async function flush(id) {
+  async function flush(id, background=false) {
     const p = panes[id];
-    cancelTimer(p);
     if (p.saving) {
       await p.saving;
       if (p.edited !== p.saved && !p.conflict && !p.error && !p.replaced)
         return flush(id);
       return;
     }
+    cancelTimer(p);
     if (!p.path || p.loading) return;
     if (p.conflict || p.error || p.replaced) {
       await preserveDirty(id);
@@ -1794,6 +1965,10 @@
           // Promote this verified save for fresh tabs; reloads keep their own.
           await persistNow();
         }
+        // A background save writes its single captured revision. If editing
+        // continued during it, debounce the newer revision instead of spinning.
+        // Explicit saves and board switches still drain edits before proceeding.
+        if(background)break;
       }
     })()
       .catch((e) => {
@@ -1804,15 +1979,10 @@
       .finally(() => {
         p.saving = null;
         status();
-        if (
-          p.edited !== p.saved &&
-          !p.conflict &&
-          !p.error &&
-          !p.replaced &&
-          p.path === path
-        ) {
-          cancelTimer(p);
-          p.timer = setTimeout(() => void perform(() => flush(id)), 250);
+        if(panes[id]===p&&p.path===path&&ws?.activeId===wsId){
+          if(p.edited===p.saved)cancelTimer(p);
+          else if(p.dirtyWake||(!p.conflict&&!p.error&&!p.replaced))
+            scheduleAutosave(id,background?saveQuietMs:250);
         }
       });
     status();
@@ -1943,8 +2113,7 @@
     if (!clean() || ws.activeId !== original || source !== epoch) return false;
     p.loading = true;
     try {
-      await E.loadScene(id, file.scene);
-      p.path = path;
+      await loadLinkedScene(id,file.scene,path);
       p.revision = file.revision;
       p.saved = p.edited = 0;
       p.error = "";
@@ -1980,11 +2149,11 @@
     return true;
   }
   function openDoc(path, pane) {
-    if (resumeNavigation && panel.open && clean() && permission === "granted") {
-      resumeNavigation.next = { path, pane, workspace: ws.activeId, epoch };
+    if (resumeNavigation && !resumeNavigation.blocked && !modal && panel.open && clean() && permission === "granted") {
+      resumeNavigation.next = { path, pane:pane||panel.active, workspace: ws.activeId, epoch };
       return;
     }
-    return exclusive(() => protectedOpen(path, pane || panel.active));
+    return exclusive(() => protectedOpen(path, pane || panel.active), {fileNavigation:true});
   }
   async function closeTab(path) {
     return exclusive(async () => {
@@ -2012,6 +2181,7 @@
           await closeSplit();
         } else {
           const p = panes[id];
+          await snapshotCamera(id);
           p.loading = true;
           try {
             await E.loadScene(id, blank());
@@ -2095,6 +2265,8 @@
           const copy = await ws.saveCopy(p.path, await E.getScene(id));
           const version = await ws.read(copy.path);
           await clearCheckpoint(p, p.path);
+          await snapshotCamera(id);
+          const pose=cameras.get(p.path);if(pose)setCamera(copy.path,pose,true);
           p.path = copy.path;
           p.revision = version.revision;
           p.saved = p.edited;
@@ -2112,9 +2284,10 @@
           showMessage("Saved " + base(copy.path) + ".");
         } else {
           const file = await ws.read(p.path);
+          await snapshotCamera(id);
           p.loading = true;
           try {
-            await E.loadScene(id, file.scene);
+            await loadLinkedScene(id,file.scene,p.path);
             await clearCheckpoint(p, p.path);
             p.revision = file.revision;
             p.saved = p.edited;
@@ -2193,6 +2366,7 @@
   }
   async function hideShell() {
     await protect();
+    await Promise.all(Object.keys(panes).map(snapshotCamera));
     await persistNow();
     if (panel.split) await closeSplit(false);
     stopPdf(false); closePrivateDrop();
@@ -2313,6 +2487,7 @@
   async function closeSplit(save = true) {
     if (!panel.split) return;
     await protect(["secondary"]);
+    await snapshotCamera("secondary");
     cancelTimer(panes.secondary);
     await E.unmountSecondary();
     panes.secondary = newPane();
@@ -2377,6 +2552,7 @@
     return exclusive(() =>
       lockEditors(async () => {
         await protect();
+        await Promise.all(Object.keys(panes).map(snapshotCamera));
         await persistNow();
         const prev = ws.activeId;
         await ws.pick();
@@ -2398,6 +2574,7 @@
     return exclusive(() =>
       lockEditors(async () => {
         await protect();
+        await Promise.all(Object.keys(panes).map(snapshotCamera));
         await persistNow();
         await ws.use(id);
         await activateWorkspace(false);
@@ -2462,6 +2639,10 @@
     if(!pendingResume||!clean()||!ws?.activeId||permission!=="granted")return;
     const s=pendingResume;
     if (s.primary && panel.tabs.includes(s.primary)) {
+      // Restore using the final primary viewport rather than framing against
+      // the full window and then slicing that camera in half to show a split.
+      const wantsSplit=!!(s.split&&s.secondary&&s.secondary!==s.primary&&panel.tabs.includes(s.secondary));
+      if(wantsSplit&&!panel.split){panel.split=true;layout();}
       let loaded = false;
       try {
         loaded = await protectedOpen(s.primary, "primary", true);
@@ -2470,15 +2651,8 @@
           "Could not restore the last whiteboard. " + errorMessage(e),
         );
       }
-      if (
-        loaded &&
-        s.split &&
-        s.secondary &&
-        s.secondary !== s.primary &&
-        panel.tabs.includes(s.secondary)
-      ) {
-        panel.split = true;
-        layout();
+      if(!loaded&&wantsSplit){panel.split=false;layout();}
+      if (loaded && wantsSplit) {
         try {
           await E.mountSecondary(split);
           await E.ready("secondary");
@@ -2610,6 +2784,12 @@
       !within(p, path) ? p : to == null ? null : to + p.slice(path.length);
     for (const k of ["tabs", "pins", "favs", "recent", "templates"])
       panel[k] = uniq(panel[k].map(transform).filter(Boolean));
+    // Move keys with a file or an ancestor directory; trash must forget
+    // its camera so a newly created board at the same path starts fresh.
+    for(const [from,pose] of [...cameras]){
+      if(!within(from,path))continue;cameras.delete(from);
+      const next=transform(from);if(next&&cameraPath(next))setCamera(next,pose,true);
+    }
     panel.folds = new Set([...panel.folds].map(transform).filter(Boolean));
     panel.selected = new Set(
       [...panel.selected].map(transform).filter(Boolean),
@@ -3109,7 +3289,7 @@
         try {
           const all=kind==="document", search=all && ws.searchEntries || ws.search, listDir=all && ws.listEntries || ws.list;
           const results = q
-            ? await search.call(ws,q,{limit:1000,signal:ctrl.signal})
+            ? await search.call(ws,q,{limit:1000,kind,signal:ctrl.signal})
             : await listDir.call(ws,folder);
           if (id !== gen || !c.isConnected) return;
           const matches = results.filter(
@@ -3925,6 +4105,7 @@
       if (panel.split) void E.secondaryConfig?.(secondaryCfg()).catch(() => {});
     });
     changesOff = E.onChange(changed);
+    E.onView?.(onCameraView);
     focusOff = E.onFocus(markActive);
     E.onAppCommand?.((id) => {
       if (!panel.split || !clean() || !appMap.has(id)) return;
@@ -3962,6 +4143,7 @@
     });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
+        if(cameraTimer&&panel.open&&clean())record();
         for (const id of Object.keys(panes)) void perform(() => flush(id));
       } else {
         void checkDisk();
@@ -3969,6 +4151,7 @@
       }
     });
     window.addEventListener("pagehide", () => {
+      if(cameraTimer&&panel.open&&clean())record();
       stopPdf(false); closePrivateDrop();
       for (const p of Object.values(panes)) cancelTimer(p);
     });
