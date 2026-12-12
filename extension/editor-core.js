@@ -465,7 +465,7 @@
             api.updateScene({elements:[],captureUpdate:"NEVER"});
         }
         api.updateScene({elements,appState:{gridSize:null,gridStep:5,gridModeEnabled:false,viewBackgroundColor:"#ffffff",lockedMultiSelections:{},...exportState(s.appState||{}),selectedElementIds:{},editingGroupId:null,selectedGroupIds:{},...viewport},captureUpdate:"NEVER"});
-        routeHistory.clear();cameraToken=linked?packet.cameraToken:null;sceneGeneration=current;bindImages(next);extraState=extra;
+        activeCanvasTool=null;toolCameras.clear();routeHistory.clear();cameraToken=linked?packet.cameraToken:null;sceneGeneration=current;bindImages(next);extraState=extra;
         if(!haveView&&elements.some(e=>!e.isDeleted)&&typeof api.scrollToContent==="function") api.scrollToContent(elements.filter(e=>!e.isDeleted),{fitToContent:true,animate:false});
         await afterPaint();
         if(current===sequence){api.history?.clear?.();lastEls=observedElements();lastFiles=api.getFiles();lastState=stateSignature(api.getAppState());}
@@ -505,33 +505,80 @@
     // was restored by native Undo/Redo. Never intercept keys or rewrite an
     // ordinary user edit. This per-board cache holds geometry, not elements.
     const routeHistory=new Map;
+    const cacheGeometry=(key,e,extra={})=>{
+      const {x,y,width,height,points}=e;
+      routeHistory.set(key,{x,y,width,height,points:points.map(p=>[...p]),...extra});
+      if(routeHistory.size>4096)routeHistory.delete(routeHistory.keys().next().value);
+    };
     const rememberRoute=e=>{
       if(!globalThis.RevEditorOrganize?.isManagedRoute(e))return;
       const key=e.customData.revampedMindMapRouteV1;
       if(routeHistory.has(key)){const entry=routeHistory.get(key);routeHistory.delete(key);routeHistory.set(key,entry);return;}
-      const {x,y,width,height,points}=e;
-      routeHistory.set(key,{x,y,width,height,points:points.map(p=>[...p])});
-      if(routeHistory.size>4096)routeHistory.delete(routeHistory.keys().next().value);
+      cacheGeometry(key,e);
     };
+    // A preexisting two-point arrow need not be organizer-managed. Undo of
+    // an insertion can still change its tips (e.g. a 62-unit shortcut arrow
+    // becomes 58). Match a unique deletion of the whole inserted triple,
+    // the original route fingerprint and the host's own replay projection.
+    const splitUndo=(delta,d)=>{
+      const step=d.deleted?.endBinding?.elementId,removed=delta.elements?.removed;
+      if(!step||!removed||!own(removed,step))return;
+      const item=routeHistory.get("insert:"+step);
+      if(item&&item.appended.every(id=>own(removed,id)))return item;
+    };
+    // The host deliberately excludes navigation from drawing history. If an
+    // insertion had to frame new content, follow the exact inverse selection
+    // and element set back to the old view, but never undo a later user pan.
+    const toolCameras=new Map;
+    function replayToolCamera(delta){
+      const selection=delta.appState?.delta;
+      if(!selection||!toolCameras.size)return;
+      for(const undo of [true,false]){
+        const ids=delta.elements?.[undo?"removed":"added"];
+        if(!ids)continue;
+        const [id]=trueKeys(selection[undo?"deleted":"inserted"]?.selectedElementIds);
+        const job=toolCameras.get(id);
+        if(!job||job.ids.length!==Object.keys(ids).length||!job.ids.every(k=>own(ids,k))||
+           keyStamp(selection[undo?"inserted":"deleted"]?.selectedElementIds)!==job.original)continue;
+        const start=undo?job.after:job.before,goal=undo?job.before:job.after;
+        queueMicrotask(()=>{
+          const now=cameraView();
+          if(closed||toolCameras.get(id)!==job||!canEdit()||api.getAppState().viewModeEnabled||resizeBusy(api.getAppState())||
+            !["width","height","scrollX","scrollY","zoom"].every(k=>Math.abs(now[k]-start[k])<1e-5))return;
+          api.updateScene({appState:{scrollX:goal.scrollX,scrollY:goal.scrollY,zoom:{value:goal.zoom}},captureUpdate:"NEVER"});
+        });
+        break;
+      }
+    }
     const offHistory=api.onIncrement?.(event=>{
       const delta=event.delta;
-      if(!routeHistory.size||event.type!=="durable"||typeof delta?.applyTo!=="function"||suppress||closed)return;
+      if(event.type!=="durable"||typeof delta?.applyTo!=="function"||suppress||closed)return;
+      replayToolCamera(delta);
+      if(!routeHistory.size)return;
       const board=sequence,updated=delta.elements?.updated||{};
       const rows=Object.entries(updated).filter(([,d])=>{
         const before=d.deleted?.customData?.revampedMindMapRouteV1,after=d.inserted?.customData?.revampedMindMapRouteV1;
-        return before!==after&&routeHistory.has(before)&&routeHistory.has(after);
+        return before!==after&&routeHistory.has(before)&&routeHistory.has(after)||splitUndo(delta,d);
       });
       if(!rows.length)return;
       queueMicrotask(()=>{
         if(board!==sequence||closed||!canEdit()||api.getAppState().viewModeEnabled||resizeBusy(api.getAppState()))return;
         const old=elementsNow(),map=api.getSceneElementsMapIncludingDeleted?.()||new Map(old.map(e=>[e.id,e]));
         const patches=new Map,org=globalThis.RevEditorOrganize;
-        for(const [id,{inserted}] of rows){
-          const edge=map.get(id),d=routeHistory.get(inserted.customData.revampedMindMapRouteV1);
-          if(!edge||edge.isDeleted||edge.versionNonce!==inserted.versionNonce||!d||org.isManagedRoute(edge))continue;
+        for(const [id,change] of rows){
+          const edge=map.get(id),{inserted}=change,prior=splitUndo(delta,change);
+          const saved=prior||routeHistory.get(inserted?.customData?.revampedMindMapRouteV1);
+          if(!edge||edge.isDeleted||edge.versionNonce!==inserted?.versionNonce||!saved||org.isManagedRoute(edge))continue;
           const resized=b=>own(updated,b?.elementId)&&finite(updated[b.elementId].inserted?.width);
-          if(!resized(edge.startBinding)&&!resized(edge.endBinding))continue;
+          if(!prior&&!resized(edge.startBinding)&&!resized(edge.endBinding))continue;
+          const {x,y,width,height,points}=saved,d={x,y,width,height,points};
           const candidate={...edge,...d};
+          if(prior){
+            if(edge.x===x&&edge.y===y&&points.every((p,i)=>p.every((v,j)=>edge.points?.[i]?.[j]===v)))continue;
+            const index=connectionIndex(old,api.getAppState().lockedMultiSelections||{});
+            if([edge, map.get(edge.startBinding?.elementId),map.get(edge.endBinding?.elementId)].some(e=>index.protectedNode(e)))continue;
+            candidate.customData=prior.signature;
+          }
           if(!org.isManagedRoute(candidate))continue;
           // Match the native projection as well as the target fingerprint:
           // stale metadata on an edited route must never overwrite the edit.
@@ -581,6 +628,72 @@
         // Only re-measure once after waiting; no late writes after cancellation.
         return finish(els,engine.plan(els,ids,opts,fit.makeMeasurer(doc),fresh.lockedMultiSelections));
       });
+    }
+    let activeCanvasTool=null;
+    function prepareCanvasTool(tool){
+      activeCanvasTool=null;
+      const engine=globalThis.RevEditorConnections,a=api.getAppState();
+      const busy=s=>resizeBusy(s)||s.editingGroupId||s.selectedElementsAreBeingDragged;
+      if(!engine?.toolTarget||busy(a))fail("Finish editing and use an editable local drawing.");
+      const old=elementsNow(),ids=trueKeys(a.selectedElementIds);
+      const {anchor}=engine.toolTarget(old,ids,tool,a.lockedMultiSelections);
+      const token=crypto.randomUUID(),revision=++fitRevision;
+      const guard=guardedGeometry(old,a,revision,sequence,busy,"The drawing changed. Close this dialog and try again.");
+      activeCanvasTool={tool,token,ids,guard,pending:false};
+      return {token,canAttach:!!anchor};
+    }
+    function toolCamera(plan,a){
+      const v=cameraView(),{width:w,height:h,zoom:z}=v;
+      if(![w,h,z].every(finite)||w<100||h<100||z<=0)return {};
+      // A selected native shape opens the properties rail (compact on a
+      // small canvas). Reserve its width even on an initially empty board.
+      const left=Math.min(w*.28,w>860?234:92),right=Math.min(w*.08,32);
+      const top=Math.min(h*.25,112),bottom=Math.min(h*.22,78);
+      const x0=Math.min(...plan.frame.map(e=>e.x)),y0=Math.min(...plan.frame.map(e=>e.y));
+      const x1=Math.max(...plan.frame.map(e=>e.x+e.width)),y1=Math.max(...plan.frame.map(e=>e.y+e.height));
+      if((x0+v.scrollX)*z>=left&&(x1+v.scrollX)*z<=w-right&&(y0+v.scrollY)*z>=top&&(y1+v.scrollY)*z<=h-bottom)return {};
+      const zoom=Math.max(.1,Math.min(z,(w-left-right)/(x1-x0),(h-top-bottom)/(y1-y0)));
+      // At minimum zoom very large maps may not fit. Keep the selected
+      // root visible instead of centering an empty gap between branches.
+      const focus=plan.boxes.find(e=>e.id===plan.select);
+      const x=(x1-x0)*zoom>w-left-right+1?focus.x+focus.width/2:(x0+x1)/2;
+      const y=(y1-y0)*zoom>h-top-bottom+1?focus.y+focus.height/2:(y0+y1)/2;
+      const scrollX=(w+left-right)/(2*zoom)-x,scrollY=(h+top-bottom)/(2*zoom)-y;
+      if(![scrollX,scrollY,zoom].every(finite)||Math.max(Math.abs(scrollX),Math.abs(scrollY))>1e9)return {};
+      if(offHistory){
+        toolCameras.set(plan.select,{before:v,after:{...v,scrollX,scrollY,zoom},ids:plan.append.map(e=>e.id),original:keyStamp(a.selectedElementIds)});
+        if(toolCameras.size>128)toolCameras.delete(toolCameras.keys().next().value);
+      }
+      return {scrollX,scrollY,zoom:{value:zoom}};
+    }
+    async function applyCanvasTool(c){
+      const session=activeCanvasTool;
+      if(!session||session.token!==c.token||session.pending)fail("This dialog has expired. Reopen the command.");
+      const guard=()=>{
+        if(activeCanvasTool!==session)fail("The command was canceled.");
+        return session.guard();
+      };
+      const {els,fresh}=guard();
+      session.pending=true;
+      try{
+        const plan=await globalThis.RevEditorConnections.toolPlan(els,session.ids,session.tool,
+          fresh.lockedMultiSelections,{text:c.text,attach:c.attach===true},cameraView(fresh),guard);
+        guard();
+        // Generate everything locally. A single scene replacement includes both
+        // sides of every binding, the new label(s) and the selection.
+        const next=els.map(e=>plan.patches.has(e.id)?bump(e,plan.patches.get(e.id)):e).concat(plan.append);
+        validateElements(next);
+        if(session.tool==="insertStep"&&offHistory){
+          const edge=els.find(e=>e.id===session.ids[0]);
+          const signature=globalThis.RevEditorOrganize.stampRoute({...edge,customData:null});
+          cacheGeometry("insert:"+plan.select,edge,{signature,appended:plan.append.map(e=>e.id)});
+        }
+        const view=toolCamera(plan,fresh);
+        activeCanvasTool=null;fitRevision++;picks.reset();stopGlide();
+        api.updateScene({elements:next,appState:{...view,selectedElementIds:selection([plan.select]),
+          selectedGroupIds:{},editingGroupId:null,selectedLinearElement:null},captureUpdate:"IMMEDIATELY"});
+        return {boxes:plan.boxes.length,arrows:plan.arrows.length,selected:plan.select};
+      }finally{session.pending=false;}
     }
     async function optimizeConnections(){
       const engine=globalThis.RevEditorConnections,a=api.getAppState();
@@ -742,6 +855,9 @@
             api.updateScene({elements:next.concat(append),...(marked?{appState:{selectedElementIds:selection([append[0].id])}}:{}),captureUpdate:"IMMEDIATELY"});}
           return {created:append.length,existing:arrows.length-append.length};
         }
+        case "prepareCanvasTool": return prepareCanvasTool(c.tool);
+        case "applyCanvasTool": return applyCanvasTool(c);
+        case "cancelCanvasTool": if(activeCanvasTool?.token===c.token)activeCanvasTool=null;return true;
         case "optimizeConnections": return optimizeConnections();
         case "prepareOrganize": return prepareOrganize(c);
         case "commitOrganize": return commitOrganize(c);
@@ -876,7 +992,7 @@
         case "properties":return afterPaint().then(()=>{const panel=root.querySelector('.selected-shape-actions,.panelColumn,[aria-label="Selected shape actions"]');const b=panel?.querySelector('button:not([disabled]),input:not([disabled]),[tabindex="0"]');if(b){b.focus();return true;}return false;});
         default:fail("Unknown editor command.");
       }}
-    function close(){closed=true;routeHistory.clear();forgetTyping();interruptGlide();panOff.forEach(remove=>remove());picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
+    function close(){closed=true;activeCanvasTool=null;toolCameras.clear();routeHistory.clear();forgetTyping();interruptGlide();panOff.forEach(remove=>remove());picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
     return {getScene,load,command,getView,focus,close,elements:()=>{active();return exportedElements(api.getSceneElements());}};
   }
   const api=Object.freeze({adapter,validateScene,translated,exportState,hasNativeContent});

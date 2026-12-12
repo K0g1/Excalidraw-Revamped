@@ -92,6 +92,24 @@
   }
   const boardPath = (p) => { path(p); if (!BOARD.test(p)) throw fault("UNSUPPORTED", "Only .excalidraw boards can be opened or changed."); return p; };
   const namedBoard = (p) => path(BOARD.test(path(p)) ? p : p + ".excalidraw");
+  const cropNamespace="crop-source-v1";
+  const cropIds=(id,file)=>typeof id==="string"&&typeof file==="string"&&
+    /^rev-crop-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)&&
+    /^rev-file-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(file);
+  const digestOK=value=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
+  function checkedCrop(board,record) {
+    boardPath(board);
+    const {id,fileId,imageHash,pdfHash,pdf,page,rotation,zoom,box}=record||{};
+    const {x0,y0,x1,y1}=box||{};
+    if(!cropIds(id,fileId)||!digestOK(imageHash)||!digestOK(pdfHash)||!PDF.test(path(pdf))||
+       !Number.isInteger(page)||page<1||page>100000||!Number.isInteger(rotation)||rotation<0||rotation>3||
+       !(zoom===null||Number.isFinite(zoom)&&zoom>=.15&&zoom<=5)||
+       ![x0,y0,x1,y1].every(Number.isFinite)||x0<0||x1>1||x0>=x1||y0<0||y1>1||y0>=y1)
+      throw fault("INVALID_FILE","The crop's local source is invalid.");
+    // Only this small projection goes into extension storage. In particular
+    // neither arbitrary renderer metadata nor image/PDF bytes are retained.
+    return {board,id,fileId,imageHash,pdfHash,pdf,page,rotation,zoom,box:{x0,y0,x1,y1}};
+  }
   const blankScene = () => ({ type:"excalidraw", version:2, source:"https://excalidraw.com", elements:[], appState:{ viewBackgroundColor:"#ffffff" }, files:{} });
   function checkScene(v) {
     if (!v || v.type !== "excalidraw" || !Array.isArray(v.elements) ||
@@ -405,6 +423,84 @@
       }
       return first;
     }
+    // Deliberately separate from the name cache. Read at most one board at a
+    // time, in the extension worker; never retain a text index across queries.
+    async searchBoards(query,{dir:base="",open=[],signal,onProgress}={}) {
+      const search=G.RevBoardSearch,needle=search.query(query);
+      const result={matches:[],boards:0,skipped:0,oversized:0,limited:false};
+      path(base,true);
+      if(!search.folder(base))throw fault("INVALID_PATH","Choose a visible board folder outside auxiliary folders.");
+      if(!Array.isArray(open)||open.length>2)throw fault("INVALID_PATH","Invalid open-board list.");
+      const live=new Set(open.map(boardPath));
+      if(!needle)return result;
+      const cancel=()=>{if(signal?.aborted)throw fault("CANCELLED","Search canceled.");};
+      cancel();
+      const root=await this.allowed(),start=Date.now(),queue=[{prefix:base,handle:await this.folder(base)}];
+      const perBoard=32*1024*1024,readBudget=256*1024*1024;
+      let bytesRead=0,entries=0,examined=0,lastReport=0;
+      const unavailable=e=>{
+        const problem=translate(e);
+        if(["PERMISSION","CANCELLED","UNSUPPORTED"].includes(problem.code))throw problem;
+        result.skipped++;
+      };
+      const report=()=>{
+        if(Date.now()-lastReport>=100){lastReport=Date.now();onProgress?.(result.boards);}
+      };
+      for(let i=0;i<queue.length;i++){
+        cancel();
+        if(Date.now()-start>30000){result.limited=true;break;}
+        const {prefix,handle}=queue[i],items=[];
+        queue[i]=null;
+        try{
+          if(prefix){await checkContained(root,handle,prefix);cancel();}
+          for await(const [name,h] of handle.entries()){
+            cancel();
+            if(++entries>20000){result.limited=true;break;}
+            if(h.kind==="directory"?!search.folder(name):h.kind!=="file"||!BOARD.test(name))continue;
+            try{part(name);}catch{continue;}
+            if(prefix.length+name.length+(prefix?1:0)>4096){result.skipped++;continue;}
+            items.push({name,h});
+          }
+        }catch(e){if(i===0)throw translate(e);unavailable(e);continue;}
+        items.sort((a,b)=>collator.compare(a.name,b.name)|| (a.name<b.name?-1:a.name>b.name?1:0));
+        for(const {name,h} of items){
+          cancel();
+          const p=join(prefix,name);
+          if(h.kind==="directory"){
+            if(queue.length<1024)queue.push({prefix:p,handle:h});
+            else result.limited=true;
+            continue;
+          }
+          if(live.has(p))continue;
+          if(++examined>1024 || Date.now()-start>30000){result.limited=true;break;}
+          if(examined%16===0){await yieldTask();cancel();}
+          try{
+            await this.allowed();cancel();
+            await checkContained(root,h,p);cancel();
+            const file=await h.getFile();cancel();
+            if(!Number.isSafeInteger(file.size)||file.size<0){result.skipped++;continue;}
+            if(file.size>perBoard){result.oversized++;continue;}
+            if(bytesRead+file.size>readBudget){result.limited=true;break;}
+            bytesRead+=file.size;
+            const bytes=await file.arrayBuffer();cancel();
+            if(bytes.byteLength!==file.size){result.skipped++;continue;}
+            const scene=checkScene(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)));
+            if(scene.version!==1&&scene.version!==2){result.skipped++;continue;}
+            const found=search.matches(scene.elements,needle,search.limit+1-result.matches.length);
+            if(found.length){
+              const revision=bytes.byteLength+":"+formatHash(await G.crypto.subtle.digest("SHA-256",bytes));
+              cancel();
+              for(const match of found)result.matches.push({...match,path:p,revision});
+            }
+            result.boards++;report();
+            if(result.matches.length>search.limit){result.matches.pop();result.limited=true;break;}
+          }catch(e){unavailable(e);}
+        }
+        if(result.limited)break;
+      }
+      cancel();await this.allowed();cancel();
+      return result;
+    }
     async read(p) {
       boardPath(p);
       // Chromium invalidates a File snapshot when another tab commits a save
@@ -663,7 +759,8 @@
         const target=path(join(destDir,name));
         if(move)await this.guardDrafts(p,target);
         await this.transfer(h,parent,to,name,move);
-        return record(target,h.kind);
+        const result=record(target,h.kind);
+        return move?this.remapCropSources(p,result):result;
       });
     }
     rename(p,name){part(name);return this.reorder(p,dir(p),name,true,false);}
@@ -686,7 +783,7 @@
         await this.guardDrafts(p,result.path);
         if(!collision){
           await this.transfer(h,parent,parent,name,true,null,true);
-          return result;
+          return this.remapCropSources(p,result);
         }
         // A case-insensitive volume aliases the two spellings. Take a verified
         // temporary copy first; do not call native move(), which can replace a
@@ -704,7 +801,7 @@
           }
           throw fault(err.code,err.message+" The original name was restored.");
         }
-        return result;
+        return this.remapCropSources(p,result);
       });
     }
     // Private extension storage only; preserve a divergent native drawing before
@@ -794,7 +891,8 @@
         // Write a manifest next to the copy; projects stay recoverable after uninstall.
         await newFile(bin,".recovery.json",new Blob([JSON.stringify({originalPath:p,removedAt:r.removedAt,kind:r.kind},null,2)]));
         await this.transfer(h,parent,bin,h.name,true,initial);
-        r.state="removed";await this.db.put("trash",token,r);return r;
+        r.state="removed";await this.db.put("trash",token,r);
+        return this.remapCropSources(p,r,{trash:token});
       });
     }
     async listTrash(){return (await this.db.all("trash")).filter(r=>r.workspaceId===this.activeId && r.state!=="restored").sort((a,b)=>b.removedAt.localeCompare(a.removedAt));}
@@ -813,7 +911,7 @@
         await checkContained(this.root(),copy,target);
         if(!await copy.isSameEntry((await this.entry(target)).h))throw fault("CONFLICT","The restored file moved. The backup is still available.");
         await this.db.put("trash",token,{...r,state:"restored"});
-        return record(target,h.kind);
+        return this.remapCropSources(r.originalPath,record(target,h.kind),{restore:token});
       });
     }
     draftPrefix(p) { boardPath(p);this.root();return [this.activeId,p]; }
@@ -845,6 +943,56 @@
         if(!r || (r.actor!==actor && await live(r.actor)))return false;
         await this.db.del("drafts",[...prefix,r.actor]);return true;
       },false);
+    }
+    // Crop references are local capabilities, not scene data. A path alone
+    // or a pasted matching image is insufficient to identify the source.
+    async setCropSource(board,data) {
+      const r=checkedCrop(board,data);
+      await this.allowed();
+      return underLock(this.activeId,async()=>{
+        const key=[cropNamespace,this.activeId,r.id,r.fileId];
+        if(await this.db.get("meta",key))throw fault("EXISTS","This crop already has a source.");
+        await this.db.put("meta",key,r);
+        return true;
+      },false);
+    }
+    async getCropSource(board,id,fileId,imageHash) {
+      boardPath(board);
+      if(!cropIds(id,fileId)||!digestOK(imageHash))return null;
+      await this.allowed();
+      return underLock(this.activeId,async()=>{
+        const r=await this.db.get("meta",[cropNamespace,this.activeId,id,fileId]);
+        if(!r||r.trashed||r.board!==board||r.id!==id||r.fileId!==fileId||r.imageHash!==imageHash)return null;
+        const {pdf,pdfHash,page,rotation,zoom,box}=checkedCrop(board,r);
+        return {pdf,pdfHash,page,rotation,zoom,box};
+      },false);
+    }
+    // Run only after a successful verified move, while holding its lock.
+    // Never report a failed disk move for a subsequent metadata failure.
+    async remapCropSources(from,result,{trash,restore}={}) {
+      const within=p=>p===from||p.startsWith(from+"/");
+      const move=p=>within(p)?result.path+p.slice(from.length):p;
+      try{
+        for(const row of await this.db.prefix("meta",[cropNamespace,this.activeId])){
+          const next={...row};
+          // A reused name must not inherit a trashed board's links, even
+          // when the replacement is a copy with identical image IDs.
+          if(trash){
+            if(row.trashed||!within(row.board))continue;
+            next.trashed=trash;
+          }else if(restore){
+            if(row.trashed!==restore||!within(row.board))continue;
+            delete next.trashed;
+            next.board=move(row.board);
+          }else{
+            if(!row.trashed)next.board=move(row.board);
+            next.pdf=move(row.pdf);
+            if(next.board===row.board&&next.pdf===row.pdf)continue;
+          }
+          await this.db.put("meta",[cropNamespace,this.activeId,row.id,row.fileId],next);
+        }
+      }catch{result.cropLinksStale=true;}
+      return result;
     }
     metaKey(key) {
       if(!this.activeId)throw fault("NO_WORKSPACE","Choose a workspace folder first.");

@@ -231,7 +231,258 @@
     }
     guard();result.changed=patches.size;return {patches,result};
   }
-  const api=Object.freeze({plan,body,closestPair});
+  // Both drawing tools plan against a private copy and use only native objects.
+  // No file access, DOM parsing, clipboard reads or executable outline markup.
+  function plain(value,limit){
+    if(typeof value!=="string"||value.length>limit)throw Error("Use at most "+limit+" characters.");
+    if(!value.isWellFormed()||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value))
+      throw Error("Remove control characters from the text.");
+    return value;
+  }
+  function outline(value){
+    const lines=plain(value,12000).replace(/^\ufeff/,"").split(/\r\n?|[\n\u2028\u2029]/u);
+    const rows=[],path=[];
+    let kind="",unit=0,margin=null;
+    for(const [i,line] of lines.entries()){
+      if(!line.trim())continue;
+      const invalid=msg=>{throw Error("Line "+(i+1)+": "+msg);};
+      const indent=line.match(/^[ \t]*/)[0],n=indent.length;
+      if(/^\s/u.test(line.slice(n)))invalid("indent with spaces or tabs.");
+      if(n){
+        const next=indent[0];
+        if((kind&&kind!==next)||indent.includes(next===" "?"\t":" "))invalid("use either spaces or tabs throughout.");
+        kind=next;
+      }
+      if(margin==null)margin=n;
+      if(n<margin)invalid("the first point must be at the outermost level.");
+      if(!unit&&n>margin)unit=kind==="\t"?1:n-margin;
+      const depth=unit?(n-margin)/unit:0;
+      if(!Number.isInteger(depth)||depth>path.length)invalid("match the previous indent or go one level deeper.");
+      if(depth>=12)invalid("use at most 12 levels.");
+      const text=line.slice(n).trim().replace(/^(?:[-+*•◦▪●‣–—]|\d+[.)])(?:\s+|$)/u,"").replace(/\t/g," ");
+      if(!/[^\s\p{Cf}]/u.test(text))invalid("enter a label after the bullet.");
+      if(text.length>256)invalid("shorten the label to 256 characters.");
+      if(rows.length>=120)throw Error("Paste at most 120 points at a time.");
+      const parent=depth?path[depth-1]:null;
+      path.length=depth;path.push(rows.length);
+      rows.push({text,depth,parent});
+    }
+    if(!rows.length)throw Error("Enter one or more points, one per line.");
+    return rows;
+  }
+  function toolTarget(elements,ids,tool,locks={}){
+    if(elements.length>12000)throw Error("Use a board with at most 12,000 elements.");
+    const all=new Map,groups=new Set;
+    for(const e of elements)if(!e.isDeleted){
+      if(all.has(e.id))throw Error("The drawing has duplicate IDs.");
+      all.set(e.id,e);
+      if(e.locked)for(const g of e.groupIds||[])groups.add(g);
+    }
+    const locked=e=>e.locked||Object.hasOwn(locks,e.id)&&locks[e.id]||
+      e.groupIds?.some(g=>groups.has(g)||Object.hasOwn(locks,g)&&locks[g]);
+    const parent=e=>e&&["rectangle","ellipse","diamond","text"].includes(e.type)&&body(e)&&
+      !locked(e)&&!e.angle&&!e.frameId&&!e.groupIds?.length&&e.opacity!==0&&
+      (e.boundElements==null||Array.isArray(e.boundElements)&&e.boundElements.every(v=>v&&typeof v.id==="string"));
+    const selected=ids.map(id=>all.get(id));
+    if(selected.some(e=>!e))throw Error("The selection changed. Select the item again.");
+    if(tool==="pasteOutline"){
+      const owners=new Set(selected.map(e=>e.type==="text"&&e.containerId?all.get(e.containerId):e));
+      const anchor=owners.size===1?[...owners][0]:null;
+      return {all,anchor:parent(anchor)?anchor:null};
+    }
+    if(tool!=="insertStep")throw Error("Invalid drawing command.");
+    const edge=selected[0];
+    if(ids.length!==1||edge.type!=="arrow")throw Error("Select one arrow to insert a shape.");
+    if(locked(edge))throw Error("Unlock the arrow before inserting a step.");
+    if(edge.boundElements!=null&&(!Array.isArray(edge.boundElements)||edge.boundElements.length)||elements.some(e=>!e.isDeleted&&e.containerId===edge.id))
+      throw Error("This arrow has a label. Choose an unlabelled arrow.");
+    if(eligible(edge,locks)||edge.points.length!==2||edge.angle||edge.opacity===0||
+       (!!edge.startArrowhead===!!edge.endArrowhead))
+      throw Error("Choose a straight, one-way arrow with two bindings, outside groups and frames.");
+    const owners=[edge.startBinding,edge.endBinding].map(b=>all.get(b.elementId));
+    const valid=(b,i)=>parent(owners[i])&&xy(b.fixedPoint)&&b.fixedPoint.every(v=>v>=0&&v<=1)&&
+      owners[i].boundElements?.filter(v=>v.id===edge.id).length===1&&
+      owners[i].boundElements.some(v=>v.id===edge.id&&v.type==="arrow");
+    if(![edge.startBinding,edge.endBinding].every(valid)||[...all.values()].some(e=>!owners.includes(e)&&e.boundElements?.some(v=>v.id===edge.id)))
+      throw Error("Use an arrow between two unlocked, unrotated shapes or headings with intact bindings.");
+    const org=globalThis.RevEditorOrganize;
+    if(org?.hasManagedRoute(edge)&&!org.isManagedRoute(edge)){
+      // A style-only change (e.g. dashed strokes) also changes the stamp.
+      // Accept it only if both visible tips still match the bound native path.
+      const native=globalThis.RevFitMetrics?.canonicalRoute?.(edge,all);
+      if(native?.points?.length!==2||!native.points.every(([x,y],i)=>
+        Math.hypot(native.x+x-edge.x-edge.points[i][0],native.y+y-edge.y-edge.points[i][1])<.025))
+        throw Error("This edited arrow no longer matches its original bindings. Choose another straight arrow.");
+    }
+    return {all,edge,owners};
+  }
+  function makeElement(type,style={}){
+    const seed=()=>crypto.getRandomValues(new Uint32Array(1))[0]>>>1;
+    return {type,id:crypto.randomUUID(),x:0,y:0,width:0,height:0,angle:0,strokeColor:"#1e1e1e",
+      backgroundColor:"transparent",fillStyle:"solid",strokeWidth:2,strokeStyle:"solid",roughness:0,
+      opacity:100,roundness:null,groupIds:[],frameId:null,index:null,seed:seed(),version:1,versionNonce:seed(),
+      isDeleted:false,boundElements:[],updated:Date.now(),link:null,locked:false,...style};
+  }
+  function labelled(text,heading){
+    const shape=makeElement("rectangle",{backgroundColor:heading?"#dbeafe":"#ffffff",strokeColor:heading?"#364789":"#475569",roundness:{type:3}});
+    const label=makeElement("text",{containerId:shape.id,fontSize:heading?24:18,fontFamily:2,lineHeight:1.15,
+      textAlign:"center",verticalAlign:"middle",autoResize:true,text,originalText:text,boundElements:null});
+    const wrap=globalThis.RevFitMetrics?.wrap;
+    if(!wrap)throw Error("This editor does not support native text measurement.");
+    let measured=wrap(label,280);
+    shape.width=measured.text.includes("\n")?290:clamp(Math.ceil(measured.width)+32,104,290);
+    measured=wrap(label,shape.width-10);
+    if(![measured.width,measured.height].every(finite)||measured.width>shape.width-9.5||measured.height<=0||measured.height>1500)
+      throw Error("The label does not fit. Try a shorter line.");
+    Object.assign(label,measured);shape.height=Math.max(54,Math.ceil(label.height)+26);
+    shape.boundElements.push({type:"text",id:label.id});
+    return {shape,label,children:[]};
+  }
+  function position({shape:s,label:l},x,y){
+    s.x=x;s.y=y;l.x=x+(s.width-l.width)/2;l.y=y+(s.height-l.height)/2;
+  }
+  const binding=(e,fixedPoint)=>({elementId:e.id,mode:"orbit",fixedPoint,gap:4,focus:0});
+  const routeRef=a=>({type:"arrow",id:a.id});
+  function route(a,from,to,path,all){
+    const [x,y]=path[0],xs=path.map(p=>p[0]),ys=path.map(p=>p[1]);
+    const candidate={...a,x,y,points:path.map(p=>[p[0]-x,p[1]-y]),width:Math.max(...xs)-Math.min(...xs),
+      height:Math.max(...ys)-Math.min(...ys),startBinding:from,endBinding:to};
+    const canonical=globalThis.RevFitMetrics?.canonicalRoute;
+    if(!canonical)throw Error("Native arrow measurement is unavailable.");
+    const out={...candidate,...canonical(candidate,all)};
+    if(!out.points.every(xy)||!out.points.every((p,i)=>!i||dist(p,out.points[i-1])>EPS))
+      throw Error("The connector needs more space.");
+    const stamp=globalThis.RevEditorOrganize?.stampRoute(out);
+    if(stamp)out.customData=stamp;
+    return out;
+  }
+  function newArrow(source){
+    const a=makeElement("arrow",{startArrowhead:null,endArrowhead:"arrow",elbowed:false,lastCommittedPoint:null,strokeColor:"#475569"});
+    // Do not copy links, foreign data, or the original identity onto a new edge.
+    if(source)for(const k of ["strokeColor","backgroundColor","fillStyle","strokeWidth","strokeStyle","roughness","opacity","roundness","startArrowhead","endArrowhead"])
+      if(Object.hasOwn(source,k))a[k]=source[k];
+    return a;
+  }
+  const overlaps=(b,c,g=0)=>b.x1+g>c.x0&&b.x0-g<c.x1&&b.y1+g>c.y0&&b.y0-g<c.y1;
+  function insertPlan({all,edge,owners:[left,right]},raw){
+    const text=plain(raw,120).trim();
+    if(!/[^\s\p{Cf}]/u.test(text)||/[\r\n\t\u2028\u2029]/u.test(raw))throw Error("Enter a single line for the new step.");
+    const node=labelled(text,false),box=node.shape;
+    const [p,q]=edge.points.map(([x,y])=>[edge.x+x,edge.y+y]),length=dist(p,q);
+    if(length<16)throw Error("Move the connected shapes farther apart first.");
+    const d=[(q[0]-p[0])/length,(q[1]-p[1])/length],cx=(p[0]+q[0])/2,cy=(p[1]+q[1])/2;
+    const reach=Math.min(box.width/2/Math.abs(d[0]),box.height/2/Math.abs(d[1]));
+    const obstacles=[...all.values()].filter(e=>e!==edge).map(bounds);
+    const unrelated=obstacles.filter(b=>![left.id,right.id].includes(b.id)&&![left.id,right.id].includes(b.owner));
+    const pad=2+(edge.strokeWidth||1)/2+2.5*(edge.roughness||0);
+    if(unrelated.some(r=>intersects(p,q,r,pad)))
+      throw Error("Choose an arrow that does not cross other items.");
+    // Keep the original ports. For a narrow gap try a clear shelf on either
+    // side of the pair. The two legs land at different ports on the near
+    // face, in the same order as the outer endpoints. No neighbors move.
+    const axis=Math.abs(d[0])>=Math.abs(d[1])?0:1,normal=1-axis;
+    const size=[box.width,box.height],mid=[cx,cy],along=Math.sign(d[axis]);
+    const spread=Math.min(size[axis]*.22,Math.abs(p[axis]-q[axis])*.28);
+    const extents=e=>axis?[e.x,e.x+e.width]:[e.y,e.y+e.height];
+    const limits=[...extents(left),...extents(right)];
+    const candidates=length/2-reach>=28?[0]:[-1,1];
+    all.set(box.id,box);
+    for(const side of candidates){
+      const center=mid.slice();
+      if(side)center[normal]=(side>0?Math.max(...limits):Math.min(...limits))+side*(64+size[normal]/2);
+      position(node,center[0]-box.width/2,center[1]-box.height/2);
+      const space=bounds(box);
+      if(obstacles.some(r=>overlaps(space,r,8)))continue;
+      const contact=sign=>{
+        if(!side)return [cx+sign*reach*d[0],cy+sign*reach*d[1]];
+        const v=center.slice();v[axis]+=sign*along*spread;v[normal]-=side*size[normal]/2;
+        return v;
+      };
+      const inner=sign=>binding(box,fraction(body(box),contact(sign)));
+      const first=route(edge,edge.startBinding,inner(-1),[p,contact(-1)],all);
+      const second=route(newArrow(edge),inner(1),edge.endBinding,[contact(1),q],all);
+      // Test the actual re-aimed legs, including existing arrows (the native
+      // ink verifier below checks all unrelated non-arrow elements).
+      const clear=(a,goal,other)=>{
+        const u=[a.x,a.y],v=[a.x+a.points[1][0],a.y+a.points[1][1]];
+        return dist(u,v)>=16&&dot(a.points[1],goal)>0&&
+          !intersects(u,v,bounds(other),pad)&&!unrelated.some(r=>intersects(u,v,r,pad));
+      };
+      if(!clear(first,sub(contact(-1),p),right)||!clear(second,sub(q,contact(1)),left))continue;
+      box.boundElements.push(routeRef(first),routeRef(second));
+      const patches=new Map([[edge.id,first],[right.id,{boundElements:right.boundElements.map(r=>r.id===edge.id?{...r,id:second.id}:r)}]]);
+      return {patches,append:[second,box,node.label],arrows:[first,second],select:box.id,boxes:[box],frame:[left,box,right]};
+    }
+    throw Error("There is no clear space for this step. Move the connected shapes apart or shorten the label.");
+  }
+  function outlinePlan({all,anchor},value,view){
+    const rows=outline(value),roots=[],widths=[],nodes=[];
+    for(const row of rows){
+      const node=labelled(row.text,!anchor&&row.depth===0);
+      nodes.push(node);widths[row.depth]=Math.max(widths[row.depth]||0,node.shape.width);
+      (row.parent==null?roots:nodes[row.parent].children).push(node);
+    }
+    // Keep the input order, with one vertical interval per subtree. The
+    // inter-column gutter carries a shared trunk, never through another box.
+    const gap=224,stack=items=>items.reduce((h,n)=>h+n.span,0)+Math.max(0,items.length-1)*28;
+    for(let i=nodes.length-1;i>=0;i--)nodes[i].span=Math.max(nodes[i].shape.height,stack(nodes[i].children));
+    const height=stack(roots),width=widths.reduce((sum,w)=>sum+w+gap,0)-gap;
+    const centerX=view.width/(2*view.zoom)-view.scrollX,centerY=view.height/(2*view.zoom)-view.scrollY;
+    let start=anchor?anchor.x+anchor.width+gap:centerX-width/2,top=(anchor?anchor.y+anchor.height/2:centerY)-height/2,sign=1;
+    const obstacles=[...all.values()].filter(e=>!anchor||e!==anchor&&e.containerId!==anchor.id).map(bounds);
+    const area=()=>({x0:start-(sign>0&&anchor?gap:0),x1:start+width+(sign<0?gap:0),y0:top,y1:top+height});
+    if(anchor){
+      if(obstacles.some(r=>overlaps(area(),r,14))){
+        start=anchor.x-gap-width;sign=-1;
+        if(obstacles.some(r=>overlaps(area(),r,14)))throw Error("Free space beside this heading, or uncheck the attachment option.");
+      }
+    }else{
+      for(const r of obstacles.sort((a,b)=>a.x0-b.x0))if(overlaps(area(),r,24))start=r.x1+48;
+    }
+    if(![start,top,width,height].every(finite)||Math.max(Math.abs(start)+width,Math.abs(top)+height)>1e9)
+      throw Error("Move the view closer to the drawing origin.");
+    function place(items,x,y,depth){
+      for(const node of items){
+        const mid=y+node.span/2,s=node.shape;
+        position(node,sign>0?x:x-s.width,mid-s.height/2);
+        all.set(s.id,s);
+        place(node.children,x+sign*(widths[depth]+gap),mid-stack(node.children)/2,depth+1);
+        y+=node.span+28;
+      }
+    }
+    place(roots,start+(sign>0?0:width),top,0);
+    const arrows=[],patches=new Map;
+    function connect(from,items){
+      const origin=[from.x+(sign>0?from.width:0),from.y+from.height/2];
+      for(const child of items){
+        const to=child.shape,dest=[to.x+(sign<0?to.width:0),to.y+to.height/2],x=dest[0]-sign*gap/2;
+        const path=same(origin[1],dest[1])?[origin,dest]:[origin,[x,origin[1]],[x,dest[1]],dest];
+        const a=route(newArrow(),binding(from,[sign>0?1:0,.5]),binding(to,[sign>0?0:1,.5]),path,all);
+        arrows.push(a);to.boundElements.push(routeRef(a));
+        if(from!==anchor)from.boundElements.push(routeRef(a));
+      }
+    }
+    if(anchor){
+      connect(anchor,roots);
+      patches.set(anchor.id,{boundElements:[...(anchor.boundElements||[]),...arrows.map(routeRef)]});
+    }
+    for(const node of nodes)connect(node.shape,node.children);
+    const boxes=nodes.map(n=>n.shape);
+    return {patches,append:[...arrows,...nodes.flatMap(n=>[n.shape,n.label])],arrows,
+      select:roots[0].shape.id,boxes,frame:anchor?[anchor,...boxes]:boxes};
+  }
+  async function toolPlan(elements,ids,tool,locks,input,view,guard){
+    const target=toolTarget(elements,ids,tool,locks);
+    if(input.attach&&!target.anchor)throw Error("Select one unlocked heading, or create a separate map.");
+    if(!input.attach)target.anchor=null;
+    const out=tool==="pasteOutline"?outlinePlan(target,input.text,view):insertPlan(target,input.text);
+    if(out.arrows.length){
+      const fresh=[...elements,...out.append];
+      await globalThis.RevEditorOrganize.verifyRoutes(fresh,out.patches,out.arrows.map(a=>a.id),guard,[],{includeUnpatchedManaged:false});
+    }
+    guard();return out;
+  }
+  const api=Object.freeze({plan,body,closestPair,outline,toolTarget,toolPlan});
   Object.defineProperty(globalThis,"RevEditorConnections",{value:api,configurable:true});
   if(typeof module!=="undefined"&&module.exports)module.exports=api;
 })();

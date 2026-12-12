@@ -35,3 +35,17 @@ The native **Exact ZIP / camera, keyboard and motion** job also runs [the unpack
 The v0.6.0 test enables live fitting through the old checkbox and turns off animations. It replaces the unpacked files in place, reloads the existing card in Chrome, then checks the extension ID, saved settings, selected radio button, workspace, tabs, camera and four file hashes. A real rectangle edit must autosave only to the resumed board. This test uses the packaged editor and an origin-private workspace, not a native folder picker or a Web Store update.
 
 To run only v0.6.0 locally, set `EXR_UPGRADE_FROM=0.6.0`, `EXR_V06_ZIP` to the downloaded baseline and `EXR_BROWSER` to a full Chromium executable. Set `EXR_ZIP`, `EXR_VERSION` and `EXR_DIGEST` to the candidate archive path, version and SHA-256, and `RUNNER_TEMP` to a disposable directory. Run `python3 tests/acceptance/v05-upgrade.py` from the repository root. The v0.6.0 receipt is `v06-upgrade-evidence/from-0.6.0.json` under that directory. The two older receipts keep their existing paths.
+
+## v0.7.0 feature workflow
+
+From the repository root, after building the ZIP, use a full extension-capable Chromium binary:
+
+```sh
+python3 tests/acceptance/v07-workflow.py --installed --browser "$CHROME_BIN" \
+  --zip dist/excalidraw-revamped-v0.7.0.zip --digest "$(cut -d' ' -f1 dist/SHA256SUMS.txt)" \
+  --out /tmp/revamped-v07-check
+```
+
+This checks the digest before loading a fresh profile. It turns slides, finds text on nonadjacent pages, crops a result, inspects the exported drawing, reloads, and reopens the source region. It also creates a map, inserts a shape, verifies Undo/Redo and saved bindings, then searches for a label on the closed board. Only synthetic files and a local test host are used. Neither mode tests the OS folder picker or a live site.
+
+Omit `--installed` for an offline component run with the packaged worker and simulated Chrome messaging. A component result does not prove installation. In the hosted Exact ZIP job, the installed workspace-resume entry point runs this workflow and the separate folder search suite for v0.7.0. These checks each use a fresh temporary profile.

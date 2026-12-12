@@ -183,8 +183,19 @@
         cancelPointerDrag();pendingFocus=null;const epoch=++lastOpen;pendingToken=null;const result=await call('open',{name:String(name||'Reference.pdf').split(/[\\/]/).pop().slice(0,180),bytes:buffer},[buffer],90000);
         if(!live()||epoch!==lastOpen)throw Error('A different PDF was opened.');return result;
       },
+      async stepPage(delta){
+        if(delta!==1&&delta!==-1)throw Error('Choose the previous or next PDF page.');
+        return call('stepPage',delta);
+      },
       async rename(name){
         return call('rename',{name:String(name||'Reference.pdf').split(/[\\/]/).pop().slice(0,180)});
+      },
+      async revealCrop({page,box,rotation,zoom}){
+        // Only numeric view state. No source path, workspace ID, digest,
+        // element ID or file ID is needed by the renderer.
+        const {x0,y0,x1,y1}=box;
+        cancelPointerDrag();pendingFocus=null;pendingToken=null;
+        return call('revealCrop',{page,box:{x0,y0,x1,y1},rotation,zoom});
       },
       async takeDrop(event){
         if(!live()||event?.type!=='drop'||!isDrag(event))return null;

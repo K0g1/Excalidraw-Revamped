@@ -1,0 +1,423 @@
+#!/usr/bin/env python3
+"""One cross-feature journey through an extracted ZIP. No user files or live site.
+
+Both modes use a disposable OPFS workspace and synthetic host. The editor, worker,
+workspace protocol, PDF.js, drawing actions and shell come from the specified ZIP.
+--installed loads the actual extension. Otherwise only the Chrome runtime and
+message-port transport are fixtures (no installation claim).
+"""
+import argparse
+import base64
+import hashlib
+import importlib.util
+import json
+import mimetypes
+from pathlib import Path
+import tempfile
+from urllib.parse import unquote, urlsplit
+
+from playwright.sync_api import sync_playwright
+from live import Ax, eventually
+
+HERE = Path(__file__).resolve().parent
+HOST = 'https://excalidraw.com/'
+REFERENCE = 'https://reference.test/'
+BOARD = 'Nested/Plan.excalidraw'
+PDF = 'Nested/Rocks.pdf'
+
+
+def module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+native = module('native', HERE / 'fit-upgrade.py')
+resume = module('resume', HERE.parent / 'workspace-resume-browser.py')
+
+# A MessageChannel per connection keeps the production chunked file stream
+# separate from the JSON workspace channel. No host-facing file APIs.
+PORT = """
+function events() {
+  const listeners=new Set();
+  return {addListener:f=>listeners.add(f),removeListener:f=>listeners.delete(f),
+    emit:v=>listeners.forEach(f=>f(v))};
+}
+function wire(port,name) {
+  const onMessage=events(),onDisconnect=events();
+  port.onmessage=({data})=>data===null?onDisconnect.emit():onMessage.emit(data);
+  return {name,onMessage,onDisconnect,postMessage:v=>port.postMessage(v),
+    disconnect(){port.postMessage(null);port.close();}};
+}
+"""
+WORKER = PORT + """
+const session={},onConnect=events();
+globalThis.chrome={
+  runtime:{id:'fixture',getURL:k=>'https://reference.test/'+k,onConnect,
+    onMessage:events(),onUpdateAvailable:events(),onInstalled:events(),onStartup:events()},
+  storage:{session:{get:async k=>({[k]:session[k]}),set:async v=>Object.assign(session,v)}},
+  tabs:{onRemoved:events(),get:async id=>({id})},action:{onClicked:events()}
+};
+importScripts('workspace-worker.js');
+onmessage=({data:{port,name}})=>{
+  const receiver=wire(port,name);
+  receiver.sender={id:'fixture',url:'https://excalidraw.com/',tab:{id:1},frameId:0,documentId:'test'};
+  onConnect.emit(receiver);
+};
+"""
+SHELL = """(()=>{""" + PORT + """
+const worker=new Worker('/test-worker.js');
+globalThis.chrome??={};
+chrome.runtime={id:'fixture',getURL:k=>'https://reference.test/'+k,onMessage:events(),
+  sendMessage:async m=>m.op==='mint'?{ok:true,token:'a'.repeat(64)}:{ok:true},
+  connect({name}){
+    const {port1,port2}=new MessageChannel();
+    worker.postMessage({port:port2,name},[port2]);
+    return wire(port1,name);
+  }};
+chrome.storage={onChanged:events(),local:{get:async k=>({[k]:JSON.parse(localStorage.getItem(k)||'null')}),
+  set:async o=>Object.keys(o).forEach(k=>localStorage.setItem(k,JSON.stringify(o[k])))}};
+})()"""
+SEED = """async data=>{
+  const {Database,Manager,blankScene}=RevWorkspaceCore,db=await Database.open();
+  const m=await Manager.open(db),dir=await navigator.storage.getDirectory();
+  await m.attach(await dir.getDirectoryHandle('Workflow',{create:true}));
+  await m.createFolder('Nested');
+  await m.createFile('Nested/Plan',blankScene());
+  await m.createFile('Scratch',blankScene());
+  await m.importFile('Nested','Rocks.pdf',new Blob([Uint8Array.from(atob(data),x=>x.charCodeAt(0))]));
+  const path='Nested/Plan.excalidraw';
+  await m.setMeta('workspace-ui-v1',{tabs:[path,'Scratch.excalidraw'],primary:path,secondary:null,
+    recent:[path],favs:[],pins:[],side:true,folds:['Nested'],active:'primary',split:false});
+  db.db.close();
+}"""
+
+
+def slides():
+    # Four searchable vector pages. The matches are intentionally not adjacent.
+    objects = [b'<< /Type /Catalog /Pages 2 0 R >>',
+               b'<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R 10 0 R] /Count 4 >>',
+               b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+    for n, word in enumerate(['Basalt', 'Zircon', 'Quartz', 'Zircon'], 1):
+        stream = f'BT /F1 28 Tf 100 190 Td ({word} {n}) Tj ET\n'.encode()
+        objects.append(('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 400] '
+                        '/Resources << /Font << /F1 3 0 R >> >> '
+                        f'/Contents {len(objects)+2} 0 R >>').encode())
+        objects.append(b'<< /Length '+str(len(stream)).encode()+b' >>\nstream\n'+stream+b'endstream')
+    data = bytearray(b'%PDF-1.4\n')
+    offsets = []
+    for n, obj in enumerate(objects, 1):
+        offsets.append(len(data))
+        data += f'{n} 0 obj\n'.encode()+obj+b'\nendobj\n'
+    start = len(data)
+    size = len(objects)+1
+    data += f'xref\n0 {size}\n0000000000 65535 f \n'.encode()
+    for pos in offsets:
+        data += f'{pos:010} 00000 n \n'.encode()
+    return bytes(data) + f'trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n'.encode()
+
+
+def exercise(ctx, ext, manifest, report, out, installed):
+    errors, outside = [], []
+    main = next(g['js'] for g in manifest['content_scripts'] if g['world']=='MAIN')
+    shell = resume.HTML.replace('<script src="/editor-core.js"></script>',
+                                ''.join(f'<script src="/{n}"></script>' for n in main))
+
+    reference = REFERENCE
+    if installed:
+        shell = resume.HTML
+        worker = next((w for w in ctx.service_workers if w.url.startswith('chrome-extension://')),None)
+        worker = worker or ctx.wait_for_event('serviceworker',timeout=20000)
+        reference = worker.url.rsplit('/',1)[0]+'/'
+        assert reference.startswith('chrome-extension://')
+        identity = worker.evaluate('()=>[chrome.runtime.id,chrome.runtime.getManifest().version]')
+        assert identity == [urlsplit(reference).hostname, manifest['version']]
+        report['installedVersion'] = identity[1]
+
+    def route(r):
+        url = urlsplit(r.request.url)
+        if installed and url.scheme=='chrome-extension' and r.request.url.startswith(reference):
+            return r.continue_()
+        if url.hostname not in ('excalidraw.com', 'reference.test'):
+            outside.append(url.hostname)
+            return r.abort()
+        if url.path == '/':
+            return r.fulfill(content_type='text/html', body=shell)
+        if url.path == '/seed':
+            return r.fulfill(content_type='text/html', body='<title>Test workspace</title>')
+        if url.path == '/test-worker.js':
+            return r.fulfill(content_type='text/javascript', body=WORKER)
+        file = (ext / unquote(url.path).lstrip('/')).resolve()
+        if not file.is_relative_to(ext) or not file.is_file():
+            return r.abort()
+        mime = 'text/javascript' if file.suffix in ('.mjs','.js') else mimetypes.guess_type(file)[0]
+        return r.fulfill(content_type=mime or 'application/octet-stream', body=file.read_bytes())
+
+    ctx.route('**/*', route)
+    if not installed:
+        ctx.add_init_script("""if(location.hostname==='reference.test'){
+      globalThis.chrome??={};chrome.runtime={getURL:k=>'https://reference.test/'+k,sendMessage:async m=>({ok:m.op==='claim'&&m.token==='a'.repeat(64)})};
+      chrome.storage={local:{get:async()=>({})},onChanged:{addListener(){}}};}""")
+    store = ctx.new_page()
+    if installed:
+        store.goto(reference+'workspace-picker.html#companion')
+    else:
+        store.goto(HOST+'seed')
+        store.add_script_tag(path=str(ext/'workspace-core.js'))
+    store.evaluate(SEED, base64.b64encode(slides()).decode())
+    page = ctx.new_page()
+    page.set_default_timeout(9000)
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    key = page.keyboard.press
+
+    def navigation_idle(ax):
+        eventually(lambda:not any(x.get('name')=='busy' and x['value'].get('value')
+            for x in ax.find('Open whiteboards','tablist').get('properties',[])))
+
+    def boot():
+        page.goto(HOST, wait_until='domcontentloaded')
+        native.await_native(page)
+        page.evaluate("async()=>await fixtureAsk('ready')")
+        if not installed:
+            c = ctx.new_cdp_session(page)
+            fid = c.send('Page.getFrameTree')['frameTree']['frame']['id']
+            world = c.send('Page.createIsolatedWorld', {'frameId':fid,'worldName':'workflow'})['executionContextId']
+
+            def install(text):
+                result = c.send('Runtime.evaluate', {'contextId':world,'expression':text,'awaitPromise':True})
+                assert not result.get('exceptionDetails'), result.get('exceptionDetails')
+
+            install(SHELL)
+            for group in manifest['content_scripts']:
+                if group['world'] == 'ISOLATED':
+                    for name in group['js']:
+                        install((ext/name).read_text())
+                    for name in group.get('css',[]):
+                        page.add_style_tag(path=str(ext/name))
+            c.detach()
+        ax = Ax(page)
+        ax.find('Plan','tab')
+        ax.find('Save status: Saved locally','button')
+        navigation_idle(ax)
+        return ax
+
+    def passed(description):
+        assert not errors and not outside, (errors,outside)
+        print('PASS', description, flush=True)
+        report['passed'].append(description)
+
+    def disk(path=BOARD):
+        return store.evaluate("""async path=>{
+          const db=await RevWorkspaceCore.Database.open();
+          try{return (await (await RevWorkspaceCore.Manager.open(db)).read(path)).scene;}
+          finally{db.db.close();}
+        }""", path)
+
+    def pdf_pane():
+        frame = next((f for f in page.frames if f.url==reference+'pdf-pane.html'),None)
+        if not frame:
+            frame = page.wait_for_event('framenavigated',predicate=lambda f:f.url==reference+'pdf-pane.html')
+        frame.locator('#pageBitmap').wait_for()
+        c = ctx.new_cdp_session(page)
+        tabs = c.send('Target.getTargets')['targetInfos']
+        c.detach()
+        assert any(t['url']==frame.url and t['type']=='iframe' for t in tabs)
+        return frame
+
+    try:
+        ax = boot()
+        assert not disk()['elements']
+        passed('Opened a nested board from the extracted ZIP through workspace RPC')
+        ax.click('Rocks.pdf', 'treeitem', contains=True)
+        key('Enter')
+        pdf = pdf_pane()
+        pdf.locator('#focusBoard').click()
+        page.wait_for_function('document.activeElement?.matches(".excalidraw")')
+        passed('Opened synthetic slides in a separate process and returned keyboard focus')
+        def wait_for_slide(n):
+            pdf.locator(f'#surface[data-page="{n}"] #pageBitmap').wait_for()
+            assert pdf.locator('#page').input_value()==str(n)
+
+        for chord, target in [('Alt+PageDown',2),('Alt+PageUp',1)]:
+            key(chord)
+            wait_for_slide(target)
+            assert page.evaluate('document.hasFocus() && document.activeElement?.matches(".excalidraw")')
+        passed('Turned slides in both directions without losing canvas focus')
+        pdf.locator('#find').click()
+        pdf.locator('#findQuery').fill('Zircon')
+        eventually(lambda:pdf.locator('#findCount').text_content()=='1 / 2')
+        for button, n in [(None,2),('findNext',4),('findPrev',2),('findNext',4)]:
+            if button:
+                pdf.locator('#'+button).click()
+            wait_for_slide(n)
+            pdf.locator('#surface .pdfMatch').first.wait_for()
+        page.screenshot(path=str(out/'workflow-search.png'))
+        pdf.locator('#findClose').click()
+        assert pdf.locator('.pdfMatch').count()==0
+        passed('Found and highlighted two nonadjacent matches across four PDF pages in both directions')
+
+        def region(frame):
+            return frame.locator('#selection').evaluate("""el=>{
+              const r=el.getBoundingClientRect(),p=el.parentElement.getBoundingClientRect();
+              return [(r.x-p.x)/p.width,(r.y-p.y)/p.height,(r.right-p.x)/p.width,(r.bottom-p.y)/p.height];
+            }""")
+
+        def close_pdf(frame):
+            with page.expect_event('framedetached',predicate=lambda f:f==frame):
+                frame.locator('#close').click()
+
+        def clean_scene(scene):
+            raw = json.dumps(scene)
+            assert all(token not in raw for token in ('Rocks.pdf','cropSource','pdfHash','imageHash'))
+            assert scene['files'][img['fileId']]['dataURL'].startswith('data:image/png;base64,')
+
+        pdf.locator('#select').click()
+        pdf.locator('.corner.se').press('Shift+ArrowLeft')
+        before = region(pdf)
+        pdf.locator('#cropBody').press('Enter')
+        img = eventually(lambda:next((e for e in disk()['elements'] if e['type']=='image'),None))
+        clean_scene(disk())
+        close_pdf(pdf)
+        ax.click('Workspace options','button')
+        with page.expect_download() as download:
+            ax.click('Export a copy','menuitem')
+        clean_scene(json.loads(download.value.path().read_bytes()))
+        ax = boot()
+        eventually(lambda:any(e['id']==img['id'] for e in native.native_elements(page)))
+        assert not any(f.url==reference+'pdf-pane.html' for f in page.frames)
+        native.select_native(page,[img['id']])
+        ax.click('Jump to PDF source','button')
+        pdf = pdf_pane()
+        pdf.locator('#selection').wait_for()
+        wait_for_slide(4)
+        assert all(abs(a-b)<.002 for a,b in zip(before,region(pdf)))
+        page.screenshot(path=str(out/'workflow-source.png'))
+        close_pdf(pdf)
+        passed('Reopened a saved crop on the right page and region without source metadata in the drawing or download')
+        def active():
+            return native.native_elements(page)
+
+        def live_ids():
+            return {e['id'] for e in active()}
+
+        def verify_edges(elements, expected):
+            nodes = {e['id']:e for e in elements if not e.get('isDeleted')}
+            labels = {e['containerId']:e['originalText'] for e in nodes.values() if e['type']=='text'}
+            edges = []
+            for e in nodes.values():
+                if e['type']!='arrow':
+                    continue
+                ends = [e[key]['elementId'] for key in ('startBinding','endBinding')]
+                for end in ends:
+                    assert nodes[end]['boundElements'].count({'type':'arrow','id':e['id']})==1
+                edges.append(tuple(labels[end] for end in ends))
+            assert sorted(edges)==sorted(expected), edges
+
+        def history(previous, updated):
+            key('Control+z')
+            eventually(lambda:live_ids()==previous)
+            key('Control+Shift+z')
+            eventually(lambda:live_ids()==updated)
+
+        # Copy disposable plain text through native keyboard input. No
+        # clipboard read API or clipboard permission is used.
+        page.evaluate("""text=>{
+          const area=document.createElement('textarea');
+          area.id='copy-fixture';area.value=text;document.body.append(area);
+          area.focus();area.select();
+        }""", '- Parent\n  - ZirconMap')
+        key('Control+c')
+        page.locator('#copy-fixture').evaluate('e=>e.remove()')
+        native.select_native(page,[])
+        key('Alt+Shift+v')
+        ax.find('Outline','textbox')
+        key('Control+v')
+        key('Control+Enter')
+        eventually(lambda:len(active())==6)
+        start_edges = [('Parent','ZirconMap')]
+        verify_edges(active(), start_edges)
+        initial = live_ids()
+        history({img['id']}, initial)
+        verify_edges(active(), start_edges)
+        passed('Created editable labels, shapes and a bound arrow in one undoable outline paste')
+        arrow = next(e for e in active() if e['type']=='arrow')
+        native.select_native(page,[arrow['id']])
+        key('Alt+Shift+i')
+        ax.find('Step label','textbox')
+        page.keyboard.insert_text('Check')
+        key('Enter')
+        eventually(lambda:len(active())==9)
+        end_edges = [('Parent','Check'),('Check','ZirconMap')]
+        verify_edges(active(), end_edges)
+        final = live_ids()
+        history(initial, final)
+        verify_edges(active(), end_edges)
+        page.screenshot(path=str(out/'workflow-map.png'))
+        eventually(lambda:{e['id'] for e in disk()['elements'] if not e.get('isDeleted')}==final)
+        verify_edges(disk()['elements'], end_edges)
+        clean_scene(disk())
+        passed('Inserted a labelled shape in one edit and verified both reciprocal connections after Redo and autosave')
+        ax.click('Scratch','tab')
+        eventually(lambda:not active())
+        navigation_idle(ax)
+        ax.click('Plan','tab',button='right')
+        ax.click('Close tab','menuitem')
+        eventually(lambda:'Plan' not in ax.names(['tab']))
+        ax.click('Nested','treeitem',contains=True,button='right')
+        ax.click('Search inside boards','menuitem')
+        ax.find('Change folder · Nested','button')
+        ax.find('Find text in boards','searchbox')
+        page.keyboard.insert_text('zirconmap')
+        ax.find('ZirconMap','button',contains=True)
+        page.screenshot(path=str(out/'workflow-boards.png'))
+        key('Enter')
+        eventually(lambda:live_ids()==final)
+        verify_edges(active(), end_edges)
+        navigation_idle(ax)
+        ax.click('Back to previous view','button')
+        eventually(lambda:not active() and 'Back to previous view' not in ax.names(['button']))
+        assert not disk('Scratch.excalidraw')['elements']
+        passed('Searched a closed board by its new text, reopened the saved map and returned to the original board')
+    except Exception:
+        print('Page errors:', errors, 'Unexpected requests:', outside, 'Frames:',[f.url for f in page.frames], flush=True)
+        page.screenshot(path=str(out/'workflow-failure.png'))
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--zip', type=Path, required=True)
+    parser.add_argument('--digest', required=True)
+    parser.add_argument('--installed', action='store_true')
+    parser.add_argument('--browser', required=True)
+    parser.add_argument('--out', type=Path, required=True)
+    args = parser.parse_args()
+    if not __debug__:
+        raise RuntimeError('Assertions must be enabled')
+    assert hashlib.sha256(args.zip.read_bytes()).hexdigest() == args.digest
+    args.out.mkdir(parents=True, exist_ok=True)
+    mode = 'installed extension, synthetic host and OPFS' if args.installed else 'offline component, synthetic host and Chrome transport'
+    report = dict(mode=mode, sha256=args.digest, passed=[])
+    with tempfile.TemporaryDirectory(prefix='workflow-') as folder, sync_playwright() as pw:
+        ext = Path(folder).resolve()/'extension'
+        manifest = native.unpack(args.zip, ext, '0.7.0')
+        flags = ['--disable-dev-shm-usage','--force-renderer-accessibility','--site-per-process']
+        opts = dict(headless=True,executable_path=args.browser,args=flags,viewport={'width':1630,'height':960})
+        if args.installed:
+            opts['ignore_default_args'] = ['--disable-extensions']
+            flags.extend(['--disable-extensions-except='+str(ext),'--load-extension='+str(ext)])
+        else:
+            flags.append('--isolate-origins='+REFERENCE.rstrip('/'))
+        ctx = pw.chromium.launch_persistent_context(Path(folder)/'profile', **opts)
+        report['browser'] = ctx.pages[0].evaluate('navigator.userAgent').split('Chrome/')[-1].split()[0]
+        try:
+            exercise(ctx,ext,manifest,report,args.out,args.installed)
+            report['complete'] = True
+        finally:
+            ctx.close()
+            (args.out/'workflow.json').write_text(json.dumps(report,indent=2)+'\n')
+
+
+if __name__=='__main__':
+    main()

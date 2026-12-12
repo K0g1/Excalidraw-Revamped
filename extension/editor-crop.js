@@ -35,5 +35,20 @@
       r.readAsDataURL(new Blob([bytes],{type:"image/png"}));
     });
   }
-  Object.defineProperty(globalThis,"RevBoardCrop",{value:Object.freeze({viewportPoint,geometry,pngUrl,limits})});
+  async function digest(bytes){
+    const result=await crypto.subtle.digest("SHA-256",bytes);
+    return Array.from(new Uint8Array(result),v=>v.toString(16).padStart(2,"0")).join("");
+  }
+  function imageDigest(url){
+    if(typeof url!=="string"||!url.startsWith("data:image/png;base64,")||url.length>22+4*Math.ceil(limits.bytes/3))
+      fail("Select a PDF crop with its original image intact.");
+    return digest(new TextEncoder().encode(url));
+  }
+  function selected(view){
+    if(view?.editing||view?.readOnly)return null;
+    const ids=Object.entries(view?.selectedElementIds||{}).filter(([,v])=>v);
+    if(ids.length!==1||!/^rev-crop-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(ids[0][0]))return null;
+    return ids[0][0];
+  }
+  Object.defineProperty(globalThis,"RevBoardCrop",{value:Object.freeze({viewportPoint,geometry,pngUrl,limits,digest,imageDigest,selected})});
 })();

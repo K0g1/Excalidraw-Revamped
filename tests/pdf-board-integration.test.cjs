@@ -59,3 +59,17 @@ test("MV3 adds an exact-origin reference page, no exposed workspace libraries or
   const war=m.web_accessible_resources.flatMap(x=>{assert.deepEqual(x.matches,["https://excalidraw.com/*"]);return x.resources;});
   assert.deepEqual(war.slice().sort(),["editor-pane.html","pdf-pane.html","workspace-drop.html"]);
 });
+
+test('source command recognizes one selected crop only, and metadata never enters the linked native scene',()=>{
+  const f=fixture(),crop=f.ed.command(cmd({source:{path:'not-a-real-source.pdf',token:'not-for-the-editor'}}));
+  const view={selectedElementIds:{[crop.id]:true}};
+  assert.equal(RevBoardCrop.selected(view),crop.id);
+  for(const other of [{editing:true},{readOnly:true},{selectedElementIds:{}},{selectedElementIds:{normal:true}},
+      {selectedElementIds:{[crop.id]:true,another:true}}])
+    assert.equal(RevBoardCrop.selected({...view,...other}),null);
+  const scene=f.ed.getScene(),image=scene.elements[0];
+  assert.equal(image.link,null);assert.equal(image.customData,undefined);
+  assert.equal(JSON.stringify(scene).includes('not-a-real-source'),false);
+  assert.equal(JSON.stringify(scene).includes('not-for-the-editor'),false);
+  f.undo();assert.equal(f.ed.getScene().elements.length,0);
+});

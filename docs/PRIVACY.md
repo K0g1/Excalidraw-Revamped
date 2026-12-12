@@ -22,6 +22,12 @@ A remembered handle is not permanent access. Chrome can end a session’s permis
 
 The [Chrome File System Access guide](https://developer.chrome.com/docs/capabilities/web-apis/file-system-access) explains the browser’s consent model and why a returning browser session may ask for permission again. For a sensitive mistake, close open boards, resolve any unsaved edits, and follow [the uninstall steps](USER-GUIDE.md#install-or-update).
 
+### What searches and crop links store
+
+[Search inside boards](BOARD-SEARCH.md) reads drawings in the chosen folder and its subfolders only after you enter a query. Closed boards are checked in the extension. Selecting a match opens that board in the editor. [PDF Find](PDF-SEARCH.md) reads embedded text locally. Neither search saves a query history or a persistent text index.
+
+[Jump to PDF source](CROP-SOURCE.md) uses extension data in this Chrome profile. Each workspace keeps relative board and PDF paths, image and file IDs, content hashes, the page, crop coordinates, rotation and zoom. These details stay outside the drawing and downloads. Records can remain after Undo or deletion so Redo can restore a link. Removing the extension or resetting the profile can erase the links.
+
 ### What happens when you open a PDF
 
 The extension reads the PDF you chose into its own viewer. The parser, its worker, fonts and character maps ship in the ZIP; it does not send PDFs or file listings to a remote conversion service. The ordinary website does not receive the PDF bytes or directory handle. A crop you deliberately drop on the drawing **does** enter the editor as image pixels and can be included wherever you save or share that drawing. The PDF is not embedded wholesale. Desktop imports belong on the labeled, extension-owned drop area. Do not drop a private file elsewhere on the website; its own canvas may have independent file handlers. Files of other types dropped into the private area are copied, not run. No additional Chrome, Finder, native messaging or Downloads permission is requested by this feature.

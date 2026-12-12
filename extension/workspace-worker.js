@@ -102,7 +102,7 @@ function serializedSession(fn){
   const next=pendingSession.catch(()=>{}).then(fn);
   pendingSession=next.catch(()=>{});return next;
 }
-async function handle(source,packet,abort) {
+async function handle(source,packet,abort,onProgress) {
   if(!trustedSite(source))throw fault("PERMISSION","Only the main private Excalidraw canvas may use the workspace.");
   const {op,args,id}=packet||{};
   if(typeof op!=="string"||!Array.isArray(args)||args.length>4||(id!==null&&id!==undefined&&!knownId(id)))throw fault("INVALID_PATH","Invalid workspace request.");
@@ -152,6 +152,10 @@ async function handle(source,packet,abort) {
       try{await chrome.storage.session.set({[key]:{id:manager.activeId,state:value},[tabKey]:manager.state()});}catch{}return true;
     });
   }
+  if(op==="searchBoards"){
+    if(!knownId(id)||manager.activeId!==id)throw fault("NO_WORKSPACE","Choose a workspace folder first.");
+    return manager.searchBoards(args[0],{dir:args[1]?.dir,open:args[1]?.open,signal:abort.signal,onProgress});
+  }
   if(["keepDraft","getDraft","clearDraft","listCanvasBackups","recoverCanvas"].includes(op)){
     const {actor,live}=await draftActor(source);
     if(op==="listCanvasBackups")return manager.listCanvasBackups(actor,live);
@@ -160,6 +164,7 @@ async function handle(source,packet,abort) {
     if(op==="getDraft")return manager.getDraft(args[0],actor,live);
     return manager.clearDraft(args[0],args[1],actor,live);
   }
+  if(op==="setCropSource"||op==="getCropSource")return manager[op](...args);
   if(!actions.has(op))throw fault("UNSUPPORTED","Unknown workspace operation.");
   if(op==="search"||op==="searchEntries"){return manager[op](args[0],{limit:args[1]?.limit,dir:args[1]?.dir,kind:args[1]?.kind,signal:abort.signal});}
   return manager[op](...args);
@@ -253,7 +258,12 @@ chrome.runtime.onConnect.addListener(port=>{
   port.onDisconnect.addListener(()=>{alive=false;abort.abort();});
   const respond=async data=>{if(alive){try{await transmit(port,data);}catch(e){if(alive)try{port.postMessage({t:"one",v:{ok:false,error:packed(e)}});}catch{}}}};
   const receive=receiver(async request=>{
-    try{const result=await handle(port.sender,request,abort);await respond({ok:true,result});}
+    try{
+      const result=await handle(port.sender,request,abort,count=>{
+        if(alive)port.postMessage({t:"board-count",count});
+      });
+      await respond({ok:true,result});
+    }
     catch(e){await respond({ok:false,error:packed(e)});}
   },e=>{void respond({ok:false,error:packed(e)});});
   port.onMessage.addListener(packet=>{if(packet?.t!=="progress-ping")receive(packet);});

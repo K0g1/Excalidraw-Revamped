@@ -4,6 +4,50 @@
   "use strict";
   const G=globalThis, PORT="revamped-workspace-v1", PICK="revamped-picker-v1", CHUNK=512*1024, MAX=256*1024*1024;
   function issue(code,msg,details){const e=new Error(msg);e.name="WorkspaceError";e.code=code;if(details)e.details=details;return e;}
+  // Shared by the local worker (closed boards) and the isolated shell (live
+  // boards). Never index metadata, links, image bytes, or a stale originalText.
+  const boardSpace=s=>s.normalize("NFC").replace(/\s+/gu," ").trim();
+  // Recovery drafts are in IndexedDB. Visible directories named Drafts,
+  // Backups or Attachments can contain ordinary user drawings.
+  const boardFolder=dir=>typeof dir==="string" && (!dir || dir.split("/").every(
+    d=>d && !/^(?:\.|__MACOSX$|node_modules$|\$RECYCLE\.BIN$|System Volume Information$|__pycache__$|(?:excalidraw[-_ ]revamped[-_ ])?trash$)/i.test(d)));
+  const boardQuery=text=>{
+    if(typeof text!=="string" || text.length>128)throw issue("INVALID_PATH","Search for up to 128 characters.");
+    const q=boardSpace(text);
+    return q?new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"iu"):null;
+  };
+  function boardMatches(elements,query,max=151) {
+    const invalid=()=>{throw issue("INVALID_SCENE","This board contains invalid elements.");};
+    if(!Array.isArray(elements)||elements.length>250000)invalid();
+    const ids=new Map(),matches=[];
+    for(const e of elements){
+      if(!e || typeof e.id!=="string" || !e.id || e.id.length>512 || ids.has(e.id) ||
+         ["__proto__","prototype","constructor"].includes(e.id))invalid();
+      ids.set(e.id,e);
+    }
+    const visible=e=>e && !e.isDeleted && e.opacity!==0;
+    for(const e of elements){
+      if(!visible(e)||e.containerId&&!visible(ids.get(e.containerId))||e.frameId&&!visible(ids.get(e.frameId)))continue;
+      const raw=e.type==="text"?e.text:e.type==="frame"||e.type==="magicframe"?e.name:null;
+      if(typeof raw!=="string"||!raw)continue;
+      let text=boardSpace(raw),hit=query.exec(text);
+      // A narrow container can wrap a word mid-letter. Only consider the
+      // unwrapped source if it has exactly the same non-space characters.
+      if(!hit && e.type==="text" && typeof e.originalText==="string" && e.originalText!==raw){
+        const original=boardSpace(e.originalText);
+        if(original.replaceAll(" ","")===text.replaceAll(" ","")){text=original;hit=query.exec(text);}
+      }
+      if(!hit)continue;
+      const start=hit.index,end=start+hit[0].length;
+      let a=Math.max(0,start-34),b=Math.min(text.length,end+54);
+      if(a && /[\uDC00-\uDFFF]/u.test(text[a]))a--;
+      if(b<text.length && /[\uDC00-\uDFFF]/u.test(text[b]))b++;
+      matches.push({id:e.id,before:(a?"…":"")+text.slice(a,start),hit:hit[0],after:text.slice(end,b)+(b<text.length?"…":"")});
+      if(matches.length>=max)break;
+    }
+    return matches;
+  }
+  Object.defineProperty(G,"RevBoardSearch",{value:Object.freeze({folder:boardFolder,query:boardQuery,matches:boardMatches,limit:150}),configurable:true});
   function receiver(done,failed) {
     let expected=-1,parts=[],length=0,closed=false;
     return (packet)=>{
@@ -56,7 +100,7 @@
   if(typeof document==="undefined"||!G.chrome?.runtime?.id||!G.window)return;
   const inDropFrame=()=>window!==window.top && location.href===chrome.runtime.getURL?.("workspace-drop.html");
   if(window!==window.top && !inDropFrame())return;
-  function rpc(op,args=[],id=null,signal) {
+  function rpc(op,args=[],id=null,signal,onProgress) {
     return new Promise((resolve,reject)=>{
       if(signal?.aborted){reject(issue("CANCELLED","Operation canceled."));return;}
       const port=chrome.runtime.connect({name:PORT});let settled=false;
@@ -69,10 +113,16 @@
       };
       const abort=()=>end(false,issue("CANCELLED","Operation canceled."));
       signal?.addEventListener("abort",abort,{once:true});
-      port.onMessage.addListener(receiver(reply=>{
+      const receive=receiver(reply=>{
         if(reply?.ok===true)end(true,reply.result);
         else end(false,issue(reply?.error?.code||"IO",reply?.error?.message||"Workspace operation failed.",reply?.error?.details));
-      },e=>end(false,e)));
+      },e=>end(false,e));
+      port.onMessage.addListener(packet=>{
+        if(settled)return;
+        if(op==="searchBoards"&&packet?.t==="board-count"){
+          try{onProgress?.(packet.count);}catch{}
+        }else receive(packet);
+      });
       port.onDisconnect.addListener(()=>{const err=chrome.runtime.lastError;if(!settled)end(false,issue("INTERRUPTED",err?.message||"The workspace service restarted. Recheck the file before retrying."));});
       transmit(port,{op,id,args}).catch(e=>end(false,e));
     });
@@ -234,6 +284,9 @@
     listEntries(p=""){return rpc("listEntries",[p],this.activeId);}
     entryInfo(p){return rpc("entryInfo",[p],this.activeId);}
     searchEntries(q,options={}){const {signal,limit,dir,kind}=options||{};return rpc("searchEntries",[q,{limit,dir,kind}],this.activeId,signal);}
+    searchBoards(q,{dir="",open=[],signal,onProgress}={}){
+      return rpc("searchBoards",[q,{dir,open}],this.activeId,signal,onProgress);
+    }
     readPdf(p,{signal}={}){return receivePdf(this.activeId,p,signal);}
     read(p){return rpc("read",[p],this.activeId);}
     save(p,scene,revision){return rpc("save",[p,scene,revision],this.activeId);}
@@ -256,6 +309,8 @@
     clearDraft(p,token){return rpc("clearDraft",[p,token||null],this.activeId);}
     listTrash(){return rpc("listTrash",[],this.activeId);}
     restore(token){return rpc("restore",[token],this.activeId);}
+    setCropSource(board,source){return rpc("setCropSource",[board,source],this.activeId);}
+    getCropSource(board,id,fileId,hash){return rpc("getCropSource",[board,id,fileId,hash],this.activeId);}
     getMeta(k,v=null){return rpc("getMeta",[k,v],this.activeId);}
     setMeta(k,v){return rpc("setMeta",[k,v],this.activeId);}
   }

@@ -208,3 +208,19 @@ test('over-limit count and bytes clearly reported; ordinary URLs, script and tex
   const big={kind:'file',getAsFile:()=>({name:'huge',size:65*1024*1024}),webkitGetAsEntry:()=>({isFile:true})};
   const n=await drop.put(new Gesture([big]));assert.equal(n.imported.length,0);assert.equal(n.failed[0].code,'TOO_LARGE');assert.equal((await fs.readdir(root)).length,32);
 }));
+
+test('isolated workspace client persists a bounded crop reference through the real worker without altering source files',()=>fixture(async({ws,root,opt})=>{
+  const {path}=await ws.createFile('Notes');
+  const bytes=await fs.readFile(p.join(root,path));
+  await fs.writeFile(p.join(root,'Ref.pdf'),'%PDF-1.4\n');
+  const crop={id:'rev-crop-'+crypto.randomUUID(),fileId:'rev-file-'+crypto.randomUUID(),pdf:'Ref.pdf',imageHash:'1'.repeat(64),
+    pdfHash:'2'.repeat(64),page:4,rotation:1,zoom:null,box:{x0:.1,y0:.2,x1:.3,y1:.4}};
+  const lookup=board=>ws.getCropSource(board,crop.id,crop.fileId,crop.imageHash);
+  await ws.setCropSource(path,crop);
+  assert.equal((await lookup(path)).page,4);
+  const moved=await ws.renameEntry(path,'Other');
+  await ws.renameEntry('Ref.pdf','Handout');
+  assert.equal(await lookup(path),null);assert.equal((await lookup(moved.path)).pdf,'Handout.pdf');
+  assert.deepEqual(await fs.readFile(p.join(root,moved.path)),bytes);
+  opt.read='denied';await assert.rejects(lookup(moved.path),code('PERMISSION'));
+}));

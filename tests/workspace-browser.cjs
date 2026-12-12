@@ -24,20 +24,27 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
    await m.createFolder('Section');await m.duplicate(p,'Section');const moved=await m.rename('Section/Board.excalidraw','Other');
    const rec=await m.remove(moved.path);await m.createFile(moved.path,blankScene());const restored=await m.restore(rec.token);
    const names=[copy.path,recovery.path,restored.path],opened=await Promise.all(names.map(x=>m.read(x)));
+   // Persist the reference only in IndexedDB, independently of board bytes.
+   const link={id:'rev-crop-'+crypto.randomUUID(),fileId:'rev-file-'+crypto.randomUUID(),pdf:'Chapter.pdf',
+      imageHash:'1'.repeat(64),pdfHash:'2'.repeat(64),page:3,box:{x0:0,y0:.2,x1:1,y1:.7},rotation:2,zoom:null};
+   await m.setCropSource(p,link);
    await m.setMeta('session',{open:p});
    await m.keepDraft(p,next,(await m.read(p)).revision,'synthetic-tab');
-   return {browser:navigator.userAgent,actual:raw.elements[0].id,caught,recovery:(await m.read(restored.path)).scene.elements[0].id,id:m.activeId,names,opened:opened.map(x=>x.scene.elements[0].id)};
+   return {link,browser:navigator.userAgent,actual:raw.elements[0].id,caught,recovery:(await m.read(restored.path)).scene.elements[0].id,id:m.activeId,names,opened:opened.map(x=>x.scene.elements[0].id)};
   });
   assert.equal(verified.actual,'disk-roundtrip');assert.equal(verified.caught,true);assert.equal(verified.recovery,'separate-writer');
   assert.equal(verified.names[0],'Board (copy).excalidraw');assert.match(verified.names[1],/^Board \(recovered [^)]+\)\.excalidraw$/);assert.equal(verified.names[2],'Section/Other (restored).excalidraw');
   assert.deepEqual(verified.opened,['separate-writer','disk-roundtrip','separate-writer']);
   await page.reload();await page.addScriptTag({path:core});
-  const persisted=await page.evaluate(async()=>{
+  const persisted=await page.evaluate(async link=>{
    const m=await RevWorkspaceCore.Manager.open(await RevWorkspaceCore.Database.open());
    const entries=await m.list(), board=await m.read('Board.excalidraw');
    const draft=await m.getDraft('Board.excalidraw','synthetic-tab');
+   const source=await m.getCropSource('Board.excalidraw',link.id,link.fileId,link.imageHash);
+   if(JSON.stringify(board.scene).includes(link.pdf)||source?.page!==link.page||source?.pdf!==link.pdf)
+     throw Error('Source reference did not stay private or survive reload.');
    return {id:m.activeId,sameFile:board.scene.elements[0].id,draftId:draft.scene.elements[0].id,meta:await m.getMeta('session'),visible:entries.map(x=>x.name),containsInactiveRoot:entries.some(x=>x.name.startsWith('.'))};
-  });
+  },verified.link);
   assert.equal(persisted.draftId,'disk-roundtrip');assert.equal(persisted.id,verified.id);assert.equal(persisted.sameFile,'separate-writer');assert.equal(persisted.meta.open,'Board.excalidraw');assert.equal(persisted.containsInactiveRoot,false);
   let search=null;
   if(process.argv.includes('--stress')){
@@ -49,6 +56,6 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
       return {count:list.length,coldResults:one.length,warmResults:two.length,seedMs:Math.round(t0-t),listMs:Math.round(t1-t0),coldSearchMs:Math.round(t2-t1),warmSearchMs:Math.round(t3-t2)};
     });assert.equal(search.count,2000);assert.equal(search.coldResults,100);assert.equal(search.warmResults,10);
   }
-  console.log(JSON.stringify({engine:'real Chromium OPFS + IDB; not a native OS picker test',browser:verified.browser,nativeWrites:true,parallelExternalConflict:true,restore:true,reloadHandles:true,crashDraftReload:true,metaIsolation:true,generatedBoardPaths:verified.names,visible:persisted.visible,search},null,2));
+  console.log(JSON.stringify({engine:'real Chromium OPFS + IDB; not a native OS picker test',browser:verified.browser,nativeWrites:true,parallelExternalConflict:true,restore:true,reloadHandles:true,crashDraftReload:true,cropSourceReload:true,metaIsolation:true,generatedBoardPaths:verified.names,visible:persisted.visible,search},null,2));
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

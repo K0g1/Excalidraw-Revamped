@@ -84,7 +84,7 @@ def main():
             }};
         }""")
         pg=ctx.new_page();pg.set_default_timeout(7500);pg.on('pageerror',lambda e:errors.append(str(e)));cdp=ctx.new_cdp_session(pg);cdp.send('Runtime.enable')
-        def setup():
+        def setup(saved_sources=None):
             pg.goto('https://excalidraw.com/',wait_until='domcontentloaded')
             pg.locator('.excalidraw canvas').first.wait_for(state='visible',timeout=30000)
             # Production host adapter in MAIN: borrowed bundled native editor uses
@@ -96,6 +96,8 @@ def main():
                 rr=cdp.send('Runtime.evaluate',{'contextId':cid,'expression':code,'awaitPromise':True,'returnByValue':True})
                 if rr.get('exceptionDetails'):raise RuntimeError(rr['exceptionDetails'].get('exception',{}).get('description',rr['exceptionDetails'].get('text')))
                 return rr['result'].get('value')
+            ev(source("workspace-core.js").read_text())
+            ev("globalThis.qaSources=new Map("+json.dumps(saved_sources or [])+");")
             ev('''(function(){
                const orig=Element.prototype.attachShadow;Element.prototype.attachShadow=function(o){const x=orig.call(this,o);if(this.id==="exr-shell")globalThis.qaShadow=x;return x};
                globalThis.chrome??={};chrome.runtime={getURL:p=>"https://reference.test/"+p,sendMessage:async m=>{
@@ -103,7 +105,8 @@ def main():
                  if(m.op==="batch"){globalThis.qaDropScope={id:m.id,dir:m.dir,count:m.count};return{ok:true,token:"c".repeat(64)};}
                  return {};
                }};
-               chrome.storage={local:{get:async()=>({}),set:async()=>{}},onChanged:{addListener(){}}};
+               const settings=()=>JSON.parse(sessionStorage.getItem("qa:settings")||"{}");
+               chrome.storage={local:{get:async()=>settings(),set:async v=>sessionStorage.setItem("qa:settings",JSON.stringify({...settings(),...v}))},onChanged:{addListener(){}}};
                const qb="sample.excalidraw", qr="refs/diagram.pdf", dir={name:"refs",path:"refs",kind:"directory",fileType:"folder"};
                const board={name:qb,path:qb,kind:"file",fileType:"board"},ref={name:"diagram.pdf",path:qr,kind:"file",fileType:"pdf"},
                  other={name:"readme.txt",path:"refs/readme.txt",kind:"file",fileType:"other"};
@@ -114,10 +117,18 @@ def main():
                  listEntries:async d=>d==="refs"?[ref,other]:[dir,board],list:async d=>d?[]:[dir,board],
                  entryInfo:async p=>[board,ref,dir,other].find(x=>x.path===p),
                  getMeta:async(k,d)=>get(k)||d,setMeta:async(k,v)=>set(k,v),read:async p=>{if(p!==qb)throw Error("A non-board was read as a scene");return file();},
-                 readPdf:async p=>{if(p!==qr)throw Error("Wrong PDF");return Uint8Array.from(atob(PDF),c=>c.charCodeAt(0));},
+                 readPdf:async p=>{if(p!==qr)throw Error("Wrong PDF");qaReads.push(p);
+                   if(globalThis.qaMissing)throw Object.assign(Error("Absent"),{code:"NOT_FOUND"});
+                   const b=Uint8Array.from(atob(PDF),c=>c.charCodeAt(0));if(globalThis.qaSwap)b[b.length-1]^=1;return b;},
                  save:async(p,sc,rev)=>{if(p!==qb||rev!==file().revision)throw Error("Wrong target or conflict");const next=String(+rev+1);set("drawing",{scene:sc,revision:next});return{revision:next}},
                  getDraft:async()=>null,changed:async()=>false
                }; globalThis.RevWorkspace={open:async()=>ws};globalThis.qaDisk=()=>file();globalThis.qaReads=[];
+               // The real manager and its input validation run in the isolated
+               // shell. Only the IDB adapter is replaced with a private Map.
+               const db={get:async(t,k)=>qaSources.get(JSON.stringify(k)),
+                 put:async(t,k,v)=>qaSources.set(JSON.stringify(k),structuredClone(v))};
+               const links=new RevWorkspaceCore.Manager(db,{id:ws.activeId,handle:{queryPermission:async()=>"granted"}});
+               ws.getCropSource=links.getCropSource.bind(links);ws.setCropSource=links.setCropSource.bind(links);
             })()'''.replace('atob(PDF)','atob('+json.dumps(pkt)+')'))
             for src in ['editor.js','keyboard.js','ui-theme.js','editor-crop.js','pdf-pane-client.js','workspace-drop-client.js','app.js']:ev(source(src).read_text())
             pg.add_style_tag(content=source('styles.css').read_text())
@@ -229,6 +240,36 @@ def main():
         back_to_board(lambda:pg.keyboard.press('Enter'))
         assert pdf_position()==position and len(crop_images(native()))==1
         observe('later field focus and Tab win; pane shortcut and keyboard Canvas preserve page, scroll and crop')
+        # The viewer must turn slides without moving focus or mutating the board.
+        ids=ev('RevEditor.getView("primary").then(v=>v.selectedElementIds)')
+        assert ids and ids.get(image['id'])
+        def turn(chord,n):
+            pg.keyboard.press(chord)
+            f.locator('#surface[data-page="'+str(n)+'"] #pageBitmap').wait_for(timeout=5000)
+            assert pg.evaluate(editor) and not f.evaluate('document.hasFocus()')
+            assert ev('RevEditor.getView("primary").then(v=>v.selectedElementIds)')==ids
+        turn('Alt+PageDown',3);turn('Alt+PageUp',2)
+        assert pdf_position()[0]==position[0] and pdf_position()[3]==position[3]
+        observe('next and previous PDF pages preserve native selection, board focus and the crop')
+        def shell_click(label):
+            point=until(lambda:ev('''(()=>{const b=[...qaShadow.querySelectorAll('button')].find(e=>e.getAttribute('aria-label')===LABEL);
+              if(!b)return null;b.scrollIntoView({block:'nearest'});const r=b.getBoundingClientRect();
+              return r.width&&r.height?[r.left+r.width/2,r.top+r.height/2]:null})()'''.replace('LABEL',json.dumps(label))))
+            pg.mouse.click(*point)
+        shell_click('Keyboard shortcuts')
+        pg.keyboard.press('Alt+PageDown')
+        assert f.locator('#page').input_value()=='2'
+        for name,chord in [('Next PDF page','Alt+Shift+9'),('Previous PDF page','Alt+Shift+0')]:
+            shell_click('Remap '+name);pg.keyboard.press(chord)
+        pg.keyboard.press('Escape')
+        until(lambda:ev('!qaShadow.querySelector("[role=dialog]")'))
+        # Escape restores the toolbar. Return by keyboard without racing the
+        # cross-process hit-test update as the dialog uncovers the PDF.
+        pg.keyboard.press('Alt+Shift+p')
+        f.wait_for_function('document.hasFocus()',timeout=5000)
+        back_to_board(lambda:pg.keyboard.press('Alt+Shift+p'))
+        turn('Alt+Shift+9',3);turn('Alt+Shift+0',2)
+        observe('shortcut dialog owns its keys and new bindings work without leaving the board')
         # Native Undo must work immediately, without a test-only refocus.
         pg.keyboard.press('Control+z');until(lambda:not crop_images(native()))
         until(lambda:not crop_images(disk()))
@@ -281,11 +322,76 @@ def main():
         # Stand-in file store retained by the test across reload, but PDF is
         # deliberately not restored/read without an explicit user action.
         if args.evidence:args.evidence.mkdir(parents=True,exist_ok=True);pg.screenshot(path=str(args.evidence/'split-and-two-images.png'))
-        ev=setup();until(lambda:len(crop_images(native()))==2)
+        saved_sources=ev("[...qaSources]")
+        assert len(saved_sources)==2 and all(v["pdf"]=="refs/diagram.pdf" and v["page"]==2 for _,v in saved_sources)
+        ev=setup(saved_sources);until(lambda:len(crop_images(native()))==2)
         assert native()['files'][fid]['dataURL']==png and ff() is None
+        assert ev('RevKeyboard.commands().filter(c=>c.id==="app.pdfNext"||c.id==="app.pdfPrevious").map(c=>c.binding)')==['Alt+Shift+9','Alt+Shift+0']
+        pg.evaluate('''()=>{window.qaUnhandled=0;window.addEventListener('keydown',e=>{
+          if(e.isTrusted&&!e.defaultPrevented&&e.altKey&&e.shiftKey&&e.code==='Digit9')qaUnhandled++;
+        },true)}''')
+        art=pg.locator('.excalidraw canvas').last.bounding_box()
+        pg.mouse.click(art['x']+art['width']*.58,art['y']+art['height']*.41)
+        pg.wait_for_function(editor,timeout=5000)
+        pg.keyboard.press('Alt+Shift+9')
+        assert pg.evaluate('qaUnhandled')==1
+        observe('remaps persist on reopen but the chord remains unclaimed without a PDF')
         observe('saved scene reload restores image bytes and IDs without opening old PDF')
+        assert ev('qaReads')==[]
+        def select_image(img):
+            # Use the actual editor's selection API to target a specific
+            # overlapping image. Start every source jump with trusted input.
+            ev('RevEditor.command("primary",{type:"select",ids:['+json.dumps(img['id'])+']})')
+            until(lambda:ev('!!qaShadow.querySelector(\'.bar button[aria-label="Jump to PDF source"]:not([hidden])\')'))
+        def source_button():
+            pos=until(lambda:ev('''(()=>{const el=qaShadow.querySelector('.bar button[aria-label="Jump to PDF source"]:not([hidden])');if(!el)return;
+              const r=el.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()'''))
+            pg.mouse.click(*pos)
+        def region(f):
+            return f.locator('#selection').evaluate('''el=>{const r=el.getBoundingClientRect(),p=el.parentElement.getBoundingClientRect();
+              return [(r.x-p.x)/p.width,(r.y-p.y)/p.height,(r.right-p.x)/p.width,(r.bottom-p.y)/p.height]}''')
+        def compare_region(f,target):
+            until(lambda:f.locator('#page').input_value()==str(target['page']) and
+                  f.locator('#selection').is_visible() and f.locator('#status').inner_text().startswith('Source on page '+str(target['page'])+'.'))
+            actual=region(f)
+            assert all(abs(a-target['box'][k])<.002 for a,k in zip(actual,['x0','y0','x1','y1'])),(actual,target)
+        select_image(after)
+        ev('qaShadow.querySelector(\'.bar button[aria-label="Jump to PDF source"]\').click()')
+        pg.wait_for_timeout(150);assert ev('qaReads')==[] and ff() is None
+        source_button();f=until(ff);compare_region(f,saved_sources[1][1])
+        assert ev('qaReads')==['refs/diagram.pdf']
+        observe('trusted source button restores the resized crop after reload; synthetic click and selection read no PDF')
+        f.locator('#next').click();until(lambda:f.locator('#page').input_value()=='3' and paint(f))
+        f.locator('#plus').click();until(lambda:paint(f))
+        f.locator('#rotate').click();until(lambda:paint(f))
+        f.locator('#select').click();f.locator('.corner.se').press('Shift+ArrowLeft')
+        f.locator('#insert').click();until(lambda:len(crop_images(disk()))==3 and ev("qaSources.size")==3)
+        third=crop_images(disk())[2];saved_sources=ev("[...qaSources]");third_src=saved_sources[2][1]
+        assert third_src['page']==3 and third_src['rotation']==1 and third_src['zoom']>0,third_src
+        f.locator('#close').click();until(lambda:ff() is None)
+        select_image(third);ev('RevEditor.focus("primary")');pg.keyboard.press('Control+k')
+        until(lambda:ev('!!qaShadow.querySelector("input[type=search]:focus")'))
+        pg.keyboard.insert_text('Jump to PDF source');pg.keyboard.press('Enter')
+        f=until(ff);compare_region(f,third_src)
+        assert f.locator('#fit').inner_text()==str(round(third_src['zoom']*100))+'%'
+        rect=f.locator('#surface').bounding_box();assert abs(rect['width']/rect['height']-300/360)<.001
+        if args.evidence:pg.screenshot(path=str(args.evidence/'source-highlight.png'))
+        select_image(image);source_button();compare_region(f,saved_sources[0][1])
+        assert f.locator('#fit').inner_text()=='Fit width'
+        observe('keyboard jump restores zoom and rotation on another page; in-place jump restores fit and the first region')
+        f.locator('#close').click();until(lambda:ff() is None)
+        ev("globalThis.qaSwap=true");source_button()
+        until(lambda:ev('qaShadow.querySelector(".toast").textContent.includes("PDF has changed")'));assert ff() is None
+        ev("globalThis.qaSwap=false;globalThis.qaMissing=true");source_button()
+        until(lambda:ev('qaShadow.querySelector(".toast").textContent.includes("moved, removed or replaced")'));assert ff() is None
+        ev("globalThis.qaMissing=false")
+        serialized=json.dumps(disk());assert not any(x in serialized for x in ('diagram.pdf','refs/','pdfHash','imageHash','crop-source-v1'))
+        assert all('customData' not in x and x.get('link') is None for x in crop_images(disk()))
+        assert not pg.evaluate('document.documentElement.outerHTML.includes("diagram.pdf")')
+        assert len(crop_images(native()))==3
+        observe('same-size PDF replacement and deletion fail closed; the board exposes no file path or source metadata')
         if args.pdf_drop_side:
-            observe('reloaded board kept crops; reference was not reopened')
+            observe('reloaded board kept crops; reference was not reopened automatically')
             assert not unexpected,unexpected
             if args.evidence:(args.evidence/'split-pdf-checks.json').write_text(json.dumps(reports,indent=2))
             browser.close();return
@@ -318,7 +424,7 @@ def main():
         observe("native desktop drop files stay in private iframe; early and late host event listeners see no File, name or bytes")
         row('diagram.pdf');f=until(ff);until(lambda:paint(f));f.locator('#close').click()
         until(lambda:ff() is None);observe('closing the reference leaves board intact; ordinary files cannot invoke board mutations')
-        assert len(crop_images(native()))==2
+        assert len(crop_images(native()))==3
         pg.evaluate('location.hash="qa-local-guard"');pg.wait_for_timeout(120)
         assert ev('!RevEditor.allowed()');until(lambda:private.is_detached());observe('shared URL locks editor, private file drop and viewer')
         if args.evidence:(args.evidence/'component-results.json').write_text(json.dumps({'mode':__doc__.split('CLI')[0].strip(),'site_isolation':args.site_isolation,'checks':reports,'unexpected_remote_requests_blocked':sorted(set(str(x) for x in unexpected))},indent=2))

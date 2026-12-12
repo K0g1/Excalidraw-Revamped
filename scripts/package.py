@@ -58,7 +58,7 @@ def validate(root: Path = EXT) -> Result:
     require(m.get('action') == {'default_title':'Excalidraw Revamped updates'}, 'unexpected toolbar action; only a user-invoked click is allowed')
     require(isinstance(m.get('description'), str) and 0 < len(m['description']) <= 132, 'invalid manifest description length')
     # Worker imports and the toolbar's extension page aren't referenced by a content script.
-    paths = {'manifest.json','organize-layout.js','organize-worker.js','update-core.js','update-worker.js','updates.html','updates-page.js','updates.css','pdf-pane-auth.js','pdf-pane-geometry.mjs','pdf-pane.mjs','pdf-pane.css','workspace-drop-auth.js','workspace-drop-frame.js','workspace-drop.css'}
+    paths = {'manifest.json','organize-layout.js','organize-worker.js','update-core.js','update-worker.js','updates.html','updates-page.js','updates.css','pdf-pane-auth.js','pdf-pane-geometry.mjs','pdf-pane-search.mjs','pdf-pane.mjs','pdf-pane.css','workspace-drop-auth.js','workspace-drop-frame.js','workspace-drop.css'}
     scripts = m.get('content_scripts', [])
     require(isinstance(scripts, list) and len(scripts) >= 2, 'missing content scripts')
     for cs in scripts:

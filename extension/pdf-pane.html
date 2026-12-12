@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="appearance.css"><script src="appearance.js" defer></script></head><body>
 <header>
  <strong id="name">PDF reference</strong>
+ <button id="find" aria-controls="findBar" aria-expanded="false" aria-label="Find in PDF" disabled>Find</button>
  <button id="close" title="Close PDF pane" aria-label="Close PDF pane">×</button>
  <nav aria-label="PDF page and zoom controls">
   <button id="prev" title="Previous page" aria-label="Previous page" disabled>‹</button>
@@ -19,6 +20,13 @@
   <button id="plus" title="Zoom in" aria-label="Zoom in" disabled>+</button>
   <button id="rotate" title="Rotate page clockwise" aria-label="Rotate page clockwise" disabled>↻</button>
  </nav>
+ <div id="findBar" role="search" aria-label="Find in PDF" hidden>
+  <input id="findQuery" type="search" autocomplete="off" spellcheck="false" maxlength="256" aria-label="Find text in PDF" placeholder="Find in PDF">
+  <button id="findPrev" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled>↑</button>
+  <button id="findNext" title="Next match (Enter)" aria-label="Next match" disabled>↓</button>
+  <button id="findClose" title="Close search (Escape)" aria-label="Close search">×</button>
+  <div id="findCount" role="status" aria-live="polite" aria-atomic="true"></div>
+ </div>
 </header>
 <main id="scroller" aria-label="Continuous PDF viewer" tabindex="0" aria-describedby="instructions">
  <span id="pageInfo" class="sr" aria-live="polite" aria-atomic="true"></span>
@@ -32,7 +40,7 @@
 </main>
 <footer>
  <div id="crews"><button id="select" disabled>Set crop</button><button id="insert" disabled>Add to canvas</button><button id="clear" disabled>Clear</button>
- <button id="focusBoard" title="Focus the whiteboard (Alt+Shift+P)" aria-label="Focus the whiteboard">Canvas ↗</button>
+ <button id="focusBoard" title="Focus the whiteboard (Alt+Shift+P)" aria-label="Focus the whiteboard">Canvas <svg aria-hidden="true" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"><path d="M2 10 10 2M3 2h7v7"/></svg></button>
  <details><summary aria-label="How to select and place a PDF crop" title="Selection controls">?</summary>
  <p id="instructions">Scroll through the PDF, or use Page Up and Page Down to jump between pages. Hold Space and drag to pan. Drag on any page to select an area. The crop stops at the page edge. Drag its corners to resize, then drag inside it onto your whiteboard. With a keyboard, choose Set crop and use the arrows to move it. Tab to a corner and use the arrows to resize. Hold Shift for bigger steps. Enter inserts the crop. Escape clears it.</p>
  </details></div><div id="status" role="status" aria-live="polite"></div>

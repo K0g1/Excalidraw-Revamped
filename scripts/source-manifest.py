@@ -36,6 +36,9 @@ docs/releases/0.5.0.md
 docs/releases/0.6.0.md
 docs/releases/0.7.0.md
 docs/PDF-WORKSPACE.md
+docs/PDF-SEARCH.md
+docs/CROP-SOURCE.md
+docs/BOARD-SEARCH.md
 docs/ORGANIZE.md
 docs/APPEARANCE.md
 docs/DRAWING-EXPORTS.md
@@ -87,6 +90,7 @@ extension/workspace-drop-frame.js
 extension/pdf-pane-auth.js
 extension/pdf-pane-client.js
 extension/pdf-pane-geometry.mjs
+extension/pdf-pane-search.mjs
 extension/pdf-pane.css
 extension/pdf-pane.html
 extension/pdf-pane.mjs
@@ -100,6 +104,10 @@ tests/pdf-file-drop.test.cjs
 tests/pdf-pane.test.mjs
 tests/pdf-pane-live.py
 tests/pdf-board-browser.py
+tests/board-search-browser.py
+tests/board-search.test.cjs
+tests/canvas-tools.test.cjs
+tests/canvas-tools-browser.py
 tests/pdf-file-drop-browser.cjs
 editor-deps/build.mjs
 editor-deps/fit-metrics.mjs
@@ -153,6 +161,7 @@ scripts/test_gate.py
 scripts/test_publish.py
 scripts/test_upgrade.py
 tests/acceptance/README.md
+tests/acceptance/v07-workflow.py
 tests/acceptance/fit-upgrade.py
 tests/acceptance/fit-upgrade-restore-consent.py
 tests/acceptance/fit-upgrade-fixtures.py

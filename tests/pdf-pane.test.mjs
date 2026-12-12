@@ -80,3 +80,39 @@ test('100k tall or unusually thin sheets have bounded viewport work and addressa
     }
   }
 });
+
+import {fold,occurrences,lookup,readText,sourceRange,rectangles} from '../extension/pdf-pane-search.mjs';
+test('PDF find folds ligatures, combining marks, sharp s, soft hyphens and line breaks without a regular expression query',()=>{
+  const raw='ﬁrst\u00adword  \nCafe\u0301 ß ⇒ [.*]';
+  const text=fold(raw),query=fold('FIRSTWORD Café SS');
+  assert.equal(occurrences(text,query),1);
+  const [start,end]=sourceRange(raw,0,query.length);
+  assert.equal(raw.slice(start,end),'ﬁrst\u00adword  \nCafe\u0301 ß');
+  assert.equal(occurrences(text,'[.*]'),1);
+  assert.equal(occurrences(fold('中文 中文'),'中文'),2);
+  assert.equal(occurrences('AAAAA','AA'),2);
+  assert.equal(occurrences('AAAAA','AA',1),2);
+  assert.equal(occurrences('AAAAA',''),0);
+});
+test('100k-page compact count index supports billions of results and exact page boundaries',()=>{
+  const rows=Array.from({length:100000},(_,i)=>({page:i+1,end:(i+1)*50000}));
+  for(const [page,ordinal] of [[1,0],[2,49999],[90005,347],[100000,49999]]){
+    assert.deepEqual(lookup(rows,(page-1)*50000+ordinal),{page,ordinal});
+  }
+  assert.equal(lookup(rows,5e9),null);assert.equal(lookup(rows,-1),null);
+});
+test('PDF text streams are cancelable, bounded and drawable without rasterizing offscreen pages',async()=>{
+  const control=new AbortController();
+  let reason;
+  const page={getViewport:()=>({width:100,height:100,convertToViewportPoint:(x,y)=>[x,100-y]}),
+    streamTextContent:()=>new ReadableStream({cancel(r){reason=r;}})};
+  const pending=readText(page,control.signal);control.abort();
+  await assert.rejects(pending,e=>e.name==='AbortError');assert.ok(reason instanceof Error);
+  const stream=items=>()=>new ReadableStream({start(c){c.enqueue({items,styles:{plain:{ascent:.8}}});c.close();}});
+  const signal=new AbortController().signal;
+  await assert.rejects(readText({...page,streamTextContent:stream([{str:'x'.repeat(262145)}])},signal),/limit/);
+  const item=(str,x)=>({str,width:20,fontName:'plain',transform:[10,0,0,10,x,50]});
+  const content=await readText({...page,streamTextContent:stream([item('vi',10),item('ew',30)])},signal);
+  assert.deepEqual(rectangles(content,'VIEW',0),[
+    {x0:.1,y0:.42,x1:.3,y1:.52},{x0:.3,y0:.42,x1:.5,y1:.52}]);
+});

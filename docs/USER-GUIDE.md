@@ -41,6 +41,10 @@ The sidebar is the file explorer for the current local folder. If it is collapse
 
 Use the [Windows shortcuts](SHORTCUTS-WINDOWS.md) or [Mac shortcuts](SHORTCUTS-MAC.md) for Revamped’s actual defaults. The location of keyboard focus matters. If you are typing into an element, a search field, or a rename dialog, ordinary typing belongs there, not to a board command. Exit text entry before trying a spatial command.
 
+### Find text in a folder of drawings
+
+Right-click a folder and choose **[Search inside boards](BOARD-SEARCH.md)**. Type part of a label and press **Enter** to jump to the first match, even on a closed board. **Back to previous view** returns to the previous drawing and zoom. For the entire workspace, use the magnifying glass next to **Search files**. Typing in **Search files** still filters filenames only.
+
 ### Resume the last file
 
 Reload a tab to reopen its whiteboard and save subsequent edits back to the same file. Switch board tabs to see the explorer follow the active board. Each whiteboard remembers its zoom and the point at the center of the canvas when you return to it. The view is a local workspace preference and is not written to the drawing. Split panes keep their own file targets. A new browser tab opens the last active workspace board. If Chrome asks for permission again, click **Reconnect folder**. Once Chrome grants access, the extension resumes the pending file.
@@ -105,6 +109,10 @@ For example, leave an explicit line break between a title and its subtitle, then
 
 Fit works on rectangles, diamonds, and ellipses with a bound label. You can select the container, the bound label, or several labeled shapes at once. It keeps the center, angle, font size, and explicit line breaks. Padding is a layout target: left-, right-, top-, or bottom-aligned labels keep Excalidraw's own inset on the anchored edge. It does not convert a loose text object, an image, a sticky note, or a locked shape. A complex or locked connector can also keep its attached shape from being resized. If a label anchored in a rounded corner would touch the outline, Fit may leave that shape unchanged rather than move the label against its alignment. To fit it, center the text on one axis or switch that shape to sharp corners, then try again. Skipping a shape leaves it and its label alone.
 
+### Turn an outline into a map
+
+Press **Option/Alt + Shift + V**, paste an indented list, then press **Command+Return** on Mac or **Ctrl+Enter** on Windows or Linux. To add a step between two connected shapes, select their arrow, press **Option/Alt + Shift + I**, enter a label and press **Enter**. Each action takes one Undo.
+
 ### Organize and resize a mind map
 
 Click **Organize** or press **Option/Alt + Shift + O** to rearrange the selected shapes and arrows. Clear the selection to organize the connected maps on the active board. If the shapes are where you want them and the arrows attach at odd angles, use **Optimize connections** (**Option/Alt + Shift + K**). Select an arrow or shape to work locally, or clear the selection to optimize the whole board. Both commands have a single Undo step. [Scope and limits](ORGANIZE.md)
@@ -113,7 +121,9 @@ Use **Option/Alt+E** to enlarge a shape and its label together and **Option/Alt+
 
 ## PDFs and other local files
 
-Open a PDF from the explorer to see it beside your board. In v0.7.0, scroll across page breaks or enter a page number to jump ahead. Draw a crop, adjust its corners, and drag from inside the box onto the canvas to embed the image. To copy a new file into the workspace, select the destination folder in the explorer, then drop the file onto the labeled private drop area. [Crop controls, keyboard alternative, file limits, and how to find the original folder →](PDF-WORKSPACE.md)
+Open a PDF from the explorer to see it beside your board. Scroll across page breaks, enter a page number or choose **Find** to [search the whole PDF](PDF-SEARCH.md). From the canvas, **Option/Alt + Page Up** and **Option/Alt + Page Down** turn slides. Draw a crop, adjust its corners, and drag from inside the box onto the canvas to embed the image. Select the original crop on its workspace board and choose **[Jump to PDF source](CROP-SOURCE.md)** to revisit the marked area.
+
+To copy a new file into the workspace, select the destination folder in the explorer, then drop the file onto the labeled private drop area. [Crop controls, keyboard alternative, file limits, and how to find the original folder →](PDF-WORKSPACE.md)
 
 ## If a save doesn't finish
 

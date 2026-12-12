@@ -12,8 +12,9 @@
   const fitNumber=v=>typeof v==='number'||(typeof v==='string'&&v.trim()!=='')?Number(v):NaN;
   const scaling=new Set(['scaleUp','scaleDown','grow','shrink']);
   const priorOwner={scaleUp:'grow',scaleDown:'shrink'};
-  const mapCommands=new Set(['organizeMap','optimizeConnections']);
-  const protectedShortcut=id=>scaling.has(id)||id==='fitText'||mapCommands.has(id);
+  const mapCommands=new Set(['organizeMap','optimizeConnections','pasteOutline','insertStep']);
+  const pdfCommands=new Set(['app.pdfNext','app.pdfPrevious']);
+  const protectedShortcut=id=>scaling.has(id)||id==='fitText'||mapCommands.has(id)||pdfCommands.has(id);
   const base=[], directionIds=new Map(), nativeDefaults=new Map();
   const clipboard='Chrome handles this clipboard shortcut. Use its shown keys or the editor’s clipboard menu; Revamped does not request clipboard access.';
   const imagePicker='Use 9 or the editor’s Insert image button. The native picker requires a user gesture.';
@@ -45,6 +46,8 @@
     ['fitText','Fit shape to text','Alt+Shift+E'],
     ['organizeMap','Organize mind map','Alt+Shift+O'],
     ['optimizeConnections','Optimize connections','Alt+Shift+K'],
+    ['pasteOutline','Paste outline as mind map','Alt+Shift+V'],
+    ['insertStep','Insert shape into arrow','Alt+Shift+I'],
     ['convert','Cycle the shape or connector type','Tab'],['mermaid','Open Mermaid diagram insertion','Mod+Alt+Shift+T'],
     ['ink','Convert selected ink to a shape','Mod+Alt+Shift+O'],['pen','Toggle pen mode','Mod+Alt+Shift+Y'],
   ].forEach(([i,l,k])=>def(i,l,'Drawing',k));
@@ -277,6 +280,8 @@
     }
     // A cold-start read may still reveal a legacy owner of the new default.
     if(protectedShortcut(r.id)&&profileState!=='ready')return;
+    // No viewer (including two-board splits), no claim on the shortcut.
+    if(pdfCommands.has(r.id)&&(!options.canStepPdf?.()||!e.target?.closest?.('.excalidraw')))return;
     const p=pane(),s=state(p);
     const editFocused=r.id==='native.label'&&s.focus&&!s.marks.length&&s.view&&!s.view.selectedElementIds?.[s.focus]&&(!s.view.activeTool||s.view.activeTool==='selection');
     if(r.remappable===false||(r.native&&k===norm(r.native)&&!editFocused))return;
@@ -344,7 +349,7 @@
   }
   async function cmd(p,data){
     const s=state(p),epoch=s.boardEpoch||0;assertEpoch(p);
-    if(['fitText','scaleText','legacyScale','patch','remove','translate','createBranch'].includes(data.type)){s.memo=null;s.generation=(s.generation||0)+1;}
+    if(['fitText','scaleText','legacyScale','patch','remove','translate','createBranch','applyCanvasTool'].includes(data.type)){s.memo=null;s.generation=(s.generation||0)+1;}
     // A pane may already have replaced its scene before its view reaches the
     // keyboard. Check the scene identity again where the command actually runs.
     const result=await ed()?.command(p,Number.isSafeInteger(s.loadedScene)?{...data,expectedSceneGeneration:s.loadedScene}:data);
@@ -628,6 +633,23 @@
       notice(fitNotice(result));
       return changed>0;
     }
+    if(id==='pasteOutline'||id==='insertStep'){
+      if(profileState!=='ready'){notice(profileNotice());return false;}
+      const {token,canAttach}=await cmd(p,{type:'prepareCanvasTool',tool:id});
+      if(!token)throw Error('The drawing tool is unavailable.');
+      let result;
+      try{
+        result=await canvasToolDialog(id,canAttach,(text,attach)=>cmd(p,{type:'applyCanvasTool',token,text,attach}));
+      }finally{
+        if(!result)try{await cmd(p,{type:'cancelCanvasTool',token});}catch{}
+      }
+      if(!result)return false;
+      clearRing(p);s.marks=[];s.selectMode=false;
+      if(p===pane())await ed().focus(p);
+      notice(id==='insertStep'?'Inserted one shape. Press Enter to edit its label.':
+        'Added '+result.boxes+' shape'+(result.boxes===1?'':'s')+' and '+result.arrows+' arrow'+(result.arrows===1?'':'s')+'.');
+      return true;
+    }
     if(id==='optimizeConnections'){
       if(profileState!=='ready'){notice(profileNotice());return false;}
       // The adapter reads current native selection, not a cached keyboard ring.
@@ -819,6 +841,98 @@
     notice(f==='mermaid'?'Mermaid insertion is unavailable in this editor build.':'Pen mode is unavailable on this device.');return false;
   }
   function closeDialog(){const old=overlay;if(old){overlay=null;old.host.remove();old.resolve(null);old.before?.focus?.({preventScroll:true});}}
+  // Native modal in the invoking pane. Clipboard operations stay inside the
+  // form control. No readText(), clipboard permission or synthetic paste.
+  function canvasToolDialog(tool,canAttach,commit){
+    closeDialog();
+    return new Promise(resolve=>{
+      const d=doc(),before=d.activeElement,outline=tool==='pasteOutline';
+      const el=(tag,text)=>{const n=d.createElement(tag);if(text)n.textContent=text;return n;};
+      const host=el('div');host.setAttribute('data-exr-key-dialog','');
+      const shadow=host.attachShadow({mode:'closed'}),dialog=el('dialog'),style=el('style');
+      const title=outline?'Paste outline as mind map':'Insert shape into arrow';
+      const dark=!!d.querySelector('.theme--dark,.excalidraw.theme--dark,[data-theme="dark"]');
+      style.textContent=`
+        dialog{box-sizing:border-box;width:min(448px,calc(100vw - 28px));max-height:calc(100vh - 32px);
+          overflow:auto;margin:auto;padding:20px;border-radius:16px;border:1px solid #8885;
+          color-scheme:${dark?'dark':'light'};color:${dark?'#f5f5f7':'#202029'};background:${dark?'#24242c':'white'};
+          box-shadow:0 16px 52px #1010182b;font:14px/1.45 system-ui;text-align:left}
+        dialog::backdrop{background:#14141c66}
+        h2{margin:0 0 12px;font-size:17px;font-weight:650}p{margin:0 0 12px;color:inherit;font-size:13px}
+        input,textarea,button{font:inherit;color:inherit}
+        input[type=text],textarea{display:block;width:100%;padding:10px 12px;box-sizing:border-box;border:1px solid #8888;border-radius:8px;background:#7771}
+        textarea{resize:vertical;min-height:84px;height:min(31vh,205px);tab-size:2;white-space:pre;overflow:auto;font-family:ui-monospace,monospace}
+        label{display:flex;align-items:center;gap:6px;margin-top:12px}input[type=checkbox]{accent-color:var(--exr-ui-accent,#625ccd)}
+        :focus-visible{outline:2px solid var(--exr-ui-accent,#625ccd);outline-offset:2px}
+        footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end;margin-top:16px}
+        small{margin-right:auto;opacity:.78}button{cursor:pointer;background:#7772;font-weight:550;border:0;border-radius:8px;padding:8px 12px}
+        button:last-child{background:var(--exr-ui-accent,#514abb);color:var(--exr-ui-onbrand,white)}
+        button:disabled{cursor:progress;opacity:.55}[role=alert]:not(:empty){margin-top:12px;color:${dark?'#ffaaa4':'#a12b24'}}
+        @media(forced-colors:active){button,input,textarea{border:1px solid ButtonText}}
+      `;
+      const input=el(outline?'textarea':'input'),submit=el('button',outline?'Create map':'Insert shape'),cancelBtn=el('button','Cancel');
+      const footer=el('footer'),err=el('div'),attach=el('input'),hint=el('p',outline?
+        'One point per line. Indent children with spaces or tabs. Bullets and numbers are optional.':
+        'Name the step between the two connected shapes.');
+      dialog.setAttribute('aria-label',title);err.setAttribute('role','alert');
+      input.setAttribute('aria-label',outline?'Outline':'Step label');input.spellcheck=false;input.autocomplete='off';
+      if(outline)input.placeholder='- Main idea\n  - First branch\n    - Detail\n  - Second branch';
+      else{input.type='text';input.value='Step';}
+      dialog.append(el('h2',title),hint,input);
+      if(outline&&canAttach){
+        const label=el('label');attach.type='checkbox';attach.checked=true;
+        label.append(attach,'Attach to the selected heading');dialog.append(label);
+      }
+      if(outline)footer.append(el('small',isMac()?'⌘ Enter':'Ctrl + Enter'));
+      footer.append(cancelBtn,submit);dialog.append(err,footer);
+      shadow.append(style,dialog);d.body.append(host);overlay={host,resolve,before};
+      let pending=false,rejected=false;
+      function end(result){
+        if(overlay?.host!==host)return;
+        overlay=null;dialog.close();host.remove();before?.focus?.({preventScroll:true});resolve(result);
+      }
+      async function apply(){
+        if(pending||rejected)return;
+        pending=true;err.textContent='';submit.disabled=cancelBtn.disabled=attach.disabled=input.readOnly=true;
+        try{
+          if(input.value.length>(outline?12000:120))throw Error(outline?'Use at most 12,000 characters.':'Use at most 120 characters.');
+          end(await commit(input.value,outline&&canAttach&&attach.checked));
+        }catch(error){
+          pending=false;submit.disabled=cancelBtn.disabled=attach.disabled=input.readOnly=false;
+          err.textContent=error.message||'Could not add the shapes.';input.focus();
+        }
+      }
+      submit.onclick=e=>{if(e.isTrusted)void apply();};
+      cancelBtn.onclick=e=>{if(e.isTrusted&&!pending)end(null);};
+      dialog.addEventListener('cancel',e=>{e.preventDefault();if(!pending)end(null);});
+      // Read only the text the user explicitly pasted into this field. In
+      // particular, never let a single-line control silently flatten a list
+      // or accept an oversized prefix as a complete map.
+      const limit=outline?12000:120;
+      const fits=text=>input.value.length-input.selectionEnd+input.selectionStart+text.length<=limit;
+      input.addEventListener('paste',e=>{
+        const text=e.clipboardData?.getData('text/plain');
+        if(!e.isTrusted||!text||!fits(text)||!outline&&/[\r\n\t\u2028\u2029]/u.test(text)){
+          e.preventDefault();rejected=true;err.textContent=outline?'Paste plain text up to 12,000 characters.':'Paste one plain-text line up to 120 characters.';
+        }
+      });
+      input.addEventListener('beforeinput',e=>{
+        if(e.data&&!e.isComposing&&!fits(e.data)){e.preventDefault();rejected=true;err.textContent='Use at most '+limit+' characters.';}
+      });
+      input.addEventListener('input',()=>{rejected=false;err.textContent='';});
+      for(const name of ['dragover','drop'])shadow.addEventListener(name,e=>{e.preventDefault();e.stopPropagation();});
+      for(const name of ['copy','cut','paste','beforeinput','input','keyup'])shadow.addEventListener(name,e=>e.stopPropagation());
+      shadow.addEventListener('keydown',e=>{
+        e.stopPropagation();
+        if(!e.isTrusted||e.isComposing||e.keyCode===229)return;
+        if(e.key==='Escape'){e.preventDefault();if(!pending)end(null);}
+        else if(e.key==='Enter'&&e.target===input&&(!outline||e.metaKey||e.ctrlKey)){
+          e.preventDefault();if(!e.repeat)void apply();
+        }
+      });
+      dialog.showModal();input.focus();if(!outline)input.select();
+    });
+  }
   function dialog({title,placeholder,save,items=[],initial='',hint='',acceptFiles=false,choices=false}){
     closeDialog();return new Promise(resolve=>{
       const d=doc();if(!d?.body){resolve(null);return;}

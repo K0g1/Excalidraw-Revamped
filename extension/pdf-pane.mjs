@@ -1,5 +1,6 @@
 import {getDocument,GlobalWorkerOptions,AnnotationMode,PermissionFlag} from './pdf-renderer-assets/pdf.min.mjs';
 import {limits,clamp,rectangle,valid,oriented,fixedCorner,keyAdjust,scaleWithin,cropRaster,PageStrip,pageGap,scrollRange} from './pdf-pane-geometry.mjs';
+import {installFind} from './pdf-pane-search.mjs';
 
 const assets=new URL('./pdf-renderer-assets/',import.meta.url);
 GlobalWorkerOptions.workerSrc=new URL('pdf.worker.min.mjs',assets).href;
@@ -49,7 +50,7 @@ function stopPointer(){
   strip.classList.remove('panning');surface.classList.remove('moving');
 }
 async function reset(){
-  generation++;stopPointer();unpan();expire();cancelCrop();clearTimeout(resizeTimer);boxes.clear();clearStrip();
+  find.reset();generation++;stopPointer();unpan();expire();cancelCrop();clearTimeout(resizeTimer);boxes.clear();clearStrip();
   layout=null;range=null;origin=lastScroll=running=0;editingPage=false;
   const old=loading;loading=null;doc=null;permitted=false;busy=false;zoom=null;rotation=0;pageNumber=1;
   strip.hidden=true;$('pageInfo').textContent='';status('');$('placeholder').hidden=false;$('placeholder').textContent='Open a PDF from your workspace.';
@@ -84,6 +85,7 @@ async function openPDF(v){
     const initial=current;await initial.pending;
     if(generation!==expected)throw Error('PDF changed.');
     if(initial.error)throw initial.error;
+    find.enable(permitted);
     if(!permitted)status('This PDF does not allow copying. Viewing only.');
     return {numPages:d.numPages,canCrop:permitted};
   }catch(e){
@@ -98,6 +100,7 @@ const slots=new Map();
 let layout=null,range=null,origin=0,lastScroll=0,frame=0,running=0,visible=null;
 let paneWidth=0,paneHeight=0,editingPage=false;
 function release(slot){
+  slot.finishReveal?.();
   slots.delete(slot.number);
   try{slot.task?.cancel();}catch{}
   if(slot===current&&selection.contains(document.activeElement))scroller.focus({preventScroll:true});
@@ -231,6 +234,7 @@ async function paint(slot){
     if(slot===current)fresh.id='pageBitmap';
     slot.el.prepend(fresh);slot.bitmap=fresh;fresh=null;
     if(permitted)slot.el.classList.add('croppable');
+    drawMatch(slot);
   }catch(e){
     if(!live())return;
     slot.error=e;slot.el.dataset.error='';
@@ -238,6 +242,7 @@ async function paint(slot){
     slot.el.dataset.message=message;slot.el.setAttribute('role','img');slot.el.setAttribute('aria-label',message);
   }finally{
     finishCanvas(fresh);slot.task=null;
+    slot.finishReveal?.();
     if(live()){
       slot.el.removeAttribute('aria-busy');
       if(slot===current)controls();
@@ -251,6 +256,7 @@ function rebuild(){
   const oldHeight=current?.height??1;
   const x=current?(scroller.scrollLeft+Math.min(layout.width,current.width)/2)/current.width:.5;
   if(pointer)cancelGesture();
+  if(match&&match.page===pageNumber&&matchVisible())match.center=true;
   expire();cancelCrop();clearStrip();
   paneWidth=scroller.clientWidth;paneHeight=Math.max(1,innerHeight);
   layout.configure(paneWidth-2*pageGap,paneHeight,zoom,rotation);
@@ -260,7 +266,41 @@ function rebuild(){
   showPages(layout.top(pageNumber)+(offset>0?offset*size.height/oldHeight:offset),pageNumber);
   scroller.scrollLeft=clamp(x*size.width-layout.width/2,0,Math.max(0,size.width-layout.width));
 }
-function page(n){
+let match=null;
+const find=installFind({
+  getDocument:()=>doc,
+  reveal(hit){
+    for(const mark of strip.querySelectorAll('.pdfMatch'))mark.remove();
+    match=hit;
+    if(!match)return;
+    match.center=true;
+    page(match.page,true);
+    if(current.bitmap)drawMatch(current);
+  }
+});
+function matchVisible(){
+  const mark=strip.querySelector('.pdfMatch');
+  if(!mark)return false;
+  const a=mark.getBoundingClientRect(),b=scroller.getBoundingClientRect();
+  return a.bottom>b.top&&a.top<b.bottom&&a.left<b.right&&a.right>b.left;
+}
+function drawMatch(slot){
+  if(!match||match.page!==slot.number)return;
+  const rects=match.rects.map(r=>oriented(r,rotation));
+  for(const r of rects){
+    const mark=document.createElement('span');mark.className='pdfMatch';
+    mark.setAttribute('aria-hidden','true');
+    Object.assign(mark.style,{left:r.x0*100+'%',top:r.y0*100+'%',width:(r.x1-r.x0)*100+'%',height:(r.y1-r.y0)*100+'%'});
+    slot.el.append(mark);
+  }
+  if(!match.center||slot!==current||!rects.length)return;
+  match.center=false;
+  const r=rects[0],y=layout.top(slot.number)+pageGap+slot.height*(r.y0+r.y1)/2;
+  showPages(y-scroller.clientHeight/2,slot.number);
+  scroller.scrollLeft=slot.el.offsetLeft+pageGap+slot.width*(r.x0+r.x1)/2-scroller.clientWidth/2;
+}
+function page(n,fromSearch=false){
+  if(!fromSearch){find.interrupt();if(match)match.center=false;}
   if(!layout)return;
   editingPage=false;
   n=clamp(Math.round(n)||1,1,doc.numPages);$('page').value=n;
@@ -377,7 +417,7 @@ function validRelease(g,r){
 function issueGrant(anchorX=.5,anchorY=.5,gesture=null){
   if(!current||busy||!permitted||!valid(shown())||cropTask)return null;
   expire();const token=crypto.randomUUID();grant={token,page:current,box:{...shown()},expires:performance.now()+(gesture?POINTER_TTL:90000),
-    generation,anchorX:clamp(anchorX),anchorY:clamp(anchorY),gesture};
+    generation,rotation,zoom,anchorX:clamp(anchorX),anchorY:clamp(anchorY),gesture};
   return token;
 }
 function cancelTransfer(token){
@@ -402,8 +442,9 @@ function keyboardInsert(e){
 }
 $('insert').onclick=keyboardInsert;
 document.addEventListener('keydown',e=>{
-  if(e.isTrusted&&e.code==='KeyP'&&e.altKey&&e.shiftKey&&!e.ctrlKey&&!e.metaKey){e.preventDefault();focusBoard(e);return;}
-  if(!e.isTrusted||e.metaKey||e.ctrlKey||e.altKey||e.target?.matches('input,summary'))return;
+  if(!e.isTrusted||e.defaultPrevented||e.isComposing||e.keyCode===229)return;
+  if(e.code==='KeyP'&&e.altKey&&e.shiftKey&&!e.ctrlKey&&!e.metaKey){e.preventDefault();focusBoard(e);return;}
+  if(e.metaKey||e.ctrlKey||e.altKey||e.target?.matches('input,summary'))return;
   if(e.code==='Space'&&!e.target?.closest('button,details')){e.preventDefault();space=true;strip.classList.add('pan');return;}
   if(e.key==='Escape'){if(pointer)cancelGesture();else if(valid(shown())){setBox(null,true);scroller.focus();}return;}
   const handle=e.target?.dataset?.corner||(e.target===body?'move':null);
@@ -418,6 +459,31 @@ document.addEventListener('keydown',e=>{
 });
 function unpan(){space=false;strip.classList.remove('pan');}
 document.addEventListener('keyup',e=>{if(e.code==='Space')unpan();});window.addEventListener('blur',()=>{unpan();if(pointer)cancelGesture();});
+// Source data crosses only the authenticated PDF port. Coordinates are
+// relative to the displayed page, not its raster, scrollbar or screen.
+async function revealCrop(source){
+  const {page:n,box,rotation:turns,zoom:scale}=source||{},d=doc;
+  if(!d||!layout||!permitted||!Number.isInteger(n)||n<1||n>d.numPages||!valid(box)||
+    !Number.isInteger(turns)||turns<0||turns>3||!(scale===null||Number.isFinite(scale)&&scale>=.15&&scale<=5))
+    throw Error('The original crop region is unavailable.');
+  // Measure before positioning: unseen pages may not match the cover.
+  const target=await d.getPage(n);
+  if(doc!==d)throw Error('A different PDF was opened.');
+  const unit=target.getViewport({scale:1});
+  layout.measure(n,unit.width,unit.height);
+  if(rotation!==turns||zoom!==scale){rotation=turns;zoom=scale;rebuild();}
+  page(n);
+  const slot=current;
+  showPages(layout.top(n)+pageGap+slot.height*(box.y0+box.y1)/2-scroller.clientHeight/2,n);
+  scroller.scrollLeft=Math.max(0,slot.width*(box.x0+box.x1)/2-layout.width/2);
+  setBox(box);
+  // Painting is bounded to two jobs, so this slot may still be queued.
+  // Resolve on paint or eviction. A later user scroll must always win.
+  if(!slot.bitmap&&!slot.error)await new Promise(resolve=>{slot.finishReveal=resolve;});
+  if(doc!==d||current!==slot||!slot.bitmap)throw Error('The original crop page is no longer visible.');
+  status('Source on page '+n+'. Drag the selection to reuse it.');
+  return true;
+}
 let cropPointerToken=null;
 async function takeCrop(value){
   const g=grant;
@@ -445,7 +511,8 @@ async function takeCrop(value){
     const bytes=await blob.arrayBuffer();
     if(g.generation!==generation||g.page!==current||!port)throw Error('PDF changed during crop.');
     return {bytes,mimeType:'image/png',pixelWidth:canvas.width,pixelHeight:canvas.height,
-      width:out.logicalWidth,height:out.logicalHeight,anchorX:g.anchorX,anchorY:g.anchorY};
+      width:out.logicalWidth,height:out.logicalHeight,anchorX:g.anchorX,anchorY:g.anchorY,
+      source:{page:g.page.number,box:g.box,rotation:g.rotation,zoom:g.zoom}};
   }finally{finishCanvas(canvas);if(cropTask===rt)cropTask=null;if(cropPointerToken===g.token)cropPointerToken=null;}
 }
 async function request(m){
@@ -456,10 +523,20 @@ async function request(m){
   try{
     let val;if(m.op==='open')val=await openPDF(m.value);
     else if(m.op==='confirmFocus')val=m.value===focusVersion&&document.hasFocus();
+    else if(m.op==='stepPage'){
+      if(m.value!==1&&m.value!==-1)throw Error('Invalid PDF page step.');
+      if(layout&&!pointer&&!cropTask){
+        syncScroll();
+        const next=pageNumber+m.value;
+        if(next>=1&&next<=doc.numPages)page(next);
+      }
+      val=pageNumber;
+    }
     else if(m.op==='rename'){
       const name=String(m.value?.name||'Reference.pdf').split(/[\\/]/).pop().slice(0,180);
       $('name').textContent=name;$('name').title=name;val=true;
     }else if(m.op==='take')val=await takeCrop(m.value);
+    else if(m.op==='revealCrop')val=await revealCrop(m.value);
     else throw Error('Unknown PDF operation.');
     if(p===port)p.postMessage({id:m.id,ok:true,value:val},m.op==='take'?[val.bytes]:[]);
   }catch(e){if(p===port)p.postMessage({id:m.id,ok:false,error:String(e.message||'PDF operation failed.').slice(0,240)});}

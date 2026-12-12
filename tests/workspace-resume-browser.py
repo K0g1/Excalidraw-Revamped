@@ -3,7 +3,7 @@ Excalidraw renderer. In --installed mode, Chrome also runs the actual manifest,
 worker and isolated RPC. No live site or user filesystem is used. Component mode
 substitutes a direct Manager transport only; permission transition uses a synthetic grant.
 """
-import argparse,importlib.util,json,mimetypes,os,sys,tempfile,time
+import argparse,importlib.util,json,mimetypes,os,subprocess,sys,tempfile,time
 from pathlib import Path
 from urllib.parse import urlsplit,unquote
 from playwright.sync_api import sync_playwright
@@ -359,4 +359,17 @@ def main():
         passed('missing parent: conflict export keeps the draft, verified save rebinds to root, and trash restores without recreating the folder')
         ctx.close()
     if args.out:args.out.write_text(json.dumps({'mode':'installed extension, synthetic host using actual bundled editor, OPFS' if args.installed else 'component, synthetic host using actual bundled editor, OPFS and direct Manager transport','passed':events},indent=2)+'\n')
+    # The hosted exact-ZIP entry point already supplies the version, digest,
+    # full Chromium and extracted files. Isolate the additional v0.7 journeys
+    # in fresh profiles and propagate any failure to the existing job.
+    if args.installed and os.getenv('EXR_VERSION')=='0.7.0' and os.getenv('EXR_DIGEST'):
+        if not args.browser or not args.out:
+            raise ValueError('Exact ZIP checks require a browser and evidence path')
+        cmd=[sys.executable,str(T/'acceptance'/'v07-workflow.py'),'--installed','--browser',args.browser,
+             '--zip',str(T.parent/'dist'/'excalidraw-revamped-v0.7.0.zip'),'--digest',os.environ['EXR_DIGEST'],
+             '--out',str(args.out.parent)]
+        subprocess.run(cmd,check=True,timeout=120)
+        subprocess.run([sys.executable,str(T/'board-search-browser.py'),'--installed','--browser',args.browser,
+                        '--extension',str(e)],check=True,timeout=120)
+
 if __name__=='__main__':main()

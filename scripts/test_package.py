@@ -22,7 +22,7 @@ class PackageTests(unittest.TestCase):
         (self.root/'pdf-pane.html').write_text('<script src="appearance.js"></script><script type="module" src="pdf-pane.mjs"></script>')
         (self.root/'workspace-drop.html').write_text('<script src="appearance.js"></script><script src="workspace.js"></script><script src="workspace-drop-frame.js"></script>')
         shutil.copytree(package.EXT/'pdf-renderer-assets',self.root/'pdf-renderer-assets')
-        for p in ('organize-layout.js','organize-worker.js','workspace-drop-auth.js','workspace-drop-frame.js','workspace-drop.css','pdf-pane-auth.js','pdf-pane-geometry.mjs','pdf-pane.mjs','pdf-pane.css','update-core.js','update-worker.js','updates.html','updates-page.js','updates.css'):(self.root/p).write_text('/* fixture */')
+        for p in ('organize-layout.js','organize-worker.js','workspace-drop-auth.js','workspace-drop-frame.js','workspace-drop.css','pdf-pane-auth.js','pdf-pane-geometry.mjs','pdf-pane-search.mjs','pdf-pane.mjs','pdf-pane.css','update-core.js','update-worker.js','updates.html','updates-page.js','updates.css'):(self.root/p).write_text('/* fixture */')
         (self.root/self.m['background']['service_worker']).write_text('/* fake worker */\n')
         shutil.copytree(package.EXT/'icons',self.root/'icons');self.save()
     def save(self):
@@ -78,6 +78,9 @@ class PackageTests(unittest.TestCase):
         worker.write_bytes(save)
         self.m['web_accessible_resources'][0]['resources'].append('organize-layout.js');self.save()
         with self.assertRaisesRegex(package.InvalidPackage,'web-accessible'):package.validate(self.root)
+    def test_pdf_search_dependency_must_be_packaged(self):
+        (self.root/'pdf-pane-search.mjs').unlink()
+        with self.assertRaisesRegex(package.InvalidPackage,'pdf-pane-search.mjs'):package.validate(self.root)
     def test_pdf_contents_must_be_exact_not_just_self_consistent(self):
         vendor=self.root/'pdf-renderer-assets'
         (vendor/'LICENSE').write_bytes(b'changed upstream notice')

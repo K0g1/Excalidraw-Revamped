@@ -26,6 +26,25 @@ def fixture(lock=None):
       c.setFillColorRGB(*col);c.rect(x,y,160,120,fill=1,stroke=0)
     c.linkURL('https://pdf-external.invalid/never-opened',(0,20,100,60),relative=0)
     c.showPage();c.setPageRotation(90);c.setFillColorRGB(.3,.2,.6);c.rect(0,0,320,240,fill=1,stroke=0);c.showPage();c.save();return b.getvalue()
+def searchable():
+    b=io.BytesIO();c=pdfcanvas.Canvas(b,pagesize=(320,240),pageCompression=0)
+    for n in range(1,25):
+        c.setPageSize((540,1160) if n==3 else (320,240));c.setPageRotation(90 if n==24 else 0)
+        c.setFont('Helvetica',14)
+        if n==3:
+            c.drawString(390,60,'Quartz quartz')
+        elif n==14:
+            c.drawString(18,150,'Polar')
+            c.setFont('Helvetica-Bold',14)
+            c.drawString(18+c.stringWidth('Polar','Helvetica',14),150,'ization')
+            c.drawString(18,112,'Café Straße')
+        elif n in (23,24):
+            c.drawString(40,140,'QuArTz')
+        else:
+            c.rect(10,15,20,24)
+        c.showPage()
+    c.save();return base64.b64encode(b.getvalue()).decode()
+
 def strips(count,mode='mixed'):
     # Small synthetic streams shared across the document. Nothing is fetched.
     pages=[f'{i+5} 0 R' for i in range(1,count+1)]
@@ -75,9 +94,9 @@ document.getElementById('open').onclick=async()=>{
  await open('Synthetic color quadrants.pdf',DATA);out.dataset.ready='yes';
  }catch(e){failed(e);}};
 })()""".replace('RAWDATA',raw).replace('RESTRICTEDDATA',read_only).replace('LOCKEDDATA',locked).replace('TESTSAMPLES',json.dumps({
-    'mixed':strips(257),'thin':strips(109,'thin'),'tall':strips(2101,'tall'),
+    'searchable':searchable(),'mixed':strips(257),'thin':strips(109,'thin'),'tall':strips(2101,'tall'),
     'broken':base64.b64encode(b'%PDF-1.4\nno page tree or objects\n%%EOF').decode()}))
-html="""<!doctype html><meta charset=utf-8><style>body{margin:0;display:flex;width:100vw;height:100vh;font:16px system-ui}#left{width:50%;display:flex;flex-direction:column}#board{flex:1;background:#f1f4fc;padding:30px}#panel{width:50%;height:100%}</style><section id=left><button id=open>Open synthetic PDF</button><div id=board tabindex=0>Drop test whiteboard</div><section><button id=rename>Rename reference</button><button id=restricted>Copy-restricted PDF</button><button id=protected>Password-locked PDF</button><button id=replace>Replace reference</button><button id=mixed>Mixed</button><button id=thin>Thin</button><button id=tall>Tall</button><button id=race>Race</button><button id=broken>Invalid</button></section><output></output></section><article id=panel></article>"""
+html="""<!doctype html><meta charset=utf-8><style>body{margin:0;display:flex;width:100vw;height:100vh;font:16px system-ui}#left{width:50%;display:flex;flex-direction:column}#board{flex:1;background:#f1f4fc;padding:30px}#panel{width:50%;height:100%}</style><section id=left><button id=open>Open synthetic PDF</button><div id=board tabindex=0>Drop test whiteboard</div><section><button id=rename>Rename reference</button><button id=restricted>Copy-restricted PDF</button><button id=protected>Password-locked PDF</button><button id=replace>Replace reference</button><button id=searchable>Search</button><button id=mixed>Mixed</button><button id=thin>Thin</button><button id=tall>Tall</button><button id=race>Race</button><button id=broken>Invalid</button></section><output></output></section><article id=panel></article>"""
 def main():
   binary=os.getenv('REV_CHROMIUM','/tmp/chromium')
   args=os.getenv('REV_CHROME_ARGS','').split()
@@ -182,6 +201,7 @@ def main():
     check('Escape cancels an active drag',info()['count']==n)
     page.locator('#restricted').click();page.wait_for_function("document.querySelector('output').dataset.lastOpen==='restricted:false'")
     check('copy-restricted PDF renders without crop or insert',frame.locator('#pageBitmap').is_visible() and frame.locator('#select').is_disabled() and frame.locator('#insert').is_disabled())
+    check('copy restrictions also disable text search',frame.locator('#find').is_disabled())
     page.locator('#protected').click();page.wait_for_function("!!document.querySelector('output').dataset.lastError")
     check('locked PDF fails closed without credential prompts','password-protected' in info()['lastError'] and frame.locator('#surface').is_hidden())
     page.locator('#replace').click();page.wait_for_function("document.querySelector('output').dataset.lastOpen==='replace:true'")
@@ -206,7 +226,75 @@ def main():
       return frame.evaluate("""()=>{const b=document.querySelector('#surface').getBoundingClientRect();
         return (document.querySelector('#scroller').getBoundingClientRect().top+12-b.top)/b.height}""")
 
+    def search(q):
+      frame.locator('#findQuery').fill(q)
+      frame.wait_for_function("()=>document.querySelector('#findCount').getAttribute('aria-busy')==='false'",timeout=15000)
+      return frame.locator('#findCount').inner_text()
+    def highlighted(n):
+      expect_page(n)
+      frame.wait_for_function('''()=>{const m=document.querySelector('#surface .pdfMatch');
+        if(!m)return false;const a=m.getBoundingClientRect(),b=document.querySelector('#scroller').getBoundingClientRect();
+        return a.top>=b.top-1&&a.bottom<=b.bottom+1&&a.left>=b.left-1&&a.right<=b.right+1;}''',timeout=5000)
+      # A marker must actually cover ink, not merely land somewhere on a page.
+      return frame.evaluate('''()=>{const c=document.querySelector('#pageBitmap'),b=c.getBoundingClientRect();
+        return [...document.querySelectorAll('#surface .pdfMatch')].every(m=>{
+          const a=m.getBoundingClientRect(),w=c.width/b.width,h=c.height/b.height;
+          const d=c.getContext('2d').getImageData((a.left-b.left)*w,(a.top-b.top)*h,a.width*w,a.height*h).data;
+          return d.some((v,i)=>i%4===0&&v<120);
+        })}''')
+    frame.locator('#find').click()
+    check('image-only pages report missing text without OCR','No searchable text' in search('diagram'))
+    new_fixture('searchable')
+    frame.locator('#scroller').focus();page.keyboard.press('Control+f')
+    frame.locator('#findQuery:focus').wait_for()
+    check('case-insensitive counts include multiple hits per page and distant pages',
+          search('quartz')=='1 / 4' and highlighted(3) and resources()['pages']<=6)
+    x=frame.locator('.pdfMatch').evaluate('m=>m.getBoundingClientRect().left')
+    page.keyboard.press('Enter')
+    frame.locator('#findCount',has_text='2 / 4').wait_for()
+    frame.wait_for_function("x=>document.querySelector('.pdfMatch')?.getBoundingClientRect().left>x",arg=x+5)
+    check('Enter reaches second occurrence on same page',highlighted(3))
+    frame.locator('#findNext').click();check('next result jumps across evicted pages',highlighted(23))
+    frame.locator('#findNext').click();check('intrinsically rotated result covers ink',highlighted(24))
+    frame.locator('#findNext').click();check('forward navigation wraps to the first hit',highlighted(3))
+    frame.locator('#findQuery').focus();page.keyboard.press('Shift+Enter')
+    check('Shift+Enter wraps to last hit',highlighted(24))
+    for _ in range(2):
+      frame.locator('#findNext').click();assert highlighted(3)
+      frame.locator('#findPrev').click();assert highlighted(24)
+    check('repeated next and previous wrap across document ends',frame.locator('#findCount').inner_text()=='4 / 4')
+    frame.locator('#findNext').click();expect_page(3)
+    if evidence:page.locator('#panel').screenshot(path=str(folder/'pdf-find-first.png'))
+    for step,key in enumerate(['plus','plus','plus','rotate','rotate','fit'],1):
+      old=frame.locator('#pageBitmap').element_handle()
+      frame.locator('#'+key).click()
+      frame.wait_for_function("c=>!c.isConnected",arg=old);old.dispose()
+      check('highlight on ink after '+key+' step '+str(step),highlighted(3))
+    page.set_viewport_size({'width':704,'height':650})
+    frame.wait_for_function("()=>document.getElementById('pageBitmap')?.clientWidth<345")
+    check('narrow viewer keeps match on screen',highlighted(3) and frame.evaluate('document.body.scrollWidth<=innerWidth'))
+    if evidence:page.locator('#panel').screenshot(path=str(folder/'pdf-find-rotated.png'))
+    for _ in range(2):
+      frame.locator('#rotate').click();frame.wait_for_function("()=>document.querySelector('#pageBitmap')&&!document.querySelector('#surface[aria-busy]')")
+    assert highlighted(3)
+    if evidence:page.locator('#panel').screenshot(path=str(folder/'pdf-find.png'))
+    page.set_viewport_size({'width':1100,'height':650})
+    frame.wait_for_function("()=>document.getElementById('pageBitmap')?.clientWidth>480")
+    check('phrase across PDF font runs',search('polarization')=='1 / 1' and highlighted(14) and frame.locator('.pdfMatch').count()>=2)
+    for direction in ['findNext','findPrev']*2:
+      jump(1)
+      frame.locator('#'+direction).click()
+      assert highlighted(14) and frame.locator('.pdfMatch').count()==2
+    check('repeated next and previous on a single result return to its page',frame.locator('#findCount').inner_text()=='1 / 1')
+    if evidence:page.locator('#panel').screenshot(path=str(folder/'pdf-find-phrase.png'))
+    check('decomposed accent and sharp s',search('Cafe\u0301 STRASSE')=='1 / 1' and highlighted(14))
+    check('no matches clears marks and navigation',search('missing')=='No matches' and frame.locator('.pdfMatch').count()==0 and frame.locator('#findNext').is_disabled())
+    page.keyboard.press('Escape')
+    check('Escape closes and discards search',frame.locator('#findBar').is_hidden() and not frame.locator('#findQuery').input_value())
     new_fixture('mixed')
+    frame.locator('#find').click()
+    check('malformed page is counted separately','1 page skipped' in search('missing'))
+    frame.locator('#findClose').click()
     frame.locator('[data-page="2"] canvas').wait_for()
     page.mouse.move(740,310);page.mouse.wheel(0,550);expect_page(2)
     bounds=frame.locator('#surface').bounding_box()
@@ -282,15 +370,26 @@ def main():
     finally:page.keyboard.up('Space')
     frame.wait_for_function("()=>document.querySelector('#surface').getBoundingClientRect().top<0")
     check('Space drag pans within the penultimate page rather than selecting a crop',abs(top_offset()*16384-280)<2 and not sel.is_visible() and frame.locator('#page').input_value()=='2100')
+    frame.locator('#find').click()
+    frame.locator('#findQuery').fill('first');page.keyboard.press('Enter')
+    frame.locator('#findCount[aria-busy=true]').wait_for()
+    frame.locator('#findQuery').fill('last');page.keyboard.press('Enter')
+    frame.locator('#findCount[aria-busy=true]').wait_for()
     page.locator('#race').click()
     page.wait_for_function("document.querySelector('output').dataset.lastOpen==='winner:true'")
     expect_page(1)
     check('superseded open cannot leak permission state or stale pages',frame.locator('#count').inner_text()=='/ 2' and frame.locator('#select').is_enabled() and not sel.is_visible())
+    check('superseded query and document discard text, counts and highlights',frame.locator('#findBar').is_hidden() and not frame.locator('#findQuery').input_value() and not frame.locator('#findCount').inner_text() and not frame.locator('.pdfMatch').count())
     page.locator('#broken').click()
     page.wait_for_function("document.querySelector('output').dataset.failed==='broken'")
     check('invalid document removes every previous bitmap',frame.locator('canvas').count()==0 and frame.locator('#select').is_disabled() and frame.locator('#placeholder').is_visible())
     check('no browser errors or external requests after stress tests',not errors and not blocked or print(errors,blocked,file=sys.stderr))
-    frame.locator('#close').click();page.wait_for_function("document.querySelector('output').dataset.closed==='yes'");check('close removes PDF frame',len(page.frames)==1)
+    # An OOPIF can be gone from the DOM one protocol turn before Playwright
+    # receives its frame-detached event. Require both observations.
+    with page.expect_event('framedetached',predicate=lambda item:item==frame,timeout=5000):
+      frame.locator('#close').click()
+      page.wait_for_function("document.querySelector('output').dataset.closed==='yes'")
+    check('close removes PDF frame',frame.is_detached() and len(page.frames)==1 and page.locator('#panel iframe').count()==0)
     ctx.close()
     if evidence:(folder/'result.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(report,indent=2))

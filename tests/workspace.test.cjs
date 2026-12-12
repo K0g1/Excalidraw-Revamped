@@ -516,3 +516,61 @@ test('board read retry is bounded and rechecks access, file identity, size and s
     assert.equal((await diskScene(root,p)).elements[0].id,'original');
   }
 }));
+
+const cropRecord=(change={})=>({
+  id:'rev-crop-'+crypto.randomUUID(),fileId:'rev-file-'+crypto.randomUUID(),imageHash:'a'.repeat(64),
+  pdfHash:'b'.repeat(64),pdf:'Notes/Ref.PDF',page:7,box:{x0:.23,x1:.77,y0:.32,y1:.81},rotation:3,zoom:1.5,...change,
+});
+const sourceFor=(m,path,c)=>m.getCropSource(path,c.id,c.fileId,c.imageHash);
+test('crop links remain private, workspace-scoped and bound to an exact original board, element, file and PNG',()=>run(async({m,db,root,temp,opts})=>{
+  await m.createFolder('Notes');const board=(await m.createFile('Notes/Study',scene('private'))).path;
+  const disk=await fs.readFile(P.join(root,board)),source=cropRecord({token:'discard',bytes:'discard',url:'discard'});
+  await m.setCropSource(board,source);
+  assert.deepEqual(await fs.readFile(P.join(root,board)),disk,'source metadata must never mutate the scene');
+  const [stored]=await db.prefix('meta',['crop-source-v1',m.activeId]);
+  assert.ok(!JSON.stringify(stored).includes('discard'));
+  const reloaded=await Manager.open(db),live=await sourceFor(reloaded,board,source);
+  assert.equal(live.pdf,source.pdf);assert.equal(live.page,7);assert.equal(live.rotation,3);
+  assert.deepEqual(Object.keys(live).sort(),['box','page','pdf','pdfHash','rotation','zoom']);
+  await assert.rejects(m.setCropSource(board,source),code('EXISTS'));
+  for(const change of [{id:'other'},{id:cropRecord().id},{fileId:cropRecord().fileId},{imageHash:'c'.repeat(64)}])
+    assert.equal(await sourceFor(m,board,{...source,...change}),null);
+  assert.equal(await sourceFor(m,(await m.duplicate(board)).path,source),null);
+  const other=P.join(temp,'Elsewhere');await fs.mkdir(other);await m.attach(new Disk(other,opts));
+  assert.equal(await sourceFor(m,board,source),null);
+  await m.setCropSource(board,{...source,pdf:'Different.pdf'});
+  assert.equal((await sourceFor(m,board,source)).pdf,'Different.pdf');
+  assert.equal((await sourceFor(reloaded,board,source)).pdf,source.pdf);
+  opts.permission='denied';
+  await assert.rejects(sourceFor(reloaded,board,source),code('PERMISSION'));
+}));
+test('crop map follows internal board, PDF and ancestor renames, board moves, and non-clobbering restores only',()=>run(async({m,root,db})=>{
+  for(const name of ['Notes','Elsewhere'])await m.createFolder(name);
+  const board=(await m.createFile('Notes/Study',scene('old'))).path,c=cropRecord();
+  await fs.writeFile(P.join(root,c.pdf),'%PDF-1.4\n');
+  await m.setCropSource(board,c);
+  await m.renameEntry('Notes','Course');
+  assert.equal((await sourceFor(m,'Course/Study.excalidraw',c)).pdf,'Course/Ref.PDF');
+  assert.equal(await sourceFor(m,board,c),null);
+  const renamed=await m.renameEntry('Course/Study.excalidraw','Summary');
+  const moved=await m.move(renamed.path,'Elsewhere');
+  await assert.rejects(m.renameEntry('Course/Ref.PDF','../Bad'),code('INVALID_PATH'));
+  assert.equal((await sourceFor(m,moved.path,c)).pdf,'Course/Ref.PDF');
+  const removed=await m.remove('Elsewhere');
+  await m.createFolder('Elsewhere');await m.createFile(moved.path,scene('new'));
+  assert.equal(await sourceFor(m,moved.path,c),null);
+  await m.renameEntry('Course/Ref.PDF','Week 1.2');
+  const restored=await m.restore(removed.token),resumed=await Manager.open(db);
+  assert.equal(restored.path,'Elsewhere (restored)');
+  assert.equal((await sourceFor(resumed,restored.path+'/Summary.excalidraw',c)).pdf,'Course/Week 1.2.PDF');
+  assert.equal(await sourceFor(resumed,moved.path,c),null);
+  assert.equal((await m.read(moved.path)).scene.elements[0].id,'new');
+}));
+test('malformed crop metadata cannot name an external, hidden, non-PDF or out-of-range source',()=>run(async({m,db})=>{
+  for(const invalid of [{pdf:'../a.pdf'},{pdf:'https://invalid.test/a.pdf'},{pdf:'Hidden/.private.pdf'},{pdf:'other.txt'},
+      {page:-1},{page:1.2},{page:100001},{rotation:4},{zoom:0},{zoom:Infinity},{box:{x0:0,y0:0,x1:1.2,y1:1}},
+      {box:{x0:0,y0:0,x1:1,y1:NaN}},{id:'unnamed'},{fileId:'file'},{imageHash:'fake'},{pdfHash:'fake'}]){
+    await assert.rejects(m.setCropSource('Local.excalidraw',cropRecord(invalid)),e=>['INVALID_PATH','INVALID_FILE'].includes(e.code));
+  }
+  assert.equal((await db.prefix('meta',['crop-source-v1',m.activeId])).length,0);
+}));

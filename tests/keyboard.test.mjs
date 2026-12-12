@@ -338,3 +338,33 @@ test('frame deletion releases grouped and locked contents, without deleting thei
     assert.deepEqual(f.data.get('link').endBinding,line.endBinding);
   }
 });
+
+test('PDF page commands yield to native pan, IME, non-canvas focus and legacy bindings on both platforms',async()=>{
+  const app=[{id:'app.pdfNext',defaultBinding:'Alt+PageDown',label:'Next PDF page'},
+    {id:'app.pdfPrevious',defaultBinding:'Alt+PageUp',label:'Previous PDF page'}];
+  for(const mac of [false,true]){
+    const f=fixture([],[],{mac,app}),target={closest:s=>s==='.excalidraw'};
+    let viewer=false;
+    f.K.init({canStepPdf:()=>viewer});
+    const chord={target,altKey:true};
+    assert.ok(!f.press('PageDown',chord).stopped);
+    await f.frame();
+    assert.ok(!f.press('PageDown',chord).stopped);viewer=true;
+    for(const event of [{isTrusted:false},{isComposing:true},{keyCode:229},{target:{}},
+      {getModifierState:()=>true},{composedPath:()=>[{matches:()=>true}]}])
+      assert.ok(!f.press('PageDown',{...chord,...event}).stopped);
+    assert.ok(!f.press('PageDown',{target}).stopped);
+    assert.ok(!f.press('PageUp',{target,shiftKey:true}).stopped);
+    assert.equal(f.press('PageDown',chord).stopped,true);
+    assert.equal(f.press('PageUp',chord).stopped,true);
+    assert.equal(f.K.bind('app.pdfNext','PageUp').ok,false);
+    assert.equal(f.K.bind('app.pdfNext','Alt+Shift+9').ok,true);
+    assert.equal(f.press('Ç',{...chord,code:'Digit9',shiftKey:true}).stopped,true);
+    await f.K.flush();assert.deepEqual(f.appLog,['app.pdfNext','app.pdfPrevious','app.pdfNext']);
+    assert.equal(f.log.length,0);
+    const legacy=fixture([],[],{mac,app,database:{'exr.keyboard.v1':{overrides:{'focus.first':'Alt+PageUp'}}}});
+    await legacy.frame();
+    assert.equal(legacy.K.commands().find(r=>r.id==='app.pdfPrevious').binding,'');
+    assert.equal(legacy.K.commands().find(r=>r.id==='focus.first').binding,'Alt+PageUp');
+  }
+});

@@ -47,6 +47,8 @@ The dashed outline is keyboard focus. Marks are a separate, ordered selection. I
 | Fit shape to text | `Alt + Shift + E` |
 | Organize mind map | `Alt + Shift + O` |
 | Optimize connections | `Alt + Shift + K` |
+| Paste outline as mind map | `Alt + Shift + V` |
+| Insert shape into arrow | `Alt + Shift + I` |
 | Open or cycle the shape/connector type switcher | `Tab` |
 | Open Mermaid diagram insertion | `Ctrl + Alt + Shift + T` |
 | Convert selected ink to a shape | `Ctrl + Alt + Shift + O` |
@@ -177,6 +179,9 @@ The library manager can rename or remove a saved component without deleting copi
 | Toggle file explorer | `Ctrl + B` |
 | Toggle split view | Unassigned |
 | Focus other pane | `Alt + Shift + P` |
+| Next PDF page | `Alt + Page Down` |
+| Previous PDF page | `Alt + Page Up` |
+| Jump to PDF source | Unassigned |
 | Refresh files | Unassigned |
 | Review save status | Unassigned |
 | Export drawing as PNG, SVG or PDF | Unassigned |
@@ -184,6 +189,8 @@ The library manager can rename or remove a saved component without deleting copi
 **In the file tree:** Up/Down, Home/End and Page Up/Page Down navigate. Right Arrow expands a folder or moves into it; Left Arrow collapses it or moves to its parent. `Enter` opens the current board or toggles a folder. Space toggles selection; Shift plus a navigation key extends a range, and `Ctrl + A` selects the listed items. Use the Menu key or `Shift + F10` for file and tab context menus. `Delete` or `Backspace` opens the move-to-Trash confirmation in the file tree.
 
 **Tabs and split:** With focus on the tab strip, Left/Right Arrow cycles tab focus. With focus on the sidebar or split divider, Left/Right Arrow resizes it, Shift takes a larger step, and Home/End jump to the limits. From the canvas, `Alt + Shift + P` focuses the other pane when a split is open.
+
+**[PDFs](PDF-SEARCH.md):** With the canvas focused, hold `Alt` while pressing Page Up or Page Down to turn slides. In the PDF reading area, Page Up and Page Down turn slides on their own. Use `Ctrl + F` inside the PDF to find text, then `Enter` or `Shift + Enter` to move between matches. Select an original crop and use **[Jump to PDF source](CROP-SOURCE.md)** from the toolbar or command palette.
 
 ## Native Excalidraw shortcuts
 
