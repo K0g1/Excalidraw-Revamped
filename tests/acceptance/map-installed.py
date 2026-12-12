@@ -380,10 +380,47 @@ def main():
     except Exception as e:
         report.metadata['error']=str(e).split('Call log:')[0][:900];report.blocked(cases,'Missing prerequisite or earlier test failed; not measured');print(report.metadata['error'],file=sys.stderr);return 1
     report.flush();return 0
+def candidate_selection(h,d,folder,name,key):
+    # Tab selection and matching native IDs can precede the end of a
+    # restore. The native API can set selection even while the editor is
+    # inert, but a real keyboard user cannot focus it then.
+    pg,ax=d.pg,d.ax
+    proof=d.r.runtime.setdefault('upgradeInput',{}).setdefault(name,{})
+    def ready(phase):
+        bar=ax.find('Open whiteboards','tablist',1)
+        busy=any(p.get('name')=='busy' and p['value'].get('value') for p in bar.get('properties',[]))
+        selected=None
+        if phase!='beforeOpen':
+            tab=ax.find(name,'tab',1)
+            selected=any(p.get('name')=='selected' and p['value'].get('value') is True for p in tab.get('properties',[]))
+        status=pg.evaluate("""()=>{const el=document.querySelector('.excalidraw');
+            return {focused:document.hasFocus(),canvas:!!el&&el===document.activeElement,
+                    inert:!el||!!el.closest('[inert]')};}""")
+        status.update(busy=busy,selectedTab=selected)
+        if phase=='beforeKey':
+            status['exactSelection']=active_ids(pg,h)=={key}
+        proof[phase]=status
+        return (status['focused'] and not busy and not status['inert'] and selected is not False
+                and (phase!='beforeKey' or (status['canvas'] and status['exactSelection'])))
+    try:
+        h.eventually(lambda:ready('beforeOpen'),12)
+        h.opened(pg,ax,folder,name)
+        h.eventually(lambda:ready('afterOpen'),12)
+        h.select_native(pg,[key])
+        assert ready('beforeKey')
+    except Exception as e:
+        raise AssertionError(('Upgrade keyboard target not ready',name,proof)) from e
+    finally:
+        d.r.flush()
+
 def upgrade(h,d,args,root,ext,folder):
     pg,ax=d.pg,d.ax;ctx=pg.context;state={}
     def group_hotkey(name):
-        h.opened(pg,ax,folder,name);h.select_native(pg,['shape']);before=h.native_elements(pg);orig=get(before)
+        if name=='Group next':
+            candidate_selection(h,d,folder,name,'shape')
+        else:
+            h.opened(pg,ax,folder,name);h.select_native(pg,['shape'])
+        before=h.native_elements(pg);orig=get(before)
         pg.keyboard.press('Alt+Shift+U')
         after=h.eventually(lambda:(rows if get(rows:=h.native_elements(pg))['shape']['width']>orig['shape']['width'] else None),12);rebuilt=get(after)
         moved=[k for k in orig if any(abs(orig[k][dim]-rebuilt[k][dim])>.02 for dim in ('x','y','width','height'))]
@@ -450,7 +487,7 @@ def upgrade(h,d,args,root,ext,folder):
                         if proc.returncode==0:approved[0]=True;break
                 return False
             h.eventually(permitted,40);pg.bring_to_front()
-        h.opened(pg,ax,folder,'Alpha');k='shape-only-example';h.select_native(pg,[k])
+        k='shape-only-example';candidate_selection(h,d,folder,'Alpha',k)
         base=get(h.native_elements(pg));test_doc=folder/'Alpha.excalidraw';pg.keyboard.press('Alt+Shift+U')
         after=h.eventually(lambda:(b if b[k]['width']>base[k]['width'] else None) if (b:=get(h.native_elements(pg))) else None,12)
         assert eq(after[k+'-label']['fontSize'],base[k+'-label']['fontSize']),'old grow remap incorrectly resized text'
