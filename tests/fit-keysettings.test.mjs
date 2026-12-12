@@ -81,6 +81,7 @@ test('a slow first read cannot let a new default steal a legacy key or erase sav
   const f=await setup({saved,readGate});
   assert.notEqual(f.key().stopped,true);await f.K.flush();
   assert.equal(await f.K.run('fitText'),false);assert.match(f.notices.at(-1),/shortcuts are loading/);
+  assert.equal(f.K.configure({autoFitAfterEdit:true}).ok,false);
   assert.equal(f.K.configure({fitAspectRatio:1.6}).ok,false);assert.equal(f.K.bind('fitText','F6').ok,false);assert.equal(f.K.reset('fitText').ok,false);
   assert.equal(f.log.length,0);assert.deepEqual(f.writes,[]);assert.deepEqual(f.db[STORE],saved);
   ready();await tick();assert.equal(f.entry('fitText').binding,'');assert.equal(f.K.prefs().step,19);
@@ -101,6 +102,22 @@ test('fit preferences round-trip; invalid input preserves other prefs and never 
   const newf=await setup({saved:f.db[STORE]});await newf.K.run('fitText');
   assert.deepEqual(newf.log[0].c.settings,{paddingEm:2,maxWidthEm:64,aspectRatio:4});
   assert.equal(newf.K.prefs().coarseStep,17);assert.equal(newf.entry('grow').binding,'F7');
+});
+
+test('fit timing is opt-in, preserves v0.6 live preferences, and resets to manual',async()=>{
+  for (const autoFitTyping of [true,false]){
+    const saved={overrides:{fitText:'F6'},settings:{autoFitTyping,fitPaddingEm:.75}};
+    const f=await setup({saved});
+    assert.equal(f.K.prefs().autoFitAfterEdit,false);assert.equal(f.K.prefs().autoFitTyping,autoFitTyping);
+    assert.deepEqual(f.writes,[]);
+    assert.equal(f.K.configure({autoFitAfterEdit:'true'}).ok,false);
+    assert.equal(f.K.configure({autoFitAfterEdit:true,autoFitTyping:false}).ok,true);
+    await f.K.flush();assert.equal(f.writes.length,1);assert.deepEqual(f.log,[]);
+    const again=await setup({saved:f.db[STORE]});
+    assert.equal(again.K.prefs().autoFitAfterEdit,true);assert.equal(again.K.prefs().autoFitTyping,false);
+    assert.equal(again.entry('fitText').binding,'F6');assert.equal(again.K.prefs().fitPaddingEm,.75);
+    again.K.reset();assert.equal(again.K.prefs().autoFitAfterEdit,false);assert.equal(again.K.prefs().autoFitTyping,false);
+  }
 });
 
 test('editable and read-only contexts, empty selection, IME, and synthetic input never make changes',async()=>{

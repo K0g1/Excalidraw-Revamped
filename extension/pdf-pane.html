@@ -20,8 +20,9 @@
   <button id="rotate" title="Rotate page clockwise" aria-label="Rotate page clockwise" disabled>↻</button>
  </nav>
 </header>
-<main id="scroller" aria-label="PDF page viewer" tabindex="0" aria-describedby="instructions">
- <div id="surface" hidden><canvas id="pageBitmap" role="img" aria-label="PDF page"></canvas>
+<main id="scroller" aria-label="Continuous PDF viewer" tabindex="0" aria-describedby="instructions">
+ <span id="pageInfo" class="sr" aria-live="polite" aria-atomic="true"></span>
+ <div id="strip" hidden>
  <div id="selection" role="group" aria-label="Selected area" hidden>
   <button id="cropBody" draggable="true" title="Drag to the whiteboard. Arrow keys move the selection; Enter adds it." aria-label="Crop: drag to the whiteboard, or press Enter to add"></button>
   <button class="corner nw" data-corner="nw" aria-label="Resize upper-left corner"></button><button class="corner ne" data-corner="ne" aria-label="Resize upper-right corner"></button>
@@ -33,7 +34,7 @@
  <div id="crews"><button id="select" disabled>Set crop</button><button id="insert" disabled>Add to canvas</button><button id="clear" disabled>Clear</button>
  <button id="focusBoard" title="Focus the whiteboard (Alt+Shift+P)" aria-label="Focus the whiteboard">Canvas ↗</button>
  <details><summary aria-label="How to select and place a PDF crop" title="Selection controls">?</summary>
- <p id="instructions">Drag on the page to select an area. Drag its corners to resize, then drag inside it onto your whiteboard. To use the keyboard, choose Set crop, then use the arrow keys to move the box. Tab to a corner and use the arrow keys to resize it. Shift moves faster. Enter inserts the crop; Escape clears it. Use the wheel or scrollbars to scroll, or hold Space and drag to pan.</p>
+ <p id="instructions">Scroll through the PDF, or use Page Up and Page Down to jump between pages. Hold Space and drag to pan. Drag on any page to select an area. The crop stops at the page edge. Drag its corners to resize, then drag inside it onto your whiteboard. With a keyboard, choose Set crop and use the arrows to move it. Tab to a corner and use the arrows to resize. Hold Shift for bigger steps. Enter inserts the crop. Escape clears it.</p>
  </details></div><div id="status" role="status" aria-live="polite"></div>
 </footer>
 <script type="module" src="pdf-pane.mjs"></script>

@@ -46,3 +46,77 @@ export function cropRaster(w,h,r){
   return {scale:s,width,height,left:w*s*r.x0,top:h*s*r.y0,
     logicalWidth:Math.max(1,dw*4/3),logicalHeight:Math.max(1,dh*4/3)};
 }
+
+// Page numbers are 1-based. Unseen pages use the first page's aspect ratio.
+// A Fenwick tree stores the exceptions: no PDF fetch, DOM node or linear walk
+// for each skipped page when jumping to the end of a long document.
+export const pageGap=12;
+export class PageStrip {
+  constructor(count,w,h){
+    finitePage(w,h);
+    if(!Number.isSafeInteger(count)||count<1||count>100000)throw Error('Unsupported PDF page count.');
+    this.count=count;this.first={w,h};this.sizes=new Map();this.delta=new Float64Array(count+1);
+  }
+  configure(width,height,zoom,rotation){
+    this.width=Math.max(1,width);this.zoom=zoom;this.swap=rotation%2!==0;
+    // Even a stack of unusually thin strips needs a usable hit area and a
+    // bounded number of placeholders. Never distort a page to fill the row.
+    this.minRow=Math.max(pageGap+1,Math.ceil(height/12));
+    this.delta.fill(0);this.defaultSize=this.scaled(this.first);
+    for(const [n,unit] of this.sizes)this.add(n,this.scaled(unit).row-this.defaultSize.row);
+  }
+  scaled(unit){
+    const w=this.swap?unit.h:unit.w,h=this.swap?unit.w:unit.h;
+    const cssScale=scaleWithin(w,h,this.zoom===null?this.width/w:this.zoom*4/3,limits.maxLayout,limits.maxLayout**2);
+    if(!Number.isFinite(cssScale))throw Error('Unsupported PDF page dimensions.');
+    const width=Math.max(1,w*cssScale),height=Math.max(1,h*cssScale);
+    return {w,h,cssScale,width,height,row:Math.max(this.minRow,height+pageGap)};
+  }
+  size(n){return this.sizes.has(n)?this.scaled(this.sizes.get(n)):this.defaultSize;}
+  add(n,d){for(let i=n;i<=this.count;i+=i&-i)this.delta[i]+=d;}
+  measure(n,w,h){
+    finitePage(w,h);
+    if(!Number.isInteger(n)||n<1||n>this.count)throw Error('Invalid page number.');
+    if(this.sizes.has(n)||(w===this.first.w&&h===this.first.h))return false;
+    const unit={w,h},size=this.scaled(unit);
+    this.sizes.set(n,unit);this.add(n,size.row-this.defaultSize.row);return true;
+  }
+  top(n){
+    let y=(n-1)*this.defaultSize.row;
+    for(let i=n-1;i>0;i-=i&-i)y+=this.delta[i];
+    return y;
+  }
+  get height(){return this.top(this.count)+this.size(this.count).height;}
+  at(y){
+    let left=1,right=this.count;
+    while(left<right){
+      const mid=Math.ceil((left+right)/2);
+      if(this.top(mid)<=y)left=mid;else right=mid-1;
+    }
+    return left;
+  }
+  window(y,view){
+    const first=this.at(y),last=this.at(y+view);
+    return {first,last,from:Math.max(1,first-1),to:Math.min(this.count,last+1)};
+  }
+}
+
+// Blink clamps very tall CSS boxes. Compress only the scrollbar's range, not
+// the page positions in the viewport. Adjacent wheel deltas remain 1:1.
+export function scrollRange(height,view){
+  const physical=Math.min(height,16_000_000);
+  const end=h=>Math.max(0,Math.round(h+2*pageGap)-view);
+  const max=end(height),track=end(physical);
+  // Do not shrink the ends of the track. On the penultimate page, a small
+  // wheel movement should not hit the hard stop and skip the remaining pages.
+  const pad=Math.min(65536,track/4);
+  function map(y,a,b){
+    if(a===b||y<=pad)return y;
+    if(y>=a-pad)return b-(a-y);
+    return pad+(y-pad)*(b-2*pad)/(a-2*pad);
+  }
+  return {physical,max,track,
+    toTrack:y=>map(y,max,track),
+    fromTrack:(y,last,origin)=>max===track?y:
+      y===0||y===track||Math.abs(y-last)>Math.max(4096,view*2)?map(y,track,max):clamp(y+origin,0,max)};
+}

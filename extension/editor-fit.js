@@ -312,20 +312,23 @@
       const distance=Math.max(0,newBoundary+len-oldBoundary);
       u=distance*ux;v=distance*uy;
     }
-    return [cx+u*c-v*s,cy+u*s+v*c];
+    const [nx,ny]=center(next);
+    return [nx+u*c-v*s,ny+u*s+v*c];
   }
   function groupLocked(e,byId,lockedGroups) {
     let f=e,trail=new Set();
+    const locked=id=>lockedGroups && Object.hasOwn(lockedGroups,id) && lockedGroups[id];
     while(f){
-      if(f.locked || trail.has(f.id) || f.groupIds?.some(id=>lockedGroups && Object.hasOwn(lockedGroups,id) && lockedGroups[id]))return true;
+      if(f.locked || locked(f.id) || trail.has(f.id) || f.groupIds?.some(locked))return true;
+      if(!f.frameId)return false;
       trail.add(f.id);
-      f=f.frameId?byId.get(f.frameId):null;
+      f=byId.get(f.frameId);
     }
-    return false;
+    return true; // missing or deleted frame
   }
   // The optional strategy is an internal function from this renderer, never command data.
   // Fit requires safe connected geometry. Proportional Scale treats connector updates as best effort.
-  function plan(elements, ids, rawOpts, measurer, lockedGroups, strategy=null) {
+  function plan(elements, ids, rawOpts, measurer, lockedGroups, strategy=null, editStart=null) {
     const opts=settings(rawOpts),byId=new Map(),labels=new Map(),arrows=new Map();
     function append(map,id,x){if(!id)return;let a=map.get(id);if(!a){a=[];map.set(id,a);}a.push(x);}
     for(const e of elements){
@@ -373,7 +376,12 @@
         charBudget-=source.length;
       }
       try{
-        const layouted=strategy?strategy(shape,label,measurer,roundedInkFits):layout(shape,label,opts,measurer(label,source));
+        // Ignore temporary native height growth when centering a submitted
+        // label. A move, rotation or width change invalidates the old anchor.
+        const grew=editStart && editStart.height>0 && editStart.height<shape.height &&
+          ["id","type","x","y","width","angle"].every(k=>editStart[k]===shape[k]);
+        const anchor=grew?{...shape,height:editStart.height}:shape;
+        const layouted=strategy?strategy(shape,label,measurer,roundedInkFits):layout(anchor,label,opts,measurer(label,source));
         const cs=changed(shape,layouted.shape),ct=!!label&&changed(label,layouted.text);
         if(!cs&&!ct){result.unchanged++;continue;}
         if(cs){

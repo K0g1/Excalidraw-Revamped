@@ -16,6 +16,9 @@ with sync_playwright() as w:
     pg.evaluate('('+ui.FIXTURE+')()')
     pg.evaluate('''async()=>{const ws=await RevWorkspace.open(),list=ws.list.bind(ws);ws.list=async p=>[...await list(p),{name:"Paper.pdf",path:"Paper.pdf",kind:"file",fileType:"pdf"}];
       ws.readPdf=async()=>new ArrayBuffer(4);globalThis.RevPdfPane={mount:async()=>({open:async()=>{},close(){},cancelPointerDrag(){}})};}''')
+    pg.evaluate("""()=>{const command=RevEditor.command;window.fitPrefs={};
+        RevEditor.command=async(id,c)=>{if(c.type!=='typingFitPrefs')return command(id,c);fitPrefs[id]=c;return true;};
+        RevEditor.secondaryConfig=async c=>{fitPrefs.config=c.typingFit;};}""")
     for name in ('keyboard.js','ui-theme.js','app.js'):pg.evaluate((a.extension/name).read_text())
     pg.add_style_tag(content=(a.extension/'styles.css').read_text())
     def button(label):
@@ -44,12 +47,29 @@ with sync_playwright() as w:
     drag(item('Data 1'),430);check('right','Data 1','Data 0')
     drag(item('Data 0','tab'),430,cancel=True);check('right','Data 1','Data 0')
     drag(item('Data 0','tab'),430);check('left','Data 1','Data 0')
+    def pref(key):return pg.evaluate_handle("k=>testShell().querySelector('#exr-pref-'+k)",key).as_element()
+    button('Settings').click()
+    manual,after,live=[pref(key) for key in ('manualFit','autoFitAfterEdit','autoFitTyping')]
+    assert manual.is_checked() and not after.is_checked() and not live.is_checked()
+    assert after.evaluate("e=>e.labels[0].textContent")=="Fit shapes after editing their labels"
+    for key,enabled,final in [('ArrowDown',True,True),('ArrowDown',True,False),('ArrowUp',True,True)]:
+        pg.evaluate("testShell().querySelector('[role=radiogroup] :checked').focus()")
+        pg.keyboard.press(key)
+        assert after.is_checked()==final and live.is_checked()!=final and not manual.is_checked()
+        pref_state=pg.evaluate('fitPrefs')
+        for pane in ('primary','secondary','config'):
+            assert pref_state[pane]['enabled']==enabled and pref_state[pane]['afterEdit']==final,(pane,pref_state)
+    pg.screenshot(path=str(a.out/'label-fit-settings.png'))
+    button('Done').click();button('Settings').click()
+    assert pref('autoFitAfterEdit').is_checked()
+    pref('manualFit').click()
+    assert all(not value['enabled'] for value in pg.evaluate('fitPrefs').values())
+    button('Done').click()
     # The PDF must replace the side hit, retaining the opposite board. The
     # production viewer is exercised separately by the real OOPIF crop test.
     drag(item('Paper.pdf'),965)
     st=state();assert not st['split'] and st['primary']=='Data 0.excalidraw' and st['side']=='right' and st['other'][0]>=st['root'][1]-1,st
     button('Settings').click()
-    def pref(key):return pg.evaluate_handle("k=>testShell().querySelector('#exr-pref-'+k)",key).as_element()
     expected={'useHoldDelay':True,'autoFitTyping':False,'branchInheritFill':True,'branchInheritSize':True,'followNewShapes':False}
     for key,old in expected.items():
         f=pref(key);assert f.is_checked()==old;f.click();assert pg.evaluate('k=>RevKeyboard.prefs()[k]',key)!=old

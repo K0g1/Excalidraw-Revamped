@@ -6,7 +6,7 @@
   const KEY = 'exr.keyboard.v1', COMPONENTS = 'exr.components.v1', ITEM = 'exr.component.v2:';
   const dirs = {up:[0,-1],right:[1,0],down:[0,1],left:[-1,0]};
   const names = {up:'Up',right:'Right',down:'Down',left:'Left'};
-  const defaults = Object.freeze({step:1,coarseStep:5,fineStep:0.25,resizeStep:20,fitPaddingEm:0.55,fitMaxWidthEm:24,fitAspectRatio:1.8,speed:260,acceleration:700,holdDelay:155,useHoldDelay:true,branchInheritFill:true,branchInheritSize:true,autoFitTyping:false,followNewShapes:false,animationMs:140,animations:true,coarseModifier:'Shift',fineModifier:'Mod+Alt+Shift'});
+  const defaults = Object.freeze({step:1,coarseStep:5,fineStep:0.25,resizeStep:20,fitPaddingEm:0.55,fitMaxWidthEm:24,fitAspectRatio:1.8,speed:260,acceleration:700,holdDelay:155,useHoldDelay:true,branchInheritFill:true,branchInheritSize:true,autoFitTyping:false,autoFitAfterEdit:false,followNewShapes:false,animationMs:140,animations:true,coarseModifier:'Shift',fineModifier:'Mod+Alt+Shift'});
   const limits = {step:[0.1,200],coarseStep:[0.1,1000],fineStep:[0.01,100],resizeStep:[1,500],fitPaddingEm:[0.25,2],fitMaxWidthEm:[8,64],fitAspectRatio:[1,4],speed:[5,5000],acceleration:[0,10000],holdDelay:[50,1000],animationMs:[0,1000]};
   const fitFieldNames={fitPaddingEm:'Label padding (em)',fitMaxWidthEm:'Maximum line width (em)',fitAspectRatio:'Preferred width / height'};
   const fitNumber=v=>typeof v==='number'||(typeof v==='string'&&v.trim()!=='')?Number(v):NaN;
@@ -173,7 +173,7 @@
       if(!Number.isFinite(v)||v<lo||v>hi)throw Error((fitFieldNames[key]||key)+' must be between '+lo+' and '+hi+'.');
       return v;
     }
-    if(['animations','autoFitTyping','branchInheritFill','branchInheritSize','useHoldDelay','followNewShapes'].includes(key)){
+    if(['animations','autoFitTyping','autoFitAfterEdit','branchInheritFill','branchInheritSize','useHoldDelay','followNewShapes'].includes(key)){
       if(typeof value!=='boolean')throw Error('Choose on or off for '+key+'.');
       return value;
     }
@@ -217,7 +217,7 @@
     else delete overrides[id];}
     else{overrides={};settings={...defaults};}reindex();persist();signal();return {ok:true};}
   function configure(patch){try{
-    if(profileState!=='ready'&&Object.keys(patch||{}).some(k=>Object.hasOwn(fitFieldNames,k)||['autoFitTyping','branchInheritFill','branchInheritSize','followNewShapes','useHoldDelay'].includes(k)))throw Error(profileNotice());
+    if(profileState!=='ready'&&Object.keys(patch||{}).some(k=>Object.hasOwn(fitFieldNames,k)||['autoFitTyping','autoFitAfterEdit','branchInheritFill','branchInheritSize','followNewShapes','useHoldDelay'].includes(k)))throw Error(profileNotice());
     const next=applySettings(patch,true);
     if(patch.coarseModifier||patch.fineModifier){for(const mod of [next.coarseModifier,next.fineModifier])for(const dir of Object.keys(dirs)){
       const candidate=norm(mod+'+Arrow'+names[dir]),other=records.find(r=>r.binding===candidate&&!r.id.startsWith('coarse.')&&!r.id.startsWith('fine.'));

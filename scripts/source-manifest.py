@@ -190,8 +190,16 @@ tests/v06-split-browser.py
 tests/ui_browser.py
 tests/ui-motion-browser.py
 '''.split()
-# Add only individually reviewed source or purpose-made, anonymized documentation images.
+# Add only individually reviewed source or purpose-made, anonymized documentation media.
 OPTIONAL='''
+docs/media/add-branch.gif
+docs/media/add-branch.png
+docs/media/night-sky-dark.png
+docs/media/night-sky-light.png
+docs/media/night-sky.excalidraw
+docs/media/pdf-crop.gif
+docs/media/pdf-workspace.png
+docs/media/two-boards.png
 docs/media/workspace-light.png
 docs/media/workspace-dark.png
 docs/media/installed-split.png
@@ -230,9 +238,9 @@ for name in sorted(MANDATORY+OPTIONAL):
         continue
     if p.is_symlink() or any((root/x).is_symlink() for x in p.relative_to(root).parents if x!=Path('.')):sys.exit(f'Symlink in allowlisted source: {name}')
     data=p.read_bytes()
-    if p.suffix not in {'.png','.woff2'}:
-        data.decode('utf-8')
-        if any(re.search(k,data) for k in patterns):sys.exit(f'Possible credential or private machine reference: {name}')
-    rows.append({'path':name,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'git_blob':hashlib.sha1(b'blob '+str(len(data)).encode('ascii')+b'\0'+data).hexdigest(),'encoding':'base64' if p.suffix in {'.png','.woff2'} else 'utf-8'})
+    binary=p.suffix in {'.png','.woff2','.gif'}
+    if not binary:data.decode('utf-8')
+    if any(re.search(k,data) for k in patterns):sys.exit(f'Possible credential or private machine reference: {name}')
+    rows.append({'path':name,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'git_blob':hashlib.sha1(b'blob '+str(len(data)).encode('ascii')+b'\0'+data).hexdigest(),'encoding':'base64' if binary else 'utf-8'})
 if missing and not args.partial:sys.exit('Missing mandatory source files: '+', '.join(missing))
 print(json.dumps({'files':rows,'missing':missing,'total_bytes':sum(r['bytes'] for r in rows)},indent=2))

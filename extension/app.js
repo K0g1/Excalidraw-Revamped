@@ -365,6 +365,16 @@
     } catch {}
   };
   const mapButtons = new Map();
+  // Keep v0.6's saved live-fit choice, even if a malformed profile has both flags set.
+  const fitTiming = prefs => prefs.autoFitTyping === true ? "autoFitTyping"
+    : prefs.autoFitAfterEdit === true ? "autoFitAfterEdit" : "manualFit";
+  function typingFitPrefs(prefs) {
+    const timing = fitTiming(prefs);
+    return {
+      enabled: timing !== "manualFit", afterEdit: timing === "autoFitAfterEdit",
+      settings: {paddingEm:prefs.fitPaddingEm, maxWidthEm:prefs.fitMaxWidthEm, aspectRatio:prefs.fitAspectRatio},
+    };
+  }
   function settingsChanged() {
     const bindings = new Map(K?.commands?.().map(c => [c.id, c.binding]));
     for (const [id, {button, description}] of mapButtons) {
@@ -377,7 +387,7 @@
     host.toggleAttribute("data-no-motion", prefs.animations === false || ms === 0);
     host.style.setProperty("--ease", ms + "ms");
     if(panel.open&&clean())for(const p of panel.split?["primary","secondary"]:["primary"]){
-      void E.command(p,{type:"typingFitPrefs",enabled:prefs.autoFitTyping===true,settings:{paddingEm:prefs.fitPaddingEm,maxWidthEm:prefs.fitMaxWidthEm,aspectRatio:prefs.fitAspectRatio}}).catch(()=>{});
+      void E.command(p,{type:"typingFitPrefs",...typingFitPrefs(prefs)}).catch(()=>{});
     }
   }
   // This is a profile preference, not part of a workspace or Excalidraw file.
@@ -403,7 +413,7 @@
   function secondaryCfg() {
     const prefs=K.prefs();
     return {
-      typingFit:{enabled:prefs.autoFitTyping===true,settings:{paddingEm:prefs.fitPaddingEm,maxWidthEm:prefs.fitMaxWidthEm,aspectRatio:prefs.fitAspectRatio}},
+      typingFit:typingFitPrefs(prefs),
       theme: host.dataset.theme === "dark" ? "dark" : "light",
       appCommands: appDefs.map(([id, label, defaultBinding]) => ({
         id,
@@ -3851,10 +3861,10 @@
         const updates = node("div", "field");
         updates.append(node("span", "", "Extension version"), btn("Extension updates", openUpdates, { icon:"down" }));
         body.append(updates);
-        const row = (name, control) => {
+        const row = (name, control, parent = body) => {
           const l = node("label", "field");
           l.append(node("span", "grow", name), control);
-          body.append(l);
+          parent.append(l);
         };
         const toggle=(key,label,onChange)=>{
           const input=node("input");input.type="checkbox";input.checked=current[key];input.id="exr-pref-"+key;
@@ -3909,8 +3919,29 @@
         const fitHeading = node("h3", "section", "Fit shape to text");
         const fitHelp = node("p", "muted", "1 em equals the label’s font size. Increase padding for more space around the text, or increase the preferred width / height for wider shapes.");
         fitHelp.id = "exr-fit-help";
-        body.append(fitHeading, fitHelp);
-        toggle("autoFitTyping","Fit shapes while editing their labels");
+        fitHeading.id = "exr-fit-heading";
+        const timing = node("div");
+        timing.setAttribute("role", "radiogroup");
+        timing.setAttribute("aria-labelledby", fitHeading.id);
+        for (const [key, label] of [
+          ["manualFit", "Fit shapes manually"],
+          ["autoFitAfterEdit", "Fit shapes after editing their labels"],
+          ["autoFitTyping", "Fit shapes while editing their labels"],
+        ]) {
+          const input = node("input");
+          input.type = "radio";
+          input.name = "exr-fit-timing";
+          input.id = "exr-pref-" + key;
+          input.checked = key === fitTiming(current);
+          input.addEventListener("change", event => {
+            if (!event.isTrusted || !input.checked) return;
+            const result = K.configure({autoFitTyping:key === "autoFitTyping", autoFitAfterEdit:key === "autoFitAfterEdit"});
+            feedback.textContent = result.ok ? "" : result.error;
+            if (!result.ok) timing.querySelector("#exr-pref-" + fitTiming(K.prefs())).checked = true;
+          });
+          row(label, input, timing);
+        }
+        body.append(fitHeading, timing, fitHelp);
         for (const [key, label, min, max, step] of [
           ["fitPaddingEm", "Label padding (em)", 0.25, 2, 0.05],
           ["fitMaxWidthEm", "Maximum line width (em)", 8, 64, 1],

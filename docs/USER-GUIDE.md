@@ -85,9 +85,15 @@ Click the first shape, then Shift-click each additional shape in the order you w
 
 ### Fit a shape to its text
 
-Finish editing the label, then select its shape on the canvas. Press **Alt+Shift+E** on Windows/Linux or **Option+Shift+E** on Mac. You can also choose **Fit shape to text** from the command palette. The command changes the container, not the type size. By default it runs only when you invoke it. To fit a label as you type and when you finish editing, enable **Fit shapes while editing their labels** in Settings. Opening an old board still does not reformat it. The first run can pause briefly to load the label’s actual font. If it still isn’t available, the shape stays unchanged rather than being fitted to a substitute font. To change the keys, search **Fit shape to text** in **Customize shortcuts**.
+In **Workspace settings → Fit shape to text**, the v0.6.0 ZIP offers manual and live fitting. The development build adds a third option.
 
-In **Settings → Fit shape to text**, the three controls affect the next fit:
+- **Fit shapes manually** is the default. Finish editing, select the shape and press **Alt+Shift+E** on Windows/Linux or **Option+Shift+E** on Mac.
+- **Fit shapes after editing their labels** (development build only) waits until you finish a changed label. Press **Esc**, use **Ctrl+Enter** (**Command+Return** on Mac), or click the canvas. Reopening a label without changing it or clearing the text skips the fit. Excalidraw can still expand a small box to show new lines as you type.
+- **Fit shapes while editing their labels** adjusts the shape as you type. If you already had this turned on, it stays on after the update.
+
+Opening a board or changing a setting leaves existing shapes alone. You can still run **Fit shape to text** from the command palette in any mode, or remap it in **Customize shortcuts**. If the label’s font is still loading, wait and run the command again.
+
+These settings apply to the next fit:
 
 | Setting | What to try |
 | :--- | :--- |

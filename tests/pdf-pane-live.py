@@ -1,5 +1,5 @@
 """Synthetic-only PDF viewer test. REV_CHROMIUM may point to full Chrome for Testing.
-Uses a disposable profile and generated two-page PDF. In component mode only
+Uses a disposable profile and generated PDFs. In component mode only
 extension runtime sender verification is fixture-backed (unit tests cover the worker check).
 All browser traffic is fulfilled locally or aborted; no user files are read.
 """
@@ -26,6 +26,29 @@ def fixture(lock=None):
       c.setFillColorRGB(*col);c.rect(x,y,160,120,fill=1,stroke=0)
     c.linkURL('https://pdf-external.invalid/never-opened',(0,20,100,60),relative=0)
     c.showPage();c.setPageRotation(90);c.setFillColorRGB(.3,.2,.6);c.rect(0,0,320,240,fill=1,stroke=0);c.showPage();c.save();return b.getvalue()
+def strips(count,mode='mixed'):
+    # Small synthetic streams shared across the document. Nothing is fetched.
+    pages=[f'{i+5} 0 R' for i in range(1,count+1)]
+    objects=[b'<< /Type /Catalog /Pages 2 0 R >>',
+             f"<< /Type /Pages /Kids [{' '.join(pages)}] /Count {count} >>".encode()]
+    for color in ('1 0 0','0 1 0','0 0 1'):
+        stream=f'{color} rg 0 0 2000 20000 re f\n'.encode()
+        objects.append(f'<< /Length {len(stream)} >>\nstream\n'.encode()+stream+b'endstream')
+    for n in range(1,count+1):
+        w,h=[(300,390),(480,200),(330,600)][(n-1)%3]
+        turn=90 if n%4==0 else 0
+        if mode=='tall': w,h,turn=200,16000,0
+        elif mode=='thin': w,h,turn=1500,2,0
+        elif n==128:w,h=20000000,240  # invalid for the viewer, not its neighbours
+        objects.append(f'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Rotate {turn} /Resources << >> /Contents {(n-1)%3+3} 0 R >>'.encode())
+    data=bytearray(b'%PDF-1.4\n%Synthetic scroll test\n');offsets=[]
+    for i,obj in enumerate(objects,1):
+        offsets.append(len(data));data+=f'{i} 0 obj\n'.encode()+obj+b'\nendobj\n'
+    start=len(data);data+=f'xref\n0 {len(objects)+1}\n0000000000 65535 f \n'.encode()
+    for pos in offsets:data+=f'{pos:010d} 00000 n \n'.encode()
+    data+=f'trailer\n<< /Size {len(objects)+1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n'.encode()
+    return base64.b64encode(data).decode()
+
 raw=base64.b64encode(fixture()).decode()
 read_only=base64.b64encode(fixture(StandardEncryption('',ownerPassword='fixture-owner',canCopy=False))).decode()
 locked=base64.b64encode(fixture(StandardEncryption('fixture-user',ownerPassword='fixture-owner'))).decode()
@@ -42,13 +65,19 @@ document.getElementById('open').onclick=async()=>{
  drop.addEventListener('drop',async e=>{out.dataset.dropped=Array.from(e.dataTransfer.types).join('|');if(RevPdfPane.isDrag(e)){e.preventDefault();try{const x=await c.takeDrop(e);if(x)await paint(x);}catch(x){failed(x);}}});
  document.getElementById('rename').onclick=async()=>{try{await c.rename('Course reference.pdf');}catch(e){failed(e);}};
  const open=async(name,data)=>c.open({name,bytes:Uint8Array.from(atob(data),c=>c.charCodeAt(0))});
- for(const [id,name,data] of [['restricted','Copy-restricted.pdf','RESTRICTEDDATA'],['protected','Locked.pdf','LOCKEDDATA'],['replace','Replacement.pdf',DATA]]){
-   document.getElementById(id).onclick=async()=>{try{const r=await open(name,data);out.dataset.lastOpen=id+':'+r.canCrop;}catch(e){out.dataset.lastError=String(e.message||e);}};
+ const samples=TESTSAMPLES;
+ document.getElementById('race').onclick=async()=>{
+    const pair=await Promise.allSettled([open('Superseded.pdf','RESTRICTEDDATA'),open('Winner.pdf',DATA)]);
+    out.dataset.lastOpen='winner:'+pair[1].value?.canCrop;};
+ for(const [id,name,data] of [...Object.entries(samples).map(([id,data])=>[id,id+'.pdf',data]),['restricted','Copy-restricted.pdf','RESTRICTEDDATA'],['protected','Locked.pdf','LOCKEDDATA'],['replace','Replacement.pdf',DATA]]){
+   document.getElementById(id).onclick=async()=>{try{const r=await open(name,data);out.dataset.lastOpen=id+':'+r.canCrop;}catch(e){out.dataset.lastError=String(e.message||e);out.dataset.failed=id;}};
  }
  await open('Synthetic color quadrants.pdf',DATA);out.dataset.ready='yes';
  }catch(e){failed(e);}};
-})()""".replace('RAWDATA',raw).replace('RESTRICTEDDATA',read_only).replace('LOCKEDDATA',locked)
-html="""<!doctype html><meta charset=utf-8><style>body{margin:0;display:flex;width:100vw;height:100vh;font:16px system-ui}#left{width:50%;display:flex;flex-direction:column}#board{flex:1;background:#f1f4fc;padding:30px}#panel{width:50%;height:100%}</style><section id=left><button id=open>Open synthetic PDF</button><div id=board tabindex=0>Drop test whiteboard</div><section><button id=rename>Rename reference</button><button id=restricted>Copy-restricted PDF</button><button id=protected>Password-locked PDF</button><button id=replace>Replace reference</button></section><output></output></section><article id=panel></article>"""
+})()""".replace('RAWDATA',raw).replace('RESTRICTEDDATA',read_only).replace('LOCKEDDATA',locked).replace('TESTSAMPLES',json.dumps({
+    'mixed':strips(257),'thin':strips(109,'thin'),'tall':strips(2101,'tall'),
+    'broken':base64.b64encode(b'%PDF-1.4\nno page tree or objects\n%%EOF').decode()}))
+html="""<!doctype html><meta charset=utf-8><style>body{margin:0;display:flex;width:100vw;height:100vh;font:16px system-ui}#left{width:50%;display:flex;flex-direction:column}#board{flex:1;background:#f1f4fc;padding:30px}#panel{width:50%;height:100%}</style><section id=left><button id=open>Open synthetic PDF</button><div id=board tabindex=0>Drop test whiteboard</div><section><button id=rename>Rename reference</button><button id=restricted>Copy-restricted PDF</button><button id=protected>Password-locked PDF</button><button id=replace>Replace reference</button><button id=mixed>Mixed</button><button id=thin>Thin</button><button id=tall>Tall</button><button id=race>Race</button><button id=broken>Invalid</button></section><output></output></section><article id=panel></article>"""
 def main():
   binary=os.getenv('REV_CHROMIUM','/tmp/chromium')
   args=os.getenv('REV_CHROME_ARGS','').split()
@@ -123,7 +152,7 @@ def main():
     rot=Image.open(io.BytesIO(base64.b64decode(json.loads(info()['value'])['bytes']))).convert('RGB')
     check('rotated crop matches rotated source',abs(rot.width-im.height)<=1 and abs(rot.height-im.width)<=1 and rot.getpixel((2,2))==(0,255,0) and rot.getpixel((rot.width-3,2))==(255,0,0))
     frame.locator('#next').click();frame.locator('#surface:not([aria-busy])').wait_for(timeout=10000)
-    check('only current page rasterized; next page has no prior box',frame.locator('canvas').count()==1 and not sel.is_visible() and frame.locator('#page').input_value()=='2')
+    check('adjacent pages stay rendered; next page has no prior box',frame.locator('canvas').count()==2 and not sel.is_visible() and frame.locator('#page').input_value()=='2' and frame.locator('#pageBitmap').get_attribute('aria-label')=='Page 2 of 2')
     frame.locator('#prev').click();frame.locator('#surface:not([aria-busy])').wait_for(timeout=10000)
     check('selection returns with original page',sel.is_visible());frame.locator('#fit').click();frame.locator('#surface:not([aria-busy])').wait_for(timeout=10000)
     frame.locator('#cropBody').focus();page.keyboard.press('ArrowRight');page.keyboard.press('Alt+Shift+p')
@@ -157,6 +186,105 @@ def main():
     check('locked PDF fails closed without credential prompts','password-protected' in info()['lastError'] and frame.locator('#surface').is_hidden())
     page.locator('#replace').click();page.wait_for_function("document.querySelector('output').dataset.lastOpen==='replace:true'")
     check('switch document clears previous crop and state',not sel.is_visible() and frame.locator('#page').input_value()=='1')
+    def expect_page(n):
+      frame.wait_for_function('''n=>{const c=document.querySelector('#pageBitmap');
+        return c?.parentNode.dataset.page===String(n)&&!c.parentNode.hasAttribute('aria-busy')&&
+          document.querySelector('#page').value===String(n)}''',arg=n,timeout=10000)
+    def jump(n):
+      frame.locator('#page').fill(str(n));page.keyboard.press('Enter');expect_page(n)
+    def new_fixture(name):
+      page.locator('#'+name).click()
+      page.wait_for_function("n=>document.querySelector('output').dataset.lastOpen===n+':true'",arg=name)
+      expect_page(1)
+    def resources():
+      return frame.evaluate('''()=>{const cs=[...document.querySelectorAll('canvas')];
+        return {pages:document.querySelectorAll('.pdfPage').length,bitmaps:cs.length,
+          pixels:cs.reduce((a,c)=>a+c.width*c.height,0),max:Math.max(...cs.map(c=>Math.max(c.width,c.height)))}}''')
+    def sample():
+      return frame.locator('#pageBitmap').evaluate("c=>[...c.getContext('2d').getImageData(0,0,1,1).data].slice(0,3)")
+    def top_offset():
+      return frame.evaluate("""()=>{const b=document.querySelector('#surface').getBoundingClientRect();
+        return (document.querySelector('#scroller').getBoundingClientRect().top+12-b.top)/b.height}""")
+
+    new_fixture('mixed')
+    frame.locator('[data-page="2"] canvas').wait_for()
+    page.mouse.move(740,310);page.mouse.wheel(0,550);expect_page(2)
+    bounds=frame.locator('#surface').bounding_box()
+    check('wheel updates page, mixed dimensions and colour',abs(bounds['width']/bounds['height']-2.4)<.01 and sample()==[0,255,0])
+    if evidence:page.locator('#panel').screenshot(path=str(folder/'mixed-size-scroll.png'))
+    # Begin on a different visible page than the toolbar shows. Pull the crop
+    # past its bottom edge. Only that page, with no gap or neighbour, may export.
+    red=frame.locator('[data-page="1"]').bounding_box()
+    a=(red['x']+80,red['y']+red['height']-45)
+    drag(a,(a[0]+105,a[1]+120))
+    sel_rect=sel.bounding_box()
+    check('gesture pins the clicked page and clips at its edge',frame.locator('#page').input_value()=='1' and abs(sel_rect['y']+sel_rect['height']-red['y']-red['height'])<2)
+    frame.locator('#insert').click();page.wait_for_function("document.querySelector('output').dataset.count==='6'")
+    red_image=Image.open(io.BytesIO(base64.b64decode(json.loads(info()['value'])['bytes']))).convert('RGB')
+    check('no pixels from adjacent page reach canvas',red_image.getpixel((5,red_image.height-3))==(255,0,0))
+    previous=frame.locator('#pageBitmap').element_handle()
+    jump(257)
+    check('jump evicts canvas and frees backing store',previous.evaluate('c=>!c.isConnected&&c.width===1&&c.height===1') and resources()['pages']<=6)
+    previous.dispose()
+    jump(1);check('return from eviction restores right page and crop',sel.is_visible() and sample()==[255,0,0])
+    frame.locator('#scroller').focus();page.keyboard.press('PageDown');expect_page(2)
+    page.keyboard.press('PageUp');expect_page(1)
+    check('Page Up and Page Down follow document pages',sel.is_visible())
+    frame.locator('#page').fill('117')
+    page.mouse.move(760,300);page.mouse.wheel(0,555)
+    frame.locator('#surface[data-page="2"]').wait_for()
+    check('scroll keeps an unfinished page-number edit',frame.locator('#page').input_value()=='117')
+    page.keyboard.press('Enter');expect_page(117)
+    page.mouse.move(780,330);page.mouse.wheel(0,158)
+    frame.wait_for_function('''()=>document.querySelector('#surface').getBoundingClientRect().top<0''')
+    position=top_offset();frame.locator('#plus').click();expect_page(117)
+    check('zoom preserves the reading position',abs(top_offset()-position)<.01)
+    frame.locator('#fit').click();expect_page(117)
+    page.set_viewport_size({'width':960,'height':650})
+    frame.wait_for_function('''()=>document.querySelector('#pageBitmap')?.clientWidth<470''')
+    check('split resize reflows around the current page',frame.locator('#page').input_value()=='117' and abs(top_offset()-position)<.01)
+    page.set_viewport_size({'width':1100,'height':650})
+    frame.wait_for_function('''()=>document.querySelector('#pageBitmap')?.clientWidth>480''')
+    frame.locator('#page').fill('128');page.keyboard.press('Enter')
+    frame.locator('#surface[data-error]').wait_for()
+    check('malformed dimensions disable cropping just on the failed page',frame.locator('#select').is_disabled() and frame.locator('#pageBitmap').count()==0)
+    frame.locator('#next').click();expect_page(129)
+    check('can continue past failed page',sample()==[0,0,255] and frame.locator('#select').is_enabled())
+    # Queue changes faster than a render can complete. Verify final state only.
+    frame.evaluate('''()=>{for(let i=0;i<20;i++){
+      const el=document.querySelector('#page');el.value=10+i*7;el.dispatchEvent(new Event('change'));
+      document.querySelector(i%2?'#fit':'#plus').click();
+      document.querySelector('#rotate').click();
+    }}''')
+    expect_page(143)
+    check('rapid zoom, rotation and navigation discard stale bitmaps',sample()==[0,255,0] and frame.locator('#pageBitmap').count()==1 and resources()['pages']<=6)
+    new_fixture('thin');jump(55)
+    frame.wait_for_function("()=>!document.querySelector('.pdfPage[aria-busy]')")
+    thin=resources()
+    check('thin sheets keep the live window bounded',10<=thin['bitmaps']<=15 and thin['pixels']<=20000000 and thin['max']<=3072)
+    new_fixture('tall')
+    jump(2101);check('deep jump beyond the browser CSS height limit',sample()==[255,0,0] and frame.locator('#next').is_disabled() and resources()['pages']<=4)
+    jump(1075);before=top_offset()
+    page.mouse.move(740,310);page.mouse.wheel(0,187)
+    frame.wait_for_function("()=>document.querySelector('#surface').getBoundingClientRect().top<0")
+    check('large-document wheel motion is pixel accurate',abs((top_offset()-before)*16384-187)<2)
+    frame.locator('#scroller').focus();page.keyboard.press('End');expect_page(2101)
+    page.keyboard.press('Home');expect_page(1)
+    check('Home and End reach the whole long document',resources()['pages']<=4)
+    jump(2100)
+    page.keyboard.down('Space')
+    try:drag((810,475),(810,195))
+    finally:page.keyboard.up('Space')
+    frame.wait_for_function("()=>document.querySelector('#surface').getBoundingClientRect().top<0")
+    check('Space drag pans within the penultimate page rather than selecting a crop',abs(top_offset()*16384-280)<2 and not sel.is_visible() and frame.locator('#page').input_value()=='2100')
+    page.locator('#race').click()
+    page.wait_for_function("document.querySelector('output').dataset.lastOpen==='winner:true'")
+    expect_page(1)
+    check('superseded open cannot leak permission state or stale pages',frame.locator('#count').inner_text()=='/ 2' and frame.locator('#select').is_enabled() and not sel.is_visible())
+    page.locator('#broken').click()
+    page.wait_for_function("document.querySelector('output').dataset.failed==='broken'")
+    check('invalid document removes every previous bitmap',frame.locator('canvas').count()==0 and frame.locator('#select').is_disabled() and frame.locator('#placeholder').is_visible())
+    check('no browser errors or external requests after stress tests',not errors and not blocked or print(errors,blocked,file=sys.stderr))
     frame.locator('#close').click();page.wait_for_function("document.querySelector('output').dataset.closed==='yes'");check('close removes PDF frame',len(page.frames)==1)
     ctx.close()
     if evidence:(folder/'result.json').write_text(json.dumps(report,indent=2)+'\n')

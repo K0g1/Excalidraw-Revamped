@@ -9,14 +9,16 @@ WebAssembly, PDF scripting sandbox or QuickJS. See the bundled Apache 2.0
 license and constituent third-party notices. The files are unmodified upstream.
 Upstream: https://github.com/mozilla/pdf.js/releases/tag/v6.5.438
 
-Only the named page is drawn; rasterization is bounded. The page and worker do
+The viewer draws visible pages plus one neighbour on each side. It runs at
+most two page renders at a time and releases offscreen bitmaps as you scroll.
+A crop renders separately from one original page. The page and worker do
 not open remote document URLs. Drawings, web annotations, links, actions,
 forms, attachments and embedded multimedia are not interactive. On-screen
 content and normal printable vector/bitmap marks become pixels only.
 
 ## Developer verification
-- `node --test tests/pdf-pane.test.mjs` checks crop geometry and service-worker
-  sender/token binding.
+- `node --test tests/pdf-pane.test.mjs` checks mixed-size layout, long-document
+  scrolling, crop geometry and service-worker sender/token binding.
 - `REV_CHROMIUM=/path/to/chrome python3 tests/pdf-pane-live.py` runs a real
   unpacked MV3 test in a disposable profile with synthetic PDFs and a local
   whiteboard receiver. Install Python Playwright, Pillow, and ReportLab first.

@@ -88,6 +88,7 @@ test("unsafe or ambiguous selection skips without modifying any member of that p
  for(const [reason,mk] of [
  ["locked",x=>{x[0].locked=true;}],["locked",x=>{x[1].locked=true;}],
  ["locked",x=>{x[0].frameId="f";x.push(plain("f","frame",{locked:true}));}],
+ ["locked",x=>{x[1].frameId="missing";}],
  ["emptyText",x=>{x[1].originalText=" \n ";}],["unsupportedShape",x=>{x[0].type="stickynote";}],
  ["unsupportedShape",x=>{x[0].type="ellipse";x[0].arc={start:1,sweep:1};}],
  ["noBoundText",x=>{x[1].containerId=null;x[0].boundElements=[];}],
@@ -101,7 +102,8 @@ test("unsafe or ambiguous selection skips without modifying any member of that p
  ]){
   const arr=pair();mk(arr);const r=p(arr);assert.equal(r.patches.size,0,reason);assert.equal(r.result.reasons[reason],1,reason);
  }
- const group=pair("map","rectangle",{box:{groupIds:["protected"]}});assert.equal(plan(group,["shape"],{},metrics,{protected:true}).result.reasons.locked,1);
+ const group=pair("map","rectangle",{box:{groupIds:["protected"]}});
+ for(const id of ["protected","shape","label"])assert.equal(plan(group,["shape"],{},metrics,{[id]:true}).result.reasons.locked,1);
 });
 test("browser measurer uses selected font, guards unknown / loading faces, and caches canvas measurements",()=>{
  const ctx={font:"",textRendering:"",calls:0,measureText(v){this.calls++;return {width:v.length*8};}},doc={createElement(){return {getContext:()=>ctx};},fonts:{check:()=>true}};
@@ -119,6 +121,47 @@ test("adapter applies one native immediate transaction, keeps deleted/sibling en
  assert.equal(els[2],original[2]);assert.equal(els[3],original[3]);assert.equal(els[0].version,original[0].version+1);
  assert.equal(ed.command(req).unchanged,1);assert.equal(ed.command({...req,ids:[]}).changed,0);assert.equal(history.length,1);
  ui.viewModeEnabled=true;assert.throws(()=>ed.command(req),/read-only/);ui.viewModeEnabled=false;ui.editingTextElement=els[1];assert.throws(()=>ed.command(req),/Finish editing/);assert.equal(history.length,1);
+});
+
+test("fit on submit only arms on trusted changes and drops stale, cancelled, locked or unrelated edits",()=>{
+ globalThis.cancelAnimationFrame??=clearTimeout;
+ function edit(){
+  const listeners={},history=[],ui={selectedElementIds:{other:true}};
+  const scene=[...pair("Start"),plain("other","rectangle")];
+  ui.editingTextElement=scene[1];
+  const doc={createElement:()=>({getContext:()=>({font:"",measureText:s=>({width:widthFor(20)(s)})})})};
+  const root={ownerDocument:doc,querySelector:()=>null,addEventListener(k,fn){listeners[k]=fn;},removeEventListener(k){delete listeners[k];}};
+  const api={getAppState:()=>ui,getSceneElements:()=>scene,getFiles:()=>({}),addFiles(){},updateScene:d=>history.push(d),
+    onChange(){return ()=>{};},onStateChange(k,fn){listeners[k]=fn;return ()=>{delete listeners[k];};}};
+  const ed=RevEditorCore.adapter(api,root,()=>{});
+  const prefs={type:"typingFitPrefs",enabled:true,afterEdit:true,settings:{paddingEm:1}};
+  ed.command(prefs);
+  const input=(text,props={})=>{
+    listeners.input({isTrusted:true,target:{matches:()=>true,value:text},...props});
+    scene[1]={...scene[1],originalText:text,text};
+    assert.equal(history.length,0,"must not update while typing");
+  };
+  const finish=()=>{ui.editingTextElement=null;listeners.editingTextElement(null);};
+  return {ed,scene,ui,history,input,finish,prefs};
+ }
+ const ok=edit();ok.input("New");ok.ed.command(ok.prefs);ok.finish();ok.finish();
+ assert.equal(ok.history.length,1);assert.equal(ok.history[0].captureUpdate,"EVENTUALLY");assert.equal(ok.history[0].appState,undefined);
+ assert.equal(ok.history[0].elements[2],ok.scene[2]);assert.equal(ok.history[0].elements[1].originalText,"New");
+ assert.deepEqual(ok.ui.selectedElementIds,{other:true});ok.ed.close();
+ for(const change of [
+   f=>f.input("Start"),f=>f.input(" "),f=>f.input("x".repeat(8193)),
+   f=>{f.scene[1].originalText="Start";}, // native cancel restores the old text
+   f=>{f.scene[1].containerId="other";},f=>{f.scene[0].isDeleted=true;},
+   f=>{f.scene[0].locked=true;},f=>{f.scene[1].locked=true;},f=>{f.ui.lockedMultiSelections={shape:true};},
+   f=>{f.ui.viewModeEnabled=true;},f=>{f.ui.collaborators=new Map([["a",{}]]);},
+   f=>{f.ed.command({...f.prefs,enabled:false});},f=>{f.scene[0].boundElements=[];},
+   f=>{f.scene[0].boundElements=[null];},f=>{f.scene[0].boundElements={};}
+ ]){
+  const h=edit();h.input("New");change(h);h.finish();assert.equal(h.history.length,0,String(change));h.ed.close();
+ }
+ for(const props of [{isTrusted:false},{isComposing:true}]){
+   const h=edit();h.input("Edited",props);h.finish();assert.equal(h.history.length,0);h.ed.close();
+ }
 });
 
 test("rounded rectangle clearance includes ink that overhangs the advance and the quarter-circle border",()=>{

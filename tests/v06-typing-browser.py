@@ -33,26 +33,42 @@ def run(extension,qa_path,out,binary):
         def index():return q.F.index(q.native_elements(frame))
         def geom(e):return [round(e[k],3) for k in ('x','y','width','height')]
         def setprefs(enabled):command({'type':'typingFitPrefs','enabled':enabled,'settings':{}})
+        def afterprefs(settings=None):
+            # A freshly opened split receives its first preferences through config.
+            pg.evaluate("c=>ask('config',{typingFit:c})",{'enabled':True,'afterEdit':True,'settings':settings or {}})
+        def edit(shape):
+            q.select_native(frame,[shape]);pg.evaluate("ask('focus')");pg.keyboard.press('Enter')
+            area=frame.locator('textarea.excalidraw-wysiwyg');area.wait_for(timeout=4500)
+            return area
         rows=[]
         for shape in ('short','ellipse','diamond'):
-            for enabled in (False,True):
+            for timing in ('manual','live','after'):
+                enabled=timing!='manual'
                 sc=q.F.drawing()
                 sc['elements']=[e for e in sc['elements'] if e['id'] in [shape,shape+'-label']]
                 box=next(e for e in sc['elements'] if e['id']==shape)
                 box['boundElements']=[b for b in box['boundElements'] if b['type']=='text']
-                load(sc);setprefs(enabled);before=index()
-                q.select_native(frame,[shape]);pg.evaluate("ask('focus')");pg.keyboard.press('Enter')
-                area=frame.locator('textarea.excalidraw-wysiwyg');area.wait_for(timeout=4500)
+                load(sc)
+                if timing=='after':afterprefs()
+                else:setprefs(enabled)
+                before=index();area=edit(shape)
                 area.press('Control+a');area.press_sequentially('A new label',delay=25);pg.wait_for_timeout(110)
                 assert area.input_value()=='A new label'
                 during=index()
-                assert (geom(during[shape])!=geom(before[shape]))==enabled,(shape,enabled,geom(during[shape]),geom(before[shape]))
+                assert (geom(during[shape])!=geom(before[shape]))==(timing=='live'),(shape,timing,geom(during[shape]),geom(before[shape]))
                 area.press('End');area.press('Shift+Enter');pg.keyboard.insert_text('楽しい 🍎')
                 area.press('End');area.press('Backspace');pg.keyboard.insert_text('wow')
                 text=area.input_value();pg.wait_for_timeout(120)
                 assert text.endswith('wow') and '楽しい' in text,text
-                area.press('Control+Enter');pg.wait_for_timeout(160);after=index()
+                if timing=='after':
+                    assert geom(index()[shape])==geom(before[shape])
+                    if shape=='short':pg.screenshot(path=str(out/'label-before-submit.png'))
+                area.press('Escape' if timing=='after' and shape=='ellipse' else 'Control+Enter')
+                area.wait_for(state='detached',timeout=3000);pg.wait_for_timeout(160);after=index()
+                assert (geom(after[shape])!=geom(before[shape]))==enabled,(shape,timing)
                 assert after[shape+'-label']['originalText']==text
+                assert pg.evaluate("async id=>(await ask('view')).selectedElementIds[id]",shape)
+                if timing=='after' and shape=='short':pg.screenshot(path=str(out/'label-after-submit.png'))
                 if enabled:
                     frozen=geom(after[shape]);q.select_native(frame,[shape])
                     result=command({'type':'fitText','ids':[shape],'settings':{}})
@@ -61,7 +77,66 @@ def run(extension,qa_path,out,binary):
                 assert geom(undo[shape])==geom(before[shape]) and undo[shape+'-label']['originalText']==before[shape+'-label']['originalText'],(shape,'undo',geom(undo[shape]),geom(before[shape]),undo[shape+'-label']['originalText'])
                 pg.keyboard.press('Control+Shift+z');pg.wait_for_timeout(120);redo=index()
                 assert geom(redo[shape])==geom(after[shape]) and redo[shape+'-label']['originalText']==text,(shape,'redo',geom(redo[shape]),geom(after[shape]))
-                rows.append({'shape':shape,'enabled':enabled,'before':geom(before[shape]),'during':geom(during[shape]),'after':geom(after[shape]),'undoRedo':True})
+                rows.append({'shape':shape,'enabled':enabled,'timing':timing,'before':geom(before[shape]),'during':geom(during[shape]),'after':geom(after[shape]),'undoRedo':True})
+        # No resize merely from reopening a label, undoing all input inside
+        # the editor, deleting it, editing free text, or locking a connector.
+        for action in ('reopen','undo-input','empty','unbound','locked-wire','click-away','new','tabs','indent','native-growth'):
+            sc=q.F.drawing()
+            sc['elements']=[e for e in sc['elements'] if e['id'] in ('short','short-label','large','large-label','wire','unbound','locked','locked-label')]
+            if action=='new':
+                sc['elements']=[e for e in sc['elements'] if e['id']!='short-label']
+                sc['elements'][0]['boundElements']=[{'type':'arrow','id':'wire'}]
+            next(e for e in sc['elements'] if e['id']=='wire')['locked']=action=='locked-wire'
+            if action=='native-growth':
+                items=q.F.index(sc['elements'])
+                items['short'].update(width=58,height=34,y=190.5)
+                items['short-label'].update(width=42,height=17.5,x=58,y=198.75)
+                items['wire'].update(x=108,width=517,points=[[0,0],[517,0]])
+            load(sc);afterprefs({'paddingEm':1});before=index()
+            area=edit('unbound' if action=='unbound' else 'short')
+            if action!='reopen':
+                area.press('Control+a')
+                if action=='empty':area.press('Backspace')
+                elif action=='native-growth':pg.keyboard.insert_text('Project milestones and deliverables for the next quarter')
+                else:pg.keyboard.insert_text('A\tB' if action=='tabs' else 'Updated')
+                if action=='indent':area.press('Tab')
+                if action=='undo-input':
+                    area.press('Control+z');assert area.input_value()==before['short-label']['originalText']
+            pg.wait_for_timeout(80);editing=index()
+            if action=='native-growth':
+                # Native Excalidraw grows the box downward while typing.
+                assert editing['short']['height']>before['short']['height'] and editing['short']['width']==58
+            else:assert geom(editing['short'])==geom(before['short'])
+            submitted=area.input_value()
+            if action=='tabs':assert submitted=='A        B'
+            if action=='indent':assert submitted=='    Updated'
+            if action=='click-away':pg.mouse.click(900,630)
+            else:area.press('Control+Enter')
+            area.wait_for(state='detached',timeout=3000);pg.wait_for_timeout(130);after=index()
+            resized=action in ('click-away','new','tabs','indent','native-growth')
+            assert (geom(after['short'])!=geom(before['short']))==resized,action
+            for ident in ('locked','locked-label','large','large-label'):
+                assert after[ident]==before[ident],(action,ident)
+            if not resized:assert after['wire']==before['wire'],action
+            if action=='empty':assert 'short-label' not in after
+            if resized:
+                label=next(e for e in after.values() if e.get('containerId')=='short')
+                assert label['originalText']==submitted and {'id':label['id'],'type':'text'} in after['short']['boundElements']
+                # Ink overhang can add a little spacing to the requested 1 em.
+                assert after['short']['height']-label['height']>=2*label['fontSize']-.01
+                assert command({'type':'fitText','ids':['short'],'settings':{'paddingEm':1}})['changed']==0
+                assert after['wire']['startBinding']==before['wire']['startBinding'] and after['wire']['endBinding']==before['wire']['endBinding']
+                assert all(abs(a-b)<.01 for a,b in zip(q.F.center(before['short']),q.F.center(after['short']))),action
+                # Native growth can set its own connector gap before submission.
+                gap=lambda items:items['wire']['x']-items['short']['x']-items['short']['width']
+                assert abs(gap(after)-gap(editing))<.01,action
+                far=lambda items:[items['wire'][k]+items['wire']['points'][1][i] for i,k in enumerate(('x','y'))]
+                assert all(abs(a-b)<.01 for a,b in zip(far(after),far(editing))),action
+                pg.keyboard.press('Control+z');pg.wait_for_timeout(120);undo=index()
+                assert geom(undo['short'])==geom(before['short']) and set(undo)==set(before),action
+                pg.keyboard.press('Control+Shift+z');pg.wait_for_timeout(120);redo=index()
+                assert geom(redo['short'])==geom(after['short']) and set(redo)==set(after),action
+            rows.append({'action':action,'resized':resized,'bindings':True})
         # A/B/B/A native edit benchmark on a 2,002-element scene. Extra nodes
         # are offscreen to measure planner/typing overhead, not GPU throughput.
         from math import ceil

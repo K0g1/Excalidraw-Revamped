@@ -53,7 +53,10 @@ def rerender(f,selector):
     old=f.locator('#pageBitmap').element_handle()
     try:
         f.locator(selector).click()
-        old.wait_for_element_state('hidden',timeout=12000)
+        # A continuous viewer can keep both bitmaps mounted across navigation.
+        # Older packages replace their one canvas. In both cases a *different*
+        # bitmap must be ready on the active page before we inspect the crop.
+        f.wait_for_function("old=>{const c=document.getElementById('pageBitmap');return !!c&&c!==old}",arg=old,timeout=12000)
         f.locator('#surface:not([aria-busy])').wait_for(state='visible',timeout=12000)
     finally:old.dispose()
 def native_target(pg):

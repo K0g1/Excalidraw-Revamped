@@ -217,12 +217,24 @@
     let typingOpts=null,typingEdit=null,typingFrame=0;
     function forgetTyping(){if(typingFrame)clock.cancelAnimationFrame(typingFrame);typingFrame=0;typingEdit=null;}
     const readEditing=a=>a.editingTextElement||a.editingElement;
-    function applyTyping(final=false){
+    // A narrow box can grow downwards in the native editor before submission.
+    // Keep the starting geometry per textarea, never per reusable element ID.
+    const typingStarts=new WeakMap();
+    function rememberStart(ev){
+      if(!typingOpts?.afterEdit||!ev.isTrusted||!ev.target?.matches?.("textarea.excalidraw-wysiwyg")||typingStarts.has(ev.target))return;
+      const label=readEditing(api.getAppState());
+      if(!label?.containerId||label.type!=="text")return;
+      const box=api.getSceneElementsMapIncludingDeleted?.()?.get(label.containerId)||elementsNow().find(e=>e.id===label.containerId);
+      if(box)typingStarts.set(ev.target,{label:label.id,board:sequence,id:box.id,x:box.x,y:box.y,
+        width:box.width,height:box.height,angle:box.angle,type:box.type});
+    }
+    watch(root,"focusin",rememberStart,true);watch(root,"beforeinput",rememberStart,true);
+    function applyTyping(final=false,captureUpdate="EVENTUALLY"){
       const task=typingEdit,fit=globalThis.RevEditorFit;
       if(!task||!typingOpts||!fit||closed||suppress||!canEdit()||task.board!==sequence)return;
       const a=api.getAppState(),live=readEditing(a);
       if(a.viewModeEnabled||a.isCollaborating||a.collaborators?.size||a.isResizing||a.isRotating||a.openDialog||
-        root.closest?.('[inert]')||(live&&live.id!==task.label)||(!live&&!final))return;
+        root.closest?.('[inert]')||(live ? final||live.id!==task.label||live.containerId!==task.shape : !final))return;
       const old=elementsNow(),index=api.getSceneElementsMapIncludingDeleted?.();
       const get=id=>index?.get(id)||old.find(e=>e.id===id),label=get(task.label),box=get(task.shape);
       if(!label||!box||label.isDeleted||box.isDeleted||label.containerId!==box.id||
@@ -230,33 +242,60 @@
       // Native Excalidraw registers the reciprocal reference for a newly typed
       // label only on submission. Use it for planning, never add it to the file.
       const links=box.boundElements||[];
-      const needsRef=live&&!links.some(b=>b.type==="text");
+      if(!Array.isArray(links))return;
+      const needsRef=live&&!links.some(b=>b?.type==="text");
       const scene=needsRef?old.map(e=>e===box?{...box,boundElements:[...links,{id:label.id,type:"text"}]}:e):old;
       try{
-        const measure=fit.makeMeasurer(root.ownerDocument),plan=fit.plan(scene,[box.id],typingOpts,measure,a.lockedMultiSelections);
-        const waiting=measure.waitForFonts();
-        if(waiting&&!task.waiting){task.waiting=true;void waiting.then(()=>{if(typingEdit===task&&task.text===label.originalText)applyTyping(!readEditing(api.getAppState()));});}
-        // EVENTUALLY folds live changes into the user's normal text-edit undo.
-        if(plan.patches.size)api.updateScene({elements:old.map(e=>plan.patches.has(e.id)?bump(e,plan.patches.get(e.id)):e),captureUpdate:"EVENTUALLY"});
+        const measure=fit.makeMeasurer(root.ownerDocument);
+        const plan=fit.plan(scene,[box.id],typingOpts.settings,measure,a.lockedMultiSelections,null,task.start);
+        const waiting=!final&&measure.waitForFonts();
+        if(waiting&&!task.waiting){task.waiting=true;void waiting.then(()=>{if(typingEdit===task&&task.text===label.originalText)applyTyping();});}
+        if(plan.patches.size)api.updateScene({elements:old.map(e=>plan.patches.has(e.id)?bump(e,plan.patches.get(e.id)):e),captureUpdate});
       }catch{/* Incomplete labels, unsupported host geometry or cold fonts remain native. */}
     }
     function typingInput(ev){
       if(!typingOpts||!ev.isTrusted||ev.isComposing||!ev.target?.matches?.("textarea.excalidraw-wysiwyg"))return;
       const el=readEditing(api.getAppState());
       if(!el?.containerId||el.type!=="text")return;
-      const text=ev.target.value;
-      if(typeof text!=="string"||!text.trim()||text.length>8192){forgetTyping();return;}
-      typingEdit={label:el.id,shape:el.containerId,board:sequence,text};
-      if(!typingFrame)typingFrame=clock.requestAnimationFrame(()=>{typingFrame=0;applyTyping();});
+      const text=ev.target.value,original=typingEdit?.label===el.id?typingEdit.original:el.originalText;
+      if(typeof text!=="string"||!text.trim()||text.length>8192||typingOpts.afterEdit&&text===original){forgetTyping();return;}
+      const start=typingOpts.afterEdit&&typingStarts.get(ev.target);
+      typingEdit={label:el.id,shape:el.containerId,board:sequence,text,original,
+        start:start?.label===el.id&&start.board===sequence?start:null};
+      if(!typingOpts.afterEdit&&!typingFrame)typingFrame=clock.requestAnimationFrame(()=>{typingFrame=0;applyTyping();});
     }
-    watch(root,"input",typingInput,true);watch(root,"compositionend",typingInput,true);
-    const finishTyping=ev=>{
-      if(!ev.isTrusted||!typingEdit||ev.isComposing)return;
-      if(ev.type==="keydown"&&!(ev.key==="Escape"||ev.key==="Enter"&&(ev.ctrlKey||ev.metaKey)))return;
-      if(ev.type==="pointerdown"&&ev.target?.matches?.("textarea.excalidraw-wysiwyg"))return;
-      applyTyping();
-    };
-    watch(root.ownerDocument,"pointerdown",finishTyping,true);watch(root,"keydown",finishTyping,true);watch(root,"focusout",finishTyping,true);
+    // Read after native normalization (e.g. pasted tabs). Excalidraw indents
+    // with a synthetic input event, so observe the trusted indent key itself.
+    watch(root,"input",typingInput);watch(root,"compositionend",typingInput);
+    watch(root,"keydown",ev=>{
+      if(ev.defaultPrevented&&ev.keyCode!==229&&(ev.key==="Tab"||
+        (ev.ctrlKey||ev.metaKey)&&(ev.code==="BracketLeft"||ev.code==="BracketRight")))typingInput(ev);
+    });
+    // The editor closes the textarea and finishes its bindings before this
+    // notification, but hasn't captured the text edit in history yet. Fit in
+    // that same transaction, including click-away and newly created labels.
+    let observesText=false;
+    try{
+      const offText=api.onStateChange?.("editingTextElement",editing=>{
+        if(!typingEdit)return;
+        if(!editing){applyTyping(true);forgetTyping();}
+        else if(editing.id!==typingEdit.label)forgetTyping();
+      });
+      if(typeof offText==="function"){panOff.push(offText);observesText=true;}
+    }catch{/* Older hosts expose only onChange. */}
+    if(!observesText){
+      const finishTyping=ev=>{
+        if(!ev.isTrusted||!typingEdit||ev.isComposing||ev.keyCode===229||ev.defaultPrevented)return;
+        if(ev.type==="keydown"&&!(ev.key==="Escape"||ev.key==="Enter"&&(ev.ctrlKey||ev.metaKey)))return;
+        if(typingOpts.afterEdit){
+          // A pan or a visit to the properties panel can leave the editor open.
+          if(ev.type==="pointerdown" ? ev.button!==0||ev.target?.tagName!=="CANVAS"||!root.contains(ev.target)
+            : ev.type!=="keydown"||!ev.target?.matches?.("textarea.excalidraw-wysiwyg"))return;
+        }else if(ev.type==="pointerdown"&&ev.target?.matches?.("textarea.excalidraw-wysiwyg"))return;
+        applyTyping();
+      };
+      watch(root.ownerDocument,"pointerdown",finishTyping,true);watch(root,"keydown",finishTyping,true);watch(root,"focusout",finishTyping,true);
+    }
     function animateViewport(c){
       // A late request may not take over after a user gesture or file switch,
       // including two boards that happen to contain exactly the same element ID.
@@ -298,10 +337,10 @@
       picks.changed(appState);
       if(typingEdit&&!readEditing(appState)){
         const ended=typingEdit;
-        // Native submission may canonicalize label bounds or grow/shrink the
-        // container. A one-shot final pass never runs after another file/edit.
+        // Older hosts may submit without a key or pointer event. History has
+        // already captured the text, so a late resize needs its own undo entry.
         if(typingFrame)clock.cancelAnimationFrame(typingFrame);
-        typingFrame=clock.requestAnimationFrame(()=>{typingFrame=0;if(typingEdit!==ended)return;applyTyping(true);forgetTyping();});
+        typingFrame=clock.requestAnimationFrame(()=>{typingFrame=0;if(typingEdit!==ended)return;applyTyping(true,"IMMEDIATELY");forgetTyping();});
       }
       const s=stateSignature(appState), changed=elements!==lastEls||files!==lastFiles||s!==lastState;
       if(glide&&elements!==lastEls)glide.sceneIndexChanged=true;
@@ -577,7 +616,13 @@
       if(c.expectedSceneGeneration!==undefined&&c.expectedSceneGeneration!==sceneGeneration)
         fail("The drawing changed before the command finished.");
       if(c.type==="refreshViewportOrigin"){active();api.refresh?.();return true;}
-      if(c.type==="typingFitPrefs"){forgetTyping();typingOpts=c.enabled===true?(globalThis.RevEditorFit?.settings(c.settings)||null):null;return true;}
+      if(c.type==="typingFitPrefs"){
+        const settings=c.enabled===true&&globalThis.RevEditorFit?.settings(c.settings);
+        const next=settings?{afterEdit:c.afterEdit===true,settings}:null;
+        // Theme changes and unrelated shortcut writes resend the same prefs.
+        if(JSON.stringify(next)!==JSON.stringify(typingOpts)){forgetTyping();typingOpts=next;}
+        return true;
+      }
       if(c.type==="focusGeometry")return focusGeometry(c.id);
       if(c.type==="stopViewport"){
         if(c.cameraToken===cameraToken&&(!c.request||c.request===glide?.request))interruptGlide();

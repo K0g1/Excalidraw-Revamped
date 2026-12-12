@@ -22,15 +22,20 @@ for(const target of [window,document])for(const capture of [true,false])
   },capture);
 </script><script src="/editor-core.js"></script><script>window.EXCALIDRAW_ASSET_PATH=new URL("/editor-vendor/",location.href).href;</script>
 <script type="module">import "/editor-vendor/pane.js";const c=new MessageChannel();window.postMessage({kind:"excalidraw-revamped:secondary-v1"},location.origin,[c.port2]);</script></body></html>'''
-# Synthetic flat PDF: left zone is red, right zone is green, no attachments/fonts.
+# A short blue cover, a red/green diagram and a purple end sheet.
+# The viewer must scroll to the middle page and export only its pixels.
 def fixture_pdf():
-    stream=b'1 0 0 rg 0 0 180 450 re f 0 1 0 rg 180 0 180 450 re f\n'
-    objs=[b'<< /Type /Catalog /Pages 2 0 R >>',b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 450] /Resources << >> /Contents 4 0 R >>',b'<< /Length '+str(len(stream)).encode()+b' >>\nstream\n'+stream+b'endstream']
+    streams=[b'0 0 1 rg 0 0 360 180 re f\n',b'1 0 0 rg 0 0 180 450 re f 0 1 0 rg 180 0 180 450 re f\n',
+             b'1 0 1 rg 0 0 360 300 re f\n']
+    objs=[b'<< /Type /Catalog /Pages 2 0 R >>',b'<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R] /Count 3 >>']
+    for height,stream in zip((180,450,300),streams):
+        objs.append(f'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 {height}] /Resources << >> /Contents {len(objs)+2} 0 R >>'.encode())
+        objs.append(b'<< /Length '+str(len(stream)).encode()+b' >>\nstream\n'+stream+b'endstream')
     data=b'%PDF-1.4\n%Synthetic local QA\n';offsets=[0]
     for i,o in enumerate(objs,1):offsets.append(len(data));data+=f'{i} 0 obj\n'.encode()+o+b'\nendobj\n'
-    start=len(data);data+=b'xref\n0 5\n0000000000 65535 f \n'
+    start=len(data);data+=f'xref\n0 {len(offsets)}\n0000000000 65535 f \n'.encode()
     for o in offsets[1:]:data+=f'{o:010} 00000 n \n'.encode()
-    return data+f'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n'.encode()
+    return data+f'trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n'.encode()
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--browser',required=True);parser.add_argument('--baseline',type=pathlib.Path,default=ROOT)
     parser.add_argument('--extension',type=pathlib.Path,help='Test only the extracted package at this path');parser.add_argument('--pdf-drop-side',choices=['left','right']);parser.add_argument('--evidence',type=pathlib.Path);parser.add_argument('--site-isolation',action='store_true');args=parser.parse_args()
@@ -170,6 +175,17 @@ def main():
         assert pg.evaluate('!document.documentElement.outerHTML.includes("diagram.pdf")')
         observe('open PDF first in closed split without querying or replacing a board')
         row('sample');until(lambda:ev('!!qaShadow.querySelector(".tab[aria-current=true]")'))
+        if f.locator('#strip').count():  # Older packages only supported page buttons.
+            f.locator('[data-page="2"] canvas').wait_for()
+            cover=f.locator('#surface').bounding_box();diagram=f.locator('[data-page="2"]').bounding_box()
+            assert 10<diagram['y']-cover['y']-cover['height']<14
+            if args.evidence:
+                args.evidence.mkdir(parents=True,exist_ok=True);pg.screenshot(path=str(args.evidence/'continuous-pages.png'))
+            pg.mouse.move(cover['x']+cover['width']/2,cover['y']+cover['height']/2)
+            pg.mouse.wheel(0,round(diagram['y']-cover['y']))
+        else:f.locator('#next').click()
+        until(lambda:f.locator('#page').input_value()=='2' and f.locator('#pageBitmap').get_attribute('aria-label')=='Page 2 of 3')
+        observe('middle page active before selection')
         f.locator('#select').click();f.locator('#cropBody').press('Enter')
         until(lambda:len(crop_images(disk()))==1)
         image=crop_images(disk())[0];fid=image['fileId'];png=disk()['files'][fid]['dataURL']
@@ -197,6 +213,12 @@ def main():
         until(lambda:len(crop_images(disk()))==2)
         after=crop_images(disk())[-1];assert after['fileId']!=fid
         assert abs(after['width']-image['width'])>=3,'Resize did not change crop image size'
+        from PIL import Image
+        from io import BytesIO
+        for uri in [png,disk()['files'][after['fileId']]['dataURL']]:
+            crop=Image.open(BytesIO(base64.b64decode(uri.split(',')[1]))).convert('RGB')
+            assert crop.getpixel((4,4))==(255,0,0) and crop.getpixel((crop.width-5,crop.height-5))==(0,255,0)
+        observe('keyboard and pointer crops include only the middle-page diagram')
         px=(dx+1-vp['offsetLeft'])/vp['zoom']-vp['scrollX'];py=(dy-vp['offsetTop'])/vp['zoom']-vp['scrollY']
         assert abs(after['x']+.27*after['width']-px)<7 and abs(after['y']+.36*after['height']-py)<7, (after['x'],px,after['y'],py)
         top_delta=pg.evaluate('qaTopRelease.length')-top_releases_before;frame_delta=f.evaluate('qaFrameRelease.length')-frame_releases_before
@@ -231,7 +253,12 @@ def main():
             browser.close();return
         # Distinct, unopenable files must not be treated as boards or templates.
         row('readme.txt',action='right');assert ev('!Array.from(qaShadow.querySelectorAll("[role=menuitem]")).some(e=>e.textContent.includes("Open whiteboard"))')
-        assert ev('Array.from(qaShadow.querySelectorAll("[role=menuitem]")).find(e=>e.textContent==="Rename").disabled')
+        # Ordinary attachment names can be changed. Board-only actions must
+        # still be unavailable for an attachment, even with write permission.
+        assert ev("""(()=>{const items=[...qaShadow.querySelectorAll('[role=menuitem]')];
+          return !items.some(e=>e.textContent==='Use as template'||e.textContent==='Open in other pane')&&
+            ['Duplicate','Move to…','Move to trash'].every(name=>items.find(e=>e.textContent===name)?.disabled);
+        })()""")
         pg.keyboard.press('Escape')
         # Exact-origin private zone. Capture and bubble canaries were installed
         # before any Revamped listener in the hostile-host analogue above.

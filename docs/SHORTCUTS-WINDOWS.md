@@ -1,6 +1,6 @@
 # Keyboard shortcuts for Windows
 
-Defaults for Excalidraw Revamped v0.3.0. [Mac reference](SHORTCUTS-MAC.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md)
+Defaults for Excalidraw Revamped v0.6.0. Development-only options are marked below. [Mac reference](SHORTCUTS-MAC.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md)
 
 **Command palette:** `Ctrl + K` · **Keyboard settings:** `Ctrl + /` · **Open a board:** `Ctrl + Alt + O`
 
@@ -66,7 +66,11 @@ One Undo restores the whole action. The shape-and-text command skips locked shap
 
 If you’re typing, press `Esc` to leave the label editor first. Select a labeled rectangle, ellipse or diamond, then press **`Alt + Shift + E`**. You can select the label itself or use keyboard focus or marks. To fit several shapes at once, select them together; one `Ctrl + Z` undoes the whole fit. It changes the shape and the label’s soft wrapping, not the font size, words or line breaks you typed. Free-standing text, arrow labels, sticky notes and locked items are left alone. A shape with a bent, rotated, labeled or locked arrow is also skipped, so fitting a label cannot reroute a carefully placed connector. If a label’s font is still loading, wait and try again.
 
-In **Workspace settings → Fit shape to text**, **Label padding (em)** sets the space around the label, **Maximum line width (em)** sets how wide a line may be before wrapping, and **Preferred width / height** controls whether the shape is squarer or wider. One em is the current font size: a 24 px label gets twice the padding of a 12 px label at the same setting, subject to the editor’s minimum padding. Start with the defaults (0.55 em, 24 em, 1.8). Settings affect the next fit, not existing drawings automatically.
+In the v0.6.0 ZIP, fitting is manual by default. For live updates, turn on **Workspace settings → Fit shape to text → Fit shapes while editing their labels**.
+
+The development build adds **Fit shapes after editing their labels**. It fits a changed label when you press `Esc`, press `Ctrl + Enter` or click the canvas. Choose **Fit shapes manually** to turn automatic fitting off. The shortcut works in every mode.
+
+**Label padding (em)** sets the space around the label, **Maximum line width (em)** sets how wide a line may be before wrapping, and **Preferred width / height** controls whether the shape is squarer or wider. One em is the current font size: a 24 px label gets twice the padding of a 12 px label at the same setting, subject to the editor’s minimum padding. Start with the defaults (0.55 em, 24 em, 1.8). Settings affect the next fit, not existing drawings automatically.
 
 On upgrade, if you already assigned `Alt + Shift + E` to something else, that assignment wins. Open the command palette with `Ctrl + K` and search for **Fit shape to text**, or assign it a free chord in **Customize shortcuts**.
 
