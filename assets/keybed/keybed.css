@@ -1,0 +1,595 @@
+/* The night desk. All of the chart geometry is decorative; the SVG on top
+   retains a real scroll surface, pointer hit areas and its own focus order. */
+#keys {
+  --cream: #fffaf2;
+  --star-light: #f5e2ba;
+  --wire: #c9bbff;
+  --glow: #ddf991;
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  color: var(--cream);
+  background: #17142f;
+}
+#keys::before { content: none }
+#keys .render-missing { visibility: hidden }
+#keys :focus-visible { outline-color: var(--glow) }
+#keys .section {
+  max-width: clamp(930px,154svh,1450px);
+  position: relative;
+  padding-block: clamp(46px,7svh,113px) clamp(132px,10.4vw,208px);
+}
+#keys .key-titlebar {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: clamp(20px,3.2svh,46px);
+}
+#keys .section-index {
+  color: #dfd8ff;
+  margin: 0;
+  font-weight: 560;
+  letter-spacing: .11em;
+  flex: 1;
+}
+#keys .section-index i {
+  width: 31px;
+  height: 31px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #cbb6ff8c;
+  border-radius: 50%;
+  background: none;
+  color: #dfd8ff;
+}
+#keys .section-index::after {
+  border: 0;
+  height: 1px;
+  opacity: .45;
+  background: linear-gradient(90deg,#b7a7f0,transparent 37%);
+}
+#keys .play-layout {
+  grid-template-columns: minmax(334px,.82fr) minmax(0,1.18fr);
+  gap: 6%;
+}
+#keys .play-copy { display: block; position: relative; min-width: 0 }
+#keys h2 { font-size: clamp(3.6rem,min(6.65vw,10.8svh),6.7rem) }
+#keys h2 em { color: var(--wire) }
+#keys .play-copy > p {
+  max-width: 24em;
+  color: #e1def4;
+  margin: clamp(15px,2.25svh,26px) 0;
+  line-height: 1.48;
+  font-size: clamp(1rem,1.3vw,1.3rem);
+}
+#keys .key-titlebar .ink-link {
+  color: #ece6ff;
+  gap: 8px;
+  font-size: .94rem;
+}
+#keys .ink-link .ic { color: var(--glow) }
+#keys .key-preferences {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .8rem;
+}
+#keys .platforms {
+  border-color: #f7f3ff40;
+  background-color: #17142e80;
+}
+#keys .platforms button:hover { background: #c2bbff26 }
+#keys .platforms button[aria-pressed="true"] { color: #231d3f; background: #f5efff }
+#key-tone {
+  display: inline-flex;
+  align-items: center;
+  gap: .53em;
+  min-height: 44px;
+  font-size: .86rem;
+  font-weight: 510;
+  letter-spacing: -.013em;
+  color: #d4c9ee;
+}
+#key-tone:hover { color: white }
+#key-tone[aria-pressed="true"] { color: var(--glow) }
+#key-tone[aria-pressed="true"] .tone-off,
+#key-tone[aria-pressed="false"] .tone-on { display: none }
+
+/* Independent, registered Cycles passes keep live legends readable while the
+   PBT caps descend into the keyboard. Coordinates are relative to a 1000 × 560 tray. */
+#keys .macro {
+  position: relative;
+  width: 102%;
+  margin: 12px -1% 0;
+  aspect-ratio: 1000/560;
+  isolation: isolate;
+  container-type: inline-size;
+  user-select: none;
+}
+/* These inlaid silhouettes sit inside each opaque render. Leave a legible
+   keyboard even on a slow connection or when all images are disabled. */
+#keys .macro::before,
+#keys .macro::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  z-index: -1;
+  inset: 7% 2% 9%;
+  background:
+    radial-gradient(ellipse 6.5% 11% at 86.4% 53.8%,#f0ebff,#b8b4d2 92%,#443960 94%,#453c62 99%,transparent),
+    linear-gradient(153deg,#8483a2,#f6f3ff 59%,#9d99be);
+  border-radius: 5% / 10%;
+  box-shadow: inset 0 -1.3cqw #282044,0 18px 42px #0a071b,0 17px 24px #08061f;
+}
+#keys .macro::after {
+  inset: auto 8% 4.6%;
+  height: 8%;
+  background: #7864ff;
+  box-shadow: 0 7px 31px #7467ff9c,0 11px 45px #a376ff57;
+}
+#keys .key-tray,#keys .keycap img {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  width: 100%;
+  height: 100%;
+}
+#keys #commands {
+  position: absolute;
+  inset: 0;
+  display: block;
+  margin: 0;
+}
+#keys #commands button {
+  border: 0;
+  position: absolute;
+  display: block;
+  left: 5.3%;
+  top: 9.286%;
+  width: 33%;
+  height: 37.5%;
+  padding: 0;
+  color: #201d36;
+  text-align: center;
+  font: 620 clamp(.77rem,3.95cqw,1.3rem)/1.11 Geist,sans-serif;
+  letter-spacing: -.035em;
+  border-radius: 11%;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+#keys #commands button:nth-child(even) { left: 38.2% }
+#keys #commands button:nth-child(n+3) { top: 46.25% }
+#keys #commands button:focus-visible, #keys #star-dial:focus-visible {
+  outline: 3px solid #fffcee;
+  outline-offset: -3px;
+  box-shadow: 0 0 0 2px #3827bb;
+}
+#keys .keycap {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  justify-items: center;
+  align-items: start;
+  pointer-events: none;
+  translate: 0 calc(-25% * var(--lift,0));
+  transition: transform .22s cubic-bezier(.22,1.55,.44,1), filter .2s ease;
+}
+#keys .keycap::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 7% 5% 9%;
+  border-radius: 11% / 17%;
+  background: #c8bcff;
+  box-shadow: inset 0 -.95cqw #3128617a,inset 0 -1.36cqw #74639455;
+}
+#keys #commands button:nth-child(3) .keycap::after { background: #fffbef }
+#keys #commands button:nth-child(4) .keycap::after { background: #d8f971 }
+#keys .keycap::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  z-index: 1;
+  inset: 6% 5% 20%;
+  border-radius: 10% / 16%;
+  background: linear-gradient(110deg,transparent 38%,#fff2 46%,transparent 58%) var(--key-light,0%) center / 340% 100%;
+}
+#keys #commands button:nth-child(2) .keycap { translate: 0 calc(-40% * var(--lift,0)) }
+#keys #commands button:nth-child(3) .keycap { translate: 0 calc(-16% * var(--lift,0)) }
+#keys #commands button:nth-child(4) .keycap { translate: 0 calc(-32% * var(--lift,0)) }
+#keys .key-legend {
+  position: absolute;
+  z-index: 2;
+  inset: 0 1% 20%;
+  display: flex;
+  flex-flow: column;
+  align-items: center;
+  justify-content: center;
+  gap: .86cqw;
+  white-space: nowrap;
+  text-shadow: 0 1px #ffffff4d;
+}
+#keys #commands .chord {
+  align-items: center;
+  justify-content: center;
+  gap: .65cqw;
+  font: 500 clamp(.675rem,3.07cqw,1rem)/1.13 var(--mono);
+  letter-spacing: -.045em;
+  color: #3c334f;
+}
+#keys #commands .chord span { opacity: .73; font-size: .85em }
+#keys #commands kbd,
+#keys #commands button:is(:active,:hover,.pressed) kbd {
+  min-width: auto;
+  min-height: auto;
+  padding: 0;
+  display: inline;
+  font: inherit;
+  color: inherit;
+  margin: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
+  transform: none;
+}
+#keys #commands kbd svg {
+  display: block;
+  width: 1.12em;
+  height: 1.12em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (hover:hover) {
+  #keys #commands button:hover .keycap {
+    transform: translateY(-2%);
+    filter: brightness(1.09) saturate(1.08);
+  }
+}
+#keys #commands button:active .keycap,#keys #commands button.pressed .keycap {
+  transform: translateY(10%) scaleY(.92);
+  transition-duration: .06s;
+  transition-timing-function: ease-out;
+  filter: brightness(.93) saturate(1.25);
+}
+#keys #star-dial {
+  position: absolute;
+  inset: 11.6% 3.5% 20.7% 73.5%;
+  border-radius: 1rem;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: grab;
+}
+#keys #star-dial:active { cursor: grabbing }
+#keys .readout {
+  position: absolute;
+  inset: 5.6% 10% auto;
+  height: 18%;
+  background: linear-gradient(#141029d9,#1b1933db);
+  color: #ddff8e;
+  text-shadow: 0 0 9px #d6ff7dba;
+  display: grid;
+  place-items: center;
+  border-radius: 1cqw;
+  font: 520 clamp(.58rem,2.96cqw,1rem)/1 var(--mono);
+  letter-spacing: -.05em;
+  pointer-events: none;
+}
+#keys .wheel {
+  position: absolute;
+  width: 53%;
+  aspect-ratio: 1;
+  left: 50%;
+  top: 60%;
+  translate: -50% -50%;
+  scale: 1 .895;
+}
+#keys .wheel i {
+  display: block;
+  height: 100%;
+  rotate: var(--angle);
+  transition: rotate .38s cubic-bezier(.2,1.4,.4,1);
+}
+#keys .wheel i::before {
+  position: absolute;
+  content: "";
+  height: 18%;
+  width: 7%;
+  background: #37315d;
+  box-shadow: inset 0 1px 1px #100626,0 1px 1px #ffffffde;
+  top: 1%;
+  left: 46.5%;
+  border-radius: 2px;
+}
+#keys .wheel-label {
+  position: absolute;
+  left: 50%;
+  top: 60%;
+  translate: -50% -50%;
+  font-size: clamp(.54rem,2.5cqw,.85rem);
+  color: #261e42;
+  text-shadow: 0 1px #fffc;
+  font-weight: 660;
+  letter-spacing: -.035em;
+}
+#keys #star-dial:hover .wheel-label { color: #5131d7 }
+
+/* A luminous, frameless sample board floats inside an engraved planisphere. */
+#keys .pad {
+  container: keypad / inline-size;
+  position: relative;
+  min-width: 0;
+  order: initial;
+  align-self: center;
+  overflow: visible;
+  box-shadow: none;
+  background: none;
+  border-radius: 0;
+  isolation: isolate;
+  animation: none;
+}
+#keys .pad-tools {
+  margin-inline: 3%;
+  padding: 0;
+  display: flex;
+  gap: 8px;
+  border: none;
+}
+#keys .pad-tools .eyebrow { color: #f2edff; gap: .7em }
+#keys #pan-hint { color: var(--glow) }
+#keys .pad-tools button {
+  padding: 0 16px;
+  min-height: 40px;
+  border: 1px solid #ece5ff52;
+  border-radius: 30px;
+  color: #f5ecff;
+  background: #1b153d80;
+  font-size: .84rem;
+  white-space: nowrap;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+#keys .pad-tools button:hover:not(:disabled) { background: #d6cbff; color: #272043 }
+#keys .pad-tools button:active:not(:disabled) { opacity: .8 }
+#keys #save-drawing {
+  display: inline-flex;
+  align-items: center;
+  gap: .56em;
+  font-weight: 570;
+  color: #251f39;
+  background: #e5dcff;
+  border-color: transparent;
+}
+#keys #save-drawing:hover { background: var(--glow) }
+#keys #save-drawing .ic { width: 1.13em; height: 1.13em; stroke-width: 2.2 }
+#keys .pad-window {
+  aspect-ratio: 660 / 405;
+  max-height: none;
+  min-height: 0;
+  scrollbar-color: #afa3f4 #28203b;
+}
+#keys #canvas { background: none; outline-offset: -3px }
+#keys .pad-window:has(#canvas:focus-visible) { outline: 2px solid var(--glow); border-radius: 15px }
+#keys .pad-window #canvas:focus-visible { outline: none }
+#keys #canvas .note { cursor: grab }
+#keys #canvas .note:active { cursor: grabbing }
+#keys #canvas .note text { font: 650 26px Caveat,cursive }
+#keys #canvas .note.chosen .ink { fill: currentColor; filter: drop-shadow(0 0 7px #d3b6ff68) }
+#keys #canvas .note.chosen :is(text,.mini-star) { fill: #211930 }
+#keys #canvas .note:hover .ink { stroke: #fffae6 }
+#keys #canvas .note:hover rect:first-child { stroke: transparent }
+#keys #canvas .wire { opacity: .91 }
+#keys #canvas .rays { opacity: 0; pointer-events: none; transform-box: fill-box; transform-origin: center }
+#keys #canvas .spark { transform-box: fill-box; transform-origin: center }
+#keys .pad-message {
+  position: relative;
+  margin: 0 auto;
+  padding: 16px 3%;
+  font-size: clamp(.9rem,1.08vw,1.12rem);
+  color: #efeaff;
+  border: 0;
+  letter-spacing: -.012em;
+  min-height: 4em;
+  text-align: center;
+  text-wrap: balance;
+  text-shadow: 0 1px 4px #120e31;
+}
+#keys .planisphere {
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: 48%;
+  translate: -50% -50%;
+  width: 112%;
+  aspect-ratio: 1;
+  pointer-events: none;
+  background: radial-gradient(circle, #8260ec24 0%,#7456d821 43%,transparent 67%);
+  mask-image: linear-gradient(0deg,transparent 0,#000 24%,#000 77%,#0005 94%,transparent 100%);
+}
+#keys .meridians { width: 100%; height: 100%; display: block }
+#keys .meridians text { font: 500 14px var(--mono) }
+
+/* An alpine observatory at civil twilight. The two relief plates are separate
+   3D renders, with the distant range moving half as far as the ridge. */
+#keys .night-sky {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 70% 25% at 65% 99%,#fbb57fdb 0%,#ff9f9391 41%,transparent 85%),
+    radial-gradient(ellipse 64% 70% at 80% 57%,#5542b466 0%,#57399224 55%,transparent 83%),
+    linear-gradient(to bottom,#121028 0%,#1b1738 41%,#28205c 71%,#674598 89%,#f6a786 101%);
+}
+#keys .stardust {
+  position: absolute;
+  inset: -6% -4%;
+  width: 108%;
+  height: 112%;
+  opacity: .9;
+  mask-image: linear-gradient(to bottom,black 71%,transparent 95%);
+}
+#keys .relief { position: absolute; inset: auto 0 0; height: clamp(125px,12.8vw,23%); }
+#keys .relief img {
+  position: absolute;
+  width: 108%;
+  max-width: none;
+  left: -4%;
+  height: 115%;
+  bottom: -18%;
+}
+#keys .relief .ridge { bottom: -9%; height: 112% }
+#keys .meteor {
+  position: absolute;
+  top: 8%;
+  left: 44%;
+  width: min(13vw,206px);
+  height: 1px;
+  opacity: 0;
+  background: linear-gradient(90deg,#fffef0,transparent);
+  box-shadow: 0 0 14px #ffd4a677;
+  rotate: -29deg;
+}
+#keys .meteor::before {
+  content: "";
+  position: absolute;
+  inset: -1.5px auto auto 0;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #fffaff;
+  box-shadow: 0 0 6px #f9dfff,0 0 15px #f9dfff;
+}
+#keys .meteor + .meteor { top: 16%; left: 82%; width: min(10vw,170px) }
+#keys #canvas.watching .ring { animation: none }
+@media (prefers-reduced-motion:no-preference) {
+  #keys.awake .meteor { animation: key-streak 9.3s linear infinite }
+  #keys.awake .meteor + .meteor { animation-delay: -4s }
+  #keys.awake #canvas.watching .ring { animation: dash 36s linear infinite }
+  #keys.awake #canvas .chosen .rays { animation: key-burst .65s var(--smooth) }
+  #keys.awake .spark { animation: key-sparkle 4.3s ease-in-out infinite }
+  #keys.awake .spark:nth-child(even) { animation-delay: -2s }
+}
+@keyframes key-streak {
+  0% { opacity: 0; transform: translateX(18%) scaleX(.01) }
+  3% { opacity: 1; transform: translateX(-38%) scaleX(.65) }
+  9% { opacity: 0; transform: translateX(-205%) scaleX(1.4) }
+}
+@keyframes key-sparkle {
+  0%,100% { opacity: .92; transform: scale(.98) }
+  51% { opacity: .56; transform: scale(.72) rotate(13deg) }
+}
+@keyframes key-burst {
+  0% { opacity: .15; transform: scale(.85) }
+  22% { opacity: 1; transform: scale(1) }
+  100% { opacity: 0; transform: scale(1.22) }
+}
+
+/* Keep the keyboard and its effect visible together on compact displays. */
+@media (min-width:881px) and (max-height:800px) {
+  #keys .section { padding-block: 31px clamp(103px,9.7vw,145px) }
+  #keys .key-titlebar { margin-bottom: 14px }
+  #keys .play-copy > p { margin-block: 14px }
+  #keys .macro { margin-top: 8px }
+  #keys .relief { height: clamp(100px,11.8vw,20%) }
+}
+@media (max-width:880px) {
+  #keys .section { padding-block: clamp(18px,2.6svh,41px) 102px; max-width: 502px }
+  #keys .section-index { display: flex; gap: 8px; margin-bottom: 0; font-size: .64rem; letter-spacing: .068em }
+  #keys .section-index::after { display: none }
+  #keys .key-titlebar { gap: 6px; margin-bottom: 9px }
+  #keys .key-titlebar .ink-link { font-size: .84rem; gap: 6px }
+  #keys .play-layout { grid-template-columns: minmax(0,1fr); gap: 6px }
+  #keys .play-copy { display: contents }
+  #keys h2 { font-size: clamp(2.62rem,11vw,3.9rem); grid-row: 1 }
+  #keys .play-copy > p { font-size: .98rem; line-height: 1.35; margin: 0; grid-row: 2; max-width: none }
+  #keys .pad { grid-row: 3; margin-top: 6px }
+  #keys .pad-tools { margin: 0; gap: 6px }
+  #keys .pad-tools .eyebrow { font-size: .64rem; gap: 6px }
+  #keys .pad-tools button { min-height: 38px; padding: 0 13px; font-size: .8rem }
+  #keys .pad-window { margin-top: 5px }
+  #keys .pad-message { font-size: .86rem; min-height: 3em; padding: 2px 0 }
+  #keys #canvas .note text { font-size: 28px }
+  #keys .planisphere { width: 113%; top: 47%; mask-image: linear-gradient(0deg,transparent 10%,#000 28%,#000 73%,transparent 90%) }
+  #keys .key-preferences { grid-row: 4 }
+  #keys .macro { grid-row: 5; margin-top: -5px }
+  #keys .relief { height: 122px; width: 146%; left: -10% }
+  #keys .relief .ridge { bottom: -18%; height: 125% }
+  #keys .night-sky { background:
+    radial-gradient(ellipse 90% 32% at 48% 45%,#523eb458,transparent 90%),
+    linear-gradient(180deg,#15112d 0%,#241b4a 52%,#281f59 74%,#553989 87%,#fcb99f 100%); }
+}
+@media (max-width:880px) and (max-height:840px) {
+  #keys .section { padding-top: 15px }
+  #keys .play-layout { gap: 5px }
+  #keys .play-copy > p { font-size: .94rem }
+}
+@media (max-width:880px) and (max-height:760px) {
+  #keys .section-index { display: none }
+  #keys .key-titlebar { position: absolute; top: 19px; right: 0; z-index: 2 }
+  #keys .key-titlebar .ink-link { font-size: .78rem }
+  #keys .section { padding-top: 14px; max-width: 375px }
+  #keys h2 { font-size: 2.36rem }
+  #keys .pad-message { min-height: 2.55em; font-size: .82rem }
+  #keys .pad-window { max-height: max(175px,calc(100svh - 495px)) }
+  #keys .play-layout { gap: 5px }
+  #keys .play-copy > p { font-size: .91rem; line-height: 1.35 }
+  #keys .pad-tools button { min-height: 34px }
+}
+@media (max-width:355px) {
+  #keys .section-index { font-size: .58rem; letter-spacing: .05em }
+  #keys .key-titlebar .ink-link { font-size: .74rem }
+  #keys h2 { font-size: 2.15rem }
+  #keys .pad-tools .eyebrow { font-size: .58rem }
+  #keys .pad-tools .ic { width: 18px }
+  #keys .pad-tools button { padding-inline: 10px }
+  #keys .platforms button { padding-inline: 10px }
+  #keys .readout { font-size: .54rem }
+  #keys #commands .chord { font-size: .6rem }
+  #keys #commands button { font-size: .7rem }
+}
+@container keypad (max-width:476px) {
+  #keys .pad-tools { margin-inline: 0; gap: 6px }
+  #keys .pad-tools .eyebrow .ic { display:none }
+  #keys .pad-tools button { padding-inline: 12px }
+}
+@container keypad (max-width:416px) {
+  #keys #save-drawing > span span { display:none }
+}
+@container keypad (max-width:324px) {
+  #keys #save-drawing > span { display:none }
+  #keys #save-drawing { width: 37px; padding: 0; justify-content: center }
+  #keys .pad-tools button { padding-inline: 9px }
+}
+@media (min-width:560px) and (max-height:540px) and (orientation:landscape) {
+  #keys .section { padding-block: 12px 78px; max-width: 878px }
+  #keys .section-index { display: none }
+  #keys .play-layout { grid-template-columns: minmax(220px,.85fr) minmax(0,1.15fr); gap: 5px 4% }
+  #keys .key-titlebar { position: absolute; z-index: 2; inset: 12px auto auto 0; margin: 0; width: max(220px,40.8%); justify-content: end }
+  #keys .key-titlebar .ink-link { min-height: 36px; gap: 4px; font-size: .72rem }
+  #keys .play-copy { display: contents }
+  #keys h2 { font-size: clamp(1.64rem,4.1vw,2.12rem); grid-area: 1/1 }
+  #keys .play-copy > p { grid-area: 1/2; margin: 0; font-size: .82rem; line-height: 1.3 }
+  #keys .key-preferences { grid-area: 2/1 }
+  #keys .platforms { padding: 2px; gap: 2px }
+  #keys .platforms button { font-size: .72rem; min-height: 30px; padding-inline: 9px }
+  #key-tone { font-size: .74rem; gap: 4px; min-height: 36px }
+  #keys .macro { grid-area: 3/1; margin-top: 0 }
+  #keys .pad { grid-area: 2/2/4/3; margin-top: 0 }
+  #keys .pad-window { max-height: calc(100svh - 197px) }
+  #keys .pad-tools button { min-height: 31px }
+  #keys .pad-message { font-size: .76rem; min-height: 2.55em; padding: 2px 0 }
+  #keys .relief { min-height: 90px; width: 108%; left: -4% }
+  #keys #commands button { font-size: clamp(.55rem,3.97cqw,.8rem) }
+  #keys #commands .chord { font-size: clamp(.47rem,3.1cqw,.71rem) }
+  #keys .readout { font-size: 2.95cqw }
+  #keys .wheel-label { font-size: 2.6cqw }
+}
+@media (min-width:560px) and (max-width:690px) and (max-height:540px) and (orientation:landscape) {
+  #keys .key-titlebar .ic { display: none }
+}

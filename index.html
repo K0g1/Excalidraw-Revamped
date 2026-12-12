@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-platform="win" data-motion="off">
+<html lang="en" data-platform="win" data-motion="off" data-sky="day">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -13,14 +13,20 @@
   <meta property="og:title" content="Excalidraw Revamped">
   <meta property="og:description" content="A keyboard-first workspace for Excalidraw. Draw a mind map, clip a figure and keep your boards in a folder you own.">
   <meta property="og:url" content="https://k0g1.github.io/Excalidraw-Revamped/">
-  <meta property="og:image" content="https://k0g1.github.io/Excalidraw-Revamped/assets/images/preview.jpg">
-  <meta property="og:image:alt" content="Excalidraw Revamped with a night sky map on a violet folio beside two physical keys and a pencil.">
+  <meta property="og:image" content="https://k0g1.github.io/Excalidraw-Revamped/assets/images/preview.jpg?v=studio">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Excalidraw Revamped on a miniature sketch terminal above the clouds">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
   <link rel="preload" as="font" href="./assets/fonts/geist.woff2" type="font/woff2" crossorigin>
   <link rel="preload" as="font" href="./assets/fonts/instrument-serif-italic.woff2" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./assets/theme.css">
   <link rel="stylesheet" href="./assets/handbook.css">
+  <link rel="stylesheet" href="./assets/studio/studio.css">
+  <link rel="stylesheet" href="./assets/observatory/observatory.css">
+  <link rel="stylesheet" href="./assets/story/story.css">
+  <link rel="stylesheet" href="./assets/keybed/keybed.css">
   <script type="module" src="./assets/app.js"></script>
 </head>
 <body>
@@ -37,32 +43,55 @@
     <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="7" width="12" height="14" rx="2"/><path d="M15 7V5q0-2-2-2H6Q4 3 4 5v10q0 2 2 2h2"/></symbol>
     <symbol id="key" viewBox="0 0 24 24"><rect x="1" y="5" width="22" height="14" rx="2"/><path d="M5 9h.1M8.5 9h.1M12 9h.1M15.5 9h.1M19 9h.1M5 12h.1M8.5 12h.1M12 12h.1M15.5 12h.1M19 12h.1M8 15h8"/></symbol>
     <symbol id="chrome" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4.5"/><path d="M12 7.5h8.85M8.2 14.5 3.35 6.98m12.5 7.35-4.41 7.59"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.2 2.2m11.2 11.2 2.2 2.2M4.2 19.8l2.2-2.2M17.6 6.4l2.2-2.2"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M20.6 15A9 9 0 0 1 9 3.4a9 9 0 1 0 11.6 11.6Z"/><path stroke-width="1" fill="currentColor" d="M17 2q.4 3 3.4 3.5Q17.4 6 17 9q-.4-3-3.4-3.5Q16.6 5 17 2Z"/></symbol>
+    <symbol id="swap" viewBox="0 0 24 24"><path d="m3 12 4-4m-4 4 4 4m14-4-4-4m4 4-4 4M12 6v12"/></symbol>
+    <symbol id="exhibit-files" viewBox="0 0 24 24"><path d="M3 7V5c0-.6.4-1 1-1h5l2.5 2.5H20q1 0 1 1v11q0 1-1 1H4q-1 0-1-1V7Z M3 10h18"/></symbol>
+    <symbol id="exhibit-outline" viewBox="0 0 24 24"><path d="M3 9h6v6H3zm12-6h6v5h-6zm0 13h6v5h-6zM9 12h3M15 5.5h-3v13h3"/></symbol>
+    <symbol id="exhibit-split" viewBox="0 0 24 24"><path d="M3 4.5h18v15H3z M12 5v14m-6-7h3m6 0h3"/></symbol>
+    <symbol id="exhibit-pdf" viewBox="0 0 24 24"><path d="M3 6h12a2 2 0 0 1 2 2v13 M7 3v13a2 2 0 0 0 2 2h12 M16 3h5v5m0-5-9 9"/></symbol>
+    <symbol id="exhibit-organize" viewBox="0 0 24 24"><path d="M12 2v20 M3 5h5v5H3zm13 0h5v5h-5zM3 14h5v5H3zm13 0h5v5h-5Z"/></symbol>
+    <symbol id="exhibit-connections" viewBox="0 0 24 24"><path d="M3 4h5v5H3zm13 11h5v5h-5z M8 6.5h8q2.5 0 2.5 2.5v3m-3-3 3 3 3-3 M5.5 12v3q0 2.5 2.5 2.5h5"/></symbol>
+    <symbol id="exhibit-fit" viewBox="0 0 24 24"><path d="M2 5V2h4m12 0h4v3m0 14v3h-4M6 22H2v-3 M7 10V7h10v3M12 7v10m-3 0h6"/></symbol>
     <symbol id="star" viewBox="0 0 60 60"><path d="M4 31C24 27 26 25 30 2c4 23 6 25 27 29C38 34 34 37 30 57 26 37 23 35 4 31Z"/></symbol>
   </svg>
   <header class="mast">
     <div class="frame toolbar">
       <a class="brand" href="#" aria-label="Excalidraw Revamped home"><img src="./assets/icon.svg" width="43" height="40" alt="">Revamped</a>
       <nav id="nav" aria-label="Main">
+        <a href="#/s/story">Tour</a>
         <a href="#/s/screens">Workspace</a>
         <a href="#/s/keys">Playground</a>
         <a href="#/s/install">Install</a>
         <a href="#/docs">Docs</a>
       </nav>
       <div class="utils">
+        <button id="motion" class="js dot-button" aria-label="Pause animation" title="Pause animation"><svg class="ic" aria-hidden="true"><use href="#pause"/></svg><span class="sr">Pause motion</span></button>
         <button class="search-open dot-button js" aria-label="Search docs and shortcuts" title="Search docs and shortcuts (⌘/Ctrl K)" aria-keyshortcuts="Meta+k Control+k"><svg class="ic" aria-hidden="true"><use href="#search"/></svg></button>
         <a class="github" href="https://github.com/K0g1/Excalidraw-Revamped">GitHub <svg class="ic" aria-hidden="true"><use href="#away"/></svg></a>
         <button class="menu-button dot-button js" aria-label="Navigation menu" aria-controls="nav" aria-expanded="false"><span></span><span></span></button>
       </div>
     </div>
+    <div class="track" aria-hidden="true"><b></b></div>
   </header>
   <main id="main-content" tabindex="-1">
     <div id="landing">
       <section class="opening" aria-labelledby="title">
+        <div class="atmosphere" aria-hidden="true">
+          <div class="nightfall"></div>
+          <div class="dustplate"></div>
+          <div class="sphere-grid"></div>
+          <div class="sky-wide"><div class="upper-air"></div><div class="cirrus"></div></div>
+          <div class="sky-near"><div class="silver"></div><div class="wisp"></div></div>
+          <div class="starveld"></div>
+          <div class="streak"></div>
+          <div class="horizon"></div>
+        </div>
         <div class="frame hero" id="what" tabindex="-1">
           <div class="copy">
             <a class="eyebrow release" href="https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.7.0"><svg class="ic" aria-hidden="true"><use href="#chrome"/></svg>Chrome extension <span>v0.7.0 beta</span></a>
-            <h1 id="title">Excalidraw<br><em>Revamped<svg viewBox="0 0 480 44" aria-hidden="true"><path d="M3 30Q228 -7 470 10C397 9 206 19 133 38"/></svg></em></h1>
-            <p>Build mind maps from your keyboard. Clip figures from PDFs and save your boards straight to a folder on your computer.</p>
+            <h1 id="title">Excalidraw<br><em><span>Revamped</span><svg viewBox="0 0 495 60" aria-hidden="true"><path d="M3 47C108 14 384 -1 474 19C383 11 215 25 132 43"/><path d="M439 9l21-7m7 34q7 0 15 5"/></svg></em></h1>
+            <p>Build mind maps from your keyboard. Clip figures from PDFs. Save drawings straight to a local folder.</p>
             <div class="actions">
               <a class="button primary" href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.7.0/excalidraw-revamped-v0.7.0.zip"><svg class="ic" aria-hidden="true"><use href="#save"/></svg>Download ZIP</a>
               <noscript><a class="ink-link" href="#install">How to install</a></noscript>
@@ -71,58 +100,62 @@
             <small>Desktop Chrome 120+ <span>·</span> Manual install</small>
           </div>
           <div class="stage">
-            <div class="scene">
-              <svg class="sky-lines" viewBox="0 0 1000 900" aria-hidden="true">
-                <path class="orbit-path" d="M35 503C-92 664 335 697 719 479S1048 81 764 141C624 168 382 246 217 339"/>
-                <g class="spark-ink" transform="translate(94 133) rotate(-12)">
-                  <path d="M-14 32 -58 20m66-6-33-44m56 36L24-58"/>
-                </g>
-                <g class="spark-ink" transform="translate(873 75) rotate(15)">
-                  <use href="#star" x="-27" y="-8" width="70" height="70" fill="#e3fa85"/>
-                  <use href="#star" x="31" y="-26" width="37" height="37" fill="#ffbc4b"/>
-                </g>
-                <path class="squiggle" d="M63 542c-89-24-84-98-27-77 42 15 17 65-30 72-34 6-31 52-21 64"/>
-                <path class="squiggle" d="m-36 582 24 24 9-31"/>
-              </svg>
-              <a class="folio" tabindex="-1" href="#/s/screens" aria-label="See the real Night sky board and workspace screenshots">
-                <img class="binder" src="./assets/images/folio.webp" width="1800" height="1620" alt="" fetchpriority="high" draggable="false">
-                <div class="screen">
-                  <img src="./assets/images/sky-light.png" width="1440" height="880" alt="A Night sky mind map in the extension, resting on a stack of papers." draggable="false" fetchpriority="high">
-                  <div class="shine"></div>
-                </div>
-                <img class="clip" src="./assets/images/clip.webp" width="500" height="280" alt="" draggable="false">
-                <img class="planet" src="./assets/images/orbit.webp" width="670" height="560" alt="" draggable="false">
-              </a>
-              <div class="pencil" aria-hidden="true"><img src="./assets/images/pencil.webp" width="1320" height="244" alt="" draggable="false"></div>
-              <a class="loose-keys" tabindex="-1" href="#/s/keys" aria-label="Try adding a connected shape in the keyboard playground">
-                <img class="modifier" src="./assets/images/ctrl.webp" width="480" height="480" alt="" draggable="false">
-                <img class="cap-arrow" src="./assets/images/arrow.webp" width="480" height="480" alt="" draggable="false">
-              </a>
-              <a class="annotation" href="#/s/keys"><span>try the keys</span>
-                <svg viewBox="0 0 121 60" aria-hidden="true"><path d="M114 41C36 82 33 8 63 21c15 8-10 34-55-8m27 1L6 10l11 25"/></svg>
-              </a>
+            <svg class="ephemeris" viewBox="0 0 800 760" aria-hidden="true">
+              <g class="rings" transform="rotate(-17 400 380)">
+                <ellipse cx="410" cy="384" rx="423" ry="314"/>
+                <ellipse cx="410" cy="384" rx="438" ry="326" stroke-dasharray="1 6"/>
+                <path d="M-12 363C7 180 214 67 409 69M831 431Q796 610 551 680" stroke-width="2"/>
+                <path d="M409 49v40M399 69h20M611 102l-9 22M178 100l9 22M413 685v25m-7-11h14"/>
+                <circle cx="179" cy="121" r="6" fill="currentColor"/><circle cx="815" cy="476" r="3" fill="currentColor"/>
+              </g>
+            </svg>
+            <div id="observatory"><img class="observatory-poster" src="./assets/observatory/poster.webp" alt="A three-dimensional sketch terminal with a miniature keyboard and the Night sky board open in Revamped." draggable="false" fetchpriority="high"></div>
+            <div class="constellation" aria-hidden="true">
+              <svg class="spark-a" viewBox="0 0 77 62"><use href="#star" width="48" height="58" x="2" y="2" fill="#efef7b"/><use href="#star" width="28" height="28" x="46" y="1" fill="#ff9460"/></svg>
+              <svg class="spark-b" viewBox="0 0 46 40"><path d="m6 25 10 8M14 6l16 19m4-22 6 16"/></svg>
             </div>
           </div>
           <div class="margin">
-            <a href="#/s/screens" class="eyebrow"><svg class="ic down" aria-hidden="true"><use href="#arrow"/></svg> Explore the workspace</a>
-            <button id="motion" class="js" aria-label="Pause animation"><svg class="ic" aria-hidden="true"><use href="#pause"/></svg><span>Pause motion</span></button>
+            <a href="#/s/story" class="eyebrow js"><span><svg class="ic down" aria-hidden="true"><use href="#arrow"/></svg></span>Follow the drawing</a>
+            <div class="studio-controls">
+              <div class="tactile-hint" aria-hidden="true"><svg class="ic"><use href="#swap"/></svg><span>Drag to turn · Tap to <span class="take-apart">unpack</span><span class="assemble">reassemble</span></span></div>
+              <button type="button" class="js" id="render-switch" hidden aria-pressed="false" aria-controls="observatory" aria-label="Live 3D rendering" title="Enable live 3D rendering">
+                <svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2 8.7 5v10L12 22l-8.7-5V7L12 2Zm0 10L3.3 7m8.7 5 8.7-5M12 12v10M7.6 4.5l8.8 5"/></svg>
+              </button>
+              <button class="js" id="sky-switch" aria-pressed="false" title="Switch to night" aria-label="Night lighting">
+                <svg class="ic" aria-hidden="true"><use href="#sun"/></svg><svg class="ic" aria-hidden="true"><use href="#moon"/></svg>
+              </button>
+            </div>
           </div>
         </div>
       </section>
 
+      <section id="story" aria-label="From a PDF to a mind map" tabindex="-1"></section>
+      <div class="leaf-edge" aria-hidden="true"><i></i><i></i><i></i></div>
       <section class="gallery" id="screens" tabindex="-1" aria-labelledby="gallery-title">
         <div class="frame section">
           <div class="eyebrow section-index"><i>01</i> Workspace</div>
           <div class="gallery-top">
             <h2 id="gallery-title">Inside the <em>editor.</em></h2>
-            <p>Open a v0.6.0 screenshot to enlarge it. <a href="#/docs/releases/v0-7-0-beta">What’s&nbsp;new&nbsp;in&nbsp;v0.7.0?</a></p>
+            <p>Select a screenshot to enlarge it. <a href="#/docs/releases/v0-7-0-beta">What’s new in v0.7.0? <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></a></p>
           </div>
           <div class="gallery-layout">
             <div class="viewer">
-              <button class="capture" aria-label="Enlarge screenshot" aria-haspopup="dialog">
-                <img id="shot" src="./assets/images/sky-light.png" loading="lazy" width="1440" height="880" alt="A night sky board in the local file explorer">
-                <span><svg class="ic" aria-hidden="true"><use href="#wide"/></svg></span>
-              </button>
+              <div class="light-table">
+                <div class="proof-stack">
+                  <div class="imprint" aria-hidden="true"></div>
+                  <button class="capture" aria-label="Enlarge screenshot" aria-haspopup="dialog">
+                    <img id="shot" src="./assets/images/sky-light.png" loading="lazy" width="1440" height="880" alt="A night sky board in the local file explorer">
+                    <span><svg class="ic" aria-hidden="true"><use href="#wide"/></svg></span>
+                  </button>
+                  <div class="compare" hidden>
+                    <img width="1440" height="880" alt="">
+                    <i aria-hidden="true"><svg class="ic"><use href="#swap"/></svg></i>
+                    <input type="range" min="0" max="100" value="50" aria-label="Show more of the before image">
+                  </div>
+                </div>
+                <span class="camera-version" aria-hidden="true"></span>
+              </div>
               <div class="gallery-row">
                 <div class="seg" id="versions" role="group" aria-label="Screenshot version"></div>
                 <span id="counter" class="eyebrow"></span>
@@ -138,50 +171,107 @@
         </div>
       </section>
 
+      <div class="runway" aria-hidden="true">
+        <div class="vellum"></div>
+        <svg class="flightpath" viewBox="0 0 1440 156" preserveAspectRatio="none">
+          <path pathLength="1" d="M-40 70 Q123 22 222 72 C359 141 410 98 394 78 C378 58 333 105 463 122 C697 153 769 18 1047 81 T1490 29"/>
+        </svg>
+        <img class="glider" alt="" src="./assets/studio/glider.webp" width="620" height="480" loading="lazy">
+      </div>
       <section id="keys" class="practice" tabindex="-1" aria-labelledby="practice-title">
+        <div class="night-sky" aria-hidden="true">
+          <canvas class="stardust"></canvas>
+          <div class="meteor"></div><div class="meteor"></div>
+          <div class="relief">
+            <img class="peaks" src="./assets/keybed/peaks.webp" alt="" width="2580" height="450" loading="lazy">
+            <img class="ridge" src="./assets/keybed/ridge.webp" alt="" width="2580" height="450" loading="lazy">
+          </div>
+        </div>
         <div class="frame section">
-          <div class="eyebrow section-index"><i>02</i> Keyboard playground</div>
+          <div class="key-titlebar">
+            <div class="eyebrow section-index"><i>02</i> Keyboard playground</div>
+            <a class="ink-link" href="#/docs/shortcuts"><span>All shortcuts</span> <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></a>
+          </div>
           <div class="play-layout">
             <div class="play-copy">
               <h2 id="practice-title">Try the <em>keys.</em></h2>
-              <p>Tap a command to build a constellation, or focus the board to use your keyboard.</p>
-              <div class="seg platforms" aria-label="Keyboard platform" role="group">
-                <button data-os="win" aria-pressed="true">Windows</button><button data-os="mac" aria-pressed="false">Mac</button>
+              <p>Tap a key to build a constellation, or select the board to use your own keyboard.</p>
+              <div class="key-preferences">
+                <div class="seg platforms" aria-label="Keyboard platform" role="group">
+                  <button data-os="win" aria-pressed="true">Windows</button><button data-os="mac" aria-pressed="false">Mac</button>
+                </div>
+                <button id="key-tone" aria-label="Key sounds" aria-pressed="false" title="Toggle key sounds">
+                  <svg class="ic" aria-hidden="true" viewBox="0 0 24 24">
+                    <path d="M3 9H6L12 4V20L6 15H3Z"/>
+                    <path class="tone-on" d="M16 8Q20 12 16 16M19 5Q26 12 19 19"/>
+                    <path class="tone-off" d="M16 10L21 15M16 15L21 10"/>
+                  </svg>
+                  <span>Sound off</span>
+                </button>
               </div>
-              <div id="commands"></div>
-              <a class="ink-link" href="#/docs/shortcuts">Explore all shortcuts <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></a>
+              <div class="macro">
+                <img class="key-tray" src="./assets/keybed/body.webp" alt="" width="1600" height="896" loading="lazy" draggable="false">
+                <div id="commands" role="group" aria-label="Try a shortcut"></div>
+                <button id="star-dial" title="Tap to select the next star or drag the dial" aria-label="Select next star">
+                  <span class="readout" aria-hidden="true">Vega</span>
+                  <span class="wheel" aria-hidden="true"><i></i></span>
+                  <span class="wheel-label" aria-hidden="true">Select</span>
+                </button>
+              </div>
             </div>
             <div class="pad">
+              <div class="planisphere" aria-hidden="true">
+                <svg class="meridians" viewBox="-400 -400 800 800" fill="none"></svg>
+              </div>
               <div class="pad-tools">
                 <span class="eyebrow"><svg class="ic" aria-hidden="true"><use href="#key"/></svg> Sample board <span id="pan-hint" aria-hidden="true"></span></span>
                 <button id="undo" disabled>Undo</button><button id="reset">Reset</button>
+                <button id="save-drawing" aria-label="Save drawing as Constellation.excalidraw" title="Save this drawing as an editable .excalidraw file">
+                  <svg class="ic" aria-hidden="true"><use href="#save"/></svg>
+                  <span>Save<span> drawing</span></span>
+                </button>
               </div>
               <div class="pad-window">
-                <svg id="canvas" tabindex="0" role="group" aria-label="Sample board. Press Enter to cycle stars. Use the displayed shortcuts or arrow keys to move the selected star." viewBox="0 0 660 405"></svg>
+                <svg id="canvas" tabindex="0" role="group" aria-label="Sample board. Press Enter to select another star. Try a displayed shortcut or use the arrow keys to move the selected star." aria-describedby="star-status" viewBox="0 0 660 405"></svg>
               </div>
-              <div class="pad-message" role="status">Drag a star or try adding a branch.</div>
+              <div class="pad-message" id="star-status" role="status">Vega selected. Drag a star to move it.</div>
             </div>
           </div>
         </div>
       </section>
 
+      <div class="reservoir" aria-hidden="true"><canvas></canvas></div>
       <section class="install" id="install" tabindex="-1" aria-labelledby="setup-title">
         <div class="frame section">
           <div class="eyebrow section-index"><i>03</i> Installation</div>
           <div class="install-layout">
             <div class="kit">
               <h2 id="setup-title">Unpack <em>Revamped.</em></h2>
-              <a class="pack" aria-label="Download the v0.7.0 extension ZIP" href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.7.0/excalidraw-revamped-v0.7.0.zip">
-                <img src="./assets/images/packet.webp" alt="" width="1120" height="1024" loading="lazy">
-                <svg viewBox="0 0 90 75" aria-hidden="true"><path d="M2 50Q32 57 49 4M63 44l12-22m-6 42 17-3"/></svg>
+              <a class="pack" aria-label="Download the v0.7.0 extension ZIP" title="Download the extension ZIP" href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.7.0/excalidraw-revamped-v0.7.0.zip">
+                <span class="tangerine" aria-hidden="true"></span>
+                <svg class="packing-orbit" viewBox="0 0 700 560" aria-hidden="true">
+                  <g transform="rotate(-17 350 280)">
+                    <ellipse cx="350" cy="280" rx="356" ry="139"/>
+                    <ellipse cx="350" cy="280" rx="346" ry="125" stroke-dasharray="3 10"/>
+                    <circle cx="22" cy="335" r="6" fill="#ffb242"/>
+                    <circle cx="671" cy="220" r="8" fill="#8968ea"/>
+                  </g>
+                </svg>
+                <img class="wafer" src="./assets/studio/wafer.webp" alt="" width="1400" height="1120" loading="lazy" draggable="false">
+                <img class="cartridge" src="./assets/studio/cartridge.webp" alt="" width="1400" height="1120" loading="lazy" draggable="false">
+                <svg class="packing-ink" viewBox="0 0 700 560" aria-hidden="true">
+                  <path d="m78 121-34-8m46-12L59 77m51 5-13-30"/>
+                  <use href="#star" x="530" y="379" width="68" height="68" fill="#dff48b"/>
+                  <use href="#star" x="609" y="364" width="40" height="40" fill="#ffb154"/>
+                </svg>
               </a>
             </div>
             <div class="instructions">
               <p>For desktop Chrome 120 or later. Your school or workplace may block unpacked extensions.</p>
               <ol>
-                <li><h3>Download the extension ZIP.</h3><p>Extract it to a permanent folder. Use the install ZIP, not GitHub’s source archive. <a href="https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.7.0">Release notes and checksum</a></p></li>
+                <li><h3>Download the extension ZIP.</h3><p>Unzip it in a permanent folder. Skip GitHub’s source archives. <a href="https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.7.0">Release notes and checksum</a></p></li>
                 <li><h3>Load it in Chrome.</h3><p>Open <noscript><code>chrome://extensions</code></noscript><button class="copy-url js" title="Copy Chrome extensions address">chrome://extensions<svg class="ic" aria-hidden="true"><use href="#copy"/></svg></button> and turn on <strong>Developer mode</strong>. Click <strong>Load unpacked</strong> and choose the folder containing <code>manifest.json</code>.</p><span id="copied" role="status"></span></li>
-                <li><h3>Choose a workspace folder.</h3><p>Open or reload <a href="https://excalidraw.com/">excalidraw.com</a>. Start with an empty folder or copies of your boards. Keep the <strong>Workspace access</strong> tab open while you draw.</p></li>
+                <li><h3>Choose a workspace.</h3><p>Open or reload <a href="https://excalidraw.com/">excalidraw.com</a>. Select <strong>Choose folder</strong> and pick an empty folder or a copy of your drawings. Keep the <strong>Workspace access</strong> tab open while you draw.</p></li>
               </ol>
               <div class="actions">
                 <a class="button dark" href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.7.0/excalidraw-revamped-v0.7.0.zip"><svg class="ic" aria-hidden="true"><use href="#save"/></svg>Download v0.7.0</a>
@@ -193,7 +283,7 @@
       </section>
     </div>
     <div id="handbook" hidden></div>
-    <noscript><style>.js,.practice,.gallery,.annotation,#nav,.margin,footer nav,.up{display:none!important}.folio,.loose-keys{pointer-events:none}</style>
+    <noscript><style>.js,.practice,.gallery,#nav,.margin,footer nav,.up,#story,.track,.reservoir,.runway,.leaf-edge{display:none!important}</style>
     <p class="frame">Interactive examples and the searchable handbook need JavaScript. <a href="https://github.com/K0g1/Excalidraw-Revamped/blob/main/docs/USER-GUIDE.md">Read the user guide on GitHub.</a></p></noscript>
   </main>
   <footer>

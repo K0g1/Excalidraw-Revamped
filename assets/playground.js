@@ -1,3 +1,6 @@
+import { installInstrument } from "./keybed/instrument.js";
+import { saveDrawing } from "./keybed/drawing.js";
+
 // A small, bounded diagram model for trying a few controls. It does not read
 // files or run the editor. Only keyboard events inside this board are handled.
 const canvas = document.getElementById("canvas");
@@ -6,7 +9,7 @@ const undo = document.getElementById("undo");
 const reset = document.getElementById("reset");
 const message = document.querySelector(".pad-message");
 const order = ["Vega", "Altair", "Deneb", "Sirius", "Capella", "Polaris", "Spica", "Rigel", "Antares", "Castor", "Mira", "Pollux"];
-const colors = ["#d9ccff", "#ffde9f", "#deef9d", "#c4e6fb", "#ffcdb8"];
+const colors = ["#d4bcff", "#ffbd8e", "#d7fa8f", "#acf2ff", "#ffb8df"];
 const arrows = { ArrowRight:[1,0], ArrowLeft:[-1,0], ArrowDown:[0,1], ArrowUp:[0,-1] };
 const seed = [
   { x:270, y:188, parent:-1 },
@@ -17,18 +20,42 @@ const copy = nodes => nodes.map(item => ({...item}));
 const active = () => document.documentElement.dataset.motion === "on" && canvas.classList.contains("watching");
 let nodes = copy(seed), curr = 0, history = [], shown = copy(seed), tick = 0;
 let drag = null, view = [0,0,660,405];
+const instrument = installInstrument(step => {
+  if (!drag) select((curr + step + nodes.length) % nodes.length);
+});
 
+// These marks differ quite a bit between system fonts. Use the same engraved
+// glyphs on every keyboard while keeping the key names available to readers.
+const symbols = {
+  "→":["Right arrow","M3 10h14m-6-6 6 6-6 6"],
+  "↓":["Down arrow","M10 3v14m-6-6 6 6 6-6"],
+  "⌘":["Command","M7.5 7.5H5a2.5 2.5 0 1 1 2.5-2.5v10a2.5 2.5 0 1 1-2.5-2.5h10a2.5 2.5 0 1 1-2.5 2.5V5A2.5 2.5 0 1 1 15 7.5z"],
+  "⌥":["Option","M2 4h4l7 12h5M12 4h6"],
+  "⇧":["Shift","M10 2l8 8h-4.5v7.5h-7V10H2z"]
+};
+function legend(key) {
+  if (!Object.hasOwn(symbols,key)) return `<kbd>${key}</kbd>`;
+  const [name, path] = symbols[key];
+  return `<kbd><span class="sr" aria-hidden="true">${key}</span><span class="sr">${name}</span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="${path}"/></svg></kbd>`;
+}
 function controls() {
   const mac = document.documentElement.dataset.platform === "mac";
   const cmd = mac ? "⌘" : "Ctrl", alt = mac ? "⌥" : "Alt";
   const actions = [
-    ["ArrowRight","Add to the right",cmd,"→"],
-    ["ArrowDown","Add below",cmd,"↓"],
-    ["parent",curr===0 ? "Follow a branch" : "Follow back",alt,curr===0 ? "F" : "A"],
-    ["layout","Organize map",alt,mac ? "⇧" : "Shift","O"]
+    ["ArrowRight", "right", "Add right", cmd, "→"],
+    ["ArrowDown", "down", "Add below", cmd, "↓"],
+    ["parent", "follow", curr === 0 ? "Follow" : "Follow back", alt, curr === 0 ? "F" : "A"],
+    ["layout", "organize", "Organize", alt, mac ? "⇧" : "Shift", "O"]
   ];
-  cta.innerHTML = actions.map(([id,name,...keys]) =>
-    `<button data-act="${id}">${name}<span class="chord">${keys.map(key => `<kbd>${key}</kbd>`).join("")}</span></button>`
+  cta.innerHTML = actions.map(([id, asset, name, ...keys]) =>
+    `<button data-act="${id}">
+      <span class="keycap">
+        <img src="./assets/keybed/${asset}.webp" alt="" width="528" height="336" loading="lazy" draggable="false">
+        <span class="key-legend"><span class="key-name">${name}</span>
+          <span class="chord">${keys.map(legend).join('<span aria-hidden="true">+</span>')}</span>
+        </span>
+      </span>
+    </button>`
   ).join("");
 }
 function store() {
@@ -44,7 +71,7 @@ function bounds(list) {
 // Keep one SVG tree. The mark pool is immutable; wires and note groups
 // enter or leave only when the sample's node count changes.
 const pane = canvas.parentElement;
-const marks = [[74,87,35],[133,131,19],[543,274,25],[506,312,39],[411,342,16],[340,52,18]];
+const marks = [[74,87,29],[110,120,13],[543,274,18],[506,312,35],[411,342,12],[340,52,14]];
 const cards = [], lines = [];
 const svgNS = "http://www.w3.org/2000/svg";
 function element(tag, parent, attrs = {}) {
@@ -55,31 +82,36 @@ function element(tag, parent, attrs = {}) {
 }
 const dots = marks.map(([x,y,w],i) => element("use", canvas, {
   href:"#star", x:x-w/2, y:y-w/2, width:w, height:w, fill:colors[(i+1)%5],
-  stroke:"#342d49", "stroke-width":4.4, "stroke-linejoin":"round"
+  class:"spark", "aria-hidden":"true"
 }));
 const connectors = element("g", canvas, {
-  stroke:"#39334a", "stroke-linecap":"round", "stroke-linejoin":"round",
+  stroke:"#f0ecff", "stroke-linecap":"round", "stroke-linejoin":"round",
   fill:"none", "stroke-width":2.6
 });
 const ring = element("rect", canvas, {
   class:"ring", x:-71, y:-36, width:142, height:72, rx:18,
-  stroke:"#613df0", "stroke-width":2.5, "stroke-dasharray":"6 6", fill:"none"
+  stroke:"#fffbe8", "stroke-width":2, "stroke-dasharray":"6 6", fill:"none"
 });
 function note(i) {
-  const group = element("g", canvas, {class:"note","data-index":i});
-  const face = element("g",group,{transform:`rotate(${[1,-1.6,1.5,-1][i%4]})`});
+  const group = element("g", canvas, {class:"note","data-index":i, "aria-label":order[i]});
+  const face = element("g",group,{transform:`rotate(${[-3,3,-2,1][i%4]})`});
+  face.style.color = colors[i % colors.length];
+  element("rect",face, {x:-73,y:-40,width:146,height:80,fill:"transparent",rx:14});
+  element("path",face, {
+    class:"rays",d:"M-83 -4l-9 -1 M-68 -42l-10 -8 M-44 -48l-2 -8 M64 -43l11 -9 M82 -5l11 -2 M69 41l10 8 M43 47l3 9 M-68 42l-10 9",
+    stroke:"currentColor", "stroke-width":3, "stroke-linecap":"round"
+  });
   element("rect",face, {
-    x:-64,y:-29,width:128,height:58,rx:14,fill:colors[i%colors.length],stroke:"#302b3e","stroke-width":2.6
+    class:"ink",x:-64,y:-29,width:128,height:58,rx:14,fill:"#1d1939",stroke:"currentColor","stroke-width":2.8
   });
   element("path",face, {
     d:"M-62 -15Q-61 -30 -50 -28L41 -29Q64 -31 65 -12 M62 15Q60 29 46 27L-53 30Q-65 27-64 15",
-    fill:"none",stroke:"#302b3e","stroke-width":1.3,opacity:.76
+    fill:"none",stroke:"currentColor","stroke-width":1.5,opacity:.88
   });
   element("use",face, {
-    href:"#star",x:-52,y:-10.5,width:21,height:21,fill:"#fffdf7",stroke:"#292434",
-    "stroke-width":5,"stroke-linejoin":"round"
+    class:"mini-star",href:"#star",x:-53,y:-11.5,width:23,height:23,fill:"currentColor"
   });
-  element("text",face,{x:10,y:8,"text-anchor":"middle",fill:"#221d32"}).textContent=order[i];
+  element("text",face,{x:10,y:8,"text-anchor":"middle",fill:"#fffdf8"}).textContent=order[i];
   return group;
 }
 function update(el, name, value) {
@@ -92,7 +124,7 @@ function wire(el,a,b) {
   const angle=Math.atan2(dy,dx)*180/Math.PI;
   const length=Math.hypot(dx,dy)*(1-f*2);
   update(el,"transform",`translate(${x} ${y}) rotate(${angle})`);
-  update(el,"d",`M0 0 Q${length/2} -4 ${length} 0 l-12 -7m12 7 -12 6`);
+  update(el,"d",`M0 0 Q${length/2} -9 ${length} 0 l-12 -8m12 8 -14 5`);
 }
 function draw() {
   update(canvas,"viewBox",view.join(" "));
@@ -100,7 +132,10 @@ function draw() {
   while (cards.length>shown.length) cards.pop().remove();
   while (lines.length<shown.length-1) lines.push(element("path",connectors,{class:"wire"}));
   while (lines.length>shown.length-1) lines.pop().remove();
-  if (ring.parentElement!==cards[curr].firstElementChild) cards[curr].firstElementChild.append(ring);
+  if (ring.parentElement!==cards[curr].firstElementChild) {
+    cards.forEach((card,i) => card.classList.toggle("chosen", i === curr));
+    cards[curr].firstElementChild.append(ring);
+  }
   shown.forEach((p,i)=>{
     update(cards[i],"transform",`translate(${p.x} ${p.y})`);
     if (i) wire(lines[i-1],shown[p.parent],p);
@@ -148,8 +183,9 @@ function render(messageText, added = false, skip = false, track = true) {
   cancelAnimationFrame(tick);
   message.textContent = messageText;
   const follow = cta.querySelector('[data-act="parent"]');
-  follow.firstChild.nodeValue = curr === 0 ? "Follow a branch" : "Follow back";
+  follow.querySelector(".key-name").textContent = curr === 0 ? "Follow" : "Follow back";
   follow.querySelector("kbd:last-child").textContent = curr === 0 ? "F" : "A";
+  instrument.display(order[curr],curr,nodes.length);
   const start = nodes.map((n,i) => {
     const pos = shown[i] || shown[n.parent] || n;
     return {x:pos.x,y:pos.y,parent:n.parent};
@@ -174,7 +210,7 @@ function free(x,y,index=-1) {
   return nodes.every((n,i)=>i===index || Math.abs(x-n.x)>=157 || Math.abs(y-n.y)>=86);
 }
 function add(key) {
-  if (nodes.length === order.length) return render("That’s the last star in this sample. Undo or reset to start again.",false,true);
+  if (nodes.length === order.length) return render("All 12 stars connected. Undo or reset to start again.",false,true);
   const here = nodes[curr], [dx,dy] = arrows[key];
   let x = here.x + dx*203, y = here.y + dy*116;
   for (let offset=1; !free(x,y); offset++) {
@@ -186,7 +222,10 @@ function add(key) {
   const previous = order[curr];
   nodes.push({x,y,parent:curr});
   curr = nodes.length-1;
-  render(`Connected ${previous} to ${order[curr]}. Select another star or follow back.`, true);
+  const complete = nodes.length === order.length;
+  instrument.chime(curr, complete);
+  render(complete ? "All 12 stars connected. Save your drawing or try Organize." :
+    `Connected ${previous} to ${order[curr]}. Try Follow back.`, true);
 }
 function organize() {
   const arranged = copy(nodes);
@@ -203,14 +242,17 @@ function organize() {
   const top = (405-(row-1)*101)/2;
   arranged.forEach(n => { n.x+=left; n.y+=top; });
   if (nodes.some((n,i)=>n.x!==arranged[i].x || n.y!==arranged[i].y)) {
-    store(); nodes = arranged; render("Sample arranged in branches. Undo restores the previous layout.");
+    store(); nodes = arranged;
+    instrument.chime(curr, true);
+    render("Branches organized. Undo restores the previous layout.");
   } else render("Already arranged. Try dragging a star first.",false,true);
 }
 function select(i,track=true) {
   curr = i;
-  render(order[curr] + " selected. Add a branch or use the arrow keys to move it.",false,true,track);
+  instrument.chime(curr);
+  render(order[curr] + " selected. Add a branch or move it with the arrow keys.",false,true,track);
 }
-function action(type) {
+function action(type, outgoing = curr===0) {
   if (drag) return;
   const b = cta.querySelector(`[data-act="${type}"]`);
   if (b) {
@@ -220,20 +262,31 @@ function action(type) {
   if (Object.hasOwn(arrows,type)) add(type);
   else if (type === "layout") organize();
   else if (type === "parent") {
-    if (nodes[curr].parent<0) select(1);
-    else select(nodes[curr].parent);
+    const next = outgoing ? nodes.findIndex(n => n.parent === curr) : nodes[curr].parent;
+    if (next >= 0) select(next);
+    else render(outgoing ? "No outgoing branch. Add a star first." : "Vega is already at the root.",false,true);
   }
 }
 function back() {
   if (!history.length || drag) return;
   ({nodes,curr}=history.pop());
   undo.disabled=!history.length;
+  instrument.chime(curr);
   render("Undone. " + order[curr] + " selected.");
 }
 undo.addEventListener("click",back);
+document.getElementById("save-drawing").addEventListener("click", () => {
+  try {
+    saveDrawing(nodes,order,colors);
+    message.textContent = "Open Constellation.excalidraw in Excalidraw to keep drawing.";
+  } catch {
+    message.textContent = "Couldn’t prepare the drawing. Try another browser.";
+  }
+});
 reset.addEventListener("click",() => {
   drag=null; history=[]; undo.disabled=true;
   nodes=copy(seed); curr=0;
+  instrument.chime(curr);
   render("Sample reset. Add a branch to Vega.");
 });
 cta.addEventListener("click",e=>{
@@ -256,8 +309,8 @@ canvas.addEventListener("keydown",e=>{
       n.x=x;n.y=y;render(order[curr]+" moved.",false,true);
     }
   } else if (cmd && key.toLowerCase()==="z") { e.preventDefault(); back(); }
-  else if (e.altKey && !cmd && (e.shiftKey ? optionKey==="o" : optionKey===(curr===0?"f":"a"))) {
-    e.preventDefault(); if (!e.repeat) action(e.shiftKey?"layout":"parent");
+  else if (e.altKey && !cmd && (e.shiftKey ? optionKey==="o" : ["f","a"].includes(optionKey))) {
+    e.preventDefault(); if (!e.repeat) action(e.shiftKey?"layout":"parent", optionKey==="f");
   } else if (!cmd && !e.altKey && [" ","Enter"].includes(key)) {
     e.preventDefault(); select((curr+1)%nodes.length);
   }
@@ -265,9 +318,10 @@ canvas.addEventListener("keydown",e=>{
 function local(e) {return new DOMPoint(e.clientX,e.clientY).matrixTransform(canvas.getScreenCTM().inverse());}
 canvas.addEventListener("pointerdown",e=>{
   const target=e.target.closest(".note");
-  if (!target || e.button!==0 || drag) return;
-  const i=Number(target.dataset.index);
+  if (e.button!==0 || drag) return;
   canvas.focus({preventScroll:true});
+  if (!target) return;
+  const i=Number(target.dataset.index);
   select(i,false);
   const start=local(e);
   drag={id:e.pointerId,dx:start.x-nodes[i].x,dy:start.y-nodes[i].y,moved:false};
@@ -282,10 +336,11 @@ canvas.addEventListener("pointermove",e=>{
 });
 canvas.addEventListener("lostpointercapture",e=>{
   if (drag?.id!==e.pointerId) return;
-  if (drag.moved) render(order[curr]+" moved. Try Organize map.");
+  if (drag.moved) render(order[curr]+" moved. Try Organize.");
   drag=null;
 });
 window.addEventListener("keyboard-change",controls);
 controls();
+instrument.display(order[curr],curr,nodes.length);
 draw();
 measureBoard();

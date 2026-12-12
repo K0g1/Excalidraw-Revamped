@@ -112,68 +112,14 @@ em {font-family:Instrument,Georgia,serif;font-style:italic;font-weight:400;lette
 #motion .ic {width:30px;height:30px;padding:7px;border:1px solid #bdbabe;border-radius:50%}
 #motion:hover .ic {background:white;border-color:var(--ink)}
 .stage {width:60.8%;margin-inline:-6.45% -3.35%;position:relative;perspective:1600px;user-select:none;isolation:isolate}
-.scene {position:relative;width:100%;aspect-ratio:10/9;transform-style:preserve-3d;--x:0;--y:0;--lift:0}
-.scene img,.scene a,.sky-lines,.screen,.pencil,.shine {position:absolute}
-.sky-lines {inset:0;width:100%;overflow:visible;pointer-events:none;fill:none;stroke-linecap:round;stroke-linejoin:round}
-.spark-ink {stroke-width:4.6;stroke:var(--ink);transform-box:fill-box}
-.orbit-path {stroke:#9385cf;stroke-width:1.9;stroke-dasharray:6 10}
-.squiggle {stroke:#5a3ce9;stroke-width:4.2}
-.folio {inset:0;transform-style:preserve-3d;outline-offset:-15px;clip-path:polygon(4% 27%,16% 13%,80% 10%,93% 29%,96% 86%,91% 92%,9% 86%)}
-.folio:focus-visible .screen {outline:6px solid var(--violet)}
-.scene::before,.scene::after {content:"";position:absolute;pointer-events:none;transform:rotate(3deg);border-radius:11%;inset:47% 10% 9% 15%;background:#2517494f;filter:blur(32px)}
-.scene::after {inset:73% 9% 10.1% 12%;filter:blur(10px);background:#34205634;z-index:-1}
-.binder {inset:0;width:100%}
-/* The four corners are projected from the folio's orthographic camera.
-   Keep transformations on the parent so the editor stays attached to its surface. */
-.screen {left:6.7557%;top:29.1627%;width:73.8%;height:55.2222%;transform-origin:top left;transform:matrix(.97437,-.19481,.22495,.84383,0,0);border-radius:2.1% / 3%;overflow:hidden;box-shadow:0 0 1px 1px #a298be87}
-.screen img,.shine {inset:0;width:100%;height:100%}
-.shine {background:linear-gradient(113deg,#fff0 20%,#fffc 43%,#fff0 60%);opacity:.22;transform:translateX(calc(-30% + var(--x) * 65%));pointer-events:none}
-.planet {left:45.08%;top:32.65%;width:19.9%;transform:rotate(-11deg);filter:drop-shadow(5px 9px 6px #48200c45);transition:scale .5s var(--smooth)}
-.folio:hover .planet {scale:1.12}
-.clip {left:16.2%;top:21.3%;width:13%;transform:rotate(49deg);filter:drop-shadow(2px 4px 2px #1e172840)}
-.pencil {width:63%;left:47.1%;top:63%;pointer-events:none;transform:rotate(-43deg);filter:drop-shadow(0 6px 4px #45311738) drop-shadow(-12px 24px 10px #37234b3d)}
-.pencil img {width:100%;position:static}
-.loose-keys {left:1.7%;width:35%;top:68%;height:23%;filter:drop-shadow(1px 5px 4px #1f152c40) drop-shadow(6px 18px 14px #281b4761)}
-.loose-keys img {width:56%;transition:translate .3s var(--smooth)}
-.modifier {inset:-13% auto auto -1%}
-.cap-arrow {top:7%;left:47%}
-.loose-keys:hover .modifier,.loose-keys:hover .cap-arrow {translate:0 -13px}
-.loose-keys:hover .cap-arrow {transition-delay:70ms}
-.loose-keys:active img {translate:0 4px!important}
-.annotation {left:40.5%;bottom:1.6%;font:650 clamp(18px,1.88vw,31px)/1 Caveat,cursive;transform:rotate(-6deg);color:#46379d;text-decoration:none}
-.annotation svg {width:75%;position:absolute;top:-45%;left:-80%;fill:none;stroke:currentColor;stroke-width:3.5;stroke-linejoin:round;stroke-linecap:round}
-.annotation:hover {text-decoration:underline}
-
-/* Motion is opt-in after checking the OS and the visitor's saved choice. */
+/* Opening and paper transitions. 3D movements live with each instrument. */
 @media (prefers-reduced-motion:no-preference) {
-  [data-motion="on"] .scene {transform:rotateY(calc(var(--x) * 6deg)) rotateX(calc(var(--y) * -6deg + var(--lift) * 6deg)) translateY(calc(var(--lift) * 4%))}
-  [data-motion="on"] .loose-keys {transform:translate3d(calc(var(--x) * 9px),calc(var(--y) * 8px),45px)}
-  [data-motion="on"] .pencil {transform:translate3d(calc(var(--x) * 10px),calc(var(--y) * 7px),22px) rotate(calc(-43deg + var(--x) * 3deg))}
-  [data-motion="on"] .stage.active .planet {animation:orbit 5.5s ease-in-out infinite}
-  [data-motion="on"] .stage.active .modifier {animation:float 6.2s ease-in-out infinite}
-  [data-motion="on"] .stage.active .cap-arrow {animation:float 6.2s -1.6s ease-in-out infinite}
-  [data-motion="on"] .stage.active .pencil img {animation:wave 7.1s -2.5s ease-in-out infinite}
-  [data-motion="on"] .stage.active .orbit-path {animation:dash 34s linear infinite}
-  [data-motion="on"] .stage.active .spark-ink use {transform-box:fill-box;transform-origin:center;animation:twinkle 4s ease-in-out infinite}
-  [data-motion="on"] .stage.active .spark-ink use+use {animation-delay:-2s}
   [data-motion="on"] .opening.enter .copy {animation:arrive .7s var(--smooth) both}
   [data-motion="on"] .opening.enter #title path {stroke-dasharray:850;animation:draw .82s .18s var(--smooth) both}
-  [data-motion="on"] .opening.enter .folio {animation:land .92s var(--smooth) both}
-  [data-motion="on"] .opening.enter .loose-keys {animation:rise .9s .15s var(--smooth) both}
-  [data-motion="on"] .opening.enter .pencil {animation:slide .87s .1s var(--smooth) both}
-  [data-motion="on"] .opening.enter .annotation {animation:arrive .6s .5s var(--smooth) both}
-  [data-motion="on"] .framed .viewer,[data-motion="on"] .framed .pad,[data-motion="on"] .framed .pack img {animation:land .75s var(--smooth) both}
   [data-motion="on"] .framed h2,[data-motion="on"] .framed .topics,[data-motion="on"] .framed ol {animation:arrive .7s var(--smooth) both}
 }
-@keyframes orbit {0%,100%{transform:translateY(-1%) rotate(-11deg)}50%{transform:translateY(-4%) rotate(-8deg)}}
-@keyframes float {0%,100%{transform:translateY(0) rotate(-1deg)}50%{transform:translateY(-4%) rotate(3deg)}}
-@keyframes wave {0%,100%{transform:translateY(0) rotate(-1deg)}50%{transform:translateY(-8%) rotate(2deg)}}
-@keyframes twinkle {0%,100%{transform:scale(.94)}50%{transform:scale(1.12) rotate(-8deg)}}
 @keyframes arrive {from{translate:0 18px;opacity:.45}}
 @keyframes draw {from{stroke-dashoffset:850}to{stroke-dashoffset:0}}
-@keyframes land {from{transform:perspective(1200px) translate3d(0,4%,30px) rotateX(18deg) rotateZ(-5deg);opacity:.6}}
-@keyframes slide {from{translate:12% -12%;rotate:-10deg;opacity:0}}
-@keyframes rise {from{translate:-7% 18%;rotate:10deg;opacity:0}}
 @keyframes dash {to{stroke-dashoffset:-420}}
 
 
@@ -226,7 +172,6 @@ h2 em {color:var(--violet);font-size:1.15em}
 .description a:focus-visible {outline-offset:-2px}
 .description a .ic {width:16px}
 .gallery :focus-visible, #lightbox :focus-visible {outline-color:var(--lime)}
-@keyframes refocus {from{opacity:.42;transform:perspective(1300px) rotateX(-5deg) translateY(3%)}}
 dialog {border:0;padding:0;color:var(--ink);padding:0;overscroll-behavior:contain}
 dialog::backdrop {background:#151423c7;backdrop-filter:blur(7px)}
 dialog[open] {animation:arrive .28s var(--smooth)}
@@ -324,7 +269,6 @@ footer p {font-size:.87rem;color:var(--dim);grid-column:1/-1;max-width:50em}
   .topic button {padding-block:14px}
   .play-layout,.install-layout {gap:5%}
   .play-layout {grid-template-columns:minmax(330px,.85fr) minmax(0,1.32fr)}
-  .annotation {font-size:2.1vw}
   .copy p {font-size:clamp(1rem,1.55vw,1.1rem)}
   .toolbar nav {gap:24px}
   .hero {padding-bottom:5.5%}
@@ -339,7 +283,6 @@ footer p {font-size:.87rem;color:var(--dim);grid-column:1/-1;max-width:50em}
   .actions {gap:18px}
   .button {padding:15px 20px;font-size:.941rem}
   .ink-link {font-size:.93rem}
-  .squiggle {translate:25px 45px}
   .hero {min-height:min(720px,82svh);padding-block:43px 85px}
   .margin {bottom:3.2%}
   .gallery-layout,.play-layout {grid-template-columns:1fr;gap:38px}
@@ -381,8 +324,6 @@ footer p {font-size:.87rem;color:var(--dim);grid-column:1/-1;max-width:50em}
   .copy .actions {justify-content:center;gap:24px}
   .copy small {font-size:.75rem;margin-top:12px}
   .stage {width:min(103%,565px);margin:0;left:-1%}
-  .annotation {font-size:min(4.55vw,26px)}
-  .squiggle {translate:35px 33px}
   .margin {position:static;width:100%;margin-top:21px}
   .margin a {font-size:.627rem;gap:8px}
   .section {padding-block:64px}
@@ -465,10 +406,8 @@ footer p {font-size:.87rem;color:var(--dim);grid-column:1/-1;max-width:50em}
 #canvas .note {touch-action:none}
 .viewer {scroll-margin-top:20px}
 .capture.showing-clip {cursor:pointer}
-@media (max-width:790px){ .annotation {padding-block:12px;bottom:-2.2%}.annotation svg{top:0} }
 
 @media (max-width:790px) {
-  .annotation > span {text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
   .play-layout {gap:16px}
   .play-copy {display:contents}
   .play-copy>p {margin:0;font-size:1rem;text-wrap:pretty}

@@ -96,7 +96,7 @@ function index() {
         <p>Set up your workspace, learn the keys or recover a drawing.</p>
         ${searchPrompt}
       </div>
-      <img class="book-planet" src="./assets/images/orbit.webp" alt="" width="670" height="560">
+      <img class="book-cover" src="./assets/studio/manual.webp" alt="" width="900" height="960">
     </div>
     <nav class="index-list" aria-label="Handbook chapters">${chapters(null)}</nav>
   </div>`;

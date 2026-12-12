@@ -9,7 +9,9 @@
 .book-heading::after {position:absolute;content:"";inset:-13% 0;z-index:-1;background:radial-gradient(#a99ada .8px,transparent 1px) 0 0/21px 21px;mask-image:radial-gradient(ellipse 38% 60% at 81% 50%,black,transparent 95%)}
 .book-heading p {color:var(--dim);font-size:clamp(1.05rem,1.37vw,1.38rem);margin:20px 0 25px;letter-spacing:-.02em}
 .book-heading>div {flex:1}
-.book-planet {width:min(33%,410px);margin-right:3%;rotate:-4deg;filter:drop-shadow(2px 20px 16px #57320a38);animation:rise .65s var(--smooth)}
+.book-cover {width:min(29%,353px);margin-right:4%;rotate:3deg;filter:drop-shadow(5px 18px 16px #30206331);animation:arrive .65s var(--smooth);transition:transform .8s var(--smooth)}
+[data-motion="on"] .book-heading:hover .book-cover {transform:perspective(750px) rotateY(-13deg) rotateZ(-4deg) translateY(-7px)}
+#handbook:has(.docs-index) {background:radial-gradient(ellipse 46% 53% at 80% 23%,#ded8fa,#fcfaf300)}
 .book-search {display:flex;align-items:center;gap:9px;padding:10px 13px;min-width:210px;max-width:100%;min-height:44px;border:1px solid #b9b6c4;border-radius:11px;background:#ffffff75;font-size:.9rem;color:#555264}
 .book-search:hover {background:white}
 .book-search kbd {margin-left:auto;font-size:.78rem}
@@ -142,7 +144,7 @@
   #commands-list>div {font-size:.92rem;gap:12px}
   .docs-index h1 {font-size:clamp(2.53rem,11.6vw,4rem)!important}
   .book-heading {display:block}
-  .book-planet {width:83px;position:absolute;right:0;top:-24px;margin-right:0}
+  .book-cover {width:83px;position:absolute;right:0;top:-24px;margin-right:0}
   .book-heading .section-index {width:calc(100% - 88px);font-size:.665rem}
   .book-heading p {max-width:27em}
   .index-list {margin-top:39px;padding-top:34px}
@@ -159,7 +161,7 @@
   .leaf-top .seg button {padding-inline:7px;font-size:.73rem}
   .leaf-top .book-search {font-size:0;min-width:42px;justify-content:center;border-radius:50%}
   .leaf-top .book-search .ic {font-size:1rem}
-  .book-planet {width:64px}
+  .book-cover {width:64px}
 }
 
 
