@@ -1,7 +1,7 @@
 # [![Excalidraw Revamped](docs/media/wordmark.svg)](https://k0g1.github.io/Excalidraw-Revamped/)
 
 <p align="center">
-  <a href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.6.0/excalidraw-revamped-v0.6.0.zip"><strong>Download v0.6.0 beta</strong></a> ·
+  <a href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.7.0/excalidraw-revamped-v0.7.0.zip"><strong>Download v0.7.0 beta</strong></a> ·
   <a href="#install">Install</a> ·
   <a href="https://k0g1.github.io/Excalidraw-Revamped/">Project&nbsp;site</a> ·
   <a href="https://k0g1.github.io/Excalidraw-Revamped/#/s/screens">Gallery</a> ·
@@ -24,13 +24,13 @@
 
 The release ZIP works without Node.js, an Excalidraw account, or an API key.
 
-1. Download **excalidraw-revamped-v0.6.0.zip** from the [release assets](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.6.0). Skip GitHub’s source archives. Unzip the extension somewhere permanent.
+1. Download **excalidraw-revamped-v0.7.0.zip** from the [release assets](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.7.0). Skip GitHub’s source archives. Check the ZIP against `SHA256SUMS.txt`, then unzip the extension somewhere permanent.
 2. In desktop Chrome 120 or later, open `chrome://extensions`. Turn on **Developer mode**, click **Load unpacked**, and choose the folder that contains `manifest.json`.
 3. Open or reload [excalidraw.com](https://excalidraw.com/). Select **Choose folder** and start with an empty folder or a copy of your drawings. Keep your drawings separate from the extension files. Leave the **Workspace access** tab open while drawing. To look around first, select **Continue without a folder**.
 
 To try [Night sky](docs/media/night-sky.excalidraw) or [Field notes](docs/examples/field-notes.excalidraw), click **Download raw file** on GitHub. Save the file in your drawing folder, then choose **Refresh files** in Revamped. Press <kbd>Shift + 1</kbd> to fit the drawing on screen.
 
-**Updating?** Save your boards and close the workspace. Replace the contents of the original extension folder and click **Reload** on the same Chrome extension card. [Update and recovery steps](docs/USER-GUIDE.md#install-or-update)
+**Updating?** Save your boards, back them up and close the workspace and Excalidraw tabs. Replace the contents of the original extension folder and click **Reload** on the same Chrome extension card. [Update and recovery steps](docs/USER-GUIDE.md#install-or-update) · [What’s new in v0.7.0](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.7.0)
 
 ## Draw with the keyboard
 
@@ -45,9 +45,15 @@ Start with one rectangle. Use <kbd>Alt + Enter</kbd> to focus it and <kbd>Ctrl +
 | :--- | :--- | :--- |
 | Add a branch | Ctrl + arrow | Cmd + arrow |
 | Move focus | Alt + arrow | Option + arrow |
+| Paste outline as mind map | Alt + Shift + V | Option + Shift + V |
+| Insert shape into arrow | Alt + Shift + I | Option + Shift + I |
 | Fit to label | Alt + Shift + E | Option + Shift + E |
 | Resize shape and text | Alt + E or Alt + C | Option + E or Option + C |
 | Find a command | Ctrl + K | Cmd + K |
+
+Already have an outline? Open [**Paste outline as mind map**](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/CANVAS-TOOLS.md), paste one point per line and indent each child. Choose **Create map** to turn the list into editable shapes and arrows. To add a missing step, select a straight, unlabeled one-way arrow between two shapes and choose **Insert shape into arrow**. One Undo reverses either action.
+
+In **Workspace settings → Fit shape to text**, choose whether a shape fits its label manually, as you type or when you finish a changed label. Manual fitting is the default.
 
 [Windows shortcuts](docs/SHORTCUTS-WINDOWS.md) · [Mac shortcuts](docs/SHORTCUTS-MAC.md) · [Fit settings](docs/USER-GUIDE.md#fit-a-shape-to-its-text) · [Keyboard coverage and limits](docs/keyboard-coverage.csv)
 
@@ -66,18 +72,22 @@ If the boxes are already where you want them, use **Optimize connections** (<kbd
 
 ## Bring a figure into your notes
 
-Open a board, then a PDF from the explorer. Draw a box around the figure, adjust the corners, and drag from inside the box onto the canvas. The crop becomes an embedded PNG, so it stays with your drawing if you move the PDF.
+Open a board, then a PDF from the explorer. Scroll across page breaks or use **Find** to search the PDF’s text. Scans need a text layer. To turn pages while drawing, hold <kbd>Alt</kbd> (Mac: <kbd>Option</kbd>) and press <kbd>Page Down</kbd> or <kbd>Page Up</kbd>.
+
+Draw a box around a figure, adjust its corners and drag from inside the box onto the canvas. The crop becomes an embedded PNG. To revisit that region later, select the original crop and choose **Jump to PDF source**. Revamped keeps the link in your Chrome profile for that workspace. The image travels with the board, but the link stays local. Older crops and pasted images have no link.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/pdf-workspace.png">
   <img src="docs/media/pdf-crop.gif" width="100%" alt="A pointer selects the Saturn illustration on the PDF page and drags it into a colour study on the left board.">
 </picture>
 
-[Full PDF workspace](docs/media/pdf-workspace.png) · [Keyboard controls and importing files](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.6.0/docs/PDF-WORKSPACE.md)
+[Full PDF workspace](docs/media/pdf-workspace.png) · [Keyboard controls and importing files](docs/PDF-WORKSPACE.md) · [PDF search](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/PDF-SEARCH.md) · [Crop links](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/CROP-SOURCE.md)
 
 ## Compare two drawings
 
 Drag a tab or a board from the explorer to either edge of the canvas. Each pane remembers its own zoom and saves to a different file. Right-click a board in the explorer to rename it, add it to favorites, or use it as a template.
+
+To find a label across drawings, right-click a folder and choose [**Search inside boards**](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/BOARD-SEARCH.md). It searches subfolders and closed boards locally. Pick a match to jump to it, then choose **Back to previous view** to return.
 
 ![Night sky and Moon phases open in separate editable panes, each with its own drawing tools.](docs/media/two-boards.png)
 
@@ -87,9 +97,7 @@ Drag a tab or a board from the explorer to either edge of the canvas. Each pane 
 - **Installation:** [Check for updates](docs/UPDATES.md) · [Release history](https://github.com/K0g1/Excalidraw-Revamped/releases) · [Privacy and permissions](docs/PRIVACY.md)
 - **Development:** [Build the extension](docs/DEVELOPMENT.md) · [Test results and limits](docs/VERIFICATION.md) · [Installed split view](docs/media/installed-split.png)
 
-**In development:** continuous scrolling between PDF pages and an option to fit a shape when you finish editing its label. Neither ships in v0.6.0. The beta supports manual fitting and [optional fitting as you type](docs/media/editor-settings.png).
-
-Revamped saves to the folder you choose. The Excalidraw website can see the active drawing. Keep backups of important files.
+Revamped saves to the folder you choose. The Excalidraw website can see the active drawing. Keep backups of important files. Editable drawings can retain deleted images. To share only what’s visible, export a PNG or PDF and check it before sending.
 
 This independent beta is not affiliated with Excalidraw or Blankpaper. It does not unlock paid features or reproduce every Blankpaper shortcut. The split editor uses [Excalidraw’s licensed package](editor-deps/notices/EXCALIDRAW-LICENSE.txt). The ZIP includes the upstream notices.
 
