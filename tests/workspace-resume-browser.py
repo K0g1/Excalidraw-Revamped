@@ -121,6 +121,9 @@ def main():
         def exists(p):return storage("return (await m.listEntries("+json.dumps(p.rpartition('/')[0])+")).some(e=>e.path==="+json.dumps(p)+");")
         def selected(name,role):
             return any(any(prop.get('name')=='selected' and prop.get('value',{}).get('value')==True for prop in n.get('properties',[])) for n in ax.nodes() if n.get('role',{}).get('value')==role and (n.get('name',{}).get('value','')==name or role=='treeitem' and name in n.get('name',{}).get('value','')))
+        def navigation_busy():
+            return any(x.get('name')=='busy' and x['value'].get('value')
+                for x in ax.find('Open whiteboards','tablist').get('properties',[]))
         def bound(label):
             eventually(lambda:selected(label,'tab') and selected(label,'treeitem'),15)
             ax.find('Save status: Saved locally','button')
@@ -247,8 +250,7 @@ def main():
             passed(f'split reload restores the visible centre with native width held at {reported:g}px and canvas at {actual:g}px')
         # The control can already be visible while the split startup still
         # waits on the recovery/session receipt. Do not drop a click into that lock.
-        eventually(lambda:not any(x.get('name')=='busy' and x['value'].get('value')
-            for x in ax.find('Open whiteboards','tablist').get('properties',[])))
+        eventually(lambda:not navigation_busy())
         with pg.expect_event('framedetached',predicate=lambda detached:detached==frame,timeout=10000):
             ax.click('Split view','button')
         ax.click('Alpha','tab');bound('Alpha');camera_check(split_alpha)
@@ -264,6 +266,13 @@ def main():
         if not args.installed:
             ax=open_page(hold_resume=True);bound('Beta')
             pg.wait_for_function("sessionStorage.getItem('qa-resume-persist-held')==='1'")
+            # File rows are already visible. Destructive actions must not
+            # run or be queued while restore still owns the navigation lock.
+            assert navigation_busy()
+            ax.click('Gamma','treeitem',contains=True,button='right');ax.click('Move to trash','menuitem')
+            ax.find('Finish the current action first.',contains=True)
+            assert 'Move to trash' not in ax.names(['button']) and disk('Gamma.excalidraw')==['g']
+            passed('cold startup refuses destructive actions while committing the restored session')
             # Both trusted clicks arrive while auto-restore still owns its lock.
             # Execute only the last open, never change either board's contents.
             ax.click('Alpha','tab');ax.click('Gamma','tab')
@@ -305,8 +314,19 @@ def main():
           const f=await m.read('Gamma.excalidraw');f.scene.elements[0].id='prior-edit';
           await m.keepDraft('Gamma.excalidraw',f.scene,f.revision,'prior-session');""")
         ax=open_page(fresh=True)
+        # The installed branch restores the renamed board. In component
+        # mode we deliberately moved that file to test a missing last board.
+        # Neither the first visible tree row nor a selected tab proves that
+        # startup has released the mutation lock. Wait for both signals.
+        if args.installed:
+            bound('Class notes');assert len(content())==3
+        else:
+            ax.find('Save status: Resume Class notes.excalidraw','button')
+        eventually(lambda:not navigation_busy())
         ax.click('Gamma','treeitem',contains=True,button='right');ax.click('Move to trash','menuitem')
-        ax.click('Move to trash','button');ax.find('Save outstanding edits',contains=True)
+        ax.find('Move to trash?','dialog')
+        ax.click('Move to trash','button')
+        ax.find('Save outstanding edits',contains=True)
         assert disk('Gamma.excalidraw')==['g'] and len(storage("return await m.listTrash();"))==1
         storage("""const root=m.root();await root.removeEntry('Gamma.excalidraw');
           await m.createFile('Gamma', (await m.read('Alpha.excalidraw')).scene);""")

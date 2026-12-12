@@ -154,6 +154,36 @@ def run():
         notices=len(iv('qaNotices'));click('[aria-label="Organize mind map"]');wait(lambda:any(n.startswith('Already organized') for n in iv('qaNotices')[notices:]),18)
         assert native()==post, [(e['id'],[k for k in e if e.get(k)!=byid[e['id']].get(k)]) for e in native() if e!=byid[e['id']]]
         found('localized toolbar scopes a connected 15-node graph to exactly three selected boxes; neighboring native records and repeat unchanged',{'selected':chosen,'changed':[e['id'] for e in pre if byid[e['id']]!=e]})
+        # Use physical keys through the primary editor bridge. Compare the
+        # autosaved file after Redo with the original resize, then reopen it.
+        iv("RevEditor.command('primary',{type:'select',ids:['node0']})")
+        iv("RevEditor.focus('primary')")
+        original=shape_geom(native());page.keyboard.press('Alt+e')
+        wait(lambda:abs(shape_geom(native())['node0'][2]-original['node0'][2]*1.25)<.001)
+        scaled=native();scaled_geometry=shape_geom(scaled)
+        def attachment(els):
+            return [[e['id'],e['x'],e['y'],e['points'],e['startBinding'],e['endBinding'],e.get('customData')]
+                for e in els if e['type']=='arrow' and 'node0' in (e['startBinding']['elementId'],e['endBinding']['elementId'])]
+        expected=attachment(scaled);assert len(expected)>=3 and expected!=attachment(post)
+        def saved():
+            disk=iv('qaDisk().scene.elements')
+            return shape_geom(disk)==scaled_geometry and attachment(disk)==expected
+        wait(saved);page.keyboard.press('Control+z');wait(lambda:shape_geom(native())==original)
+        wait(lambda:shape_geom(iv('qaDisk().scene.elements'))==original)
+        page.keyboard.press('Control+Shift+z');wait(lambda:shape_geom(native())==scaled_geometry)
+        redone=attachment(native());assert len(redone)==len(expected)
+        # Native floating-point projection may differ by a few ulps. Check
+        # replay at scene precision, then require literal equality on disk.
+        for before,after in zip(expected,redone):
+            assert before[0]==after[0] and before[4:]==after[4:] and len(before[3])==len(after[3])
+            for p,q in zip([before[1:3],*before[3]],[after[1:3],*after[3]]):
+                assert max(abs(x-y) for x,y in zip(p,q))<1e-8,(before[0],p,q)
+        expected=redone
+        wait(saved)
+        click('[aria-label="Close Practice"]');wait(lambda:iv("!qaShadow.querySelector('.tab')"))
+        click('.item',True);wait(lambda:iv("!!qaShadow.querySelector('.tab[aria-current=true]')"))
+        wait(lambda:attachment(native())==expected)
+        found('primary keyboard resize, native Undo/Redo, workspace autosave and reopen preserve managed routes',len(expected))
         assert not failures,failures
         if a.out:(a.out/'results.json').write_text(json.dumps({'scope':'offline browser component; not installed','checks':results,'errors':failures},indent=2)+'\n')
         browser.close()

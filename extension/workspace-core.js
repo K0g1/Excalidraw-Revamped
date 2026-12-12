@@ -406,8 +406,30 @@
       return first;
     }
     async read(p) {
-      boardPath(p); await this.allowed(); const {h}=await this.entry(p), f=await h.getFile();checkLimit(f.size);
-      const bytes=await f.arrayBuffer();
+      boardPath(p);
+      // Chromium invalidates a File snapshot when another tab commits a save
+      // between getFile() and arrayBuffer(). Refresh that snapshot once, only
+      // for a read of the same authorized file. Never retry a write or a save
+      // precondition, or join a stale revision to the new contents.
+      const root=this.root();
+      const snapshot=async previous=>{
+        if(await this.allowed()!==root || this.root()!==root)
+          throw fault("CONFLICT","The workspace changed while opening this board.");
+        const {h}=await this.entry(p);
+        if(previous && !await h.isSameEntry(previous))
+          throw fault("CONFLICT","The board was replaced while opening it.");
+        const file=await h.getFile();
+        checkLimit(file.size);
+        return {h,file};
+      };
+      const {h,file}=await snapshot();
+      let bytes;
+      try { bytes=await file.arrayBuffer(); }
+      catch(e) {
+        if(e.name!=="NotReadableError")throw e;
+        bytes=await (await snapshot(h)).file.arrayBuffer();
+      }
+      if(this.root()!==root)throw fault("CONFLICT","The workspace changed while opening this board.");
       let scene; try {scene=JSON.parse(new TextDecoder().decode(bytes));} catch {throw fault("INVALID_SCENE","This board is not valid JSON. The original was not changed.");}
       checkScene(scene);
       return {scene,revision:bytes.byteLength+":"+formatHash(await G.crypto.subtle.digest("SHA-256",bytes))};

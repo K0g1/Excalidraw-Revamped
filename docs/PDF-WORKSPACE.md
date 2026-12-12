@@ -21,7 +21,7 @@ Select the destination folder in the explorer first, or right-click it and choos
 - Boards and PDFs open in Revamped. Other ordinary files can be stored but don’t get a preview or an executable action. Use your system file manager for managing mixed-content folders. Drag loose files, not a directory tree.
 - A folder or file’s right-click menu can **Copy workspace-relative path** when clipboard access is available. For example, it copies `Readings/Week 3`, not an absolute path. **There is no Open in Finder command.** Desktop Chrome does not expose the physical path of a picked workspace or a way to reveal that handle in Finder. Open the workspace folder you originally chose in Finder and follow the copied path.
 
-**Rename a reference:** right-click the PDF or its folder and choose **Rename**. Renaming a PDF changes its name on disk, not its page contents. An open PDF keeps its current page and crop when its new name still ends in `.pdf`. Other attachment formats can also be renamed. The board-only move, duplicate and trash commands do not apply to ordinary attachments.
+**Rename a reference:** right-click the PDF or its folder and choose **Rename**. Renaming a PDF changes its name on disk, not its page contents. An open PDF keeps its current page and crop when its new name still ends in `.pdf`. For example, entering `Lecture 1.2` keeps the `.pdf` extension. If you enter a different extension, review the proposed name before confirming. Changing an extension does not convert a file. Other attachment formats can also be renamed. The board-only move, duplicate and trash commands do not apply to ordinary attachments.
 
 ## Limits of the viewer
 

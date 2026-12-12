@@ -473,3 +473,46 @@ test('a dotted PDF title keeps its extension and binary data while real explicit
   const other=await m.renameEntry(renamed.path,'Explicit.bin');
   assert.equal(other.fileType,'other');assert.deepEqual(await fs.readFile(P.join(root,other.path)),data);
 }));
+
+test('a concurrent save can invalidate an open File snapshot; reread once by name and hash only the fresh bytes',()=>run(async({m,root})=>{
+  const p=(await m.createFile('Reading',scene('version one'))).path,open=m.entry.bind(m);
+  const first=await m.read(p);let count=0;
+  m.entry=async q=>{
+    const row=await open(q),get=row.h.getFile.bind(row.h);
+    if(++count===1)row.h.getFile=async()=>{
+      const stale=await get();
+      await fs.writeFile(P.join(root,q),JSON.stringify(scene('version two')));
+      return {size:stale.size,arrayBuffer:async()=>{throw dom('NotReadableError');}};
+    };
+    return row;
+  };
+  const fresh=await m.read(p);assert.equal(count,2);
+  assert.equal(fresh.scene.elements[0].id,'version two');
+  assert.notEqual(fresh.revision,first.revision);assert.equal(fresh.revision,(await m.read(p)).revision);
+  await assert.rejects(m.save(p,scene('unrelated'),first.revision),code('CONFLICT'));
+  assert.equal((await diskScene(root,p)).elements[0].id,'version two');
+}));
+
+test('board read retry is bounded and rechecks access, file identity, size and syntax',()=>run(async({m,opts,root})=>{
+  const p=(await m.createFile('Reading',scene('original'))).path,open=m.entry.bind(m);
+  for(const issue of ['busy','denied','changed','oversize','corrupt','other']){
+    let attempts=0;
+    m.entry=async q=>{
+      const row=await open(q);
+      if(++attempts===1||issue==='busy'){
+        row.h.getFile=async()=>({size:24,arrayBuffer:async()=>{
+          if(issue==='denied')opts.permission='denied';
+          throw dom(issue==='other'?'NotAllowedError':'NotReadableError');
+        }});
+      } else if(issue==='changed')row.h.isSameEntry=async()=>false;
+      else if(issue==='oversize')row.h.getFile=async()=>({size:1024*1024*1024});
+      else if(issue==='corrupt')row.h.getFile=async()=>new Blob(['{']);
+      return row;
+    };
+    const expected={busy:'NotReadableError',denied:'PERMISSION',changed:'CONFLICT',oversize:'TOO_LARGE',corrupt:'INVALID_SCENE',other:'NotAllowedError'}[issue];
+    await assert.rejects(m.read(p),e=>e.name===expected||e.code===expected,issue);
+    assert.equal(attempts,['denied','other'].includes(issue)?1:2,issue);
+    opts.permission='granted';
+    assert.equal((await diskScene(root,p)).elements[0].id,'original');
+  }
+}));
