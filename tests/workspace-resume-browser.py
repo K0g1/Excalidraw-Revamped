@@ -85,10 +85,10 @@ def main():
         storepg.evaluate(SEED)
         def storage(js):
             return storepg.evaluate("async()=>{const m=await RevWorkspaceCore.Manager.open(await RevWorkspaceCore.Database.open());"+js+"}")
-        if args.installed:pg.bring_to_front()
         def open_page(fresh=False,native=None,deny=False,hold_resume=False,held_width=None):
             nonlocal pg
             if fresh:pg.close();pg=ctx.new_page()
+            pg.bring_to_front()
             if pg.url==HOST:pg.reload(wait_until='domcontentloaded')
             else:pg.goto(HOST,wait_until='domcontentloaded')
             pg.locator('.excalidraw canvas').first.wait_for(timeout=25000)
@@ -119,14 +119,37 @@ def main():
             return Ax(pg)
         ax=open_page(native='different-before-resume')
         def exists(p):return storage("return (await m.listEntries("+json.dumps(p.rpartition('/')[0])+")).some(e=>e.path==="+json.dumps(p)+");")
-        def selected(name,role):
-            return any(any(prop.get('name')=='selected' and prop.get('value',{}).get('value')==True for prop in n.get('properties',[])) for n in ax.nodes() if n.get('role',{}).get('value')==role and (n.get('name',{}).get('value','')==name or role=='treeitem' and name in n.get('name',{}).get('value','')))
+        def selected(name,role,nodes=None):
+            return any(any(prop.get('name')=='selected' and prop.get('value',{}).get('value')==True for prop in n.get('properties',[])) for n in (ax.nodes() if nodes is None else nodes) if n.get('role',{}).get('value')==role and (n.get('name',{}).get('value','')==name or role=='treeitem' and name in n.get('name',{}).get('value','')))
         def navigation_busy():
             return any(x.get('name')=='busy' and x['value'].get('value')
                 for x in ax.find('Open whiteboards','tablist').get('properties',[]))
-        def bound(label):
+        def bound(label,*,in_flight=False):
+            # The selected row and saved badge can precede the session-write
+            # receipt. A menu command or editor gesture during that interval
+            # is deliberately refused. Only tests holding that receipt on
+            # purpose should observe the intermediate state and act on it.
             eventually(lambda:selected(label,'tab') and selected(label,'treeitem'),15)
-            ax.find('Save status: Saved locally','button')
+            if in_flight:
+                ax.find('Save status: Saved locally','button')
+                assert navigation_busy()
+                return
+            state={}
+            def ready():
+                nodes=ax.nodes()
+                def control(name,role):
+                    return next((n for n in nodes if n.get('backendDOMNodeId')
+                        and n['role']['value']==role and n.get('name',{}).get('value')==name),None)
+                bar=control('Open whiteboards','tablist')
+                state.update(tab=selected(label,'tab',nodes),row=selected(label,'treeitem',nodes),
+                    saved=bool(control('Save status: Saved locally','button')),
+                    idle=bool(bar) and not any(x.get('name')=='busy' and x['value'].get('value')
+                        for x in bar.get('properties',[])))
+                state.update(pg.evaluate("""()=>{const el=document.querySelector('.excalidraw');
+                    return {foreground:document.hasFocus()&&!document.hidden,unlocked:!!el&&!el.closest('[inert]')};}"""))
+                return all(state.values())
+            try:eventually(ready,9)
+            except AssertionError as err:raise AssertionError(('Board not ready for input',label,state)) from err
         def content():
             return pg.evaluate("async()=>(await fixtureAsk('scene')).elements.map(x=>x.id)")
         def disk(path):return storage("return (await m.read("+json.dumps(path)+")).scene.elements.map(x=>x.id)")
@@ -186,7 +209,7 @@ def main():
         passed('trusted native pan and zoom, two distinct per-file cameras restored on repeated trusted tab switches without a disk write')
         if not args.installed:
             pg.evaluate("sessionStorage.setItem('qa-delay-resume','1')")
-            ax.click('Alpha','tab');bound('Alpha')
+            ax.click('Alpha','tab');bound('Alpha',in_flight=True)
             pg.wait_for_function("sessionStorage.getItem('qa-resume-persist-held')==='1'")
             ax.click('Beta','tab');ax.click('Gamma','tab')  # latest wins
             assert selected('Alpha','tab') and content()==['a']
@@ -264,7 +287,7 @@ def main():
         passed('native edit saved only to the active file, then reopened by ordinary reload')
         ax=open_page(fresh=True);bound('Beta');assert set(content())==set(after);passed('closed tab reopens from durable workspace state')
         if not args.installed:
-            ax=open_page(hold_resume=True);bound('Beta')
+            ax=open_page(hold_resume=True);bound('Beta',in_flight=True)
             pg.wait_for_function("sessionStorage.getItem('qa-resume-persist-held')==='1'")
             # File rows are already visible. Destructive actions must not
             # run or be queued while restore still owns the navigation lock.
