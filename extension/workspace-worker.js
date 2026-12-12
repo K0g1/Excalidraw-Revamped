@@ -79,7 +79,7 @@ async function beginPick(db,source,id,args){
   startingPicker=true;
   try{return await startPicker(db,source,id,args);}finally{startingPicker=false;}
 }
-const actions=new Set(["workspaces","list","listEntries","entryInfo","search","searchEntries","read","save","changed","createFile","createFolder","rename","renameEntry","archiveCanvas","listCanvasBackups","recoverCanvas","move","duplicate","remove","saveCopy","listTrash","restore","getMeta","setMeta"]);
+const actions=new Set(["workspaces","list","listEntries","entryInfo","search","searchEntries","read","save","changed","createFile","createFolder","rename","renameEntry","archiveCanvas","move","duplicate","remove","saveCopy","listTrash","restore","getMeta","setMeta"]);
 let sessionPromise;
 function browserSession(){
   if(!sessionPromise)sessionPromise=(async()=>{
@@ -152,8 +152,10 @@ async function handle(source,packet,abort) {
       try{await chrome.storage.session.set({[key]:{id:manager.activeId,state:value},[tabKey]:manager.state()});}catch{}return true;
     });
   }
-  if(["keepDraft","getDraft","clearDraft"].includes(op)){
+  if(["keepDraft","getDraft","clearDraft","listCanvasBackups","recoverCanvas"].includes(op)){
     const {actor,live}=await draftActor(source);
+    if(op==="listCanvasBackups")return manager.listCanvasBackups(actor,live);
+    if(op==="recoverCanvas")return manager.recoverCanvas(args[0],actor,live);
     if(op==="keepDraft")return manager.keepDraft(args[0],args[1],args[2],actor);
     if(op==="getDraft")return manager.getDraft(args[0],actor,live);
     return manager.clearDraft(args[0],args[1],actor,live);

@@ -38,7 +38,8 @@ class Disk {
 }
 function dbStore(){
   const rows=new Map(),get=t=>{if(!rows.has(t))rows.set(t,new Map());return rows.get(t);};
-  return {get:async(t,k)=>get(t).get(JSON.stringify(k)),put:async(t,k,v)=>{get(t).set(JSON.stringify(k),v);},del:async(t,k)=>get(t).delete(JSON.stringify(k)),all:async t=>[...get(t).values()]};
+  return {get:async(t,k)=>get(t).get(JSON.stringify(k)),put:async(t,k,v)=>{get(t).set(JSON.stringify(k),v);},del:async(t,k)=>get(t).delete(JSON.stringify(k)),all:async t=>[...get(t).values()],
+    prefix:async(t,keys)=>[...get(t)].filter(([k])=>keys.every((v,i)=>JSON.parse(k)[i]===v)).map(([,v])=>v)};
 }
 function wires(sender,workers,observe){
   let dead=false;const pair=[0,1].map(()=>({onMessage:event(),onDisconnect:event()}));

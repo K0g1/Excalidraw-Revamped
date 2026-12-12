@@ -28,4 +28,6 @@ The extension reads the PDF you chose into its own viewer. The parser, its worke
 
 ### What a drawing export includes
 
-Drawing exports are rendered locally without a conversion service. SVG can retain the original bytes of embedded images, including parts clipped by a crop and source metadata. For a flattened image or printed page, use PNG or PDF and preview the result before sharing. See [drawing export options](DRAWING-EXPORTS.md).
+**An editable drawing is not a redacted copy.** If you reopen a board and delete an image, the saved `.excalidraw` file and **Export a copy** can still contain the original image data. SVG can also include pixels outside a crop and the image’s metadata.
+
+Revamped renders [drawing exports](DRAWING-EXPORTS.md#sharing-cropped-images) locally. To share only what’s visible, use **Export drawing** to create a PNG or PDF. Open the result and check it before sending.

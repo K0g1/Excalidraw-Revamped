@@ -110,7 +110,25 @@
       if(gesture?.phase==='armed'&&e.pointerId===gesture.pid&&e.buttons!==1)cancelNative(e);
     },{...hooks,capture:true});
     window.addEventListener('keydown',e=>{if(e.key==='Escape')cancelNative(e);},{...hooks,capture:true});
-    window.addEventListener('blur',e=>{if(e.target===window)cancelNative(e);},hooks);
+    // Chromium can post the OOPIF click before the parent sees the frame
+    // take focus. Complete on that transition, never on a timer or a retry.
+    let pendingFocus=null;
+    const ownsFocus=()=>live()&&document.hasFocus()&&frame.getRootNode().activeElement===frame;
+    for(const name of ['pointerdown','keydown','focusin','visibilitychange'])
+      window.addEventListener(name,()=>{pendingFocus=null;},{...hooks,capture:true});
+    async function handoff(){
+      const request=pendingFocus;
+      if(!request||request.checking||!ownsFocus())return;
+      // Child input doesn't bubble into this document. Confirm the original
+      // gesture is still current on both sides before leaving the viewer.
+      request.checking=true;
+      try{
+        const ok=await call('confirmFocus',request.version);
+        if(ok===true&&request===pendingFocus&&ownsFocus())onFocusBoard?.();
+      }catch(e){if(request===pendingFocus&&live())fail(e);}
+      finally{if(request===pendingFocus)pendingFocus=null;}
+    }
+    window.addEventListener('blur',e=>{if(e.target===window){cancelNative(e);void handoff();}},hooks);
     document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelPointerDrag();},hooks);
     frame.addEventListener('load',async()=>{
       if(!live())return;
@@ -126,7 +144,13 @@
         if(m.type==='drag'&&tokenOK(m.token)){pendingToken={token:m.token,expires:performance.now()+90000};return;}
         if(m.type==='clearToken'){if(pendingToken?.token===m.token)pendingToken=null;if(gesture?.token===m.token)cancelPointerDrag(false);return;}
         if(m.type==='pointerArm'){arm(m);return;}
-        if(m.type==='focusBoard'){onFocusBoard?.();return;}
+        if(m.type==='focusBoard'){
+          if(Number.isSafeInteger(m.version)&&document.hasFocus()){
+            pendingFocus={version:m.version};
+            void handoff();
+          }
+          return;
+        }
         if(m.type==='close'){close();onClose?.();return;}
         if(m.type==='error'){fail(Error(String(m.message||'The PDF viewer could not complete the operation.').slice(0,250)));return;}
         if(m.type==='pointerDrop'){
@@ -156,7 +180,7 @@
         if(!(bytes instanceof Uint8Array)||!bytes.byteLength||bytes.byteLength>MAX)throw Error('Choose a PDF of 64 MiB or less.');
         // Do not copy unrelated bytes from a subarray's backing buffer.
         const buffer=bytes.byteOffset===0&&bytes.byteLength===bytes.buffer.byteLength&&bytes.buffer instanceof ArrayBuffer?bytes.buffer:bytes.slice().buffer;
-        cancelPointerDrag();const epoch=++lastOpen;pendingToken=null;const result=await call('open',{name:String(name||'Reference.pdf').split(/[\\/]/).pop().slice(0,180),bytes:buffer},[buffer],90000);
+        cancelPointerDrag();pendingFocus=null;const epoch=++lastOpen;pendingToken=null;const result=await call('open',{name:String(name||'Reference.pdf').split(/[\\/]/).pop().slice(0,180),bytes:buffer},[buffer],90000);
         if(!live()||epoch!==lastOpen)throw Error('A different PDF was opened.');return result;
       },
       async rename(name){

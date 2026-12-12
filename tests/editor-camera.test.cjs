@@ -20,7 +20,7 @@ test("first visit still fits content; a saved view places the correct world cent
   const second=await load(f,"b",[125.5,-409.75,2]);assert.equal(f.calls.length,start+1);assert.equal(f.fits(),1);
   assert.deepEqual([second.previous.cameraToken,second.previous.scrollX,second.previous.scrollY,second.previous.zoom],["a",51.25,-73.75,1.25]);
   assert.deepEqual([second.current.cameraToken,second.current.scrollX,second.current.scrollY,second.current.zoom],["b",34.5,509.75,2]);
-  assert.equal(f.calls.at(-1).captureUpdate,"NEVER");assert.deepEqual(f.ed.getScene(),{...scene("b"),source:"https://excalidraw.com",appState:{gridSize:null,gridModeEnabled:false,lockedMultiSelections:{},viewBackgroundColor:"#fff"}});
+  assert.equal(f.calls.at(-1).captureUpdate,"NEVER");assert.deepEqual(f.ed.getScene(),{...scene("b"),source:"https://excalidraw.com",appState:{gridSize:null,gridStep:5,gridModeEnabled:false,lockedMultiSelections:{},viewBackgroundColor:"#fff"}});
 });
 test("rejected file retains previous camera/identity; corrupt saved camera falls back to ordinary first-open framing",async()=>{
   const f=fixture();await load(f,"keep",[0,0,1]);const b=scene("bad");b.elements[0].x=NaN;

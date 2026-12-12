@@ -344,7 +344,7 @@
   }
   async function cmd(p,data){
     const s=state(p),epoch=s.boardEpoch||0;assertEpoch(p);
-    if(['fitText','scaleText','legacyScale','patch','translate','createBranch'].includes(data.type)){s.memo=null;s.generation=(s.generation||0)+1;}
+    if(['fitText','scaleText','legacyScale','patch','remove','translate','createBranch'].includes(data.type)){s.memo=null;s.generation=(s.generation||0)+1;}
     // A pane may already have replaced its scene before its view reaches the
     // keyboard. Check the scene identity again where the command actually runs.
     const result=await ed()?.command(p,Number.isSafeInteger(s.loadedScene)?{...data,expectedSceneGeneration:s.loadedScene}:data);
@@ -481,17 +481,24 @@
     let dx=(tx-cx)*cos+(ty-cy)*sin,dy=-(tx-cx)*sin+(ty-cy)*cos;
     if(!dx&&!dy)dx=1;const w=Math.max(0.5,b.width/2),h=Math.max(0.5,b.height/2);
     const f=e.type==='ellipse'?1/Math.hypot(dx/w,dy/h):e.type==='diamond'?1/(Math.abs(dx)/w+Math.abs(dy)/h):1/Math.max(Math.abs(dx)/w,Math.abs(dy)/h);
-    const lx=dx*f,ly=dy*f,dist=Math.max(1,Math.hypot(dx,dy)),gap=4;
-    const gx=lx+gap*dx/dist,gy=ly+gap*dy/dist;
-    return {x:cx+gx*cos-gy*sin,y:cy+gx*sin+gy*cos,fixedPoint:[0.5+lx/(2*w),0.5+ly/(2*h)]};
+    const lx=dx*f,ly=dy*f;
+    return {x:cx+lx*cos-ly*sin,y:cy+lx*sin+ly*cos,fixedPoint:[0.5+lx/(2*w),0.5+ly/(2*h)]};
+  }
+  function connectorGeometry(a,b){
+    const pa=endpoint(a,b),pb=endpoint(b,a),[ax,ay]=center(a),[bx,by]=center(b);
+    const dx=bx-ax,dy=by-ay,len=Math.hypot(dx,dy),ux=dx/len,uy=dy/len;
+    // Project the two boundary points onto the *directed* center ray.
+    // A length alone would treat overlapping shapes as a usable corridor.
+    const span=(pb.x-pa.x)*ux+(pb.y-pa.y)*uy;
+    if(!Number.isFinite(span)||len<.5||span<.5)
+      throw Error('Move the two shapes farther apart before connecting them.');
+    const gap=Math.min(4,span/3,(span-.5)/2),run=span-2*gap;
+    return {x:pa.x+ux*gap,y:pa.y+uy*gap,dx:run*ux,dy:run*uy,pa,pb,gap};
   }
   function arrowBetween(a,b,v={}){
-    const pa=endpoint(a,b),pb=endpoint(b,a),dx=pb.x-pa.x,dy=pb.y-pa.y;
-    const [ax,ay]=center(a),[bx,by]=center(b);
-    if(Math.hypot(ax-bx,ay-by)<0.5||!Number.isFinite(dx)||!Number.isFinite(dy)||Math.hypot(dx,dy)<0.5)
-      throw Error('Move the two shapes farther apart before connecting them.');
-    return {...make('arrow',pa.x,pa.y,Math.abs(dx),Math.abs(dy),{},v),points:[[0,0],[dx,dy]],startArrowhead:null,endArrowhead:'arrow',elbowed:false,
-      startBinding:{elementId:a.id,mode:'orbit',fixedPoint:pa.fixedPoint,focus:0,gap:4},endBinding:{elementId:b.id,mode:'orbit',fixedPoint:pb.fixedPoint,focus:0,gap:4}};
+    const {x,y,dx,dy,pa,pb,gap}=connectorGeometry(a,b);
+    return {...make('arrow',x,y,Math.abs(dx),Math.abs(dy),{},v),points:[[0,0],[dx,dy]],startArrowhead:null,endArrowhead:'arrow',elbowed:false,
+      startBinding:{elementId:a.id,mode:'orbit',fixedPoint:pa.fixedPoint,focus:0,gap},endBinding:{elementId:b.id,mode:'orbit',fixedPoint:pb.fixedPoint,focus:0,gap}};
   }
   const endpointStamp=e=>[e.id,e.type,e.x,e.y,e.width,e.height,e.angle||0];
   function stepList(list,id,n){if(!list.length)return null;const i=list.findIndex(e=>e.id===id);return list[i<0?(n>0?0:list.length-1):(i+n+list.length)%list.length];}
@@ -538,8 +545,8 @@
       if(e.type!=='arrow'||patches.has(e.id)||!Array.isArray(e.points)||e.points.length!==2)continue;
       const a=all.get(e.startBinding?.elementId),b=all.get(e.endBinding?.elementId);
       if(!a||!b||(!patches.has(a.id)&&!patches.has(b.id)))continue;
-      const pa=endpoint(a,b),pb=endpoint(b,a),dx=pb.x-pa.x,dy=pb.y-pa.y;
-      patches.set(e.id,{...e,x:pa.x,y:pa.y,width:Math.abs(dx),height:Math.abs(dy),points:[[0,0],[dx,dy]]});
+      const {x,y,dx,dy}=connectorGeometry(a,b);
+      patches.set(e.id,{...e,x,y,width:Math.abs(dx),height:Math.abs(dy),points:[[0,0],[dx,dy]]});
     }
     return [...patches.values()];
   }
@@ -750,13 +757,9 @@
     if(!targets.length)return false;
     let patches=[];
     if(id==='remove'){
-      const ids=new Set(targets.map(e=>e.id));for(const e of els)if(ids.has(e.containerId))ids.add(e.id);
-      for(const e of els){
-        if(ids.has(e.id)){patches.push({...e,isDeleted:true});continue;}
-        const kept=(e.boundElements||[]).filter(b=>!ids.has(b.id)),a=ids.has(e.startBinding?.elementId),b=ids.has(e.endBinding?.elementId);
-        if(a||b||kept.length!==(e.boundElements||[]).length)patches.push({...e,boundElements:kept,...(a?{startBinding:null}:{}),...(b?{endBinding:null}:{})});
-      }
-      s.marks=[];clearRing(p);await cmd(p,{type:'patch',elements:patches,selectedIds:[]});return true;
+      // Resolve children, labels and backlinks against the live native drawing.
+      await cmd(p,{type:'remove',targets:targets.map(e=>[e.id,e.version,e.versionNonce])});
+      s.marks=[];clearRing(p);return true;
     }else if(id==='grow'||id==='shrink'){
       patches=refreshLinks(els,sizeGroup(targets,id==='grow'?settings.resizeStep:-settings.resizeStep));
     }else if(id==='convert'){

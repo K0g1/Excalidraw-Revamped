@@ -9,6 +9,7 @@ function harness(){
  const db={
   get:async(t,k)=>vals.get(t+JSON.stringify(k)),
   put:async(t,k,v)=>{vals.set(t+JSON.stringify(k),structuredClone(v));},del:async(t,k)=>vals.delete(t+JSON.stringify(k)),
+  prefix:async(t,keys)=>[...vals].filter(([k])=>k.startsWith(t)&&keys.every((v,i)=>JSON.parse(k.slice(t.length))[i]===v)).map(([,v])=>structuredClone(v)),
   all:async(t)=>[...vals].filter(([k])=>k.startsWith(t)).map(([,v])=>structuredClone(v))
  };
  const chrome={
@@ -148,4 +149,22 @@ test('two browser tabs may keep different cameras for the same file; a late came
   await h.call('setUiSession',[record(-200,now+3)],other,b);
   assert.equal(await read(fresh,other),-200);assert.equal(await read(fresh,id),30);
   assert.equal(await read(a,id),13);
+});
+
+test('the recovery menu uses the caller tab, ignores actor overrides and isolates unrelated workspaces',async()=>{
+  const h=harness(),id=crypto.randomUUID(),other=crypto.randomUUID(),a=h.sender,b={...a,tab:{...a.tab,id:22}};
+  for(const k of [id,other])await h.db.put('roots',k,{id:k,name:'Fixture',handle:{}});
+  const p='Absent/Draft.excalidraw',scene=h.ctx.RevWorkspaceCore.blankScene();
+  const receipt=await h.call('keepDraft',[p,scene,'1:'+'a'.repeat(64)],id,a);
+  const [own]=await h.call('listCanvasBackups',[],id,a);
+  assert.equal(own.token,'draft:'+receipt.token);
+  assert.equal((await h.call('listCanvasBackups',[],other,a)).length,0);
+  const fake=(await h.ctx.draftActor(a)).actor;
+  assert.equal((await h.call('listCanvasBackups',[fake],id,b)).length,0);
+  await assert.rejects(h.call('recoverCanvas',[own.token,fake],id,b),e=>e.code==='BUSY');
+  assert.equal((await h.call('getDraft',[p],id,a)).token,receipt.token);
+  h.chrome.tabs.get=async()=>{throw Error('tab closed');};
+  const [orphan]=await h.call('listCanvasBackups',[],id,b);
+  assert.equal(orphan.path,p);assert.equal(orphan.token,own.token);
+  assert.ok(!('actor' in orphan)&&!('blob' in orphan)&&!('scene' in orphan));
 });

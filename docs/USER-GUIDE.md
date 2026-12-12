@@ -85,10 +85,10 @@ Click the first shape, then Shift-click each additional shape in the order you w
 
 ### Fit a shape to its text
 
-In **Workspace settings → Fit shape to text**, the v0.6.0 ZIP offers manual and live fitting. The development build adds a third option.
+Choose when to resize a shape in **Workspace settings → Fit shape to text**.
 
 - **Fit shapes manually** is the default. Finish editing, select the shape and press **Alt+Shift+E** on Windows/Linux or **Option+Shift+E** on Mac.
-- **Fit shapes after editing their labels** (development build only) waits until you finish a changed label. Press **Esc**, use **Ctrl+Enter** (**Command+Return** on Mac), or click the canvas. Reopening a label without changing it or clearing the text skips the fit. Excalidraw can still expand a small box to show new lines as you type.
+- **Fit shapes after editing their labels** (new in v0.7.0) waits until you finish a changed label. Press **Esc**, use **Ctrl+Enter** (**Command+Return** on Mac), or click the canvas. Reopening a label without changing it or clearing the text skips the fit. Excalidraw can still expand a small box to show new lines as you type.
 - **Fit shapes while editing their labels** adjusts the shape as you type. If you already had this turned on, it stays on after the update.
 
 Opening a board or changing a setting leaves existing shapes alone. You can still run **Fit shape to text** from the command palette in any mode, or remap it in **Customize shortcuts**. If the label’s font is still loading, wait and run the command again.
@@ -113,7 +113,7 @@ Use **Option/Alt+E** to enlarge a shape and its label together and **Option/Alt+
 
 ## PDFs and other local files
 
-Open a PDF from the explorer to see it beside your board. Draw a crop, adjust its corners, and drag from inside the box onto the canvas to embed the image. To copy a new file into the workspace, select the destination folder in the explorer, then drop the file onto the labeled private drop area. [Crop controls, keyboard alternative, file limits, and how to find the original folder →](PDF-WORKSPACE.md)
+Open a PDF from the explorer to see it beside your board. In v0.7.0, scroll across page breaks or enter a page number to jump ahead. Draw a crop, adjust its corners, and drag from inside the box onto the canvas to embed the image. To copy a new file into the workspace, select the destination folder in the explorer, then drop the file onto the labeled private drop area. [Crop controls, keyboard alternative, file limits, and how to find the original folder →](PDF-WORKSPACE.md)
 
 ## If a save doesn't finish
 

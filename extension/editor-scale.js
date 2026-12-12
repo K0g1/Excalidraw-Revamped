@@ -23,7 +23,8 @@
     if(!e||e.isDeleted||!xy(f)||f.some(v=>v < -EPS||v > 1+EPS)||
        !["rectangle","ellipse","diamond","text"].includes(e.type)||
        Math.abs(e.angle||0)>EPS||![e.x,e.y,e.width,e.height].every(finite)||e.width<=0||e.height<=0)fail("routeCollision");
-    const fixed=globalThis.RevFitMetrics?.canonicalRoute?f.map(v=>Math.abs(v-.5)<1e-4?.5001:v):f;
+    // The pinned editor nudges exact midpoint fractions for interior bindings.
+    const fixed=b.mode==="inside"&&globalThis.RevFitMetrics?.canonicalRoute?f.map(v=>Math.abs(v-.5)<1e-4?.5001:v):f;
     return [e.x+e.width*fixed[0],e.y+e.height*fixed[1]];
   };
   function entersHull(e,A,B){
@@ -44,22 +45,11 @@
     }
     return hi>lo;
   }
-  function resizedMap(byId,resized){
-    const map=new Map(byId);
-    for(const [id,e] of resized)map.set(id,e);
-    return map;
-  }
-  function reproject(a,byId,resized,projectedMap){
+  function reproject(a,byId,resized){
     if(!isManagedArrow(a)||!Array.isArray(a.points)||a.points.length<2||a.points.length>256||
        !a.points.every(xy)||a.elbowed||a.locked||a.boundElements?.length||Math.abs(a.angle||0)>EPS)fail("complexConnector");
-    const canon=globalThis.RevFitMetrics?.canonicalRoute;
+    const native=!!globalThis.RevFitMetrics?.canonicalRoute;
     const abs=ABS(a),last=abs.length-1,bindings=[a.startBinding,a.endBinding];
-    // Validate against the same native binding math as Undo/Redo before
-    // adjusting a canonical route. The core later verifies the rendered ink.
-    if(canon){
-      const applied=canon(a,byId),world=applied&&ABS({...a,...applied});
-      if(!world||world.length!==abs.length||[0,last].some(i=>Math.hypot(world[i][0]-abs[i][0],world[i][1]-abs[i][1])>.025))fail("routeCollision");
-    }
     const old=bindings.map(b=>anchor(byId.get(b?.elementId),b));
     const next=bindings.map((b,i)=>resized.has(b.elementId)?anchor(resized.get(b.elementId),b):old[i]);
     let middle=abs.slice(1,-1);
@@ -73,8 +63,8 @@
       }
       const prev=last===1?old[1-i]:i===0?middle[0]:middle.at(-1),
         vx=prev[0]-x,vy=prev[1]-y,L=Math.hypot(vx,vy);
-      if(![L,gap].every(finite)||(!canon&&gap>(b.gap??4)+.02)||L<=gap+EPS||
-         (!canon&&Math.hypot(p[0]-(x+vx*gap/L),p[1]-(y+vy*gap/L))>.02))fail("routeCollision");
+      if(![L,gap].every(finite)||(!native&&gap>(b.gap??4)+.02)||L<=gap+EPS||
+         (!native&&Math.hypot(p[0]-(x+vx*gap/L),p[1]-(y+vy*gap/L))>.02))fail("routeCollision");
       return {p,gap,moved,vx,vy};
     });
     function goodLead(i,q){
@@ -100,23 +90,18 @@
     }
     const ends=leads.map((d,i)=>{
       if(!d.moved||d.inside)return d.p;
-      const [nx,ny]=next[i],q=neighbor(i),dx=q[0]-nx,dy=q[1]-ny,M=Math.hypot(dx,dy);
-      if(!goodLead(i,q))fail("routeCollision");
-      return [nx+dx*d.gap/M,ny+dy*d.gap/M];
+      if(!goodLead(i,neighbor(i)))fail("routeCollision");
+      // Carry the measured endpoint offset with the fixed port. Native orbit
+      // projection aims both ends at one another; on a diagonal this would
+      // lengthen the gap and pull an unselected target's endpoint sideways.
+      return [d.p[0]+next[i][0]-old[i][0],d.p[1]+next[i][1]-old[i][1]];
     });
-    const spine=[ends[0],...middle,ends[1]];
+    const out=[ends[0],...middle,ends[1]];
     const width=pts=>Math.max(...pts.map(p=>p[0]))-Math.min(...pts.map(p=>p[0])),
       height=pts=>Math.max(...pts.map(p=>p[1]))-Math.min(...pts.map(p=>p[1]));
-    let out=spine;
-    if(canon){
-      const [x,y]=spine[0],points=spine.map(p=>[p[0]-x,p[1]-y]);
-      const map=projectedMap?.()||resizedMap(byId,resized);
-      const transformed=canon({...a,x,y,points,width:width(points),height:height(points)},map);
-      if(!transformed)fail("routeCollision");
-      out=ABS({...a,...transformed});
-      if(out.length!==spine.length||out.slice(1,-1).some((p,i)=>Math.hypot(p[0]-spine[i+1][0],p[1]-spine[i+1][1])>.001))fail("routeCollision");
-    }
     const tail=out.length-1;
+    if(tail===1&&(out[1][0]-out[0][0])*(abs[1][0]-abs[0][0])+
+       (out[1][1]-out[0][1])*(abs[1][1]-abs[0][1])<=0)fail("routeCollision");
     // A route may go past an endpoint's own hull after leaving its port.
     // Check the full centerline against both ends; only an explicitly
     // interior binding may enter that shape on its first/last lead.

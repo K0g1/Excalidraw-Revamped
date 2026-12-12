@@ -276,7 +276,8 @@ def main():
         def rename(row,to):
             ax.click(row,'treeitem',contains=True,button='right');ax.click('Rename','menuitem')
             ax.find('Name','textbox');pg.keyboard.press('Control+a');pg.keyboard.insert_text(to);pg.keyboard.press('Enter')
-        rename('Paper.PDF','Study handout');eventually(lambda:exists('Nested/Study handout.PDF'))
+        rename('Paper.PDF','Lecture 1.2');eventually(lambda:exists('Nested/Lecture 1.2.PDF'))
+        rename('Lecture 1.2.PDF','Study handout');eventually(lambda:exists('Nested/Study handout.PDF'))
         assert storage("return [...new Uint8Array(await (await (await (await m.folder('Nested')).getFileHandle('Study handout.PDF')).getFile()).arrayBuffer())];")==[37,80,68,70,45,49,46,52,10,0,190]
         rename_camera=camera()
         rename('Beta','Class notes');bound('Class notes');assert disk('Nested/Class notes.excalidraw')==after
@@ -296,6 +297,46 @@ def main():
             assert content()==['independent-native'] and not exists('Week 2/Class notes.excalidraw') and len(disk('Week 2/Moved outside.excalidraw'))==3
             assert storage("return (await m.getMeta('workspace-ui-v1',{})).primary;")=='Week 2/Class notes.excalidraw'
             passed('externally moved last file stays unlinked, never recreated or overwritten by the independent native drawing')
+        # Use ordinary shell actions against real OPFS + IDB, including a
+        # draft from a previous session whose source cannot be opened anymore.
+        storage("""const s=(await m.read('Alpha.excalidraw')).scene;
+          await m.createFolder('Rescue');await m.createFile('Rescue/Conflict',s);
+          await m.createFile('Rescue/Trashed',s);await m.remove('Rescue/Trashed.excalidraw');
+          const f=await m.read('Gamma.excalidraw');f.scene.elements[0].id='prior-edit';
+          await m.keepDraft('Gamma.excalidraw',f.scene,f.revision,'prior-session');""")
+        ax=open_page(fresh=True)
+        ax.click('Gamma','treeitem',contains=True,button='right');ax.click('Move to trash','menuitem')
+        ax.click('Move to trash','button');ax.find('Save outstanding edits',contains=True)
+        assert disk('Gamma.excalidraw')==['g'] and len(storage("return await m.listTrash();"))==1
+        storage("""const root=m.root();await root.removeEntry('Gamma.excalidraw');
+          await m.createFile('Gamma', (await m.read('Alpha.excalidraw')).scene);""")
+        ax.click('Workspace options','button');ax.click('Recover a previous canvas','menuitem')
+        ax.click('Unsaved draft · Gamma.excalidraw','button',contains=True)
+        recovered=eventually(lambda:storage("return (await m.list()).find(e=>e.path.startsWith('Gamma (recovered '))?.path;"))
+        eventually(lambda:not storage("return await m.getDraft('Gamma.excalidraw','prior-session');"))
+        assert disk(recovered)==['prior-edit'] and disk('Gamma.excalidraw')==['a']
+        passed('trash refuses a prior draft; the existing recovery menu recovers it separately after its original name is reused')
+        ax.click('Rescue','treeitem',contains=True);pg.keyboard.press('Enter')
+        ax.click('Conflict','treeitem',contains=True);pg.keyboard.press('Enter');bound('Conflict')
+        storage("return m.renameEntry('Rescue','Elsewhere');")
+        pg.locator('.excalidraw canvas').last.click(position={'x':330,'y':260});pg.keyboard.press('r')
+        pg.mouse.move(720,400);pg.mouse.down();pg.mouse.move(808,495,steps=9);pg.mouse.up();pg.keyboard.press('v')
+        ax.find('Save status: Resolve disk change','button')
+        edited=content();assert len(edited)==2
+        eventually(lambda:storage("return (await m.draftRecords('Rescue/Conflict.excalidraw')).length===1;"))
+        ax.click('Workspace options','button')
+        with pg.expect_download() as dl:ax.click('Export a copy','menuitem')
+        assert [e['id'] for e in json.loads(dl.value.path().read_bytes())['elements']]==edited
+        assert storage("return (await m.draftRecords('Rescue/Conflict.excalidraw')).length===1;")
+        ax.click('Save status: Resolve disk change','button');ax.click('Save a separate copy','button')
+        copy=eventually(lambda:storage("return (await m.list()).find(e=>e.path.startsWith('Conflict (recovered '))?.path;"))
+        bound(copy[:-len('.excalidraw')]);assert disk(copy)==edited and disk('Elsewhere/Conflict.excalidraw')==['a']
+        assert not storage("return (await m.draftRecords('Rescue/Conflict.excalidraw')).length;")
+        ax.click('Workspace options','button');ax.click('Workspace trash','menuitem')
+        ax.click('Restore Trashed.excalidraw','button',contains=True)
+        eventually(lambda:not storage("return await m.listTrash();"))
+        assert disk('Trashed.excalidraw')==['a'] and not exists('Rescue') and disk(copy)==edited
+        passed('missing parent: conflict export keeps the draft, verified save rebinds to root, and trash restores without recreating the folder')
         ctx.close()
     if args.out:args.out.write_text(json.dumps({'mode':'installed extension, synthetic host using actual bundled editor, OPFS' if args.installed else 'component, synthetic host using actual bundled editor, OPFS and direct Manager transport','passed':events},indent=2)+'\n')
 if __name__=='__main__':main()

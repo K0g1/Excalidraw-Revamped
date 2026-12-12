@@ -71,19 +71,22 @@
     if (!Number.isSafeInteger(size) || size<0) throw fault("INVALID_FILE","Invalid file size.");
     if (size>MAX_ATTACHMENT_BYTES) throw fault("TOO_LARGE","Files larger than 64 MiB cannot be imported or opened here.");
   }
+  function withSuffix(stem,suffix) {
+    // Keep the entire suffix and original extension. encodeInto stops at a
+    // code point boundary and reports the corresponding UTF-16 slice length.
+    const encoder=new TextEncoder(),room=255-encoder.encode(suffix).length;
+    const {read}=encoder.encodeInto(stem,new Uint8Array(Math.max(0,room)));
+    if(!read)throw fault("INVALID_PATH","The filename is too long for a copy.");
+    return part(stem.slice(0,read)+suffix);
+  }
   async function importName(d,name) {
     // Preserve arbitrary extensions, including their original spelling. Use the
     // volume's own lookup (not our text casing rules) for collision detection.
     if (!await find(d,name)) return name;
     const dot=name.lastIndexOf("."), stem=dot>0?name.slice(0,dot):name, ext=dot>0?name.slice(dot):"";
-    const utf8=new TextEncoder();
     for(let n=2;n<=10000;n++){
-      const suffix=" ("+n+")"+ext;
-      let prefix=stem;
-      // File systems commonly limit names to 255 encoded bytes, not characters.
-      while(prefix && utf8.encode(prefix+suffix).length>255) prefix=Array.from(prefix).slice(0,-1).join("");
-      if(!prefix) throw fault("INVALID_PATH","The filename is too long for a numbered copy.");
-      const candidate=part(prefix+suffix); if(!await find(d,candidate))return candidate;
+      const candidate=withSuffix(stem," ("+n+")"+ext);
+      if(!await find(d,candidate))return candidate;
     }
     throw fault("EXISTS","Too many copies already have that name.");
   }
@@ -138,7 +141,7 @@
     const ext = name.match(BOARD)?.[0] ?? "";
     const base = name.slice(0, name.length - ext.length);
     const suffix = " (" + postfix + (n ? " " + (n+1) : "") + ")" + ext;
-    return base.slice(0, Math.max(1, 250 - suffix.length)) + suffix;
+    return withSuffix(base,suffix);
   };
   async function availableName(parent, src, postfix) {
     for (let i=0;i<10000;i++) { const n = copyLabel(src,postfix,i); if (!(await find(parent,n))) return n; }
@@ -215,9 +218,9 @@
     all(t) { return this.tx(t,"readonly",s=>s.getAll()); }
     prefix(t,keys) { const range=IDBKeyRange.bound(keys,[...keys,[]],false,true);return this.tx(t,"readonly",s=>s.getAll(range)); }
   }
-  async function underLock(id,fn) {
+  async function underLock(id,fn,changesDisk=true) {
     const key="revamped-workspace-"+id;
-    const task=async()=>{invalidate(id);try{return await fn();}finally{invalidate(id);}};
+    const task=changesDisk?async()=>{invalidate(id);try{return await fn();}finally{invalidate(id);}}:fn;
     if (G.navigator?.locks?.request) return G.navigator.locks.request(key,{mode:"exclusive"},task);
     // Fallback serializes within this worker when Web Locks isn't exposed.
     const prev=memoryLocks.get(key)||Promise.resolve(), cur=prev.catch(()=>{}).then(task);
@@ -445,9 +448,38 @@
         return {revision};
       });
     }
+    async recoveryFolder(p) {
+      // Never recreate an absent parent, follow a moved handle or fall back
+      // on a permission/containment error. A replacement file is not a folder.
+      const parent=dir(p);
+      try {return {parent,folder:await this.folder(parent)};}
+      catch(e) {
+        if(!parent||!["NotFoundError","TypeMismatchError"].includes(e.name))throw e;
+        return {parent:"",folder:this.root()};
+      }
+    }
+    // Called with the workspace lock held. Verify what can actually be reopened
+    // by name, not just the stream or the handle used to stage the write.
+    async writeRecovery(p,blob) {
+      boardPath(p);await this.allowed(true);
+      const {parent,folder}=await this.recoveryFolder(p);
+      const name=await availableName(folder,leaf(p),"recovered "+stamp());
+      const target=boardPath(join(parent,name)),revision=await sign(blob);
+      const check=async handle=>{
+        await this.allowed(true);
+        if(!await folder.isSameEntry(await this.folder(parent)))throw fault("CONFLICT","The recovery folder changed.");
+        await checkContained(this.root(),handle,target);
+      };
+      const handle=await newFile(folder,name,blob,check);
+      await check(handle);
+      const {h}=await this.entry(target);
+      if(h.kind!=="file"||!await h.isSameEntry(handle)||await sign(await h.getFile())!==revision)
+        throw fault("CONFLICT","The recovery file changed before it could be verified. Your draft was not cleared.");
+      return {...record(target,"file"),revision};
+    }
     async saveCopy(p,scene) {
-      boardPath(p);const blob=encode(scene);await this.allowed(true);
-      return underLock(this.activeId,async()=>{const d=await this.folder(dir(p)),name=await availableName(d,leaf(p),"recovered "+stamp());await newFile(d,name,blob);return record(join(dir(p),name),"file");});
+      boardPath(p);this.root();const blob=encode(scene);
+      return underLock(this.activeId,()=>this.writeRecovery(p,blob));
     }
     async snapshot(h,renameTree=false) {
       const signature=renameTree?renameSignature:sign;
@@ -585,6 +617,17 @@
         throw e;
       }
     }
+    // All paths that can remove a source share this lock with rolling drafts.
+    // Test whole path components, including drafts under a selected ancestor.
+    async guardDrafts(...paths) {
+      const roots=paths.map(p=>p.normalize("NFC"));
+      const rows=await this.db.prefix("drafts",[this.activeId]);
+      for(const row of rows){
+        const p=row.path.normalize("NFC");
+        if(roots.some(root=>p===root||p.startsWith(root+"/")))
+          throw fault("BUSY","Save outstanding edits in the other tab or use Workspace options → Recover a previous canvas before moving, renaming or trashing this item.");
+      }
+    }
     async reorder(p,destDir,destName,move,duplicate) {
       path(p);path(destDir,true);if(destName!==undefined)part(destName);await this.allowed(true);
       return underLock(this.activeId,async()=>{
@@ -595,8 +638,10 @@
         if(h.kind==="file" && !BOARD.test(name)) name=part(name+".excalidraw");
         if(!duplicate && join(destDir,name)===p)return record(p,h.kind);
         if(duplicate && await find(to,name))name=await availableName(to,name,"copy");
+        const target=path(join(destDir,name));
+        if(move)await this.guardDrafts(p,target);
         await this.transfer(h,parent,to,name,move);
-        return record(join(destDir,name),h.kind);
+        return record(target,h.kind);
       });
     }
     rename(p,name){part(name);return this.reorder(p,dir(p),name,true,false);}
@@ -608,15 +653,15 @@
         if(h.kind==="file"){
           const suffix=old.match(/\.[^.]+$/)?.[0]||"";
           if(BOARD.test(old)&&!BOARD.test(name))name+=suffix;
-          else if(suffix&&!name.includes("."))name+=suffix;
+          // A dotted version number in a PDF title is still part of its stem.
+          else if(suffix&&(!name.includes(".")||(PDF.test(old)&&/\.\d+$/.test(name))))name+=suffix;
         }
         part(name);path(join(dir(p),name));
         const result=attachmentRecord(join(dir(p),name),h.kind);
         if(name===old)return result;
         const collision=await find(parent,name);
         if(collision && !await collision.isSameEntry(h))throw existsError(name);
-        const drafts=await this.db.prefix("drafts",[this.activeId]);
-        if(drafts.some(r=>r.path===p||r.path.startsWith(p+"/")))throw fault("BUSY","Recover outstanding edits before renaming this item.");
+        await this.guardDrafts(p,result.path);
         if(!collision){
           await this.transfer(h,parent,parent,name,true,null,true);
           return result;
@@ -659,12 +704,33 @@
         return {token};
       });
     }
-    async listCanvasBackups(){
+    async listCanvasBackups(actor,live=async()=>false){
       this.root();
-      return (await this.db.prefix("meta",["resume-index",this.activeId])).sort((a,b)=>b.time.localeCompare(a.time));
+      const items=await this.db.prefix("meta",["resume-index",this.activeId]);
+      // A delayed checkpoint can arrive *after* a move or external rename.
+      // Include it even when the old path no longer exists. No scene bytes
+      // or other tabs' actor IDs cross the wire with this list.
+      for(const r of await this.db.prefix("drafts",[this.activeId])){
+        if(r.actor!==actor&&await live(r.actor))continue;
+        items.push({token:"draft:"+r.token,path:r.path,reason:"Unsaved draft",time:r.modifiedAt,baseRevision:r.revision});
+      }
+      return items.sort((a,b)=>b.time.localeCompare(a.time));
     }
-    async recoverCanvas(token) {
+    async recoverCanvas(token,actor,live=async()=>false) {
       this.root();
+      if(typeof token==="string"&&/^draft:[a-f0-9-]{36}$/.test(token)){
+        return underLock(this.activeId,async()=>{
+          const rows=await this.db.prefix("drafts",[this.activeId]);
+          const r=rows.find(row=>"draft:"+row.token===token);
+          if(!r||r.actor!==actor&&await live(r.actor))throw fault("BUSY","The draft changed or is open in another tab. Recheck the recovery list.");
+          checkScene(JSON.parse(await r.blob.text()));
+          const entry=await this.writeRecovery(leaf(r.path),r.blob);
+          // The same lock protects keepDraft/clearDraft; never consume a
+          // newer checkpoint if the selection was stale.
+          await this.db.del("drafts",[...this.draftPrefix(r.path),r.actor]);
+          return entry;
+        });
+      }
       if(typeof token!=="string"||!/^[a-f0-9]{64}$/.test(token))throw fault("INVALID_PATH","Invalid recovery item.");
       return underLock("draft:resume:"+this.activeId,async()=>{
         const base=["resume-backup",this.activeId,token],idx=["resume-index",this.activeId,token];
@@ -696,7 +762,9 @@
     async remove(p) {
       path(p);await this.allowed(true);
       return underLock(this.activeId,async()=>{
-        const {h,parent}=await this.entry(p),initial=await this.snapshot(h);
+        const {h,parent}=await this.entry(p);
+        await this.guardDrafts(p);
+        const initial=await this.snapshot(h);
         const vault=await this.recycleRoot(), token=uuid();
         const bin=await vault.getDirectoryHandle(token,{create:true});
         const r={token,workspaceId:this.activeId,originalPath:p,path:p,kind:h.kind,recoveryPath:TRASH+"/"+token+"/"+h.name,removedAt:iso(),state:"pending"};
@@ -714,12 +782,16 @@
       return underLock(this.activeId,async()=>{
         const r=await this.db.get("trash",token);
         if(!r||r.workspaceId!==this.activeId||r.state!=="removed")throw fault("NOT_FOUND","This recovery item is not available.");
-        const base=leaf(r.originalPath), to=await this.folder(dir(r.originalPath)), bin=await (await this.recycleRoot()).getDirectoryHandle(token), h=await find(bin,base);
-        if(!h)throw fault("NOT_FOUND","The recovery copy is missing.");
-        const name=await find(to,base)?await availableName(to,base,"restored"):base;
-        await this.transfer(h,bin,to,name,false); // recovery backup remains on disk
+        const base=leaf(path(r.originalPath)), {parent,folder}=await this.recoveryFolder(r.originalPath);
+        const bin=await (await this.recycleRoot()).getDirectoryHandle(token),h=await find(bin,base);
+        if(!h||h.kind!==r.kind)throw fault("NOT_FOUND","The recovery copy is missing.");
+        const name=await find(folder,base)?await availableName(folder,base,"restored"):base;
+        const target=path(join(parent,name));
+        const copy=await this.transfer(h,bin,folder,name,false); // verified copy, backup remains on disk
+        await checkContained(this.root(),copy,target);
+        if(!await copy.isSameEntry((await this.entry(target)).h))throw fault("CONFLICT","The restored file moved. The backup is still available.");
         await this.db.put("trash",token,{...r,state:"restored"});
-        return record(join(dir(r.originalPath),name),h.kind);
+        return record(target,h.kind);
       });
     }
     draftPrefix(p) { boardPath(p);this.root();return [this.activeId,p]; }
@@ -728,7 +800,7 @@
       const prefix=this.draftPrefix(p),blob=encode(scene);
       if(typeof revision!=="string"||!/^\d+:[a-f\d]{64}$/.test(revision))throw fault("CONFLICT","A recovery draft needs the board revision it was based on.");
       const r={workspaceId:this.activeId,path:p,actor,token:uuid(),modifiedAt:iso(),revision,blob};
-      await underLock("draft:"+this.activeId+":"+p,()=>this.db.put("drafts",[...prefix,actor],r));
+      await underLock(this.activeId,()=>this.db.put("drafts",[...prefix,actor],r),false);
       return {token:r.token,modifiedAt:r.modifiedAt};
     }
     async draftRecords(p) {return this.db.prefix("drafts",this.draftPrefix(p));}
@@ -745,12 +817,12 @@
     async clearDraft(p,token,actor,live=async()=>false) {
       if(token!=null&&(typeof token!=="string"||token.length>100))throw fault("INVALID_PATH","Invalid recovery token.");
       const prefix=this.draftPrefix(p);
-      return underLock("draft:"+this.activeId+":"+p,async()=>{
+      return underLock(this.activeId,async()=>{
         const rows=await this.draftRecords(p);
         const r=token?rows.find(x=>x.token===token):rows.find(x=>x.actor===actor);
         if(!r || (r.actor!==actor && await live(r.actor)))return false;
         await this.db.del("drafts",[...prefix,r.actor]);return true;
-      });
+      },false);
     }
     metaKey(key) {
       if(!this.activeId)throw fault("NO_WORKSPACE","Choose a workspace folder first.");

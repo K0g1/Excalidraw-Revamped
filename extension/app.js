@@ -2064,6 +2064,15 @@
     const files=s=>Object.fromEntries(Object.entries(s.files||{}).map(([k,v])=>{const {lastRetrieved,...f}=v;return [k,f];}));
     return eq(active(a),active(b))&&eq(st(a),st(b))&&eq(files(a),files(b));
   }
+  async function verifiedRecovery(path,scene) {
+    const copy=await ws.saveCopy(path,scene);
+    const version=await ws.read(copy.path);
+    // A desktop writer could replace even a successfully committed copy
+    // between the write receipt and reopening it in this pane.
+    if(copy.revision!=null ? version.revision!==copy.revision : JSON.stringify(version.scene)!==JSON.stringify(scene))
+      throw Error("The new copy changed on disk. Check it before retrying. No draft was cleared.");
+    return {copy,version};
+  }
   async function openLocked(path, id, automatic = false) {
     ensureWorkspace();
     const p = panes[id];
@@ -2084,7 +2093,7 @@
     if(draft && automatic && pendingResume?.fromStartup && ws.archiveCanvas){
       // No silent draft disposal even when another program edited the disk
       // version. Archive independently of the rolling write-ahead draft.
-      if(!sameDrawing(draft.scene,file.scene)){
+      if(draft.revision!==file.revision||!sameDrawing(draft.scene,file.scene)){
         await ws.archiveCanvas(path,draft.scene,"draft");backedUp=true;
       }
       if(!await ws.clearDraft(path,draft.token))throw Error("The recovery draft changed during restore. Retry opening this whiteboard.");
@@ -2110,9 +2119,10 @@
       );
       if (!how) return false;
       if (how === "copy") {
-        const recovered = await ws.saveCopy(path, draft.scene);
+        const {copy,version} = await verifiedRecovery(path,draft.scene);
+        if (original !== ws.activeId || source !== epoch || !clean()) return false;
         await ws.clearDraft(path, draft.token);
-        path = recovered.path;file=await ws.read(path);
+        path = copy.path;file=version;
         panel.cache.clear();
         await rebuild();
       } else if (how === "discard") await ws.clearDraft(path, draft.token);
@@ -2252,11 +2262,12 @@
         const p = panes[id];
         if (!p.path) return;
         const isConflict = p.conflict;
+        const locationNote = parent(p.path) ? " If the original folder is missing, a separate copy will go in the workspace root." : "";
         const c =
           p.replaced && !isConflict
             ? await choice(
                 "Replace this whiteboard?",
-                "Every element on the canvas was removed or replaced. The original file is still on disk.",
+                "Every element on the canvas was removed or replaced. The original file has not been overwritten." + locationNote,
                 [
                   ["Cancel", null],
                   ["Open disk version", "disk"],
@@ -2266,9 +2277,9 @@
               )
             : await choice(
                 isConflict ? "File changed on disk" : "Recover unsaved changes",
-                isConflict
+                (isConflict
                   ? "The disk version was not overwritten. Save your canvas as a separate file, or load the version on disk and discard unsaved canvas changes."
-                  : p.error || "This whiteboard has unsaved changes.",
+                  : p.error || "This whiteboard has unsaved changes.") + locationNote,
                 [
                   ["Cancel", null],
                   ...(isConflict
@@ -2309,10 +2320,15 @@
           return;
         }
         if (c === "copy") {
-          const copy = await ws.saveCopy(p.path, await E.getScene(id));
-          const version = await ws.read(copy.path);
-          await clearCheckpoint(p, p.path);
+          const path=p.path,workspace=ws.activeId,opened=epoch,edits=p.edited;
+          const stable=()=>clean()&&panel.open&&panes[id]===p&&p.path===path&&p.edited===edits&&ws.activeId===workspace&&epoch===opened;
+          const scene=await E.getScene(id);
+          if(!stable())throw Error("The canvas changed. Try saving a separate copy again.");
+          const {copy,version}=await verifiedRecovery(path,scene);
           await snapshotCamera(id);
+          if(!stable())throw Error("A copy was saved at "+copy.path+". The canvas changed and still needs attention.");
+          await clearCheckpoint(p,path);
+          if(!stable())throw Error("A copy was saved at "+copy.path+". The canvas changed and still needs attention.");
           const pose=cameras.get(p.path);if(pose)setCamera(copy.path,pose,true);
           p.path = copy.path;
           p.revision = version.revision;
@@ -2325,10 +2341,12 @@
               .map((e) => e.id),
           );
           p.error = "";
-          panel.tabs.push(copy.path);
+          if(!panel.tabs.includes(copy.path))panel.tabs.push(copy.path);
+          panel.recent=[copy.path,...panel.recent.filter(x=>x!==copy.path)].slice(0,100);
           panel.cache.clear();
           await rebuild();
-          showMessage("Saved " + base(copy.path) + ".");
+          followBoard(copy.path);
+          showMessage("Saved " + copy.path + (parent(copy.path) ? "." : " in the workspace root."));
         } else {
           const file = await ws.read(p.path);
           await snapshotCamera(id);
@@ -2527,7 +2545,10 @@
       panel.active="primary"; layout(); status(); treeIndicators();
       const controller=await RevPdfPane.mount(container,{
         onClose:()=>{if(viewerAlive(state)){stopPdf(); void perform(()=>E.focus("primary"));}},
-        onFocusBoard:()=>{if(viewerAlive(state))void perform(()=>E.focus("primary"));},
+        onFocusBoard:()=>{
+          if(viewerAlive(state)&&!modal&&!popup&&!editorLocks&&panel.active==="primary"&&!panes.primary.loading)
+            void perform(()=>E.focus("primary"));
+        },
         onError:e=>{if(viewerAlive(state))showMessage(errorMessage(e));},
         onPointerArm:()=>armCropTarget(state),
         onPointerDrop:({clientX,clientY,take})=>{
@@ -2836,14 +2857,19 @@
       const root=ws.activeId,gen=epoch,items=await ws.listCanvasBackups();
       if(!items.length){showMessage("No previous canvases to recover.");return;}
       const token=await dialog("Recover a previous canvas",(card,end)=>{
-        card.append(node("p","","Choose a snapshot to save as a separate whiteboard. Your open file will not be changed."));
+        card.append(node("p","","Save a separate whiteboard in the workspace root. Your open file will not be changed."));
         const list=node("div","list");card.append(list);
-        for(const r of items)list.append(option(r.reason+" · "+base(r.path),()=>end(r.token),new Date(r.time).toLocaleString(),"board"));
+        for(const r of items){
+          const revision=r.baseRevision?" · based on "+r.baseRevision.split(":").at(-1).slice(0,10):"";
+          const detail=new Date(r.time).toLocaleString()+" · "+r.path+revision;
+          const row=option(r.reason+" · "+base(r.path),()=>end(r.token),detail,"board");
+          row.title=detail;list.append(row);
+        }
         card.append(btn("Cancel",()=>end(null)));
       });
       if(!token||root!==ws.activeId||gen!==epoch||!clean())return;
       const copy=await ws.recoverCanvas(token);panel.cache.clear();await rebuild();
-      showMessage("Recovered "+copy.name+".");
+      showMessage("Recovered "+copy.name+" in the workspace root.");
     });
   }
   const chosen = () =>
@@ -3117,14 +3143,14 @@
       lockEditors(async () => {
         if (!clean() || !panel.open)
           throw Error("Open a private workspace canvas first.");
-        const id = panel.active,
-          p = panes[id];
-        if (p.loading || p.saving || p.conflict || p.replaced || p.error)
-          throw Error(
-            "Resolve the current save status before exporting a copy.",
-          );
+        const id=panel.active,p=panes[id],path=p.path,edits=p.edited,workspace=ws?.activeId,opened=epoch;
+        // A download takes a stable snapshot only. It never acknowledges a
+        // save, changes a file binding or consumes a conflict checkpoint.
+        if (p.loading || p.saving) throw Error("Wait for the current file operation to finish.");
         const board = await E.getScene(id);
-        if (!clean()) return;
+        if (!clean() || !panel.open || epoch!==opened || ws?.activeId!==workspace || panel.active!==id ||
+            panes[id]!==p || p.path!==path || p.edited!==edits || p.loading || p.saving)
+          throw Error("The canvas changed before export. Try again.");
         const name = p.path ? base(p.path) : "Untitled.excalidraw";
         const blob = new Blob([JSON.stringify(board)], {
           type: "application/octet-stream",
@@ -3144,7 +3170,7 @@
           a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 60_000);
         }
-        showMessage("Download requested: " + name);
+        showMessage("Download requested: " + name + (p.conflict||p.replaced||p.error ? ". The save issue still needs attention." : ""));
       }),
     );
   }
@@ -3179,8 +3205,19 @@
     return exclusive(async () => {
       ensureWorkspace();
       const root=ws.activeId,gen=epoch,e=panel.rows.find(r=>r.path===p);
-      const n=await getName("Rename",base(p),"Rename","Name",e?.kind==="file"||(!e&&panel.tabs.includes(p)));
+      const file=e?.kind==="file"||(!e&&panel.tabs.includes(p));
+      let n=await getName("Rename",base(p),"Rename","Name",file);
       if(!n||n===base(p)||ws.activeId!==root||epoch!==gen||!clean())return;
+      const oldSuffix=file&&base(p).match(/\.[^.]+$/)?.[0],newSuffix=n.match(/\.[^.]+$/)?.[0];
+      if(oldSuffix && !/\.excalidraw$/i.test(oldSuffix) && newSuffix && oldSuffix.toLowerCase()!==newSuffix.toLowerCase()){
+        if(/\.pdf$/i.test(oldSuffix)&&/^\.\d+$/.test(newSuffix))n+=oldSuffix;
+        else {
+          n=await choice("Change the file extension?",
+            "Renaming to “"+n+"” changes the extension without converting the file. Keep “"+n+oldSuffix+"” to preserve the original type.",
+            [["Cancel",null],["Use "+newSuffix,n],["Keep "+oldSuffix,n+oldSuffix,"primary"]]);
+          if(!n||ws.activeId!==root||epoch!==gen||!clean())return;
+        }
+      }
       await lockEditors(async()=>{
         ensureWorkspace();await protect();
         let renamed=null;
@@ -3235,6 +3272,9 @@
     });
   }
   async function relocate(paths, to) {
+    return lockEditors(()=>relocateLocked(paths,to));
+  }
+  async function relocateLocked(paths, to) {
     guardManaged(paths);
     ensureWorkspace();
     await protect();
@@ -3625,6 +3665,7 @@
     ensureWorkspace();
     const rows = await ws.listTrash();
     const tok = await dialog("Workspace trash", (c, end) => {
+      if(rows.some(r=>parent(r.originalPath)))c.append(node("p","","If the original folder is missing, restore goes to the workspace root. Existing files are never replaced."));
       const list = node("div", "list");
       for (const x of rows) {
         const b = option(
@@ -3647,7 +3688,7 @@
     const result = await ws.restore(tok);
     panel.cache.clear();
     await rebuild();
-    showMessage("Restored " + base(result.path) + ".");
+    showMessage("Restored " + result.path + (parent(result.path) ? "." : " in the workspace root."));
   }
   function shortcutDialog() {
     return dialog(

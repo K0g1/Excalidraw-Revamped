@@ -4,7 +4,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),P=require('node:path'),os=require('node:os'),vm=require('node:vm');
 const crypto=require('node:crypto').webcrypto;
 const modulePath=P.join(__dirname,'../extension/workspace-core.js');
-const G={crypto,Blob,TextDecoder,setTimeout,Intl,navigator:{},DOMException,Date};
+const G={crypto,Blob,TextEncoder,TextDecoder,setTimeout,Intl,navigator:{},DOMException,Date};
 vm.runInNewContext(require('node:fs').readFileSync(modulePath,'utf8'),G);
 const {Manager,blankScene}=G.RevWorkspaceCore;
 const scene=(name)=>({...blankScene(),elements:[{id:name,type:'text',text:name}]});
@@ -36,7 +36,7 @@ class Disk {
     const handle=this;let buf,abort=false;
     return {
       async write(b){if(handle.opts.hooks.write)await handle.opts.hooks.write(handle,b);buf=Buffer.from(await b.arrayBuffer());},
-      async close(){if(handle.opts.hooks.close)await handle.opts.hooks.close(handle);if(abort)throw Error('aborted');await fs.writeFile(handle.p,buf);},
+      async close(){if(handle.opts.hooks.close)await handle.opts.hooks.close(handle);if(abort)throw Error('aborted');await fs.writeFile(handle.p,buf);if(handle.opts.hooks.afterClose)await handle.opts.hooks.afterClose(handle);},
       async abort(){abort=true;handle.opts.aborts++;}
     };
   }
@@ -302,4 +302,174 @@ test('recovery dedup repairs a stale same-length archive before it can discard a
   assert.equal(bad.size,(await db.get('meta',base)).size);
   await db.put('meta',base,bad);assert.equal((await m.archiveCanvas(p,real,'draft')).token,token);
   const copy=await m.recoverCanvas(token);assert.equal((await m.read(copy.path)).scene.elements[0].id,'ABCD');
+}));
+
+test('an earlier draft blocks destructive operations on the board and ancestors, not siblings or safe duplicates',()=>run(async({m,root,db})=>{
+  for(const dir of ['Notes','Notes/Deep','Notes 2','Moved'])await m.createFolder(dir);
+  const p=(await m.createFile('Notes/Deep/Study',scene('v1'))).path;
+  const revision=(await m.read(p)).revision;
+  const draft=await m.keepDraft(p,scene('unsaved-v2'),revision,'prior');
+  const next=await Manager.open(db);
+  for(const path of [p,'Notes/Deep','Notes']){
+    for(const op of [()=>next.renameEntry(path,'New'),()=>next.rename(path,'New'),()=>next.move(path,'Moved'),()=>next.remove(path)]){
+      await assert.rejects(op(),e=>e.code==='BUSY'&&e.message.includes('Recover a previous canvas'));
+      assert.equal((await next.getDraft(p,'prior')).token,draft.token);
+      assert.equal((await next.read(p)).revision,revision);
+    }
+  }
+  assert.deepEqual(await fs.readdir(P.join(root,'Moved')),[]);
+  assert.equal((await next.listTrash()).length,0);
+  assert.ok(!(await fs.readdir(root)).includes(G.RevWorkspaceCore.TRASH),'no trash journal before the draft check');
+  assert.equal((await next.move('Notes 2','Moved')).path,'Moved/Notes 2');
+  assert.equal((await next.read((await next.duplicate(p)).path)).revision,revision);
+  assert.equal((await next.getDraft(p,'prior')).scene.elements[0].id,'unsaved-v2');
+}));
+
+test('a draft write in flight finishes before another tab can move or trash its source',()=>run(async({m,db})=>{
+  await m.createFolder('Notes');await m.createFolder('Dest');
+  const p=(await m.createFile('Notes/Draft',scene('original'))).path,revision=(await m.read(p)).revision;
+  const other=await Manager.open(db),put=db.put;
+  let release,started;
+  const gate=new Promise(go=>{release=go;}),entered=new Promise(go=>{started=go;});
+  db.put=async(...args)=>{if(args[0]==='drafts'){started();await gate;}return put(...args);};
+  const checkpoint=m.keepDraft(p,scene('pending'),revision,'open-tab');
+  await entered;
+  const attempts=Promise.allSettled([other.move('Notes','Dest'),other.remove(p)]);
+  await new Promise(r=>setImmediate(r));release();
+  await checkpoint;
+  assert.deepEqual((await attempts).map(x=>x.reason?.code),['BUSY','BUSY']);
+  assert.equal((await m.read(p)).revision,revision);
+  assert.equal((await other.listCanvasBackups('viewer',async x=>x==='open-tab')).length,0);
+  assert.equal((await other.getDraft(p,'open-tab')).scene.elements[0].id,'pending');
+}));
+
+test('a late second-tab checkpoint after a move remains discoverable; reuse never replaces either version',()=>run(async({m,db,opts,root})=>{
+  await m.createFolder('Notes');await m.createFolder('Dest');
+  const p=(await m.createFile('Notes/Study',scene('on disk'))).path,rev=(await m.read(p)).revision;
+  const other=await Manager.open(db);
+  let late,written=false;
+  opts.hooks.remove=async(_owner,n)=>{
+    if(n!=='Study.excalidraw')return;
+    late=other.keepDraft(p,scene('after the move began'),rev,'older-tab').then(r=>{written=true;return r;});
+    await new Promise(r=>setImmediate(r));assert.equal(written,false,'the transfer must still hold the workspace lock');
+  };
+  await m.move('Notes','Dest');const saved=await late;
+  const resumed=await Manager.open(db);
+  const rows=await resumed.listCanvasBackups('viewer');
+  assert.equal(rows.length,1);assert.equal(rows[0].path,p);assert.equal(rows[0].baseRevision,rev);
+  assert.equal(rows[0].time,saved.modifiedAt);
+  assert.ok(!('blob' in rows[0])&&!('actor' in rows[0]));
+  await assert.rejects(resumed.recoverCanvas(rows[0].token,'viewer',async actor=>actor==='older-tab'),code('BUSY'));
+  await m.createFolder('Notes');await m.createFile(p,scene('replacement'));
+  const copy=await resumed.recoverCanvas(rows[0].token,'viewer');
+  assert.ok(!copy.path.includes('/'));assert.equal((await resumed.read(copy.path)).revision,copy.revision);
+  assert.equal(await fs.readFile(P.join(root,copy.path),'utf8'),JSON.stringify(scene('after the move began')));
+  assert.equal((await resumed.read('Dest/'+p)).revision,rev);
+  assert.equal((await resumed.read(p)).scene.elements[0].id,'replacement');
+  assert.equal((await resumed.listCanvasBackups()).length,0);
+}));
+
+test('an interrupted move leaves both verified copies and the late draft recoverable after restart',()=>run(async({m,db,opts})=>{
+  await m.createFolder('Moved');const p=(await m.createFile('Study',scene('v1'))).path,revision=(await m.read(p)).revision;
+  const other=await Manager.open(db);let pending;
+  opts.hooks.remove=()=>{pending=other.keepDraft(p,scene('unsaved'),revision,'live');throw dom('InvalidModificationError');};
+  await assert.rejects(m.move(p,'Moved'),e=>e.code==='BUSY'&&e.details?.partial);
+  await pending;const resumed=await Manager.open(db);
+  for(const file of [p,'Moved/'+p])assert.equal((await resumed.read(file)).revision,revision);
+  const [row]=await resumed.listCanvasBackups('next');
+  assert.equal((await resumed.read((await resumed.recoverCanvas(row.token,'next')).path)).scene.elements[0].id,'unsaved');
+}));
+
+test('missing or replaced parent: independent save and trash restore use non-clobbering root paths',()=>run(async({m,root})=>{
+  await m.createFolder('Notes');
+  const p=(await m.createFile('Notes/Study',scene('original'))).path;
+  const removed=await m.remove(p);
+  await m.createFile('Notes/Article',scene('before'));
+  const old='Notes/Article.excalidraw',base=(await m.read(old)).revision;
+  await fs.rename(P.join(root,'Notes'),P.join(root,'Readings'));
+  await m.createFile('Study',scene('other'));await m.createFile('Study (restored)',scene('other 2'));
+  const restored=await m.restore(removed.token);
+  assert.equal(restored.path,'Study (restored 2).excalidraw');
+  for(const [path,id] of [[restored.path,'original'],[removed.recoveryPath,'original'],['Study.excalidraw','other'],['Study (restored).excalidraw','other 2']])
+    assert.equal(await fs.readFile(P.join(root,path),'utf8'),JSON.stringify(scene(id)));
+  await assert.rejects(m.save(old,scene('new'),base),code('CONFLICT'));
+  const copy=await m.saveCopy(old,scene('new'));
+  assert.match(copy.path,/^Article \(recovered [^)]+\)\.excalidraw$/);
+  assert.equal((await m.read(copy.path)).revision,copy.revision);
+  assert.equal((await m.read('Readings/Article.excalidraw')).revision,base);
+  await assert.rejects(fs.stat(P.join(root,'Notes')),e=>e.code==='ENOENT');
+  await fs.writeFile(P.join(root,'Notes'),'replacement file');
+  const next=await m.saveCopy(old,scene('third'));
+  assert.ok(!next.path.includes('/')&&next.path!==copy.path);
+  assert.equal((await m.read(next.path)).scene.elements[0].id,'third');
+  assert.equal((await m.read(copy.path)).scene.elements[0].id,'new');
+  assert.equal(await fs.readFile(P.join(root,'Notes'),'utf8'),'replacement file');
+}));
+
+test('recovery refuses revoked permission and out-of-workspace aliases without silently falling back',()=>run(async({m,root,temp,opts})=>{
+  await m.createFolder('Study');
+  const p=(await m.createFile('Study/Note',scene('backup'))).path,r=await m.remove(p);
+  await fs.rename(P.join(root,'Study'),P.join(temp,'Away'));
+  opts.permission='denied';
+  await assert.rejects(m.saveCopy(p,scene('x')),code('PERMISSION'));
+  await assert.rejects(m.restore(r.token),code('PERMISSION'));
+  opts.permission='granted';await fs.symlink(P.join(temp,'Away'),P.join(root,'Study'));
+  await assert.rejects(m.saveCopy(p,scene('x')),code('PERMISSION'));
+  await assert.rejects(m.restore(r.token),code('PERMISSION'));
+  assert.equal((await m.listTrash())[0].token,r.token);
+  assert.equal((await diskScene(root,r.recoveryPath)).elements[0].id,'backup');
+  assert.deepEqual(await fs.readdir(P.join(temp,'Away')),[]);
+  assert.equal((await m.list()).length,1);
+}));
+
+test('stale recovery selection, late same-size replacement, and quota failure retain the newest draft',()=>run(async({m,root,opts})=>{
+  const p=(await m.createFile('Study',scene('disk'))).path,revision=(await m.read(p)).revision;
+  await m.keepDraft(p,scene('first'),revision,'previous');
+  const [old]=await m.listCanvasBackups();
+  const current=await m.keepDraft(p,scene('local'),revision,'previous');
+  await assert.rejects(m.recoverCanvas(old.token),code('BUSY'));
+  const [latest]=await m.listCanvasBackups();
+  opts.hooks.close=()=>{throw dom('QuotaExceededError');};
+  await assert.rejects(m.recoverCanvas(latest.token),code('QUOTA'));
+  assert.equal((await m.getDraft(p,'previous')).token,current.token);
+  delete opts.hooks.close;
+  let altered;
+  opts.hooks.afterClose=async h=>{altered=h.p;await fs.writeFile(h.p,JSON.stringify(scene('other')));};
+  await assert.rejects(m.recoverCanvas(latest.token),code('CONFLICT'));
+  assert.equal(await fs.readFile(altered,'utf8'),JSON.stringify(scene('other')));
+  assert.equal((await m.getDraft(p,'previous')).token,current.token);
+  assert.equal((await m.read(p)).revision,revision);
+  delete opts.hooks.afterClose;
+  const verified=await m.recoverCanvas(latest.token);
+  assert.equal((await m.read(verified.path)).scene.elements[0].id,'local');
+  assert.equal(await m.getDraft(p,'previous'),null);
+}));
+
+test('long CJK and four-byte Unicode stems: duplicate, recover and restore fit encoded limits including collisions',()=>run(async({m,root})=>{
+  for(const stem of ['圖'.repeat(80),'🗂'.repeat(61)]){
+    const name=stem+'.ExCaLiDrAw',p=(await m.createFile(name,scene('original'))).path;
+    const copy=await m.duplicate(p),second=await m.duplicate(p),recovery=await m.saveCopy(p,scene('edited'));
+    const removed=await m.remove(p);
+    await m.createFile(p,scene('reused'));
+    const restored=await m.restore(removed.token);
+    for(const [entry,suffix,value] of [[copy,' (copy)','original'],[second,' (copy 2)','original'],[recovery,' (recovered ','edited'],[restored,' (restored)','original']]){
+      assert.ok(Buffer.byteLength(entry.name)<=255);
+      assert.ok(entry.name.includes(suffix)&&entry.name.endsWith('.ExCaLiDrAw'));
+      assert.ok(stem.startsWith(entry.name.slice(0,entry.name.indexOf(' ('))));
+      assert.equal(Buffer.from(entry.name).toString('utf8'),entry.name);
+      assert.equal(await fs.readFile(P.join(root,entry.path),'utf8'),JSON.stringify(scene(value)));
+    }
+    assert.equal((await m.read(p)).scene.elements[0].id,'reused');
+    assert.equal((await diskScene(root,removed.recoveryPath)).elements[0].id,'original');
+  }
+}));
+
+test('a dotted PDF title keeps its extension and binary data while real explicit extensions are respected',()=>run(async({m,root})=>{
+  const data=Buffer.from([37,80,68,70,45,49,46,52,10,0,190]);
+  await fs.writeFile(P.join(root,'Lecture.PDF'),data);
+  const renamed=await m.renameEntry('Lecture.PDF','Lecture 1.2');
+  assert.equal(renamed.path,'Lecture 1.2.PDF');assert.equal(renamed.fileType,'pdf');
+  assert.deepEqual(await fs.readFile(P.join(root,renamed.path)),data);
+  const other=await m.renameEntry(renamed.path,'Explicit.bin');
+  assert.equal(other.fileType,'other');assert.deepEqual(await fs.readFile(P.join(root,other.path)),data);
 }));

@@ -2,7 +2,7 @@
 
 **Open your board first.** In the workspace explorer, open a PDF. By default, the PDF opens to the right of your board. To put it on the left, drag the PDF from the explorer to the left side of the drawing area. If your PDF isn’t in the workspace yet, select its destination folder in the explorer, then drag the file onto the labeled private drop area. Use the plain local workspace, not an Excalidraw collaboration link.
 
-**In the development build**, you can scroll straight from one page to the next. The page number follows you as you scroll. In **v0.6.0**, the viewer shows one page at a time.
+**New in v0.7.0:** Scroll straight from one page to the next. The page number follows you as you scroll. In v0.6.0, the viewer shows one page at a time.
 
 In either version, use the **‹** and **›** arrows or type a page number and press Enter. When the viewer has focus, **Page Up** and **Page Down** jump one PDF page at a time. Reading the PDF leaves your drawing untouched.
 
@@ -25,6 +25,6 @@ Select the destination folder in the explorer first, or right-click it and choos
 
 ## Limits of the viewer
 
-This is a read-only PDF reference pane, not a PDF editor or text extractor. The development build uses the bundled copy of [Mozilla PDF.js](https://github.com/mozilla/pdf.js) to draw the visible pages and their immediate neighbours. As you scroll back, the viewer redraws earlier pages and restores their crop boxes. A crop is pixels: zoom in to inspect small details before placing it. The export is capped at four million pixels, 3,072 pixels per side and 12 MiB of PNG data. Larger source pages are scaled down; choose a smaller region if a figure would be too dense. PDFs over 64 MiB cannot be opened here.
+This is a read-only PDF reference pane, not a PDF editor or text extractor. The v0.7.0 viewer uses the bundled copy of [Mozilla PDF.js](https://github.com/mozilla/pdf.js) to draw the visible pages and their immediate neighbours. As you scroll back, the viewer redraws earlier pages and restores their crop boxes. A crop is pixels: zoom in to inspect small details before placing it. The export is capped at four million pixels, 3,072 pixels per side and 12 MiB of PNG data. Larger source pages are scaled down; choose a smaller region if a figure would be too dense. PDFs over 64 MiB cannot be opened here.
 
 The viewer does not run scripts, open attachments, submit forms, activate links or play embedded media. Password-protected PDFs require an unlocked copy you’re allowed to use; PDFs that forbid copying can be viewed without cropping. Closing the PDF discards its selection boxes, not images already inserted on the board.

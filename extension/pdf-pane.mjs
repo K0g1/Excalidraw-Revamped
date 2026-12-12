@@ -274,7 +274,14 @@ $('page').onblur=()=>{editingPage=false;$('page').value=pageNumber;};
 $('page').onchange=()=>page(Number($('page').value));$('page').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();page(Number($('page').value));scroller.focus();}};
 $('minus').onclick=()=>zoomBy(1/1.25);$('plus').onclick=()=>zoomBy(1.25);
 $('fit').onclick=()=>{zoom=null;rebuild();};$('rotate').onclick=()=>{rotation=(rotation+1)%4;rebuild();};
-$('focusBoard').onclick=e=>{if(e.isTrusted)notify('focusBoard');};
+// A newer interaction in this frame supersedes a handoff still in flight.
+let focusVersion=0;
+for(const name of ['pointerdown','keydown','focusin','blur'])
+  window.addEventListener(name,()=>{focusVersion++;},true);
+function focusBoard(e){
+  if(e.isTrusted)notify('focusBoard',{version:++focusVersion});
+}
+$('focusBoard').onclick=focusBoard;
 $('close').onclick=e=>{if(e.isTrusted)notify('close');};
 $('clear').onclick=()=>{setBox(null,true);scroller.focus();};
 $('select').onclick=e=>{if(!e.isTrusted||!current||!permitted||busy)return;setBox({x0:.25,y0:.25,x1:.75,y1:.75},true);body.focus();};
@@ -395,7 +402,7 @@ function keyboardInsert(e){
 }
 $('insert').onclick=keyboardInsert;
 document.addEventListener('keydown',e=>{
-  if(e.isTrusted&&e.code==='KeyP'&&e.altKey&&e.shiftKey&&!e.ctrlKey&&!e.metaKey){e.preventDefault();notify('focusBoard');return;}
+  if(e.isTrusted&&e.code==='KeyP'&&e.altKey&&e.shiftKey&&!e.ctrlKey&&!e.metaKey){e.preventDefault();focusBoard(e);return;}
   if(!e.isTrusted||e.metaKey||e.ctrlKey||e.altKey||e.target?.matches('input,summary'))return;
   if(e.code==='Space'&&!e.target?.closest('button,details')){e.preventDefault();space=true;strip.classList.add('pan');return;}
   if(e.key==='Escape'){if(pointer)cancelGesture();else if(valid(shown())){setBox(null,true);scroller.focus();}return;}
@@ -448,6 +455,7 @@ async function request(m){
   const p=port;
   try{
     let val;if(m.op==='open')val=await openPDF(m.value);
+    else if(m.op==='confirmFocus')val=m.value===focusVersion&&document.hasFocus();
     else if(m.op==='rename'){
       const name=String(m.value?.name||'Reference.pdf').split(/[\\/]/).pop().slice(0,180);
       $('name').textContent=name;$('name').title=name;val=true;

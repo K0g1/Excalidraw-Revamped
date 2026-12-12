@@ -34,6 +34,7 @@ docs/releases/0.3.0.md
 docs/releases/0.4.0.md
 docs/releases/0.5.0.md
 docs/releases/0.6.0.md
+docs/releases/0.7.0.md
 docs/PDF-WORKSPACE.md
 docs/ORGANIZE.md
 docs/APPEARANCE.md
@@ -150,6 +151,7 @@ scripts/test_package.py
 scripts/test_aggregate.py
 scripts/test_gate.py
 scripts/test_publish.py
+scripts/test_upgrade.py
 tests/acceptance/README.md
 tests/acceptance/fit-upgrade.py
 tests/acceptance/fit-upgrade-restore-consent.py

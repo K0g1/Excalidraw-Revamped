@@ -126,10 +126,14 @@
     if(n.length!==7||![e.id,e.type,e.x,e.y,e.width,e.height,e.angle||0].every((x,j)=>x===n[j]))fail(changed);
     return e;
   }
-  function checkConnector(e,src,dst,by) {
+  function checkConnector(e,from,to,by) {
+    const src=from.id,dst=to.id;
     if(e.type!=='arrow'||e.isDeleted||e.startBinding?.elementId!==src||e.endBinding?.elementId!==dst||
        e.startArrowhead!==null||e.endArrowhead!=='arrow'||by.has(e.id)||e.points?.length!==2||
        Math.hypot(e.points[1][0]-e.points[0][0],e.points[1][1]-e.points[0][1])<.5)fail('Invalid chain connector.');
+    const dx=to.x+to.width/2-(from.x+from.width/2),dy=to.y+to.height/2-(from.y+from.height/2);
+    const dot=(e.points[1][0]-e.points[0][0])*dx+(e.points[1][1]-e.points[0][1])*dy;
+    if(!finite(dot)||dot<=0)fail('Move the two shapes farther apart before connecting them.');
   }
   // Observe real, completed pointer picks in the native editor's own realm.
   // Selection object enumeration is *never* interpreted as an ordering. A
@@ -460,8 +464,8 @@
           if(elements.some(e=>{const was=old.get(e.id);return was&&was!==e&&(was.version||0)>=(e.version||0);}))
             api.updateScene({elements:[],captureUpdate:"NEVER"});
         }
-        api.updateScene({elements,appState:{gridSize:null,gridModeEnabled:false,viewBackgroundColor:"#ffffff",lockedMultiSelections:{},...exportState(s.appState||{}),selectedElementIds:{},editingGroupId:null,selectedGroupIds:{},...viewport},captureUpdate:"NEVER"});
-        cameraToken=linked?packet.cameraToken:null;sceneGeneration=current;bindImages(next);extraState=extra;
+        api.updateScene({elements,appState:{gridSize:null,gridStep:5,gridModeEnabled:false,viewBackgroundColor:"#ffffff",lockedMultiSelections:{},...exportState(s.appState||{}),selectedElementIds:{},editingGroupId:null,selectedGroupIds:{},...viewport},captureUpdate:"NEVER"});
+        routeHistory.clear();cameraToken=linked?packet.cameraToken:null;sceneGeneration=current;bindImages(next);extraState=extra;
         if(!haveView&&elements.some(e=>!e.isDeleted)&&typeof api.scrollToContent==="function") api.scrollToContent(elements.filter(e=>!e.isDeleted),{fitToContent:true,animate:false});
         await afterPaint();
         if(current===sequence){api.history?.clear?.();lastEls=observedElements();lastFiles=api.getFiles();lastState=stateSignature(api.getAppState());}
@@ -496,9 +500,61 @@
     }
     const resizeBusy=a=>fitStateBusy(a)||a.isCollaborating||a.collaborators?.size||motion;
     const resizeCanceled="The drawing or selection changed while verifying the resize. Resize was canceled.";
-    function geometryCommit(els,{patches,result}) {
+    // Native history re-aims both ends of an orbit binding after applying
+    // its delta. Reconcile only a previously verified route whose exact stamp
+    // was restored by native Undo/Redo. Never intercept keys or rewrite an
+    // ordinary user edit. This per-board cache holds geometry, not elements.
+    const routeHistory=new Map;
+    const rememberRoute=e=>{
+      if(!globalThis.RevEditorOrganize?.isManagedRoute(e))return;
+      const key=e.customData.revampedMindMapRouteV1;
+      if(routeHistory.has(key)){const entry=routeHistory.get(key);routeHistory.delete(key);routeHistory.set(key,entry);return;}
+      const {x,y,width,height,points}=e;
+      routeHistory.set(key,{x,y,width,height,points:points.map(p=>[...p])});
+      if(routeHistory.size>4096)routeHistory.delete(routeHistory.keys().next().value);
+    };
+    const offHistory=api.onIncrement?.(event=>{
+      const delta=event.delta;
+      if(!routeHistory.size||event.type!=="durable"||typeof delta?.applyTo!=="function"||suppress||closed)return;
+      const board=sequence,updated=delta.elements?.updated||{};
+      const rows=Object.entries(updated).filter(([,d])=>{
+        const before=d.deleted?.customData?.revampedMindMapRouteV1,after=d.inserted?.customData?.revampedMindMapRouteV1;
+        return before!==after&&routeHistory.has(before)&&routeHistory.has(after);
+      });
+      if(!rows.length)return;
+      queueMicrotask(()=>{
+        if(board!==sequence||closed||!canEdit()||api.getAppState().viewModeEnabled||resizeBusy(api.getAppState()))return;
+        const old=elementsNow(),map=api.getSceneElementsMapIncludingDeleted?.()||new Map(old.map(e=>[e.id,e]));
+        const patches=new Map,org=globalThis.RevEditorOrganize;
+        for(const [id,{inserted}] of rows){
+          const edge=map.get(id),d=routeHistory.get(inserted.customData.revampedMindMapRouteV1);
+          if(!edge||edge.isDeleted||edge.versionNonce!==inserted.versionNonce||!d||org.isManagedRoute(edge))continue;
+          const resized=b=>own(updated,b?.elementId)&&finite(updated[b.elementId].inserted?.width);
+          if(!resized(edge.startBinding)&&!resized(edge.endBinding))continue;
+          const candidate={...edge,...d};
+          if(!org.isManagedRoute(candidate))continue;
+          // Match the native projection as well as the target fingerprint:
+          // stale metadata on an edited route must never overwrite the edit.
+          try{
+            const projected=globalThis.RevFitMetrics.canonicalRoute(candidate,map);
+            if(projected.points.length===edge.points.length&&projected.points.every(([x,y],i)=>
+              Math.hypot(projected.x+x-edge.x-edge.points[i][0],projected.y+y-edge.y-edge.points[i][1])<.025))
+              patches.set(id,{...d,points:d.points.map(p=>[...p])});
+          }catch{/* Unsupported binding or a changed host: leave native history intact. */}
+        }
+        if(patches.size)api.updateScene({elements:old.map(e=>patches.has(e.id)?bump(e,patches.get(e.id)):e),captureUpdate:"NEVER"});
+      });
+    });
+    if(typeof offHistory==="function")panOff.push(offHistory);
+    function geometryCommit(els,{patches,result,managed}) {
       // One native history transaction; no-op and excluded actions make no entries.
-      if(patches.size)api.updateScene({elements:els.map(e=>patches.has(e.id)?bump(e,patches.get(e.id)):e),captureUpdate:"IMMEDIATELY"});
+      if(patches.size){
+        const next=els.map(e=>patches.has(e.id)?bump(e,patches.get(e.id)):e);
+        if(managed?.size&&offHistory)for(let i=0;i<els.length;i++)if(managed.has(els[i].id)){
+          rememberRoute(els[i]);rememberRoute(next[i]);
+        }
+        api.updateScene({elements:next,captureUpdate:"IMMEDIATELY"});
+      }
       return result;
     }
     function fitText(c) {
@@ -630,7 +686,7 @@
       }
       if(c.type==="translate"&&(closed||!canEdit()||api.getAppState().viewModeEnabled))motion=null;
       editable();
-      if(["fitText","scaleText","legacyScale","cancelFit","insertCrop","connectSelection","connectMarks","createBranch","select","patch","translate","editText","undo","redo","penMode"].includes(c.type))fitRevision++;
+      if(["fitText","scaleText","legacyScale","cancelFit","insertCrop","connectSelection","connectMarks","createBranch","select","patch","remove","translate","editText","undo","redo","penMode"].includes(c.type))fitRevision++;
       if(c.type==="cancelOptimize"){fitRevision++;return true;}
       if(c.type==="prepareOrganize"||c.type==="optimizeConnections"){fitRevision++;cancelOrganize();}
       if(c.type==="cancelFit"||(c.type==="cancelOrganize"&&(!c.token||activeOrganize?.token===c.token)))cancelOrganize();
@@ -646,7 +702,7 @@
           validateElements([shape,arrow]);
           if(!branchTypes.has(shape.type)||shape.locked||shape.isDeleted||shape.containerId||shape.frameId||shape.groupIds?.length||by.has(shape.id)||
              shape.width<=0||shape.height<=0)fail("Invalid branch shape.");
-          checkConnector(arrow,anchor.id,shape.id,by);
+          checkConnector(arrow,anchor,shape,by);
           if(old.some(e=>!e.isDeleted&&!e.containerId&&e.type!=='arrow'&&shape.x+shape.width>e.x+2&&shape.x<e.x+e.width-2&&
              shape.y+shape.height>e.y+2&&shape.y<e.y+e.height-2))fail("The space next to this shape changed. Try adding the branch again.");
           // Only the anchor's backlink changes. Never overwrite it with a
@@ -676,7 +732,7 @@
           validateElements(arrows);
           for(let i=0;i<arrows.length;i++){
             const src=order.ids[i],dst=order.ids[i+1],e=arrows[i];
-            checkConnector(e,src,dst,by);
+            checkConnector(e,by.get(src),by.get(dst),by);
             if(directed.get(src)?.has(dst))continue;
             remember(src,dst);append.push(e);attach(src,e.id);attach(dst,e.id);
           }
@@ -735,6 +791,38 @@
           if(c.cameraToken!==undefined&&c.cameraToken!==cameraToken)return true;
           interruptGlide();const v={};for(const k of ["scrollX","scrollY"])if(finite(c[k]))v[k]=Math.max(-1e9,Math.min(1e9,c[k]));
           if(finite(c.zoom))v.zoom={value:Math.max(.1,Math.min(30,c.zoom))};api.updateScene({appState:v,captureUpdate:"NEVER"});return true;}
+        case "remove": {
+          const a=api.getAppState(),old=elementsNow(),targets=c.targets;
+          if(resizeBusy(a)||!Array.isArray(targets)||!targets.length||targets.length>old.length)
+            fail("Finish editing and select the items to delete.");
+          const {by,protectedNode}=connectionIndex(old,a.lockedMultiSelections||{}),remove=new Set,frames=new Set;
+          for(const item of targets){
+            const e=Array.isArray(item)&&by.get(item[0]);
+            if(!e||e.version!==item[1]||e.versionNonce!==item[2]||protectedNode(e))
+              fail("The selection changed or is locked. Nothing was deleted.");
+            remove.add(e.id);
+            if(e.type==="frame"||e.type==="magicframe")frames.add(e.id);
+          }
+          // A frame deletion releases its contents (including locked children).
+          // Ctrl/Shift selections can contain both the frame and direct children.
+          for(const e of old)if(frames.has(e.frameId)||frames.has(by.get(e.containerId)?.frameId))remove.delete(e.id);
+          for(const e of old)if(!e.isDeleted&&e.containerId&&remove.has(e.containerId)){
+            if(protectedNode(e))fail("A bound label is locked. Nothing was deleted.");
+            remove.add(e.id);
+          }
+          const elements=old.map(e=>{
+            if(e.isDeleted)return e;
+            if(remove.has(e.id))return bump(e,{isDeleted:true});
+            const change={};
+            if(remove.has(e.frameId))change.frameId=null;
+            if(remove.has(e.startBinding?.elementId))change.startBinding=null;
+            if(remove.has(e.endBinding?.elementId))change.endBinding=null;
+            if(e.boundElements?.some(b=>remove.has(b.id)))change.boundElements=e.boundElements.filter(b=>!remove.has(b.id));
+            return Object.keys(change).length?bump(e,change):e;
+          });
+          api.updateScene({elements,appState:{selectedElementIds:{},selectedGroupIds:{},editingGroupId:null},captureUpdate:"IMMEDIATELY"});
+          return true;
+        }
         case "patch":{validateElements(c.elements??[]);if(c.files)validateFiles(c.files);
           const oldElements=api.getSceneElementsIncludingDeleted?.()||api.getSceneElements(),fresh=api.getFiles(),taken=new Map;
           const sel=c.selectedIds?selection(c.selectedIds):null;
@@ -788,7 +876,7 @@
         case "properties":return afterPaint().then(()=>{const panel=root.querySelector('.selected-shape-actions,.panelColumn,[aria-label="Selected shape actions"]');const b=panel?.querySelector('button:not([disabled]),input:not([disabled]),[tabindex="0"]');if(b){b.focus();return true;}return false;});
         default:fail("Unknown editor command.");
       }}
-    function close(){closed=true;forgetTyping();interruptGlide();panOff.forEach(remove=>remove());picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
+    function close(){closed=true;routeHistory.clear();forgetTyping();interruptGlide();panOff.forEach(remove=>remove());picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
     return {getScene,load,command,getView,focus,close,elements:()=>{active();return exportedElements(api.getSceneElements());}};
   }
   const api=Object.freeze({adapter,validateScene,translated,exportState,hasNativeContent});

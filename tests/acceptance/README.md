@@ -27,3 +27,11 @@ Three separate tracks install a single candidate ZIP with the same digest. See [
 ## Organize and scale acceptance
 
 Run `python map-installed.py --track interaction --zip PATH --version VERSION --evidence DIRECTORY` on its own hosted, headed test desktop. Run `--track upgrade` with `--old-version`, `--old-zip`, and `--old-sha256` in another fresh Linux Chromium profile. One job upgrades from the actual published v0.1.0 ZIP; the other tests the pinned internal C7 candidate as a supplement. The driver reuses the adjacent native picker and fit support, not a fixture authorization bypass. See the [case inventory](map-contract.json). Separately, the pure layout oracles examine only synthetic inputs and returned geometry, not native rendering.
+
+## Same-ID upgrades from v0.4.0, v0.5.0 and v0.6.0
+
+The native **Exact ZIP / camera, keyboard and motion** job also runs [the unpacked upgrade tests](v05-upgrade.py). Its first invocation checks v0.4.0. The hosted v0.5.0 invocation checks both v0.5.0 and v0.6.0 in separate disposable profiles. The latter fetches the public v0.6.0 ZIP over HTTPS and checks its pinned SHA-256 before extraction. A failed or missing baseline fails the job.
+
+The v0.6.0 test enables live fitting through the old checkbox and turns off animations. It replaces the unpacked files in place, reloads the existing card in Chrome, then checks the extension ID, saved settings, selected radio button, workspace, tabs, camera and four file hashes. A real rectangle edit must autosave only to the resumed board. This test uses the packaged editor and an origin-private workspace, not a native folder picker or a Web Store update.
+
+To run only v0.6.0 locally, set `EXR_UPGRADE_FROM=0.6.0`, `EXR_V06_ZIP` to the downloaded baseline and `EXR_BROWSER` to a full Chromium executable. Set `EXR_ZIP`, `EXR_VERSION` and `EXR_DIGEST` to the candidate archive path, version and SHA-256, and `RUNNER_TEMP` to a disposable directory. Run `python3 tests/acceptance/v05-upgrade.py` from the repository root. The v0.6.0 receipt is `v06-upgrade-evidence/from-0.6.0.json` under that directory. The two older receipts keep their existing paths.

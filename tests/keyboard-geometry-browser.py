@@ -98,6 +98,55 @@ with sync_playwright() as pw:
     reset(fixture({},{'x':330}));key('Alt+Enter');key('Alt+m');key('Alt+n');key('Alt+m');key('Alt+k')
     assert 'farther apart' in notice() and not any(e['type']=='arrow' for e in qa.native_elements(f)),notice()
     records['stacked_marked_shapes_no_invisible_arrow']=True
+    # Exercise the same key sequence that once produced a backwards arrow
+    # across a three-unit gap. Check both ends, Undo/Redo and serialized reload.
+    gaps={}
+    for gap in (20,3,0,-20):
+        reset(fixture({'height':100},{'height':100,'x':430+gap}))
+        qa.select_native(f,['a']);before=ask('scene')
+        for k in ('Alt+m','Alt+ArrowRight','Alt+m','Alt+k'):key(k)
+        def linked():
+            current=ask('scene');edge=next(e for e in current['elements'] if e['type']=='arrow')
+            assert edge['startBinding']['elementId']=='a' and edge['endBinding']['elementId']=='b'
+            assert edge['points'][1][0]>0 and abs(edge['points'][1][1])<.001
+            for e in current['elements'][:2]:
+                assert {'id':edge['id'],'type':'arrow'} in e['boundElements']
+            return edge
+        if gap<=0:
+            assert 'farther apart' in notice() and ask('scene')==before,(gap,notice())
+            gaps[gap]='refused';continue
+        edge=linked();run=edge['points'][1][0];assert run==(12 if gap==20 else 1)
+        assert edge['startBinding']['gap']==edge['endBinding']['gap']==(gap-run)/2
+        gaps[gap]=run
+        key('Control+z');assert len(qa.native_elements(f))==2 and not any(e.get('boundElements') for e in qa.native_elements(f))
+        key('Control+Shift+z');redone=linked();assert redone['id']==edge['id']
+        reset(ask('scene'));assert linked()['points']==redone['points']
+    records['signed_gaps_native_marks_undo_redo_reopen']=gaps
+    # Frame deletion detaches even locked children without changing their
+    # geometry or locks. Native Delete is an independent reference operation.
+    sc=fixture({'frameId':'frame'},{'frameId':'frame','locked':True})
+    parent=rectangle(3);parent.update(id='frame',type='frame',name='Frame',x=300,y=215,width=405,height=195)
+    sc['elements'].append(parent)
+    def contents():
+        return {e['id']:(e.get('frameId'),e['locked'],e['x'],e['y']) for e in qa.native_elements(f)}
+    for action in ('Delete','Alt+Backspace'):
+        reset(sc);qa.select_native(f,['frame']);original=contents();key(action);released=contents()
+        assert set(released)=={'a','b'} and all(released[k]==(None,*original[k][1:]) for k in released)
+        key('Control+z');assert contents()==original
+        key('Control+Shift+z');assert contents()==released
+        saved=ask('scene');reset(saved);assert contents()==released
+        qa.select_native(f,['a']);key('ArrowRight');assert xy('a')==(original['a'][2]+1,original['a'][3])
+        assert contents()['b']==released['b']
+    records['frame_children_detached_movable_after_reopen']=True
+    custom=fixture({});custom['appState'].update(gridStep=11,gridSize=35,gridModeEnabled=True)
+    def grid():
+        state=ask('scene')['appState']
+        return [state[k] for k in ('gridStep','gridSize','gridModeEnabled')]
+    for board,expected in [(custom,[11,35,True]),(fixture({}),[5,None,False]),(custom,[11,35,True])]:
+        reset(board);assert grid()==expected
+        qa.select_native(f,['a']);key('Alt+e')
+        assert grid()==expected and qa.native_elements(f)[0]['width']==125
+    records['grid_A_B_A_after_resize']=True
     # Make the next element genuinely off-screen, then drive the normal navigation
     # shortcut rather than a camera command. The native destination must be exact.
     reset(fixture({},{'x':3100,'y':1500}));assert ring() is None

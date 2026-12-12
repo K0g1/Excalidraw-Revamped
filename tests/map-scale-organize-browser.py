@@ -101,6 +101,7 @@ with sync_playwright() as p:
             for x,y in zip(world(v0),world(v1)):assert math.dist(x,y)<.025,(arid,x,y)
             for field in ['startBinding','endBinding','strokeWidth','strokeStyle','roundness','startArrowhead','endArrowhead','roughness','customData']:
                 assert v0.get(field)==v1.get(field),(arid,field)
+    assert frame.evaluate("es=>es.every(e=>RevEditorOrganize.isManagedRoute(e))",[redo[a['id']] for a in connected])
     select([hub]);press('Alt+c');restored=native();print('shrink',notice(),ask('view'),flush=True)
     checknear(restored[hub]['width'],old[hub]['width']);checknear(restored[label]['fontSize'],old[label]['fontSize'])
     for a in connected:
@@ -116,8 +117,21 @@ with sync_playwright() as p:
     checknear(post[label]['fontSize'],cur[label]['fontSize'])
     stale=ask('scene')
     a=next(x for x in stale['elements'] if x['id']==bent[0]['id']);a['points'][1][0]+=2
-    ask('load',stale);tab.wait_for_timeout(350);select([hub]);before_manual=native();press('Alt+e');assert native()==before_manual
+    ask('load',stale);tab.wait_for_timeout(350);select([hub]);before_manual=native();press('Alt+e');after_manual=native()
+    # An edited bend revokes organizer ownership, not permission to resize
+    # the unlocked shape. The terminal points may follow that shape only.
+    checknear(after_manual[hub]['width'],before_manual[hub]['width']*1.25)
+    checknear(after_manual[label]['fontSize'],before_manual[label]['fontSize']*1.25)
+    manual=a['id'];prior=before_manual[manual];result=after_manual[manual]
+    assert len(prior['points'])==len(result['points'])
+    for idx,(u,v) in enumerate(zip(world(prior),world(result))):
+        if idx==0 and prior['startBinding']['elementId']==hub:continue
+        if idx==len(prior['points'])-1 and prior['endBinding']['elementId']==hub:continue
+        assert math.dist(u,v)<.025,(manual,idx,u,v)
+    for field in ['startBinding','endBinding','strokeWidth','strokeStyle','roundness','startArrowhead','endArrowhead','roughness','customData']:
+        assert prior.get(field)==result.get(field),(manual,field)
+    assert not frame.evaluate('e=>RevEditorOrganize.isManagedRoute(e)',result)
     report={'renderer':b.version,'layout':r,'actualManagedBends':len(bent),'hub':hub,'connectedArrows':len(connected),
       'deeperAbsoluteWaypointsAndEndpointGaps':True,'shortTerminalLeadsRepaired':sum(map(len,repaired.values())),'actualFontAndBothShapeAxes':True,'oneNativeUndoRedo':True,'reciprocalKey':True,
-      'reopenedSavedManagedRoute':True,'oldShapeOnlyResizeAfterOrganize':True,'manuallyEditedArrowUnchanged':True,'manualToast':notice()}
+      'reopenedSavedManagedRoute':True,'oldShapeOnlyResizeAfterOrganize':True,'manualWaypointsPreservedDuringResize':True,'manualToast':notice()}
     print(json.dumps(report,indent=2));(out/'native-route.json').write_text(json.dumps(report,indent=2)+'\n')

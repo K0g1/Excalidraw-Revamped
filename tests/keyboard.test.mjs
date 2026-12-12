@@ -16,7 +16,7 @@ function fixture(elements=[],selected=[], extra={}){
   const data=new Map(elements.map(e=>[e.id,e])),changes=new Set();
   const editor={getView:async()=>({...v}),getElements:async()=>{fullReads++;return [...data.values()].filter(x=>!x.isDeleted);},
     getScene:async()=>({elements:[...data.values()],files:{}}),onView(fn){onView=fn;return ()=>{onView=null;};},
-    async command(p,c){log.push(structuredClone(c));if(c.type==='connectMarks'||c.type==='createBranch'){
+    async command(p,c){log.push(structuredClone(c));if(c.type==='connectMarks'||c.type==='createBranch'||c.type==='remove'){
       const adapter=RevEditorCore.adapter({getAppState:()=>v,getSceneElements:()=>[...data.values()],getFiles:()=>({}),onChange(){},addFiles(){},updateScene(u){for(const e of u.elements||[])data.set(e.id,e);Object.assign(v,u.appState);}}, {querySelector:()=>null},()=>{});
       return adapter.command(c);}
       if(c.type==='focusGeometry'){const e=data.get(c.id);return e&&!e.isDeleted?{x:e.x,y:e.y,width:e.width,height:e.height,angle:e.angle||0}:null;}if(c.type==='scaleText'){
@@ -191,7 +191,7 @@ test('stored partial preferences recover independently, string false disables mo
  assert.equal(f.K.configure({animations:"false"}).ok,false);
 });
 test('marked coincident or nearly zero-length shape pairs produce no hidden connector',async()=>{
- for(const dx of [0,0.001,108,108.01]){
+ for(const dx of [0,0.001,80,100,100.01,100.49]){
    const f=fixture([box('a',10,40),box('b',10+dx,40)]);
    await f.K.run('focus.first');await f.K.run('mark.toggle');await f.K.run('focus.next');await f.K.run('mark.toggle');
    await assert.rejects(f.K.run('connect'),/farther apart/);
@@ -308,5 +308,33 @@ test('v0.6 disabled hold delay moves continuously on the first frame and preserv
     f.press('ArrowRight');await f.K.flush();await f.frame(16);await f.frame(16);f.up('ArrowRight');await f.K.flush();
     assert.equal(f.data.get('a').x>21,!enabled);
     assert.equal(f.K.prefs().holdDelay,480);assert.equal(f.K.configure({useHoldDelay:'false'}).ok,false);
+  }
+});
+
+test('signed boundary gaps keep narrow marked links pointing forward in both axes and directions',async()=>{
+  for(const type of ['rectangle','ellipse','diamond'])for(const gap of [.5,1,3,8,8.01,20])for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+    const f=fixture([box('a',300,300,{type}),box('b',300+dx*(100+gap),300+dy*(60+gap),{type})]);
+    for(const id of ['focus.first','mark.toggle','focus.next','mark.toggle','connect'])await f.K.run(id);
+    const edge=[...f.data.values()].find(e=>e.type==='arrow'),[x,y]=edge.points[1],run=x*dx+y*dy;
+    assert.equal(edge.startBinding.elementId,'a');assert.equal(edge.endBinding.elementId,'b');
+    assert.ok(run>=.5);assert.equal(edge.startBinding.gap,edge.endBinding.gap);
+    assert.ok(Math.abs(run+2*edge.startBinding.gap-gap)<1e-9);
+    if(gap===20)assert.equal(run,12);if(gap===3)assert.equal(run,1);
+  }
+});
+test('frame deletion releases grouped and locked contents, without deleting their labels or links',async()=>{
+  for(const type of ['frame','magicframe']){
+    const frame=box('parent',0,0,{type}),child=box('node',10,10,{frameId:frame.id,groupIds:['g'],boundElements:[{type:'text',id:'label'}]}),
+      label=box('label',15,15,{frameId:frame.id,type:'text',containerId:child.id}),
+      locked=box('locked',120,10,{frameId:frame.id,locked:true}),
+      outside=box('outside',300,10),line=box('link',200,10,{type:'arrow',points:[[0,0],[20,0]],startBinding:{elementId:'parent'},endBinding:{elementId:'outside'}});
+    const f=fixture([child,label,locked,frame,outside,line],['parent','node']);
+    await f.K.run('remove');assert.ok(f.data.get('parent').isDeleted);
+    for(const e of [child,label,locked]){
+      const x=f.data.get(e.id);assert.equal(x.frameId,null);assert.equal(x.isDeleted,false);
+      for(const k of ['x','y','locked','containerId','groupIds','boundElements'])assert.deepEqual(x[k],e[k]);
+    }
+    assert.strictEqual(f.data.get('outside'),outside);assert.equal(f.data.get('link').startBinding,null);
+    assert.deepEqual(f.data.get('link').endBinding,line.endBinding);
   }
 });

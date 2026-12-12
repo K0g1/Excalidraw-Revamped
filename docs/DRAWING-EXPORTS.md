@@ -16,7 +16,9 @@ To share an **editable Excalidraw scene**, choose **Export a copy** instead. Its
 
 ## Sharing cropped images
 
-An SVG can contain the full original embedded image, including pixels outside a crop and the original file’s metadata. If a crop is meant to hide something, share a flattened PNG or PDF rather than the SVG or editable scene. Check the exported file before sharing it.
+**Deleting an image from the canvas doesn’t guarantee its data is gone.** If you reopen a board and delete an image, the editable `.excalidraw` file and **Export a copy** can still include the original image bytes. SVG can include pixels outside a crop and the original file’s metadata.
+
+To share only the visible drawing, choose **Export drawing → PNG** or **PDF**. Open the exported file and check it for anything private before sending. [What an export includes](PRIVACY.md#what-a-drawing-export-includes)
 
 ## Limits
 

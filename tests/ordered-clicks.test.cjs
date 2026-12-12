@@ -3,7 +3,8 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 require('../extension/editor-core.js');
 globalThis.requestAnimationFrame??=fn=>setTimeout(fn,0);globalThis.cancelAnimationFrame??=clearTimeout;
 const node=(id,x=1,extra={})=>({id,type:'rectangle',x,y:0,width:40,height:30,angle:0,version:2,isDeleted:false,groupIds:[],boundElements:[],...extra});
-const arrow=(id,src,dst)=>({...node(id),type:'arrow',x:4,y:2,width:30,height:0,points:[[0,0],[30,0]],endArrowhead:'arrow',startArrowhead:null,startBinding:{elementId:src},endBinding:{elementId:dst}});
+const xPosition={'2':1,'10':80,'1':160,x:240,branch:400};
+const arrow=(id,src,dst)=>({...node(id),type:'arrow',x:4,y:2,width:30,height:0,points:[[0,0],[xPosition[src]>xPosition[dst]?-30:30,0]],endArrowhead:'arrow',startArrowhead:null,startBinding:{elementId:src},endBinding:{elementId:dst}});
 const sel=ids=>Object.fromEntries(ids.map(id=>[id,true]));
 function harness(){
   let a={activeTool:{type:'selection'},selectedElementIds:{},lockedMultiSelections:{}},es=[node('2'),node('10',80),node('1',160),node('x',240)],onChange=null,emits=[];
@@ -35,7 +36,7 @@ test('mixed selection, locked parent, nested frame, broken ancestor, readonly or
   for(const mode of ['line','locked','group','frame','missingFrame','edit','readonly']){const h=harness();h.ordinary();const c=h.build();if(mode==='line')h.els()[0].type='line';if(mode==='locked')h.els()[0].locked=true;if(mode==='group'){h.els()[0].groupIds=['g'];h.a.lockedMultiSelections.g=true;}if(mode==='frame'){h.els()[0].frameId='x';h.els().at(-1).locked=true;}if(mode==='missingFrame')h.els()[0].frameId='not-here';if(mode==='edit')h.a.editingTextElement={id:'1'};if(mode==='readonly')h.a.viewModeEnabled=true;assert.throws(()=>h.ed.command(c));assert.deepEqual(h.emits,[]);h.close();}
 });
 test('malformed arrows, duplicate IDs and colliding tombstone don’t leave partial backlinks',()=>{
-  for(const mode of ['wrongTarget','duplicate','tombstone','badPoints']){const h=harness();h.ordinary();const c=h.build();if(mode==='wrongTarget')c.arrows[1].endBinding.elementId='x';if(mode==='duplicate')c.arrows[1].id=c.arrows[0].id;if(mode==='tombstone')h.els().push(node(c.arrows[1].id,0,{isDeleted:true}));if(mode==='badPoints')c.arrows[1].points[1][0]=NaN;assert.throws(()=>h.ed.command(c));assert.deepEqual(h.emits,[]);h.close();}
+  for(const mode of ['wrongTarget','duplicate','tombstone','badPoints','reversed']){const h=harness();h.ordinary();const c=h.build();if(mode==='wrongTarget')c.arrows[1].endBinding.elementId='x';if(mode==='duplicate')c.arrows[1].id=c.arrows[0].id;if(mode==='tombstone')h.els().push(node(c.arrows[1].id,0,{isDeleted:true}));if(mode==='reversed')c.arrows[1].points[1][0]*=-1;if(mode==='badPoints')c.arrows[1].points[1][0]=NaN;assert.throws(()=>h.ed.command(c));assert.deepEqual(h.emits,[]);h.close();}
 });
 test('a drag returning to its origin, cancelled pointer, untrusted events and grouped selections cannot supply an order',()=>{
   for(const mode of ['move','cancel','untrusted','multi','marquee','nonselection']){const h=harness();h.pick(['10'],false);const opts=mode==='untrusted'?{isTrusted:false}:{};if(mode==='nonselection')h.a.activeTool={type:'arrow'};h.evt('pointerdown',{shiftKey:true,...opts});if(mode==='move')h.evt('pointermove',{clientX:90});if(mode==='cancel')h.evt('pointercancel');h.select(mode==='multi'||mode==='marquee'?['10','2','1']:['10','2']);h.evt('pointerup',opts);assert.equal(h.order(),null,mode);h.close();}

@@ -191,8 +191,46 @@ def main():
         image=crop_images(disk())[0];fid=image['fileId'];png=disk()['files'][fid]['dataURL']
         assert png.startswith('data:image/png;base64,') and image['width']>100 and image['height']>100
         observe('keyboard selection embeds individual PNG into chosen board',round(image['width']),round(image['height']))
-        # New image should have a single undo and redo (two unrelated commands not required).
-        ev('RevEditor.focus("primary")');pg.keyboard.press('Control+z');until(lambda:not crop_images(native()))
+        # Starting with the editor focused is the critical race: the PDF can
+        # notify the host before Chromium transfers focus into its process.
+        # Require a *new* focus event, not the original still-active editor.
+        editor='document.hasFocus()&&document.activeElement?.matches(".excalidraw")'
+        pg.wait_for_function(editor,timeout=5000)
+        pg.evaluate('''()=>{window.qaReturns=0;
+          document.addEventListener("focusin",e=>{if(e.isTrusted&&e.target.matches(".excalidraw"))qaReturns++;});
+        }''')
+        def pdf_position():
+            return f.evaluate('''()=>{const s=document.getElementById("scroller");
+              return [document.getElementById("page").value,s.scrollLeft,s.scrollTop,
+                      document.getElementById("selection").getAttribute("style")];}''')
+        position=pdf_position()
+        def back_to_board(action):
+            n=pg.evaluate('qaReturns')
+            action()
+            pg.wait_for_function('n=>qaReturns>n&&'+editor,arg=n,timeout=5000)
+            f.wait_for_function('!document.hasFocus()',timeout=5000)
+            assert pg.evaluate('qaReturns')==n+1
+        for _ in range(12):back_to_board(f.locator('#focusBoard').click)
+        observe('twelve direct Canvas clicks each return focus to the native editor')
+        # A newer field focus during dispatch must supersede a queued handoff.
+        f.evaluate('''()=>document.getElementById("focusBoard").addEventListener("click",
+          ()=>document.getElementById("page").focus(),{once:true})''')
+        f.locator('#focusBoard').click()
+        f.locator('#page:focus').wait_for()
+        pg.keyboard.press('Tab');f.locator('#next:focus').wait_for()
+        pg.keyboard.press('Shift+Tab');f.locator('#page:focus').wait_for()
+        assert pg.evaluate('qaReturns')==12
+        back_to_board(lambda:pg.keyboard.press('Alt+Shift+p'))
+        pg.keyboard.press('Alt+Shift+p');f.wait_for_function('document.hasFocus()',timeout=5000)
+        back_to_board(lambda:pg.keyboard.press('Alt+Shift+p'))
+        # Walk backward from the adjacent help control to the Canvas button.
+        f.locator('summary').click();f.locator('summary').click()
+        pg.keyboard.press('Shift+Tab');f.locator('#focusBoard:focus').wait_for()
+        back_to_board(lambda:pg.keyboard.press('Enter'))
+        assert pdf_position()==position and len(crop_images(native()))==1
+        observe('later field focus and Tab win; pane shortcut and keyboard Canvas preserve page, scroll and crop')
+        # Native Undo must work immediately, without a test-only refocus.
+        pg.keyboard.press('Control+z');until(lambda:not crop_images(native()))
         until(lambda:not crop_images(disk()))
         pg.keyboard.press('Control+Shift+z');until(lambda:len(crop_images(native()))==1);until(lambda:len(crop_images(disk()))==1)
         observe('real native image undo and redo in one step')
