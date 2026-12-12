@@ -405,6 +405,11 @@ def exercise(ctx, ext, manifest, report, out, installed):
             assert sorted(edges)==sorted(expected), edges
 
         def history(previous, updated):
+            # The scene can update before the command reply closes the dialog.
+            # Observe real focus returning, then send exactly one native Undo.
+            eventually(lambda:page.evaluate('''document.hasFocus() &&
+                !document.querySelector('[data-exr-key-dialog]') &&
+                document.activeElement?.matches('.excalidraw')'''))
             key('Control+z')
             eventually(lambda:live_ids()==previous)
             key('Control+Shift+z')

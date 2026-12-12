@@ -51,7 +51,12 @@ class Ax:
             except PlaywrightError as exc:
                 # A redraw can detach the AX node between lookup and geometry. Only
                 # re-find the same control before any input; never re-click after input.
-                if 'Node is detached from document' not in str(exc) or attempt==2 or time.monotonic()>=deadline:
+                # Chromium may report a missing layout box if the replacement
+                # happened after scrolling. The next lookup must still find
+                # the requested accessible name/role and a live content quad.
+                stale=('Node is detached from document' in str(exc) or
+                       str(exc).endswith('(DOM.getBoxModel): Could not compute box model.'))
+                if not stale or attempt==2 or time.monotonic()>=deadline:
                     raise
                 continue
             x=sum(quad[::2])/4; y=sum(quad[1::2])/4
