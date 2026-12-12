@@ -4,7 +4,7 @@
 
 **New in v0.7.0:** Scroll straight from one page to the next. The page number follows you as you scroll. In v0.6.0, the viewer shows one page at a time.
 
-In either version, use the **‹** and **›** arrows or type a page number and press Enter. When the viewer has focus, **Page Up** and **Page Down** jump one PDF page at a time. With the canvas focused, use **Option/Alt + Page Up** or **Option/Alt + Page Down** to turn slides without leaving your notes. Choose **Find** to [search for text across pages](PDF-SEARCH.md).
+In either version, use the **‹** and **›** arrows or type a page number and press Enter. When the viewer has focus, **Page Up** and **Page Down** jump one PDF page at a time. In v0.7.0, with the canvas focused, use **Option/Alt + Page Up** or **Option/Alt + Page Down** to turn slides without leaving your notes. Choose **Find** to [search for text across pages](PDF-SEARCH.md).
 
 1. On any visible page, drag the crosshair from one corner of a diagram to the opposite corner. The box stops at the edge of the page where you started.
 2. Drag any corner to adjust the edges. You can zoom, rotate, or switch pages and return to that page’s box while the PDF stays open.
@@ -13,7 +13,7 @@ In either version, use the **‹** and **›** arrows or type a page number and 
 
 **Return to the source:** Select one original crop created in v0.7.0 on a workspace board. Choose **[Jump to PDF source](CROP-SOURCE.md)** to reopen the original page with the region marked. The link stays in this Chrome profile, separate from the drawing.
 
-**With a keyboard:** choose **Set crop**. Use arrow keys on the selection to move it; Tab to a corner and use the arrows to resize it. Hold Shift for larger steps. Press Enter or choose **Add to canvas** to insert at the canvas center. Escape clears the box. **Canvas ↗** returns focus to the board. Choose **Fit width** to fit each page to the pane, even when a PDF mixes portrait and landscape pages. Holding Space while dragging pans the page instead of drawing another box.
+**With a keyboard:** choose **Set crop**. Use arrow keys on the selection to move it; Tab to a corner and use the arrows to resize it. Hold Shift for larger steps. Press Enter or choose **Add to canvas** to insert at the canvas center. Escape clears the box. **Canvas** returns focus to the board. Choose **Fit width** to fit each page to the pane, even when a PDF mixes portrait and landscape pages. Holding Space while dragging pans the page instead of drawing another box.
 
 ## Drop a file into a folder
 

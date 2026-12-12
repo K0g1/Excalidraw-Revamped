@@ -172,6 +172,30 @@ def exercise(ctx, ext, manifest, report, out, installed):
     page.on('pageerror', lambda e: errors.append(str(e)))
     key = page.keyboard.press
 
+    # A full browser's native window can be smaller than its emulated
+    # viewport. Give the footer room after both pages have been created.
+    cdp = ctx.new_cdp_session(page)
+    window = cdp.send('Browser.getWindowForTarget')
+    dimensions = '[innerWidth,innerHeight,outerWidth,outerHeight,screen.width,screen.height]'
+    bounds = report['window'] = {'initial':window['bounds'],'before':page.evaluate(dimensions)}
+    cdp.send('Browser.setWindowBounds', {'windowId':window['windowId'],
+                                         'bounds':{'width':1850,'height':1200}})
+    bounds.update(actual=cdp.send('Browser.getWindowForTarget')['bounds'],after=page.evaluate(dimensions))
+    print('Workflow window (inner, outer, screen):',bounds,flush=True)
+    cdp.detach()
+
+    trace = """()=>{
+      window.qaPointer={moves:0,events:[]};
+      for(const type of ['pointermove','pointerdown','pointerup','click']){
+        document.addEventListener(type,e=>{
+          if(!e.isTrusted)return;
+          if(type==='pointermove')qaPointer.moves++;
+          qaPointer.events.push([type,e.target.id||e.target.tagName,e.clientX,e.clientY]);
+          if(qaPointer.events.length>8)qaPointer.events.shift();
+        },true);
+      }
+    }"""
+
     def navigation_idle(ax):
         eventually(lambda:not any(x.get('name')=='busy' and x['value'].get('value')
             for x in ax.find('Open whiteboards','tablist').get('properties',[])))
@@ -180,6 +204,7 @@ def exercise(ctx, ext, manifest, report, out, installed):
         page.bring_to_front()
         page.goto(HOST, wait_until='domcontentloaded')
         eventually(lambda:page.evaluate('document.hasFocus() && !document.hidden'))
+        page.evaluate(trace)
         native.await_native(page)
         page.evaluate("async()=>await fixtureAsk('ready')")
         if not installed:
@@ -218,19 +243,50 @@ def exercise(ctx, ext, manifest, report, out, installed):
         }""", path)
 
     def click_control(frame, selector):
-        # A visible frame bitmap alone does not prove that compositor hit
-        # testing has reached the new process. Never retry a dispatched click.
+        # A single move can miss while a new process takes over hit testing.
+        # Recalculate geometry and alternate interior points, never retry a
+        # click. Require a fresh trusted move *in the child*, not stale :hover.
         target = frame.locator(selector)
-        target.hover()
-        eventually(lambda:target.evaluate('el=>el.matches(":hover") && !el.disabled'))
-        target.click()
+        target.wait_for(state='visible')
+        probe = {'selector':selector,'attempts':0}
+        report.setdefault('controls',[]).append(probe)
+
+        def ready():
+            probe['attempts'] += 1
+            box = probe['box'] = target.bounding_box()
+            if not box:
+                return False
+            x = box['x'] + box['width'] * (.45 if probe['attempts']%2 else .55)
+            y = box['y'] + box['height']/2
+            probe['point'] = [x,y]
+            probe['parentHit'] = page.evaluate("""([x,y])=>{
+              const el=document.elementFromPoint(x,y);return el?.id||el?.tagName;
+            }""",[x,y])
+            moves = frame.evaluate('qaPointer.moves')
+            page.mouse.move(x,y,steps=3)
+            hit = probe['child'] = target.evaluate("""el=>{
+              const [type,id,x,y]=qaPointer.events.at(-1)||[];
+              const under=document.elementFromPoint(x||0,y||0);
+              const r=el.getBoundingClientRect();
+              return {moves:qaPointer.moves,over:el.matches(':hover'),disabled:el.disabled,
+                target:id,hit:under?.id||under?.tagName,inside:type==='pointermove'&&el.contains(under),
+                box:[r.x,r.y,r.width,r.height]};
+            }""")
+            return (hit['moves']>moves and hit['target']==selector[1:] and hit['inside']
+                    and hit['over'] and not hit['disabled'])
+
+        eventually(ready)
+        page.mouse.down()
+        page.mouse.up()
 
     def pdf_pane():
         frame = next((f for f in page.frames if f.url==reference+'pdf-pane.html'),None)
         if not frame:
             frame = page.wait_for_event('framenavigated',predicate=lambda f:f.url==reference+'pdf-pane.html')
+        frame.evaluate(trace)
         frame.locator('#pageBitmap').wait_for()
         frame.locator('#select:enabled').wait_for()
+        report['iframeBox'] = frame.frame_element().bounding_box()
         c = ctx.new_cdp_session(page)
         tabs = c.send('Target.getTargets')['targetInfos']
         c.detach()
@@ -500,12 +556,15 @@ def exercise(ctx, ext, manifest, report, out, installed):
                 state=frame.evaluate("""()=>({focused:document.hasFocus(),hidden:document.hidden,
                   active:document.activeElement?.id||document.activeElement?.tagName,
                   canvas:!!document.activeElement?.matches('.excalidraw'),
-                  returns:window.qaReturns,clicks:window.qaFocusClicks})""")
+                  screen:[screen.width,screen.height],window:[outerWidth,outerHeight],
+                  viewport:[innerWidth,innerHeight,visualViewport.width,visualViewport.height],
+                  pointer:window.qaPointer,returns:window.qaReturns,clicks:window.qaFocusClicks})""")
                 state['frame']=urlsplit(frame.url).path
                 report['focus'].append(state)
             except Exception:
                 report['focus'].append({'detached':True})
         print('Page errors:',errors,'Unexpected requests:',outside,'Focus:',report['focus'],flush=True)
+        print('Window:',report['window'],'Iframe:',report.get('iframeBox'),'Pointer:',report.get('controls',[])[-1:],flush=True)
         page.screenshot(path=str(out/'workflow-failure.png'))
         raise
 
@@ -528,7 +587,8 @@ def main():
         ext = Path(folder).resolve()/'extension'
         manifest = native.unpack(args.zip, ext, '0.7.0')
         flags = ['--disable-dev-shm-usage','--force-renderer-accessibility','--site-per-process']
-        opts = dict(headless=True,executable_path=args.browser,args=flags,viewport={'width':1630,'height':960})
+        opts = dict(headless=True,executable_path=args.browser,args=flags,viewport={'width':1630,'height':960},
+                    screen={'width':1920,'height':1280})
         if args.installed:
             opts['ignore_default_args'] = ['--disable-extensions']
             flags.extend(['--disable-extensions-except='+str(ext),'--load-extension='+str(ext)])
