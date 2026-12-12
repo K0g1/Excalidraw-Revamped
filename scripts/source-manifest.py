@@ -39,6 +39,7 @@ docs/PDF-WORKSPACE.md
 docs/PDF-SEARCH.md
 docs/CROP-SOURCE.md
 docs/BOARD-SEARCH.md
+docs/CANVAS-TOOLS.md
 docs/ORGANIZE.md
 docs/APPEARANCE.md
 docs/DRAWING-EXPORTS.md

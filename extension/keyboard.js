@@ -644,6 +644,7 @@
         if(!result)try{await cmd(p,{type:'cancelCanvasTool',token});}catch{}
       }
       if(!result)return false;
+      if(result.outline)options.onOutline?.(p,result.outline,id);
       clearRing(p);s.marks=[];s.selectMode=false;
       if(p===pane())await ed().focus(p);
       notice(id==='insertStep'?'Inserted one shape. Press Enter to edit its label.':

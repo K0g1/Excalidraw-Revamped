@@ -111,7 +111,7 @@ Fit works on rectangles, diamonds, and ellipses with a bound label. You can sele
 
 ### Turn an outline into a map
 
-Press **Option/Alt + Shift + V**, paste an indented list, then press **Command+Return** on Mac or **Ctrl+Enter** on Windows or Linux. To add a step between two connected shapes, select their arrow, press **Option/Alt + Shift + I**, enter a label and press **Enter**. Each action takes one Undo.
+Press **Option/Alt + Shift + V**, paste an indented list, then press **Command+Return** on Mac or **Ctrl+Enter** on Windows or Linux. To add a step between two connected shapes, select their arrow, press **Option/Alt + Shift + I**, enter a label and press **Enter**. Each action takes one Undo. [Examples and supported arrows](CANVAS-TOOLS.md)
 
 ### Organize and resize a mind map
 

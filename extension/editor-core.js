@@ -161,7 +161,7 @@
     function listen(type,fn){if(!win)return;win.addEventListener(type,fn,true);off.push(()=>win.removeEventListener(type,fn,true));}
     const canvas=e=>e.target?.tagName==='CANVAS'&&root.contains?.(e.target)&&!!e.target.closest?.('.excalidraw');
     listen('pointerdown',e=>{
-      if(!e.isTrusted)return;onInput();settle();
+      if(!e.isTrusted)return;onInput(e);settle();
       if(gesture){reset();return;}
       if(!canvas(e))return;
       const a=api.getAppState(),before=ids(a);
@@ -177,7 +177,7 @@
     });
     listen('pointercancel',e=>{if(e.isTrusted&&gesture?.id===e.pointerId)reset();});
     listen('blur',e=>{if(e.target===win){onInput();if(gesture)reset();}});
-    listen('keydown',e=>{if(!e.isTrusted)return;onInput();
+    listen('keydown',e=>{if(!e.isTrusted)return;onInput(e);
       if(e.key==='Escape'||e.key==='Delete'||e.key==='Backspace'||(e.metaKey||e.ctrlKey)&&['KeyZ','KeyY','KeyA'].includes(e.code))reset();
       else settle();
     });
@@ -197,7 +197,10 @@
     const recentAliases=new Map;
     const editable=()=>{if(closed||!canEdit()||api.getAppState().viewModeEnabled)fail("This board is read-only or no longer available.");};
     const active=()=>{if(closed||!canEdit())fail("Editor unavailable on this page.");};
-    const picks=orderedPicks(api,root,()=>!closed&&!suppress&&canEdit(),interruptGlide);
+    const picks=orderedPicks(api,root,()=>!closed&&!suppress&&canEdit(),e=>{
+      interruptGlide();
+      if(e)outlineGesture(e);
+    });
     // ResizeObserver/React can still report the old full width after the shell
     // has already split the canvas. Use the visible pane for both recording
     // and applying a camera (no delayed correction that could undo a new pan).
@@ -465,7 +468,7 @@
             api.updateScene({elements:[],captureUpdate:"NEVER"});
         }
         api.updateScene({elements,appState:{gridSize:null,gridStep:5,gridModeEnabled:false,viewBackgroundColor:"#ffffff",lockedMultiSelections:{},...exportState(s.appState||{}),selectedElementIds:{},editingGroupId:null,selectedGroupIds:{},...viewport},captureUpdate:"NEVER"});
-        activeCanvasTool=null;toolCameras.clear();routeHistory.clear();cameraToken=linked?packet.cameraToken:null;sceneGeneration=current;bindImages(next);extraState=extra;
+        activeCanvasTool=null;soloOutline=null;toolCameras.clear();routeHistory.clear();cameraToken=linked?packet.cameraToken:null;sceneGeneration=current;bindImages(next);extraState=extra;
         if(!haveView&&elements.some(e=>!e.isDeleted)&&typeof api.scrollToContent==="function") api.scrollToContent(elements.filter(e=>!e.isDeleted),{fitToContent:true,animate:false});
         await afterPaint();
         if(current===sequence){api.history?.clear?.();lastEls=observedElements();lastFiles=api.getFiles();lastState=stateSignature(api.getAppState());}
@@ -550,8 +553,39 @@
         break;
       }
     }
+    // A wholesale disappearance normally means New, Open or deletion. Only
+    // the native inverse history delta of a map we just created on an empty
+    // board can prove otherwise. No receipt is stored in drawing data.
+    let soloOutline=null;
+    function outlineGesture(e){
+      if(!soloOutline||!e.isTrusted)return;
+      const el=e.target;
+      const undo=el?.closest?.(".excalidraw")&&!el.closest("input,textarea,[contenteditable=true]")&&
+        (e.type==="keydown"?(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==="z":
+          e.type==="click"&&el.closest('[data-testid="button-undo"]'));
+      soloOutline.armed=undo?performance.now()+1500:0;
+    }
+    if(typeof api.onIncrement==="function")watch(clock,"click",outlineGesture,true);
     const offHistory=api.onIncrement?.(event=>{
       const delta=event.delta;
+      if(soloOutline&&event.type==="durable"){
+        const record=soloOutline,items=delta?.elements,removed=items?.removed;
+        const replay=!closed&&!suppress&&performance.now()<record.armed&&
+          typeof delta?.applyTo==="function"&&!!removed&&!Object.keys(items.added||{}).length;
+        const exact=ids=>replay&&ids.length===Object.keys(removed).length&&ids.every(id=>own(removed,id));
+        record.undone=exact(record.ids)&&!Object.keys(items.updated||{}).length;
+        if(!record.undone){
+          // Two quick Undos can cross one autosave boundary. Count a step
+          // only if its whole generated triple was removed, and any edited
+          // endpoints also belong to this native map. A different durable
+          // action breaks the chain, even if it has the same element count.
+          const step=replay&&record.steps.find(exact);
+          if(step&&!record.chain.includes(step)&&Object.keys(items.updated||{}).every(k=>record.known.has(k)))
+            record.chain.push(step);
+          else record.chain=[];
+        }
+        record.armed=0;
+      }
       if(event.type!=="durable"||typeof delta?.applyTo!=="function"||suppress||closed)return;
       replayToolCamera(delta);
       if(!routeHistory.size)return;
@@ -692,7 +726,19 @@
         activeCanvasTool=null;fitRevision++;picks.reset();stopGlide();
         api.updateScene({elements:next,appState:{...view,selectedElementIds:selection([plan.select]),
           selectedGroupIds:{},editingGroupId:null,selectedLinearElement:null},captureUpdate:"IMMEDIATELY"});
-        return {boxes:plan.boxes.length,arrows:plan.arrows.length,selected:plan.select};
+        const result={boxes:plan.boxes.length,arrows:plan.arrows.length,selected:plan.select};
+        if(cameraToken&&offHistory&&session.tool==="pasteOutline"&&!els.some(e=>!e.isDeleted)){
+          const ids=plan.append.map(e=>e.id);
+          soloOutline={ids,known:new Set(ids),steps:[],chain:[],armed:0,undone:false};
+          result.outline={ids,cameraToken};
+        }else if(soloOutline&&session.tool==="insertStep"&&soloOutline.steps.length<64&&
+          els.every(e=>e.isDeleted||soloOutline.known.has(e.id))){
+          const ids=plan.append.map(e=>e.id);
+          for(const key of ids)soloOutline.known.add(key);
+          soloOutline.steps.push(ids);
+          result.outline={ids,cameraToken,step:true};
+        }
+        return result;
       }finally{session.pending=false;}
     }
     async function optimizeConnections(){
@@ -855,6 +901,16 @@
             api.updateScene({elements:next.concat(append),...(marked?{appState:{selectedElementIds:selection([append[0].id])}}:{}),captureUpdate:"IMMEDIATELY"});}
           return {created:append.length,existing:arrows.length-append.length};
         }
+        case "takeOutlineUndo":{
+          if(!cameraToken||c.cameraToken!==cameraToken||!soloOutline?.undone||api.getSceneElements().some(e=>!e.isDeleted))return null;
+          const ids=[...soloOutline.ids];
+          for(const step of [...soloOutline.chain].reverse()){
+            if(ids.length>=c.count)break;
+            ids.push(...step);
+          }
+          soloOutline.undone=false;soloOutline.chain=[];
+          return ids.length===c.count?ids:null;
+        }
         case "prepareCanvasTool": return prepareCanvasTool(c.tool);
         case "applyCanvasTool": return applyCanvasTool(c);
         case "cancelCanvasTool": if(activeCanvasTool?.token===c.token)activeCanvasTool=null;return true;
@@ -992,7 +1048,7 @@
         case "properties":return afterPaint().then(()=>{const panel=root.querySelector('.selected-shape-actions,.panelColumn,[aria-label="Selected shape actions"]');const b=panel?.querySelector('button:not([disabled]),input:not([disabled]),[tabindex="0"]');if(b){b.focus();return true;}return false;});
         default:fail("Unknown editor command.");
       }}
-    function close(){closed=true;activeCanvasTool=null;toolCameras.clear();routeHistory.clear();forgetTyping();interruptGlide();panOff.forEach(remove=>remove());picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
+    function close(){closed=true;activeCanvasTool=null;soloOutline=null;toolCameras.clear();routeHistory.clear();forgetTyping();interruptGlide();panOff.forEach(remove=>remove());picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
     return {getScene,load,command,getView,focus,close,elements:()=>{active();return exportedElements(api.getSceneElements());}};
   }
   const api=Object.freeze({adapter,validateScene,translated,exportState,hasNativeContent});

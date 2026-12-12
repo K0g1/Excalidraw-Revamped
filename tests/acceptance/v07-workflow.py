@@ -86,6 +86,7 @@ SEED = """async data=>{
   await m.createFolder('Nested');
   await m.createFile('Nested/Plan',blankScene());
   await m.createFile('Scratch',blankScene());
+  await m.createFile('Mirror',blankScene());
   await m.importFile('Nested','Rocks.pdf',new Blob([Uint8Array.from(atob(data),x=>x.charCodeAt(0))]));
   const path='Nested/Plan.excalidraw';
   await m.setMeta('workspace-ui-v1',{tabs:[path,'Scratch.excalidraw'],primary:path,secondary:null,
@@ -176,7 +177,9 @@ def exercise(ctx, ext, manifest, report, out, installed):
             for x in ax.find('Open whiteboards','tablist').get('properties',[])))
 
     def boot():
+        page.bring_to_front()
         page.goto(HOST, wait_until='domcontentloaded')
+        eventually(lambda:page.evaluate('document.hasFocus() && !document.hidden'))
         native.await_native(page)
         page.evaluate("async()=>await fixtureAsk('ready')")
         if not installed:
@@ -214,11 +217,20 @@ def exercise(ctx, ext, manifest, report, out, installed):
           finally{db.db.close();}
         }""", path)
 
+    def click_control(frame, selector):
+        # A visible frame bitmap alone does not prove that compositor hit
+        # testing has reached the new process. Never retry a dispatched click.
+        target = frame.locator(selector)
+        target.hover()
+        eventually(lambda:target.evaluate('el=>el.matches(":hover") && !el.disabled'))
+        target.click()
+
     def pdf_pane():
         frame = next((f for f in page.frames if f.url==reference+'pdf-pane.html'),None)
         if not frame:
             frame = page.wait_for_event('framenavigated',predicate=lambda f:f.url==reference+'pdf-pane.html')
         frame.locator('#pageBitmap').wait_for()
+        frame.locator('#select:enabled').wait_for()
         c = ctx.new_cdp_session(page)
         tabs = c.send('Target.getTargets')['targetInfos']
         c.detach()
@@ -232,8 +244,30 @@ def exercise(ctx, ext, manifest, report, out, installed):
         ax.click('Rocks.pdf', 'treeitem', contains=True)
         key('Enter')
         pdf = pdf_pane()
-        pdf.locator('#focusBoard').click()
-        page.wait_for_function('document.activeElement?.matches(".excalidraw")')
+        # Observe both processes. Prove a real focus transition into the
+        # PDF and back, not just a root which happened to be focused before.
+        pdf.evaluate("""()=>{
+          window.qaFocusClicks=0;
+          document.getElementById('focusBoard').addEventListener('click',
+            e=>{if(e.isTrusted)qaFocusClicks++},true);
+        }""")
+        page.evaluate("""()=>{
+          window.qaReturns=0;
+          document.addEventListener('focusin',e=>{
+            if(e.isTrusted&&e.target.matches('.excalidraw'))qaReturns++;
+          },true);
+        }""")
+        click_control(pdf,'#page')
+        eventually(lambda:pdf.evaluate('document.hasFocus() && document.activeElement?.id==="page"'))
+        assert not page.evaluate('document.activeElement?.matches(".excalidraw")')
+        for index in (1,2):
+            # Repeat directly from canvas focus to exercise the handoff race.
+            count=page.evaluate('qaReturns')
+            click_control(pdf,'#focusBoard')
+            eventually(lambda:pdf.evaluate('qaFocusClicks')==index and
+                       page.evaluate('n=>qaReturns>n && document.hasFocus() && document.activeElement?.matches(".excalidraw")',count)
+                       and not pdf.evaluate('document.hasFocus()'))
+        report['trustedFocusHandoffs']=2
         passed('Opened synthetic slides in a separate process and returned keyboard focus')
         def wait_for_slide(n):
             pdf.locator(f'#surface[data-page="{n}"] #pageBitmap').wait_for()
@@ -244,16 +278,16 @@ def exercise(ctx, ext, manifest, report, out, installed):
             wait_for_slide(target)
             assert page.evaluate('document.hasFocus() && document.activeElement?.matches(".excalidraw")')
         passed('Turned slides in both directions without losing canvas focus')
-        pdf.locator('#find').click()
+        click_control(pdf,'#find')
         pdf.locator('#findQuery').fill('Zircon')
         eventually(lambda:pdf.locator('#findCount').text_content()=='1 / 2')
         for button, n in [(None,2),('findNext',4),('findPrev',2),('findNext',4)]:
             if button:
-                pdf.locator('#'+button).click()
+                click_control(pdf,'#'+button)
             wait_for_slide(n)
             pdf.locator('#surface .pdfMatch').first.wait_for()
         page.screenshot(path=str(out/'workflow-search.png'))
-        pdf.locator('#findClose').click()
+        click_control(pdf,'#findClose')
         assert pdf.locator('.pdfMatch').count()==0
         passed('Found and highlighted two nonadjacent matches across four PDF pages in both directions')
 
@@ -265,14 +299,14 @@ def exercise(ctx, ext, manifest, report, out, installed):
 
         def close_pdf(frame):
             with page.expect_event('framedetached',predicate=lambda f:f==frame):
-                frame.locator('#close').click()
+                click_control(frame,'#close')
 
         def clean_scene(scene):
             raw = json.dumps(scene)
             assert all(token not in raw for token in ('Rocks.pdf','cropSource','pdfHash','imageHash'))
             assert scene['files'][img['fileId']]['dataURL'].startswith('data:image/png;base64,')
 
-        pdf.locator('#select').click()
+        click_control(pdf,'#select')
         pdf.locator('.corner.se').press('Shift+ArrowLeft')
         before = region(pdf)
         pdf.locator('#cropBody').press('Enter')
@@ -340,6 +374,7 @@ def exercise(ctx, ext, manifest, report, out, installed):
         initial = live_ids()
         history({img['id']}, initial)
         verify_edges(active(), start_edges)
+        page.screenshot(path=str(out/'workflow-outline.png'))
         passed('Created editable labels, shapes and a bound arrow in one undoable outline paste')
         arrow = next(e for e in active() if e['type']=='arrow')
         native.select_native(page,[arrow['id']])
@@ -379,8 +414,98 @@ def exercise(ctx, ext, manifest, report, out, installed):
         eventually(lambda:not active() and 'Back to previous view' not in ax.names(['button']))
         assert not disk('Scratch.excalidraw')['elements']
         passed('Searched a closed board by its new text, reopened the saved map and returned to the original board')
+
+        def outline_history(target, name):
+            path = name+'.excalidraw'
+            def ids():
+                return {e['id'] for e in native.native_elements(target)}
+            def saved(expected):
+                eventually(lambda:ids()==expected and
+                           {e['id'] for e in disk(path)['elements'] if not e.get('isDeleted')}==expected)
+                ax.find('Save status: Saved locally','button')
+                assert not store.evaluate("""async path=>{
+                  const db=await RevWorkspaceCore.Database.open();
+                  try{return (await (await RevWorkspaceCore.Manager.open(db)).draftRecords(path)).length;}
+                  finally{db.db.close();}
+                }""",path)
+
+            assert not ids()
+            native.select_native(target,[])
+            key('Alt+Shift+v')
+            eventually(lambda:target.evaluate('document.activeElement?.hasAttribute("data-exr-key-dialog")'))
+            page.keyboard.insert_text('Subject\n  - Child')
+            key('Control+Enter')
+            eventually(lambda:len(ids())==5)
+            created=ids()
+            saved(created)
+            for undo in ('keyboard','toolbar'):
+                if undo=='keyboard':
+                    key('Control+z')
+                    eventually(lambda:not ids())
+                    key('Space')  # non-editing pan input must not revoke an inverse already witnessed
+                else:
+                    target.locator('[data-testid="button-undo"]').click()
+                saved(set())
+                native.select_native(target,[])
+                key('Control+Shift+z')
+                saved(created)
+            edge = next(e for e in native.native_elements(target) if e['type']=='arrow')
+            native.select_native(target,[edge['id']])
+            key('Alt+Shift+i')
+            eventually(lambda:target.evaluate('document.activeElement?.hasAttribute("data-exr-key-dialog")'))
+            page.keyboard.insert_text('Middle')
+            key('Enter')
+            eventually(lambda:len(ids())==8)
+            inserted=ids()
+            saved(inserted)
+            key('Control+z')
+            eventually(lambda:ids()==created)
+            key('Control+z')
+            saved(set())
+            key('Control+Shift+z')
+            eventually(lambda:ids()==created)
+            key('Control+Shift+z')
+            saved(inserted)
+            return inserted
+
+        navigation_idle(ax)
+        original = outline_history(page, 'Scratch')
+        ax.click('Plan','tab')
+        eventually(lambda:live_ids()==final)
+        navigation_idle(ax)
+        passed('Primary: keyboard and toolbar Undo of a standalone map save an empty board, then Redo and tab switching work')
+        ax.click('Mirror','treeitem',contains=True,button='right')
+        with page.expect_event('framenavigated',predicate=lambda f:f.url==reference+'editor-pane.html') as attached:
+            ax.click('Open in other pane','menuitem')
+        other=attached.value
+        native.await_native(other)
+        ax.find('Mirror','tab')
+        navigation_idle(ax)
+        mirror = outline_history(other, 'Mirror')
+        assert original.isdisjoint(mirror) and live_ids()==final
+        passed('Secondary: confirmed matching toolbar and keyboard history, including rapid step + map Undos, without touching the primary')
+        # Select-all Delete is a different native edit, not a history replay.
+        native.select_native(other, list(mirror))
+        key('Delete')
+        eventually(lambda:not native.native_elements(other))
+        ax.find('Save status: Review replacement','button')
+        assert {e['id'] for e in disk('Mirror.excalidraw')['elements']}==mirror
+        passed('Deleting the whole map without Undo still requires review and leaves the original file untouched')
+
     except Exception:
-        print('Page errors:', errors, 'Unexpected requests:', outside, 'Frames:',[f.url for f in page.frames], flush=True)
+        # Only synthetic state and control IDs enter the public receipt.
+        report['focus']=[]
+        for frame in page.frames:
+            try:
+                state=frame.evaluate("""()=>({focused:document.hasFocus(),hidden:document.hidden,
+                  active:document.activeElement?.id||document.activeElement?.tagName,
+                  canvas:!!document.activeElement?.matches('.excalidraw'),
+                  returns:window.qaReturns,clicks:window.qaFocusClicks})""")
+                state['frame']=urlsplit(frame.url).path
+                report['focus'].append(state)
+            except Exception:
+                report['focus'].append({'detached':True})
+        print('Page errors:',errors,'Unexpected requests:',outside,'Focus:',report['focus'],flush=True)
         page.screenshot(path=str(out/'workflow-failure.png'))
         raise
 

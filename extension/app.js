@@ -178,6 +178,7 @@
     lastDraftEdit: -1,
     cropOnlyIds: new Set(),
     cropUndoUntil: 0,
+    soloOutline: null,
     cameraToken: null,
     draftSerial: Promise.resolve(),
   });
@@ -1630,7 +1631,7 @@
     // exact moment of replacement. No last-frame pan can fall between two
     // independent RPCs, and a failed load cannot reassign the old board.
     rememberCamera(p,result?.previous,true);
-    p.path=path;p.cameraToken=token;
+    p.path=path;p.cameraToken=token;p.soloOutline=null;
     rememberCamera(p,result?.current,true);
   }
   function record() {
@@ -1937,6 +1938,31 @@
     },Math.max(0,due-now));
     p.timer=timer;
   }
+  // Primary commands originate in the isolated keyboard handler, not a
+  // page message. Remember only the IDs returned by a submitted outline.
+  // A pasted drawing, a subsequent load or a nonempty file cannot opt in.
+  function rememberOutline(id,receipt,tool) {
+    const p=panes[id],ids=receipt?.ids;
+    if(id!=="primary"||!p?.path||p.loading||p.replaced||p.conflict||p.error||
+      !p.cameraToken||p.cameraToken!==receipt.cameraToken||!Array.isArray(ids)||!ids.length||ids.length>360||
+      !ids.every(x=>typeof x==="string"&&x.length<=64)||new Set(ids).size!==ids.length)return;
+    if(tool==="pasteOutline"&&!p.ids.size&&!receipt.step)p.soloOutline={ids:new Set(ids),until:0};
+    else if(tool==="insertStep"&&receipt.step&&p.soloOutline&&ids.length===3&&p.soloOutline.ids.size<=549)
+      for(const k of ids)p.soloOutline.ids.add(k);
+  }
+  async function takeOutlineUndo(id,p) {
+    // The secondary renderer is an extension-owned frame. For the host
+    // renderer independently require the trusted gesture and known ID set.
+    const tag=p.soloOutline,token=p.cameraToken;
+    if(!token||!p.ids.size||p.ids.size>552||id!=="secondary"&&
+      (!tag||performance.now()>=tag.until||tag.ids.size<p.ids.size||![...p.ids].every(k=>tag.ids.has(k))))return false;
+    if(tag)tag.until=0;
+    try{
+      const ids=await E.command(id,{type:"takeOutlineUndo",cameraToken:token,count:p.ids.size});
+      return p.cameraToken===token&&Array.isArray(ids)&&ids.length===p.ids.size&&
+        new Set(ids).size===ids.length&&ids.every(k=>p.ids.has(k));
+    }catch{return false;}
+  }
   function changed(id) {
     const p = panes[id];
     if (!p?.path || p.loading || !clean() || !panel.open) return;
@@ -1984,15 +2010,17 @@
         );
         // Native Open/Import/New can swap every element without changing our linked filename.
         // Pause rather than silently overwriting that file. Also covers wholesale deletion.
-        // Undoing the only content on an initially empty board is not a native
-        // import/replacement. Permit *only* the crop-only -> empty transition
-        // after a real Undo gesture on this board; keep the default guard for
-        // New/Open, deleted originals and unrelated replacements.
+        // Undo can return a new workspace file to empty. Only known crop IDs
+        // or an exact inverse outline history may take this path. New/Open,
+        // deleted originals and unrelated replacements still require review.
         const undoOfCrops = !nextIDs.size && performance.now()<p.cropUndoUntil &&
           p.ids.size>0 && [...p.ids].every(id=>p.cropOnlyIds.has(id));
+        const undoOfOutline = !nextIDs.size && !p.allowReplace && !undoOfCrops && await takeOutlineUndo(id,p);
+        if (!clean() || ws.activeId !== wsId || p.path !== path)
+          throw Error("The active whiteboard changed before saving.");
         if (
           p.ids.size &&
-          !p.allowReplace && !undoOfCrops &&
+          !p.allowReplace && !undoOfCrops && !undoOfOutline &&
           ![...p.ids].some((id) => nextIDs.has(id))
         ) {
           p.replaced = true;
@@ -2346,7 +2374,7 @@
           await clearCheckpoint(p,path);
           if(!stable())throw Error("A copy was saved at "+copy.path+". The canvas changed and still needs attention.");
           const pose=cameras.get(p.path);if(pose)setCamera(copy.path,pose,true);
-          p.path = copy.path;
+          p.path = copy.path;p.soloOutline=null;
           p.revision = version.revision;
           p.saved = p.edited;
           p.conflict = false;
@@ -2524,12 +2552,13 @@
   }
   function nativeUndoIntent(e) {
     const p=panes.primary;
-    if(!e.isTrusted || !clean() || !panel.open || !p?.cropOnlyIds?.size || !p.path ||
+    if(!e.isTrusted || !clean() || !panel.open || (!p?.cropOnlyIds?.size&&!p?.soloOutline) || !p.path ||
         !(e.target instanceof Element) || !e.target.closest(".excalidraw") ||
         e.target.closest("input,textarea,[contenteditable=true]"))return;
     const undo=e.type==="keydown" ? (e.metaKey||e.ctrlKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==="z" :
       !!e.target.closest('[data-testid="button-undo"]');
-    if(undo)p.cropUndoUntil=performance.now()+15000;
+    if(undo&&p.cropOnlyIds.size)p.cropUndoUntil=performance.now()+15000;
+    if(undo&&p.soloOutline)p.soloOutline.until=performance.now()+15000;
   }
   window.addEventListener("keydown",nativeUndoIntent,true);
   window.addEventListener("click",nativeUndoIntent,true);
@@ -4560,6 +4589,7 @@
       getPane: () => panel.active,
       isActive: () => panel.open && clean() && !editorLocks && !modal && !popup,
       canStepPdf,
+      onOutline:rememberOutline,
       onAppCommand: (id) => perform(appMap.get(id) || (() => {})),
       notify: showMessage,
       appCommands: appDefs.map(([id, label, defaultBinding]) => ({

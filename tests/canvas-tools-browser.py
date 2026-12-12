@@ -94,7 +94,8 @@ with sync_playwright() as pw:
     def check(value,msg):
         if not value:
             tab.screenshot(path=args.out/'failure.png')
-            raise AssertionError((pane,msg,iso('notices'),scene(),errors))
+            state=scene()
+            raise AssertionError((pane,msg,iso('notices'),len(state['elements']),state['elements'][:8],errors))
     def create(text):
         key('Alt+Shift+v');check(dialog(),'no outline dialog')
         tab.keyboard.insert_text(text)
@@ -190,6 +191,33 @@ with sync_playwright() as pw:
         call('command',dict(type='viewport',scrollX=x+35));key('Control+z')
         check(math.dist(camera(),[x+35,y,z])<.001,'later pan overwritten')
         tab.set_viewport_size({'width':1440,'height':880});tab.wait_for_timeout(120)
+        # No bridge-created geometry here. Exercise native arrow creation
+        # with normal pointer gestures before invoking Insert shape.
+        reset();call('command',dict(type='viewport',scrollX=0,scrollY=0,zoom=1))
+        def stroke(k,x0,y0,x1,y1):
+            key(k)
+            tab.mouse.move(x0,y0);tab.mouse.down();tab.mouse.move(x1,y1,steps=8)
+            tab.mouse.up();tab.wait_for_timeout(170)
+        stroke('r',310,230,475,320);stroke('r',832,230,1012,320)
+        stroke('a',480,275,827,275)
+        original=scene()
+        check(len(entities(original,'arrow'))==1,'missing pointer arrow')
+        a=entities(original,'arrow')[0]
+        select([a['id']]);after=insert('Trial')
+        check(len(tree(after))==2,'pointer arrow failed')
+        key('Control+z');same(original,scene());key('Control+Shift+z');same(after,scene())
+        reset()
+        label='Literal <b>bold</b>'
+        mixed=create('A\n  '+label+'\n  2. 2 + 2\n    '+'x'*210+'\n  蓝莓 🌈')
+        check(label in [e['originalText'] for e in entities(mixed,'text')],'interpreted markup')
+        check(len(tree(mixed))==4,'multilingual tree')
+        key('Control+z');check(not scene()['elements'],'multilingual undo')
+        key('Control+Shift+z');same(mixed,scene())
+        reset()
+        maximum=create("Root\n"+"\n".join("  Child "+str(i) for i in range(119)))
+        check(len(maximum['elements'])==359 and len(tree(maximum))==119,'maximum tree')
+        key('Control+z');check(not scene()['elements'],'maximum undo')
+        key('Control+Shift+z');same(maximum,scene())
         results.append(pane);print('PASS',pane,flush=True)
     assert not errors,errors
     print(json.dumps({'browser':b.version,'panes':results},indent=2));b.close()

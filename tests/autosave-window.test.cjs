@@ -53,3 +53,48 @@ test('an explicit flush joining a failed save does not discard recovery for edit
  const joined=h.p.flush('primary').catch(()=>{});release();await joined;await settle();await h.to(4000);
  assert.deepEqual(saves(h).map(x=>x[2]),[1]);assert.deepEqual(drafts(h).map(x=>x[2]),[1,2]);assert.deepEqual(h.state(),{savedNo:0,draftNo:2});assert.equal(h.timers.size,0);
 });
+
+test('wholesale replacement stays guarded without a matching submitted outline, gesture and exact inverse receipt',async()=>{
+ for(const reason of ['unrelated','original','no submit','no undo','expired','different owner','duplicate','missing','extra','restamped','unsupported']){
+  const h=harness(),{p}=h,pane=p.panes.primary;
+  const id=['a','b','c','d','e'],token='loaded-board';
+  pane.cameraToken=token;
+  if(reason==='original')pane.ids=new Set(id);
+  if(reason!=='no submit')p.rememberOutline('primary',{ids:id,cameraToken:reason==='different owner'?'stale-board':token},'pasteOutline');
+  pane.ids=new Set(id);
+  if(pane.soloOutline&&reason!=='no undo')pane.soloOutline.until=reason==='expired'?-1:15000;
+  const scene={elements:reason==='unrelated'?[{id:'foreign'}]:[]};
+  const actions=[];
+  p.E.getScene=async()=>scene;
+  p.E.command=async(_pane,command)=>{
+   actions.push(command.type);
+   assert.equal(command.cameraToken,token);
+   if(reason==='unsupported')throw Error('Missing native history');
+   return ({duplicate:['a','b','c','d','d'],missing:id.slice(1),extra:[...id,'x'],restamped:['q','b','c','d','e']})[reason]||id;
+  };
+  p.ws.keepDraft=async()=>({token:'protected'});
+  p.ws.save=async()=>{actions.push('save');return {revision:'wrong'};};
+  h.change();
+  await assert.rejects(p.flush('primary'),e=>e.code==='REPLACED',reason);
+  assert.equal(pane.replaced,true,reason);assert.equal(pane.revision,'r0',reason);
+  assert.equal(pane.draftToken,'protected',reason);
+  assert.equal(actions.includes('save'),false,reason);
+  if(['unrelated','original','no submit','no undo','expired','different owner'].includes(reason))assert.deepEqual(actions,[],reason);
+ }
+});
+
+test('a validated outline Undo never bypasses a disk revision conflict or clears its draft',async()=>{
+ const h=harness(),{p}=h,pane=p.panes.primary,ids=['box','label'];
+ pane.cameraToken='board';
+ p.rememberOutline('primary',{ids,cameraToken:'board'},'pasteOutline');
+ pane.ids=new Set(ids);pane.soloOutline.until=15000;
+ p.E.getScene=async()=>({elements:[]});
+ p.E.command=async()=>ids;
+ p.ws.keepDraft=async()=>({token:'protected'});
+ p.ws.save=async(_path,_scene,revision)=>{
+  assert.equal(revision,'r0');throw Object.assign(Error('Newer revision'),{code:'CONFLICT'});
+ };
+ h.change();await assert.rejects(p.flush('primary'),e=>e.code==='CONFLICT');
+ assert.equal(pane.conflict,true);assert.equal(pane.replaced,false);
+ assert.equal(pane.draftToken,'protected');assert.equal(pane.soloOutline.until,0);
+});

@@ -121,3 +121,21 @@ test('new map defaults neither displace stored shortcuts nor consume keys before
  const restored=await session({overrides:{organizeMap:'F7',optimizeConnections:''}});
  assert.equal(restored.row('organizeMap').binding,'F7');assert.equal(restored.row('optimizeConnections').binding,'');
 });
+
+test("outline and step shortcuts protect existing bindings, typing and IME on both platform profiles",async()=>{
+ for(const mac of [true,false])for(const pane of ['primary','secondary'])for(const [cmd,code,key] of [['pasteOutline','KeyV','V'],['insertStep','KeyI','I']]){
+   const chord='Alt+Shift+'+key;
+   let t=await session({mac,pane,overrides:{'app.example':chord},delay:true});
+   const stroke=()=>t.press(code,key,{shiftKey:true});
+   assert.equal(stroke().stopped,undefined);t.finish();await tick();
+   assert.equal(t.row(cmd).binding,'');assert.equal(t.row('app.example').binding,chord);
+   assert.ok(stroke().stopped);await t.K.flush();assert.deepEqual(t.log.at(-1),['app','app.example']);assert.equal(t.writes.length,0);
+   t=await session({mac,pane});assert.equal(t.row(cmd).binding,chord);
+   for(const d of [{isComposing:true},{keyCode:229},{isTrusted:false},{composedPath:()=>[{matches:()=>true}]}]){
+    assert.equal(t.press(code,key,{shiftKey:true,...d}).stopped,undefined);
+   }
+   t.press(code,key,{shiftKey:true,repeat:true});await t.K.flush();assert.equal(t.log.length,0);
+   assert.ok(t.press(code,mac?'Dead':key,{shiftKey:true}).stopped);await t.K.flush();
+   assert.deepEqual(t.log[0],[pane,{type:'prepareCanvasTool',tool:cmd}]);
+ }
+});

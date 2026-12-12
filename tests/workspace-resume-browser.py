@@ -368,8 +368,16 @@ def main():
         cmd=[sys.executable,str(T/'acceptance'/'v07-workflow.py'),'--installed','--browser',args.browser,
              '--zip',str(T.parent/'dist'/'excalidraw-revamped-v0.7.0.zip'),'--digest',os.environ['EXR_DIGEST'],
              '--out',str(args.out.parent)]
-        subprocess.run(cmd,check=True,timeout=120)
-        subprocess.run([sys.executable,str(T/'board-search-browser.py'),'--installed','--browser',args.browser,
-                        '--extension',str(e)],check=True,timeout=120)
+        search=[sys.executable,str(T/'board-search-browser.py'),'--installed','--browser',args.browser,
+                '--extension',str(e)]
+        failed=[]
+        for name,program in [('v0.7 workflow',cmd),('folder search',search)]:
+            try:
+                subprocess.run(program,check=True,timeout=120)
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+                failed.append(name)
+                print('FAIL installed',name,flush=True)
+        if failed:
+            raise RuntimeError('Installed checks failed: '+', '.join(failed))
 
 if __name__=='__main__':main()
