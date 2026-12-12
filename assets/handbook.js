@@ -1,19 +1,19 @@
-// Handbook for the v0.6.0 beta. Static, author-controlled Markdown only.
+// Handbook for the v0.7.0 beta. Static, author-controlled Markdown only.
 // Edit the article by route; do not pass URL or visitor inputs into Markdown rendering.
 export const articles = Object.freeze({
   overview: `# Introduction
 
 **Keep your boards in a folder, not a pile of browser tabs.** Excalidraw Revamped is a Manifest V3 Chrome extension that adds a **local file explorer** and **keyboard-first navigation** to [excalidraw.com](https://excalidraw.com/). Your drawings stay ordinary \`.excalidraw\` files, so you can open any of them in the original editor — with or without this extension.
 
-> **Check [GitHub Releases](https://github.com/K0g1/Excalidraw-Revamped/releases) for the current build.** Revamped is an independent project. It isn't affiliated with Excalidraw or Blankpaper, and it doesn't unlock paid Excalidraw features.
+> [What's new in v0.7.0](#/docs/releases) · [Download the beta](#/s/install). Revamped is an independent project. It isn't affiliated with Excalidraw or Blankpaper, and it doesn't unlock paid Excalidraw features.
 
 ## What changes
 
 - **On the canvas** — use keyboard commands to select, create, connect and move between elements. Press \`Ctrl + /\` to open the in-app shortcut reference.
-- **For a mind map** — click **Organize** to arrange the selected items, fit labels and reroute eligible connectors in one undo step. Use \`Alt + E\` or \`Alt + C\` to scale selected shapes and their text together. [Organize →](#/docs/organize)
+- [Paste an outline](#/docs/keyboard/paste-outline-as-mind-map) to create an editable mind map. [Insert a shape into an arrow](#/docs/keyboard/insert-shape-into-arrow) to add a step you missed. [Organize](#/docs/organize) arranges connected shapes and reroutes eligible arrows.
 - **Around a label** — select a shape with bound text and press \`Alt + Shift + E\`. The edges move to fit the words; the font size stays the same. [Fit & resize →](#/docs/fit)
-- **Beside the canvas** — keep nested diagrams in a local folder and open boards from the collapsible explorer. Right-click to rename. Switch documents without losing your place, and reopen the last board with its save target intact. [Files & tabs →](#/docs/explorer)
-- **Beside a PDF** — box a figure on the right, adjust the corners, then drag it onto the whiteboard as an embedded image. [PDFs & file drop →](#/docs/pdf)
+- [Search inside boards](#/docs/explorer/search-inside-boards) to find a label across a folder, including boards you haven't opened. [Files & tabs →](#/docs/explorer)
+- [Find a passage in a PDF](#/docs/pdf/search-the-whole-pdf), drag a figure onto the canvas and [jump back to the source](#/docs/pdf/jump-to-pdf-source) when you need the surrounding text.
 - **For sharing or printing** — export the active whiteboard as SVG, PDF or PNG, with a chosen resolution. [Exports →](#/docs/export)
 - **For appearance** — pick an interface palette without recoloring your drawing. [Interface colors →](#/docs/appearance)
 - **On disk** — saves go back to the selected folder. Chrome asks for access; there is no account or sync service to sign into.
@@ -46,7 +46,7 @@ Revamped needs **desktop Chrome 120 or later**. Safari, Firefox and mobile Chrom
 
 ## Install
 
-1. In [Releases → Assets](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.6.0), download \`excalidraw-revamped-v….zip\` — **not** GitHub's *Source code* archive. Unzip it somewhere permanent.
+1. Download [excalidraw-revamped-v0.7.0.zip](https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.7.0/excalidraw-revamped-v0.7.0.zip). Skip GitHub's *Source code* archive. Check the ZIP against the [release checksum](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.7.0) and unzip it somewhere permanent.
 2. Open \`chrome://extensions\` in desktop Chrome. Turn on **Developer mode**, select **Load unpacked**, and choose the extracted folder that directly contains \`manifest.json\`.
 3. Open or reload [excalidraw.com](https://excalidraw.com/). Select **Choose folder** and start with an empty folder or a copy of your drawings. Keep the **Workspace access** tab open while drawing. Prefer to look first? Select **Continue without a folder**.
 
@@ -111,7 +111,7 @@ Open a **copy** of the board in an ordinary Excalidraw tab with the extension di
 
 Choose **New… → Import whiteboard…** or press \`Ctrl + O\`. Pick a standard \`.excalidraw\` file and give its new workspace copy a name. A name collision asks again instead of replacing the existing board.
 
-To download a separate copy of the active board, choose **Workspace options → Export a copy** or press \`Ctrl + Shift + E\`. Resolve a save conflict first. Exporting a copy never changes the working file.
+To download a separate editable copy, choose **Workspace options → Export a copy** or press \`Ctrl + Shift + E\`. You can do this during a save conflict once the canvas stops changing. Check the download before closing the board. Exporting a copy leaves the working file and any save warning in place.
 
 ## A sample to play with
 
@@ -142,6 +142,18 @@ The sidebar is the file explorer for the current local folder. If it's collapsed
 
 The location of keyboard focus matters. If you're typing into an element, a search field or a rename dialog, ordinary typing belongs there, not to a board command. Exit text entry before trying a spatial command.
 
+## Search inside boards
+
+Right-click a folder in **Files** or press \`Shift + F10\` on it. Choose **Search inside boards**. To search the whole workspace, click the magnifying glass beside **Search files**. Typing in **Search files** itself filters filenames only.
+
+1. Type a word or phrase, such as *Saturn*. The search includes subfolders. It checks text, shape labels and frame names in visible whiteboards, including unsaved edits in either open pane. Closed boards are read locally from disk.
+2. Pick a match or use \`↑\`, \`↓\` and \`Enter\`. The path below each result helps distinguish boards with the same name. The editor centers the match and briefly outlines it, using the other pane if that board is already open there.
+3. Choose **Back to previous view** in the explorer to return to your previous board, position and zoom. Press \`Esc\` in the dialog to cancel a search.
+
+Search skips hidden entries, recovery drafts, trash, system folders, deleted elements and attachments. Ordinary folders named *Drafts*, *Backups* or *Attachments* can still contain searchable boards. To find text in a PDF, use [Find in the PDF viewer](#/docs/pdf/search-the-whole-pdf).
+
+If you see **Partial results**, try a smaller folder or a more specific phrase. The search shows up to 150 matching elements and skips files over 32 MiB. Reconnect if access changed, and search again if a result has gone stale. [Full search limits](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/BOARD-SEARCH.md)
+
 ## Organize boards without a mouse
 
 | Task | What to do |
@@ -164,7 +176,7 @@ If the site's last canvas or an unsaved draft differs from the workspace file, t
 
 Right-click the item in **Files** and choose **Rename** at the top of the menu. The editable name initially excludes the suffix; leaving the suffix off keeps it. Folder renames preserve nested whiteboards, PDFs, other files and hidden files. When you rename an open whiteboard or its parent folder, subsequent edits in that tab save to the new path. Other open browser tabs protect their old revision and may need to reopen the renamed board.
 
-> Chrome doesn't guarantee an atomic rename on every picked folder. Revamped **copies and verifies file contents before removing the source**. Leave both names alone while a rename is running. A collision or detected external edit stops the operation; if it stops partway, inspect the retained copies before retrying. Pending recovery drafts must be resolved before renaming their board or folder.
+> Chrome doesn't guarantee an atomic rename on every picked folder. Revamped **copies and verifies file contents before removing the source**. Leave both names alone while a rename is running. A collision or detected external edit stops the operation. If it stops partway, inspect the retained copies before retrying. Resolve pending recovery drafts before moving, renaming or trashing a board or its parent folder.
 
 ## Work side by side
 
@@ -190,13 +202,15 @@ In the tab strip, \`←\` / \`→\` cycles tab focus. On the sidebar or split di
 
   recovery: `# When a save doesn't finish
 
-Saves go to real files on your disk through a browser permission. Browsers can change their mind. Revamped is built to **never silently overwrite** and to keep your canvas on screen until things are resolved.
+If saving stops, keep the board open. Check the save indicator before reloading or switching workspaces.
 
 ## Common situations
 
 - **Permission required** — use the offered reconnect action to grant access to the same folder. A directory may have moved, the **Workspace access** tab may have closed, or Chrome may have ended the session. Keep the unsaved drawing open, select the same folder, and approve the browser's prompt.
 - **File changed elsewhere** — choose **Resolve disk change → Save a separate copy** to keep your canvas and leave the external edit alone. **Load disk version** discards unsaved canvas changes — use it only when that is what you want. The warning *checks* for a conflict; it does not merge changes or lock the file across the operating system.
-- **Unsure what was saved?** Wait for the status to settle, then check the file's modified time in your file manager. Use the original editor's save/export function for an additional copy if you need to close the tab before the problem is resolved.
+- **Original folder missing**: **Save a separate copy** and **Restore** from **Workspace trash** fall back to the workspace root. Check the confirmation for the new filename if the original name is taken.
+- **Unsure what was saved?** Wait for the status to settle, then check the file's modified time in your file manager. Even during a conflict, **Workspace options → Export a copy** can download an editable backup once you stop drawing. Open it to check your work. The download doesn't resolve the conflict.
+- **Draft from a closed session**: choose **Workspace options → Recover a previous canvas** to save a draft separately, even if the original file has moved.
 - **The extension is missing after a site update** — check that it is enabled and open the plain \`https://excalidraw.com/\` address in a new tab. Shared-room URLs and links containing a query or fragment deliberately do not mount your local workspace. If compatibility controls are unavailable, use the site's normal export rather than relying on autosave.
 
 ## Replacing a whole drawing
@@ -258,10 +272,39 @@ Navigation is animated by default; turn off **Animate navigation** in Settings f
 | Open or cycle the shape / connector type switcher | \`Tab\` |
 | Organize a mind map | \`Alt + Shift + O\` |
 | Optimize connections | \`Alt + Shift + K\` |
+| Paste outline as mind map | \`Alt + Shift + V\` |
+| Insert shape into arrow | \`Alt + Shift + I\` |
 
 ### Connect shapes in a chosen order
 
 Click the first shape, then Shift-click each additional shape in the order you want to connect them, then press \`Alt + K\`. Shift-click a selected shape to remove it; Shift-click it again to put it last. A marquee or Select All has no click order. A single Undo removes the new arrows, the shapes stay selected, and repeating the shortcut skips arrows that already point the same way. Keyboard marks still take precedence.
+
+## Paste outline as mind map
+
+Focus the canvas and press \`Alt + Shift + V\`, or choose **Paste outline as mind map** from the command palette. Paste plain text into the dialog. Indent children with a consistent number of spaces or one tab per level. Use the same style throughout. Bullets and numbers are optional.
+
+\`\`\`text
+Night sky
+  Planets
+    Saturn
+    Mars
+  Constellations
+    Orion
+\`\`\`
+
+Choose **Create map** or press \`Ctrl + Enter\`. Each nonblank line becomes an editable box. Here, Saturn and Mars branch from Planets, while Orion branches from Constellations. One Undo removes the map. Pasting into a label still edits the label.
+
+To grow an existing branch, first select one unlocked rectangle, ellipse, diamond or text heading outside groups and frames. Use an unrotated item. Leave **Attach to the selected heading** checked to connect the top level to it. Clear that option for a separate map, or if the heading has no room on either side.
+
+Use up to 120 points, 12 levels and 12,000 characters per outline. Keep each label within 256 characters. If a line is flagged, check that it has text and goes no more than one level deeper than the previous point.
+
+## Insert shape into arrow
+
+Select one straight, unlabeled, one-way arrow attached at both ends. Press \`Alt + Shift + I\`, type the step's name and choose **Insert shape** or press \`Enter\`. For example, add *Review* to *Draft → Publish* to get *Draft → Review → Publish*. The two links keep the arrow's style and direction. One Undo restores the original connection.
+
+Connect unlocked, unrotated rectangles, ellipses, diamonds or text headings outside groups and frames. Locked, bent, elbowed, labeled or obstructed arrows stay unchanged. If the new step won't fit, shorten its label or move the endpoints farther apart. Use one line of up to 120 characters.
+
+Both tools support boards with up to 12,000 native elements, including bound labels. [Outline examples, arrow limits and Undo](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/CANVAS-TOOLS.md)
 
 ## Move a selection
 
@@ -293,7 +336,7 @@ The library manager can rename or remove a saved component without deleting copi
 
 ## Customize every key
 
-Go to **Settings → Customize shortcuts** and search for a command. Activate its current binding, press the replacement combination, then read the conflict message if another command uses it. \`Esc\` cancels recording. You can also type a chord or clear the binding. Reset one binding, or **Restore all defaults** for shortcuts and movement settings together.
+Go to **Settings → Customize shortcuts** and search for a command. Activate its current binding, press the replacement combination, then read the conflict message if another command uses it. \`Esc\` cancels recording. You can also type a chord, clear it or reset a single binding. **Restore all defaults** resets shortcuts, movement settings and text fitting together.
 
 Some commands are marked **native only** — the image picker and the clipboard actions (cut, copy, paste, copy/paste appearance, copy as PNG, paste unformatted). These need a trusted browser gesture, so Revamped can't rebind them or call them from its palette. The extension doesn't request clipboard access.
 
@@ -301,16 +344,26 @@ Some commands are marked **native only** — the image picker and the clipboard 
 
 ## Coverage
 
-The shortcut tables list 181 commands — Revamped actions plus commands delegated to the native editor, 12 of them with no default key and eight native-only. Defaults were checked against the shipped resolver. Installed-release testing used headed Chromium on Linux; it is not a claim that every shortcut was independently exercised on Windows or macOS. Try them in the [interactive shortcut map](#/docs/shortcuts).
+The [interactive shortcut map](#/docs/shortcuts) lists Revamped commands and native editor actions, including unassigned and native-only keys. The Windows and Mac tables show the defaults, not your custom bindings. Browser tests on Linux don't establish that every chord reaches Chrome on Windows or macOS.
 `,
 
   fit: `# Fit & resize
 
-Two small, precise tools for the most repeated chore in diagramming: making a box the right size for its words.
+Fit the box around the words to keep the font size, or scale the shape and its label together.
 
 ## Fit a shape to its text
 
-Finish editing the label, then select its shape on the canvas. Press \`Alt + Shift + E\`, or choose **Fit shape to text** from the command palette. The command changes the **container**, not the type size. You can also turn on **Fit shapes while editing their labels** in Settings. A shape then follows the words as you type. Opening an old board alone never reformats the drawing.
+Finish editing the label, then select its shape on the canvas. Press \`Alt + Shift + E\`, or choose **Fit shape to text** from the command palette. This works in all three modes.
+
+## Fit after editing a label
+
+Choose when to fit in **Workspace settings → Fit shape to text**.
+
+- **Fit shapes manually** is the default. Select a labeled shape and run the command when you want it to resize.
+- **Fit shapes after editing their labels** waits for you to finish a changed label with \`Esc\`, \`Ctrl + Enter\` or a click on the canvas. An unchanged or empty label skips the fit. Excalidraw may still expand a small box to show new lines while you type.
+- **Fit shapes while editing their labels** resizes the box as you type. If you used this mode in v0.6.0, it stays on after the update.
+
+Opening a board or switching modes leaves existing shapes alone.
 
 The first run can pause briefly while it loads the label's actual font. If the font still isn't available, the shape stays unchanged rather than being fitted to a substitute.
 
@@ -349,7 +402,7 @@ Each selected shape keeps its center and rotation. The label is measured in its 
 
 \`Alt + ]\` and \`Alt + [\` are the original resize commands: they change the longer side of the selection by **Resize increment (px)** — 20 px by default. A group scales around its shared center; standalone text, lines and images still resize as before. A bound label normally keeps its font size, so use **Fit shape to text** if the resized container needs more room.
 
-One Undo restores the whole action. The shape-and-text command skips locked elements, sticky notes, ellipse arcs and broken bindings. Straight arrows keep their attachments, and resizing can keep bends added by Organize: it moves the attached endpoints and keeps the route's bends where possible. Previously remapped resize keys retain their original behavior; the upgrade doesn't take back keys you freed. All four commands work from the palette and can be remapped.
+One Undo restores the whole action. The shape-and-text command skips locked elements, sticky notes, ellipse arcs and broken bindings. A manual bend or locked arrow doesn't block this resize. The attached tip can follow the shape while manual waypoints stay where you put them. The resize leaves locked connectors and unsafe paths alone. Native Undo or Redo can recalculate attached arrow tips. All four commands work from the palette and keep your custom bindings after the upgrade.
 `,
 
   organize: `# Organize a mind map
@@ -397,16 +450,42 @@ After organizing, \`Alt + E\` and \`Alt + C\` grow and shrink shapes together wi
 
 ## Put part of a PDF on a whiteboard
 
-**Open your board first.** In the workspace explorer, open a PDF. The whiteboard stays on the left; the PDF opens on the right. Opening or paging through the PDF does not put anything in your drawing. Use the plain local workspace, not an Excalidraw collaboration link.
+**Open your board first.** Open a PDF from the explorer to put it on the right, or drag the PDF to the left edge of the canvas to read it on the left. Use the plain local workspace, not an Excalidraw collaboration link.
 
-1. On the PDF page, drag the crosshair from one corner of a diagram to the opposite corner. Release to keep the box.
+1. On any visible page, drag the crosshair from one corner of a figure to the opposite corner. The box stops at the edge of the page where you started.
 2. Drag any corner to adjust the edges. You can zoom, rotate, or switch pages and return to that page's box while the PDF stays open.
-3. Press **inside** the box, drag it onto a spot on the left canvas, and release. The board receives an ordinary **PNG image** — not the PDF, a file link, or an editable collection of PDF objects. Dropping outside the board does not insert it.
+3. Press **inside** the box, drag it onto the canvas and release. The board receives an embedded **PNG image** of the selection. Dropping outside the board doesn't insert it.
 4. Move or resize the image with Excalidraw's normal controls. One Undo removes the whole insertion. The embedded image stays with the drawing even if you later move the PDF.
 
 ### With a keyboard
 
-Choose **Set crop**. Use arrow keys on the selection to move it; \`Tab\` to a corner and use the arrows to resize. Hold \`Shift\` for larger steps. Press \`Enter\` or choose **Add to canvas** to insert at the canvas center. \`Esc\` clears the box. **Canvas ↗** returns focus to the board. Use the page number, previous/next, zoom, rotate and **Fit width** controls to find the area you want. Holding \`Space\` while dragging pans the page instead of drawing another box.
+Choose **Set crop**. Use arrow keys on the selection to move it; \`Tab\` to a corner and use the arrows to resize. Hold \`Shift\` for larger steps. Press \`Enter\` or choose **Add to canvas** to insert at the canvas center. \`Esc\` clears the box. **Canvas** returns focus to the board. Use the page number, previous/next, zoom, rotate and **Fit width** controls to find the area you want. Holding \`Space\` while dragging pans the page instead of drawing another box.
+
+## Continuous scrolling and slide shortcuts
+
+Scroll across page breaks. The page number follows your position. Type a page number and press \`Enter\` to jump, or choose **Fit width** to fit each page individually, even in a mix of portrait and landscape pages.
+
+- **While drawing**, press \`Alt + Page Down\` for the next slide or \`Alt + Page Up\` for the previous one. Your selection and keyboard focus stay on the drawing. Plain Page Up and Page Down still pan the canvas.
+- **While reading the PDF**, use \`Page Down\` and \`Page Up\` on their own.
+
+On compact Mac keyboards, hold Option with Fn and ↑ or ↓ to turn slides from the canvas. If your system takes the shortcut, search for **PDF page** in **Settings → Customize shortcuts**. Existing assignments take priority.
+
+## Search the whole PDF
+
+1. Click **Find** beside the PDF name or press \`Ctrl + F\` with focus in the PDF. On the canvas, that shortcut finds drawing text instead.
+2. Type a word or phrase. The viewer highlights the first match and keeps counting as it checks the remaining pages.
+3. Press \`Enter\` or click **↓** for the next match. Press \`Shift + Enter\` or click **↑** for the previous one. After the last match, the next one takes you back to the first.
+4. Press \`Esc\` in the field to clear the search. Choose **Canvas** to return to your notes.
+
+Find reads embedded text locally. It ignores case and can match across line breaks on the same page. Scans need a text layer. The viewer doesn't run OCR. Columns or unusual fonts can affect phrase matching and highlighting. Check the skipped-page count for unreadable or oversized pages. [Search limits](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/PDF-SEARCH.md)
+
+## Jump to PDF source
+
+Select one original crop on its workspace board. Click **Jump to PDF source** on the toolbar, in **Workspace options** or in the command palette (\`Ctrl + K\`). The PDF reopens at the marked region, with the page, rotation and zoom restored. The command has no default shortcut. If two boards are open side by side, save them and close the split first.
+
+The link belongs to the original board and workspace in this Chrome profile. The PNG stays in the drawing, even if the link stops working. Crops made before v0.7.0, pasted or duplicated images, copies of the board and images added without a workspace file don't have source links.
+
+Use Revamped to rename the board, PDF or parent folder. Moving files outside Revamped can break the link. If the source or image contents change, the jump stops rather than opening an unrelated page. Reconnect the folder if needed, or open the PDF yourself and make a new crop. [How crop links work](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/CROP-SOURCE.md)
 
 ## Drop a file into a folder
 
@@ -418,17 +497,17 @@ Select the destination folder in the explorer first, or right-click it and choos
 
 ### Rename a reference
 
-Right-click the PDF or its folder and choose **Rename**. Renaming a PDF changes its name on disk, not its page contents. An open PDF keeps its current page and crop when its new name still ends in \`.pdf\`.
+Right-click the PDF or its folder and choose **Rename**. A name like \`Lecture 1.2\` keeps the \`.pdf\` extension. Review the proposed name if you enter a different suffix. Changing a suffix doesn't convert the file. An open PDF keeps its current page and crop when its new name still ends in \`.pdf\`.
 
 ## Limits of the viewer
 
-This is a **read-only PDF reference pane**, not a PDF editor or text extractor. It renders one page at a time with the bundled copy of [Mozilla PDF.js](https://github.com/mozilla/pdf.js). A crop is pixels: zoom in to inspect small details before placing it.
+The **read-only PDF viewer** uses the bundled copy of [Mozilla PDF.js](https://github.com/mozilla/pdf.js) to draw the visible pages and their neighbors. When you scroll back it redraws earlier pages and restores their crop boxes.
 
 - Output is capped at **four million pixels**, **3,072 pixels per side** and **12 MiB** of PNG data. Larger source pages are scaled down.
 - PDFs over **64 MiB** can't be opened.
 - The viewer does not run scripts, open attachments, submit forms, activate links or play embedded media.
-- Password-protected PDFs need an unlocked copy you're allowed to use; PDFs that forbid copying can be viewed without cropping.
-- Closing the PDF discards its selection boxes, not images already inserted on the board.
+- Password-protected PDFs need an unlocked copy you're allowed to use. If a PDF forbids copying, you can read it, but Find and cropping are disabled.
+- Closing the PDF clears the viewer's boxes. Images already placed on the board keep their pixels and any saved local source links.
 `,
 
   export: `# Export a drawing
@@ -449,7 +528,7 @@ To share an **editable Excalidraw scene**, choose **Export a copy** instead (\`C
 
 ## Sharing cropped images
 
-> An SVG can contain the full original embedded image — including pixels outside a crop and the original file's metadata. If a crop is meant to **hide** something, share a flattened PNG or PDF rather than the SVG or editable scene. Check the exported file before sharing it.
+> **Deleting an image doesn't guarantee its data is gone.** After reopening a board, even a deleted image can remain in the editable drawing and **Export a copy**. SVG can contain the original embedded image, including pixels outside a crop and source metadata. To share only what's visible, export a PNG or PDF and inspect it before sending.
 
 ## Limits
 
@@ -507,6 +586,12 @@ A remembered handle is **not** permanent access. Chrome can end a session's perm
 
 Your OS, cloud-drive client or backup service may also sync a chosen folder. Pick a non-synced folder if you don't want that.
 
+## What searches and crop links store
+
+[Search inside boards](#/docs/explorer/search-inside-boards) checks the folder you choose and its subfolders only after you enter a query. It reads closed boards in the extension. Choosing a match opens that board in the editor. [PDF Find](#/docs/pdf/search-the-whole-pdf) reads embedded text locally. Neither search keeps a query history or persistent text index. The workspace still remembers open tabs, recent boards and camera positions.
+
+[Jump to PDF source](#/docs/pdf/jump-to-pdf-source) stores a workspace record in this Chrome profile. It contains relative board and PDF paths, file and image IDs, content hashes, page, crop coordinates, rotation and zoom. The link adds no source path or token to the drawing, clipboard or downloads. Records can remain after deletion or Undo so Redo can restore a link. Removing the extension or clearing its data can erase those records.
+
 ## What happens when you open a PDF
 
 The extension reads the PDF you chose into its own viewer. The parser, its worker, fonts and character maps ship in the ZIP; **nothing is sent to a remote conversion service**. The ordinary website doesn't receive the PDF bytes or directory handle.
@@ -515,7 +600,7 @@ A crop you deliberately drop on the drawing **does** enter the editor as image p
 
 ## What a drawing export includes
 
-Drawing exports are rendered locally without a conversion service. SVG can retain the original bytes of embedded images, including parts clipped by a crop and source metadata. For a flattened image or printed page, use PNG or PDF and preview the result before sharing. See [Export a drawing](#/docs/export).
+Revamped renders drawing exports locally. Editable boards and **Export a copy** can retain deleted image data. SVG can include parts of an embedded image outside the crop and its original metadata. To share only what's visible, export a PNG or PDF and preview it first. See [Export a drawing](#/docs/export/sharing-cropped-images).
 
 ## In a sensitive mistake
 
@@ -543,7 +628,7 @@ The extension only compares tags in this repository's numeric format, such as \`
 ## Update the unpacked extension
 
 1. **Save first.** Resolve any save warnings, export a copy if needed, and close your Excalidraw and workspace-access tabs.
-2. Download \`excalidraw-revamped-vX.Y.Z.zip\` from the [releases page](https://github.com/K0g1/Excalidraw-Revamped/releases). GitHub's “Source code” archives are not the install package.
+2. Download [excalidraw-revamped-v0.7.0.zip](https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.7.0/excalidraw-revamped-v0.7.0.zip) and [check the download](#/docs/install/check-the-download). Skip GitHub's “Source code” archives.
 3. Extract to a temporary folder. Replace the **extension files** in the same directory Chrome already loads. \`manifest.json\` must remain at its root. Leave your drawing folders untouched. Keeping the same directory, profile and extension ID preserves existing storage — do **not** uninstall or load a second copy from a different path.
 4. Open \`chrome://extensions\`, find **Excalidraw Revamped**, click **Reload**, and reopen Excalidraw. In **Settings → Extension updates**, verify the **Installed version** — not just the version printed on the ZIP.
 
@@ -557,7 +642,7 @@ The apply button only acts on a newer package reported by Chrome, never on a vie
 
 ## Upgrading to the PDF viewer
 
-v0.3 and later use the same unpacked-extension update procedure. The source PDF stays in the workspace. A placed crop is saved as an ordinary embedded PNG, so there's no new board file format to migrate. To roll back, use the prior ZIP in the same extension folder and reload; earlier versions won't show the PDF pane or generic file imports.
+The source PDF stays in the workspace, and each crop is an embedded PNG. You don't need to convert your boards. Older crops stay visible, but only new crops on workspace boards can [jump back to the PDF](#/docs/pdf/jump-to-pdf-source). To roll back, restore the previous ZIP in the same extension folder and reload. Versions before v0.3.0 lack the PDF pane and generic file imports.
 `,
 
   development: `# Build & verify
@@ -596,7 +681,7 @@ The packager enumerates runtime files under \`extension/\` in a fixed order, sto
 | \`extension/workspace*.js\`, \`workspace-picker.*\` | User-initiated folder selection, persistent extension-owned handles, local file operations, revision checks and recovery. |
 | \`extension/keyboard.js\` | Context-sensitive command routing and motion. |
 | \`extension/app.js\`, \`ui-theme.js\`, \`styles.css\`, \`appearance.*\` | Workspace layout, onboarding, accessible controls, palettes and carefully scoped page styling. |
-| \`extension/pdf-pane*.{js,mjs,css,html}\` | The sandboxed, read-only PDF.js reference pane and its crop geometry. |
+| \`extension/pdf-pane*.{js,mjs,css,html}\` | The read-only PDF.js pane, continuous scrolling, text search and crop geometry. |
 | \`editor-deps/\`, \`extension/editor-pane.html\` | The separately packaged, locally served official editor used for split view. |
 | \`tests/\`, \`scripts/\`, \`.github/workflows/\` | Automated checks, browser acceptance, deterministic packaging and a two-step release. |
 
@@ -608,12 +693,14 @@ The **Validate extension** workflow runs on \`main\` and \`candidate/**\` branch
 
 ### Upgrade contract
 
+Check the separate **Exact ZIP** job as well as the aggregate result for the same candidate. It checks same-ID upgrades from v0.4.0, v0.5.0 and v0.6.0.
+
 \`fit-upgrade\` downloads the actual published v0.1.0 ZIP and checks its pinned SHA-256. It loads the old unpacked folder, creates disposable workspace state and draws against real disk files, replaces only the extension files at the *same absolute path*, and reloads. A fresh profile, a fixture initialized directly in a new version, a different extension ID or a changed old archive is not an upgrade pass.
 
 ## Release procedure
 
 1. Push source and docs **without** a release request. Run the build and independent live audit, review its evidence, and resolve blocking findings. Keep unknowns in the release notes rather than claiming coverage.
-2. Record the tested SHA-256 and version in the versioned release notes. With the owner's approval, add or replace \`.github/release-request.json\` in a **separate** commit on \`main\`, using exactly \`version\` and \`archive_sha256\` keys. A normal source commit or a tag alone releases nothing.
+2. With the owner's approval, change only \`.github/release-request.json\` in a **separate** commit on \`main\`. Set \`version\` to the manifest version, \`archive_sha256\` to the audited ZIP digest and \`repository_visibility\` to \`PUBLIC\` for this public repository. A normal source commit or a tag alone releases nothing.
 3. **Publish approved Chrome ZIP** independently rebuilds from the pinned dependencies, repeats checks and refuses a mismatched digest. A short-lived \`contents: write\` job creates a draft, downloads the assets and checks them against the approved bytes, then publishes the beta as a GitHub **Pre-release**. It downloads both published assets again and verifies digest and tag. It never overwrites existing releases or retargets tags.
 4. Check the release URL, tag/commit, downloaded archive's SHA and asset names.
 
@@ -628,7 +715,21 @@ The distribution includes \`editor-vendor/THIRD-PARTY-NOTICES.txt\` and separate
 
   releases: `# Release notes
 
-For release notes and the install ZIP, visit [GitHub Releases](https://github.com/K0g1/Excalidraw-Revamped/releases). Always install the \`excalidraw-revamped-v….zip\` asset and compare it against \`SHA256SUMS.txt\` — never the *Source code* archive.
+For the install ZIP and checksum, use [GitHub Releases](https://github.com/K0g1/Excalidraw-Revamped/releases). Skip the *Source code* archives.
+
+## v0.7.0 beta
+
+[Download the ZIP](https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.7.0/excalidraw-revamped-v0.7.0.zip) · [Full notes and checksum](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.7.0) · [Update in place](#/docs/updates/update-the-unpacked-extension)
+
+- [Scroll through PDFs](#/docs/pdf/continuous-scrolling-and-slide-shortcuts) across page breaks or turn slides from the canvas with \`Alt + Page Down\` and \`Alt + Page Up\`. [Find](#/docs/pdf/search-the-whole-pdf) searches embedded text throughout the PDF.
+- Select a new crop on its original workspace board and [jump to its PDF source](#/docs/pdf/jump-to-pdf-source). The image travels with the drawing. The link stays in this Chrome profile.
+- [Paste an indented outline](#/docs/keyboard/paste-outline-as-mind-map) to create editable shapes and arrows, or [insert a missing step](#/docs/keyboard/insert-shape-into-arrow) into a straight arrow. Each action takes one Undo.
+- [Search inside boards](#/docs/explorer/search-inside-boards) across a local folder, including closed boards and subfolders. Choose **Back to previous view** to return to your place.
+- [Fit a shape when you finish editing](#/docs/fit/fit-after-editing-a-label) instead of resizing it as you type. Manual fitting remains the default.
+
+Revamped checks for drafts before moving or trashing a board or its parent folder. If the original folder disappears, [recovery copies](#/docs/recovery/common-situations) can go to the workspace root. This release also fixes short arrow direction, grid spacing between boards and keyboard focus when returning from a PDF.
+
+**Before sharing**, remember that an editable drawing can retain deleted images. [Export a PNG or PDF](#/docs/export/sharing-cropped-images) and check it first.
 
 ## v0.6.0 — Organize and connections
 

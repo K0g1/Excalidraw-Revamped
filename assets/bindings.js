@@ -1,4 +1,4 @@
-// Shipped v0.6.0 defaults. Both platforms have dedicated mappings.
+// Shipped v0.7.0 defaults. Both platforms have dedicated mappings.
 export const bindings = [
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a separate shape above","win":null,"mac":null,"nat":false},
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a separate shape on the right","win":"Ctrl + Enter","mac":"Command + Return","nat":false},
@@ -19,6 +19,8 @@ export const bindings = [
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Fit shape to text","win":"Alt + Shift + E","mac":"Option + Shift + E","nat":false},
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Organize mind map","win":"Alt + Shift + O","mac":"Option + Shift + O","nat":false},
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Optimize connections","win":"Alt + Shift + K","mac":"Option + Shift + K","nat":false},
+  {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Paste outline as mind map","win":"Alt + Shift + V","mac":"Option + Shift + V","nat":false},
+  {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Insert shape into arrow","win":"Alt + Shift + I","mac":"Option + Shift + I","nat":false},
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Open or cycle the shape/connector type switcher","win":"Tab","mac":"Tab","nat":false},
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Open Mermaid diagram insertion","win":"Ctrl + Alt + Shift + T","mac":"Command + Option + Shift + T","nat":false},
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Convert selected ink to a shape","win":"Ctrl + Alt + Shift + O","mac":"Command + Option + Shift + O","nat":false},
@@ -92,6 +94,9 @@ export const bindings = [
   {"sec":"Workspace shortcuts","sub":null,"action":"Toggle file explorer","win":"Ctrl + B","mac":"Command + B","nat":false},
   {"sec":"Workspace shortcuts","sub":null,"action":"Toggle split view","win":null,"mac":null,"nat":false},
   {"sec":"Workspace shortcuts","sub":null,"action":"Focus other pane","win":"Alt + Shift + P","mac":"Option + Shift + P","nat":false},
+  {"sec":"Workspace shortcuts","sub":null,"action":"Next PDF page","win":"Alt + Page Down","mac":"Option + Page Down","nat":false},
+  {"sec":"Workspace shortcuts","sub":null,"action":"Previous PDF page","win":"Alt + Page Up","mac":"Option + Page Up","nat":false},
+  {"sec":"Workspace shortcuts","sub":null,"action":"Jump to PDF source","win":null,"mac":null,"nat":false},
   {"sec":"Workspace shortcuts","sub":null,"action":"Refresh files","win":null,"mac":null,"nat":false},
   {"sec":"Workspace shortcuts","sub":null,"action":"Review save status","win":null,"mac":null,"nat":false},
   {"sec":"Workspace shortcuts","sub":null,"action":"Export drawing as PNG, SVG or PDF","win":null,"mac":null,"nat":false},

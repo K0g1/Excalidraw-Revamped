@@ -91,7 +91,7 @@ function chapters(active) {
 function index() {
   return `<div class="frame docs-index">
     <div class="book-heading">
-      <div><div class="eyebrow section-index"><i>v0.6.0</i> Documentation</div>
+      <div><div class="eyebrow section-index"><i>v0.7.0</i> Documentation</div>
         <h1>The <em>handbook.</em></h1>
         <p>Set up your workspace, learn the keys or recover a drawing.</p>
         ${searchPrompt}
@@ -197,7 +197,7 @@ function keyPage() {
     <p>Some system shortcuts never reach the canvas. Check the <a href="#/docs/keyboard/customize-every-key">shortcut guide</a> if a command doesn’t run.</p>`;
 }
 function formatChord(keys) {
-  return keys ? `<span class="chord">${keys.split(" + ").map(k=>`<kbd>${platform()==="mac" ? macLabel(k) : k}</kbd>`).join("")}</span>` : "Unassigned";
+  return keys ? `<span class="chord">${keys.split(" + ").map(k=>`<kbd>${platform()==="mac" ? macLabel(k) : k}</kbd>`).join("")}</span>` : '<span class="chord">Unassigned</span>';
 }
 function exactChord(query) {
   const clean = text => normalize(text).replace(/\bcmd\b/g,"command").replace(/\bopt\b/g,"option").replace(/\s+/g," ");
