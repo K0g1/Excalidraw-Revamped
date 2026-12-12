@@ -161,7 +161,9 @@ function showPages(y,preferred){
   if(pointer&&pointer.kind!=='pan'&&pageNumber!==active)cancelGesture();
   for(const slot of slots.values())if(slot.number<from||slot.number>to)release(slot);
   let widest=layout.width;
-  for(let n=from;n<=to;n++){
+  // Mount backwards so makeSlot can insert each row before its successor,
+  // even when a jump up several pages leaves part of the old window in place.
+  for(let n=to;n>=from;n--){
     const slot=slots.get(n)??makeSlot(n),size=layout.size(n);
     const top=layout.top(n)-origin;
     if(slot.top!==top||slot.width!==size.width||slot.height!==size.height){

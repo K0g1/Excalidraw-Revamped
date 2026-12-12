@@ -262,6 +262,11 @@ def main():
     frame.wait_for_function("()=>!document.querySelector('.pdfPage[aria-busy]')")
     thin=resources()
     check('thin sheets keep the live window bounded',10<=thin['bitmaps']<=15 and thin['pixels']<=20000000 and thin['max']<=3072)
+    jump(53)
+    frame.wait_for_function("()=>!document.querySelector('.pdfPage[aria-busy]')")
+    labels=frame.locator('#scroller').get_by_role('img').evaluate_all("cs=>cs.map(c=>c.getAttribute('aria-label'))")
+    check('backward jump keeps page images in reading order for screen readers',
+          len(labels)>=10 and labels==[f'Page {i} of 109' for i in range(52,52+len(labels))])
     new_fixture('tall')
     jump(2101);check('deep jump beyond the browser CSS height limit',sample()==[255,0,0] and frame.locator('#next').is_disabled() and resources()['pages']<=4)
     jump(1075);before=top_offset()
