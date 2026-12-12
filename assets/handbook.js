@@ -1,4 +1,4 @@
-// The handbook presented on the original landing page. Static, author-controlled Markdown only.
+// Handbook for the v0.6.0 beta. Static, author-controlled Markdown only.
 // Edit the article by route; do not pass URL or visitor inputs into Markdown rendering.
 export const articles = Object.freeze({
   overview: `# Introduction
@@ -46,7 +46,7 @@ Revamped needs **desktop Chrome 120 or later**. Safari, Firefox and mobile Chrom
 
 ## Install
 
-1. In **Releases → Assets**, download \`excalidraw-revamped-v….zip\` — **not** GitHub's *Source code* archive. Unzip it somewhere permanent.
+1. In [Releases → Assets](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.6.0), download \`excalidraw-revamped-v….zip\` — **not** GitHub's *Source code* archive. Unzip it somewhere permanent.
 2. Open \`chrome://extensions\` in desktop Chrome. Turn on **Developer mode**, select **Load unpacked**, and choose the extracted folder that directly contains \`manifest.json\`.
 3. Open or reload [excalidraw.com](https://excalidraw.com/). Select **Choose folder** and start with an empty folder or a copy of your drawings. Keep the **Workspace access** tab open while drawing. Prefer to look first? Select **Continue without a folder**.
 
@@ -168,7 +168,7 @@ Right-click the item in **Files** and choose **Rename** at the top of the menu. 
 
 ## Work side by side
 
-Open one board, then use **Split view** to pick a different board for the second pane. Focus the pane before editing. Drag the center divider to resize the panes; with the separator focused, use its arrow keys. To switch panes from a canvas press \`Alt + Shift + P\`. The two panes keep separate documents and save states.
+Drag a tab or a file to the left or right side of the canvas to open a split there. You can also use **Split view** to pick a different board for the second pane. Focus the pane before editing. Drag the center divider to resize the panes; with the separator focused, use its arrow keys. To switch panes from a canvas press \`Alt + Shift + P\`. The two panes keep separate documents and save states.
 
 To rearrange a tab without dragging, focus it, open its context menu with \`Shift + F10\`, and choose **Move tab left** or **Move tab right** (or press \`Alt + Shift + ←\` / \`Alt + Shift + →\`). **Pin tab** marks it for reuse; it doesn't move the file on disk.
 
@@ -256,6 +256,8 @@ Navigation is animated by default; turn off **Animate navigation** in Settings f
 | Connect marks or Shift-clicked shapes | \`Alt + K\` |
 | Delete the focused element | \`Alt + Backspace\` |
 | Open or cycle the shape / connector type switcher | \`Tab\` |
+| Organize a mind map | \`Alt + Shift + O\` |
+| Optimize connections | \`Alt + Shift + K\` |
 
 ### Connect shapes in a chosen order
 
@@ -299,7 +301,7 @@ Some commands are marked **native only** — the image picker and the clipboard 
 
 ## Coverage
 
-The shortcut tables list 179 commands — Revamped actions plus commands delegated to the native editor, 12 of them with no default key and eight native-only. Defaults were checked against the shipped resolver. Installed-release testing used headed Chromium on Linux; it is not a claim that every shortcut was independently exercised on Windows or macOS. Try them in the [interactive shortcut map](#/docs/shortcuts).
+The shortcut tables list 181 commands — Revamped actions plus commands delegated to the native editor, 12 of them with no default key and eight native-only. Defaults were checked against the shipped resolver. Installed-release testing used headed Chromium on Linux; it is not a claim that every shortcut was independently exercised on Windows or macOS. Try them in the [interactive shortcut map](#/docs/shortcuts).
 `,
 
   fit: `# Fit & resize
@@ -308,7 +310,7 @@ Two small, precise tools for the most repeated chore in diagramming: making a bo
 
 ## Fit a shape to its text
 
-Finish editing the label, then select its shape on the canvas. Press \`Alt + Shift + E\`, or choose **Fit shape to text** from the command palette. The command changes the **container**, not the type size. It runs only when you invoke it — opening an old board never reformats the drawing.
+Finish editing the label, then select its shape on the canvas. Press \`Alt + Shift + E\`, or choose **Fit shape to text** from the command palette. The command changes the **container**, not the type size. You can also turn on **Fit shapes while editing their labels** in Settings. A shape then follows the words as you type. Opening an old board alone never reformats the drawing.
 
 The first run can pause briefly while it loads the label's actual font. If the font still isn't available, the shape stays unchanged rather than being fitted to a substitute.
 
@@ -352,7 +354,7 @@ One Undo restores the whole action. The shape-and-text command skips locked elem
 
   organize: `# Organize a mind map
 
-Open a local whiteboard and click **Organize**, or press **Option/Alt + Shift + O**. Run **Optimize Connections** (**Option/Alt + Shift + K**) to shorten eligible arrows without moving their shapes. Both commands can be remapped.
+Open a local whiteboard and click **Organize**, or press \`Alt + Shift + O\`. Run **Optimize Connections** (\`Alt + Shift + K\`) to shorten eligible arrows without moving their shapes. Both commands can be remapped.
 
 Everything is computed **in your browser**, deterministically — the same unchanged diagram and selection produce the same result on the next click.
 
@@ -364,13 +366,17 @@ Everything is computed **in your browser**, deterministically — the same uncha
 
 ## How the layout is chosen
 
-Eligible boxes are fitted to their existing label font using your **Fit shape to text** settings. The most connected, central topics carry more weight, with outgoing connections and text size used to separate otherwise similar topics. A link between two headings gets more priority than a link between a heading and a small note. A large empty rectangle doesn't outrank a well-connected heading just because it takes up more space.
+Eligible boxes are fitted to their existing label font using your **Fit shape to text** settings. The most connected, central topics carry more weight, with outgoing connections and text size used to separate otherwise similar topics. A link between two large headings can carry up to four times the usual weight. Pairing a heading with a small note does not earn the same boost. A large empty rectangle doesn't outrank a well-connected heading just because it takes up more space.
 
 The planner compares several arrangements, including branches laid out like **spokes** and layouts where connected boxes **pull together** while nearby labels **push apart**. It measures the space between box *edges*, not between centers. It favors clear straight arrows, but can bend a selected connector to avoid a fixed object. A long chain can wrap into reading rows rather than forcing you to pan across dozens of screens.
 
 **Undo** restores the whole change in one step. Organize doesn't change the zoom — use **Fit the drawing** (\`Shift + 1\`) if a branch moved offscreen.
 
-> **In numbers.** On 16 synthetic diagrams, median nearest-box spacing rose from 19 to 32 canvas units while median layout area fell about 10%. Straight arrows rose from 293 to 295 of 298; unrelated crossings fell from seven to six. No global optimum or universally crossing-free layout is claimed.
+> In the [Field Atlas example](#/s/screens/organize), the number of crossings fell from eight to one and 16 of 17 links stayed straight. [Verification notes](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.6.0/docs/VERIFICATION.md) explain the test and its limits.
+
+## Shorten arrows without moving shapes
+
+Select **Optimize Connections** in the toolbar or press \`Alt + Shift + K\`. Choose one arrow to adjust it, select shapes to include their attached arrows, or clear the selection to optimize the active board. The command can remove manual bends and reattach endpoints to the same shapes if the new path is shorter and clear. Locked, labeled and elbowed arrows stay as they are. Undo restores the previous routes.
 
 ## What stays put
 
@@ -458,7 +464,7 @@ Exports run locally with the bundled Excalidraw renderer. Links are not active i
 
 Open **Settings → Appearance → Interface palette**. Choose **Classic violet** for Excalidraw's original colors, or try **Ocean blue**, **Evergreen**, **Terracotta** or **Graphite**. The change takes effect immediately — there is no Save button.
 
-> **Try it right here.** This very site uses the same palettes. Open the palette dial in the top bar and the whole page — background, stars, glow and diagrams — re-tints.
+[Compare the light and dark editor screenshots in the gallery.](#/s/screens/files)
 
 ## Custom accent
 
@@ -554,9 +560,9 @@ The apply button only acts on a newer package reported by Chrome, never on a vie
 v0.3 and later use the same unpacked-extension update procedure. The source PDF stays in the workspace. A placed crop is saved as an ordinary embedded PNG, so there's no new board file format to migrate. To roll back, use the prior ZIP in the same extension folder and reload; earlier versions won't show the PDF pane or generic file imports.
 `,
 
-  development: `> This is an overview of the original build pipeline. For current commands, packaging requirements, and release checks, see the [developer guide in the repository](https://github.com/K0g1/Excalidraw-Revamped/blob/main/docs/DEVELOPMENT.md).
+  development: `# Build & verify
 
-# Build & verify
+> This is an overview of the original build pipeline. For current commands, packaging requirements, and release checks, see the [developer guide in the repository](https://github.com/K0g1/Excalidraw-Revamped/blob/main/docs/DEVELOPMENT.md).
 
 The installable is a **Manifest V3 extension**, not a separate web app. The primary canvas is the editor hosted at \`https://excalidraw.com/\`. It changes independently of this repository; a passing mocked test does not establish live compatibility.
 
@@ -622,7 +628,7 @@ The distribution includes \`editor-vendor/THIRD-PARTY-NOTICES.txt\` and separate
 
   releases: `# Release notes
 
-For current release notes and the latest installable ZIP, visit [GitHub Releases](https://github.com/K0g1/Excalidraw-Revamped/releases). The notes below describe the earlier builds. Always install the \`excalidraw-revamped-v….zip\` asset and compare it against \`SHA256SUMS.txt\` — never the *Source code* archive.
+For release notes and the install ZIP, visit [GitHub Releases](https://github.com/K0g1/Excalidraw-Revamped/releases). Always install the \`excalidraw-revamped-v….zip\` asset and compare it against \`SHA256SUMS.txt\` — never the *Source code* archive.
 
 ## v0.6.0 — Organize and connections
 

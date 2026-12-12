@@ -1,75 +1,222 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#07060f" />
-    <meta name="referrer" content="no-referrer" />
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'"
-    />
-    <title>Excalidraw Revamped · Keyboard-first drawing, files you own</title>
-    <meta
-      name="description"
-      content="A keyboard-first workspace for Excalidraw in desktop Chrome. Keep boards on disk, connect ideas, clip figures from PDFs and export your work."
-    />
-    <link rel="canonical" href="https://k0g1.github.io/Excalidraw-Revamped/" />
-    <meta property="og:type" content="website" />
-    <meta
-      property="og:title"
-      content="Excalidraw Revamped · Keyboard-first drawing, files you own"
-    />
-    <meta
-      property="og:description"
-      content="A local file explorer, keyboard-driven diagrams, split views and PDF clippings for Excalidraw."
-    />
-    <meta
-      property="og:url"
-      content="https://k0g1.github.io/Excalidraw-Revamped/"
-    />
-    <meta
-      property="og:image"
-      content="https://k0g1.github.io/Excalidraw-Revamped/assets/images/workspace-dark.png"
-    />
-    <meta
-      property="og:image:alt"
-      content="The file explorer and a connected study map in the actual desktop extension"
-    />
-    <meta name="twitter:card" content="summary_large_image" />
-    <link rel="icon" href="./assets/icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./assets/theme.css" />
-    <link rel="stylesheet" href="./assets/accessibility.css" />
-    <script type="module" src="./assets/app.js"></script>
-    <script type="module" src="./assets/navigation.js"></script>
-  </head>
-  <body>
-    <a class="skip-link" href="#main-content">Skip to content</a>
-    <div id="root">
-      <main id="main-content" tabindex="-1" class="fallback">
-        <h1>Excalidraw Revamped</h1>
-        <p>
-          Keep your boards in a folder. Revamped adds a local file explorer,
-          keyboard navigation, split views and PDF clipping to Excalidraw in
-          desktop Chrome.
-        </p>
-        <p>
-          <a href="https://github.com/K0g1/Excalidraw-Revamped/releases"
-            >Download a release</a
-          >
-          ·
-          <a
-            href="https://github.com/K0g1/Excalidraw-Revamped/blob/main/docs/USER-GUIDE.md"
-            >Read the user guide</a
-          >
-        </p>
-        <noscript
-          ><p>
-            The live demos need JavaScript. The download and guide work without
-            it.
-          </p></noscript
-        >
-      </main>
+<html lang="en" data-platform="win" data-motion="off">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f7ef">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'">
+  <title>Excalidraw Revamped · A keyboard-first workspace for Chrome</title>
+  <meta name="description" content="Build mind maps with your keyboard, clip figures from PDFs and save ordinary .excalidraw files on your computer. An independent desktop Chrome extension.">
+  <link rel="canonical" href="https://k0g1.github.io/Excalidraw-Revamped/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Excalidraw Revamped">
+  <meta property="og:description" content="A keyboard-first workspace for Excalidraw. Draw a mind map, clip a figure and keep your boards in a folder you own.">
+  <meta property="og:url" content="https://k0g1.github.io/Excalidraw-Revamped/">
+  <meta property="og:image" content="https://k0g1.github.io/Excalidraw-Revamped/assets/images/preview.jpg">
+  <meta property="og:image:alt" content="Excalidraw Revamped with a night sky map on a violet folio beside two physical keys and a pencil.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+  <link rel="preload" as="font" href="./assets/fonts/geist.woff2" type="font/woff2" crossorigin>
+  <link rel="preload" as="font" href="./assets/fonts/instrument-serif-italic.woff2" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./assets/theme.css">
+  <link rel="stylesheet" href="./assets/handbook.css">
+  <script type="module" src="./assets/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main-content">Skip to content</a>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="away" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3q0 2 2 2h12q2 0 2-2v-3"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.9"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol id="wide" viewBox="0 0 24 24"><path d="M4 10V4h6M4 14v6h6m4 0h6v-6m0-4V4h-6"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="3.4"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M6 4 20 12 6 20Z" fill="currentColor"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="7" width="12" height="14" rx="2"/><path d="M15 7V5q0-2-2-2H6Q4 3 4 5v10q0 2 2 2h2"/></symbol>
+    <symbol id="key" viewBox="0 0 24 24"><rect x="1" y="5" width="22" height="14" rx="2"/><path d="M5 9h.1M8.5 9h.1M12 9h.1M15.5 9h.1M19 9h.1M5 12h.1M8.5 12h.1M12 12h.1M15.5 12h.1M19 12h.1M8 15h8"/></symbol>
+    <symbol id="chrome" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4.5"/><path d="M12 7.5h8.85M8.2 14.5 3.35 6.98m12.5 7.35-4.41 7.59"/></symbol>
+    <symbol id="star" viewBox="0 0 60 60"><path d="M4 31C24 27 26 25 30 2c4 23 6 25 27 29C38 34 34 37 30 57 26 37 23 35 4 31Z"/></symbol>
+  </svg>
+  <header class="mast">
+    <div class="frame toolbar">
+      <a class="brand" href="#" aria-label="Excalidraw Revamped home"><img src="./assets/icon.svg" width="43" height="40" alt="">Revamped</a>
+      <nav id="nav" aria-label="Main">
+        <a href="#/s/screens">Workspace</a>
+        <a href="#/s/keys">Playground</a>
+        <a href="#/s/install">Install</a>
+        <a href="#/docs">Docs</a>
+      </nav>
+      <div class="utils">
+        <button class="search-open dot-button js" aria-label="Search docs and shortcuts" title="Search docs and shortcuts (⌘/Ctrl K)" aria-keyshortcuts="Meta+k Control+k"><svg class="ic" aria-hidden="true"><use href="#search"/></svg></button>
+        <a class="github" href="https://github.com/K0g1/Excalidraw-Revamped">GitHub <svg class="ic" aria-hidden="true"><use href="#away"/></svg></a>
+        <button class="menu-button dot-button js" aria-label="Navigation menu" aria-controls="nav" aria-expanded="false"><span></span><span></span></button>
+      </div>
     </div>
-  </body>
+  </header>
+  <main id="main-content" tabindex="-1">
+    <div id="landing">
+      <section class="opening" aria-labelledby="title">
+        <div class="frame hero" id="what" tabindex="-1">
+          <div class="copy">
+            <a class="eyebrow release" href="https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.6.0"><svg class="ic" aria-hidden="true"><use href="#chrome"/></svg>Chrome extension <span>v0.6.0 beta</span></a>
+            <h1 id="title">Excalidraw<br><em>Revamped<svg viewBox="0 0 480 44" aria-hidden="true"><path d="M3 30Q228 -7 470 10C397 9 206 19 133 38"/></svg></em></h1>
+            <p>Build mind maps from your keyboard. Clip figures from PDFs and save your boards straight to a folder on your computer.</p>
+            <div class="actions">
+              <a class="button primary" href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.6.0/excalidraw-revamped-v0.6.0.zip"><svg class="ic" aria-hidden="true"><use href="#save"/></svg>Download ZIP</a>
+              <noscript><a class="ink-link" href="#install">How to install</a></noscript>
+              <a class="ink-link install-link js" href="#/s/install">How to install <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></a>
+            </div>
+            <small>Desktop Chrome 120+ <span>·</span> Manual install</small>
+          </div>
+          <div class="stage">
+            <div class="scene">
+              <svg class="sky-lines" viewBox="0 0 1000 900" aria-hidden="true">
+                <path class="orbit-path" d="M35 503C-92 664 335 697 719 479S1048 81 764 141C624 168 382 246 217 339"/>
+                <g class="spark-ink" transform="translate(94 133) rotate(-12)">
+                  <path d="M-14 32 -58 20m66-6-33-44m56 36L24-58"/>
+                </g>
+                <g class="spark-ink" transform="translate(873 75) rotate(15)">
+                  <use href="#star" x="-27" y="-8" width="70" height="70" fill="#e3fa85"/>
+                  <use href="#star" x="31" y="-26" width="37" height="37" fill="#ffbc4b"/>
+                </g>
+                <path class="squiggle" d="M63 542c-89-24-84-98-27-77 42 15 17 65-30 72-34 6-31 52-21 64"/>
+                <path class="squiggle" d="m-36 582 24 24 9-31"/>
+              </svg>
+              <a class="folio" tabindex="-1" href="#/s/screens" aria-label="See the real Night sky board and workspace screenshots">
+                <img class="binder" src="./assets/images/folio.webp" width="1800" height="1620" alt="" fetchpriority="high" draggable="false">
+                <div class="screen">
+                  <img src="./assets/images/sky-light.png" width="1440" height="880" alt="A Night sky mind map in the extension, resting on a stack of papers." draggable="false" fetchpriority="high">
+                  <div class="shine"></div>
+                </div>
+                <img class="clip" src="./assets/images/clip.webp" width="500" height="280" alt="" draggable="false">
+                <img class="planet" src="./assets/images/orbit.webp" width="670" height="560" alt="" draggable="false">
+              </a>
+              <div class="pencil" aria-hidden="true"><img src="./assets/images/pencil.webp" width="1320" height="244" alt="" draggable="false"></div>
+              <a class="loose-keys" tabindex="-1" href="#/s/keys" aria-label="Try adding a connected shape in the keyboard playground">
+                <img class="modifier" src="./assets/images/ctrl.webp" width="480" height="480" alt="" draggable="false">
+                <img class="cap-arrow" src="./assets/images/arrow.webp" width="480" height="480" alt="" draggable="false">
+              </a>
+              <a class="annotation" href="#/s/keys"><span>try the keys</span>
+                <svg viewBox="0 0 121 60" aria-hidden="true"><path d="M114 41C36 82 33 8 63 21c15 8-10 34-55-8m27 1L6 10l11 25"/></svg>
+              </a>
+            </div>
+          </div>
+          <div class="margin">
+            <a href="#/s/screens" class="eyebrow"><svg class="ic down" aria-hidden="true"><use href="#arrow"/></svg> Explore the workspace</a>
+            <button id="motion" class="js" aria-label="Pause animation"><svg class="ic" aria-hidden="true"><use href="#pause"/></svg><span>Pause motion</span></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="gallery" id="screens" tabindex="-1" aria-labelledby="gallery-title">
+        <div class="frame section">
+          <div class="eyebrow section-index"><i>01</i> Workspace</div>
+          <div class="gallery-top">
+            <h2 id="gallery-title">Inside the <em>editor.</em></h2>
+            <p>Real boards in the desktop extension. Open a screenshot to see the details.</p>
+          </div>
+          <div class="gallery-layout">
+            <div class="viewer">
+              <button class="capture" aria-label="Enlarge screenshot" aria-haspopup="dialog">
+                <img id="shot" src="./assets/images/sky-light.png" loading="lazy" width="1440" height="880" alt="A night sky board in the local file explorer">
+                <span><svg class="ic" aria-hidden="true"><use href="#wide"/></svg></span>
+              </button>
+              <div class="gallery-row">
+                <div class="seg" id="versions" role="group" aria-label="Screenshot version"></div>
+                <span id="counter" class="eyebrow"></span>
+                <div class="page-stepper">
+                  <button id="previous" aria-label="Previous screenshot"><svg class="ic back" aria-hidden="true"><use href="#arrow"/></svg></button>
+                  <button id="next" aria-label="Next screenshot"><svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></button>
+                </div>
+              </div>
+              <span class="sr" id="gallery-status" role="status"></span>
+            </div>
+            <div class="topics" role="group" aria-label="Workspace screenshots"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="keys" class="practice" tabindex="-1" aria-labelledby="practice-title">
+        <div class="frame section">
+          <div class="eyebrow section-index"><i>02</i> Keyboard playground</div>
+          <div class="play-layout">
+            <div class="play-copy">
+              <h2 id="practice-title">Try the <em>keys.</em></h2>
+              <p>Tap a command to build a constellation, or focus the board to use your keyboard.</p>
+              <div class="seg platforms" aria-label="Keyboard platform" role="group">
+                <button data-os="win" aria-pressed="true">Windows</button><button data-os="mac" aria-pressed="false">Mac</button>
+              </div>
+              <div id="commands"></div>
+              <a class="ink-link" href="#/docs/shortcuts">Explore all shortcuts <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></a>
+            </div>
+            <div class="pad">
+              <div class="pad-tools">
+                <span class="eyebrow"><svg class="ic" aria-hidden="true"><use href="#key"/></svg> Sample board <span id="pan-hint" aria-hidden="true"></span></span>
+                <button id="undo" disabled>Undo</button><button id="reset">Reset</button>
+              </div>
+              <div class="pad-window">
+                <svg id="canvas" tabindex="0" role="group" aria-label="Sample board. Press Enter to cycle stars. Use the displayed shortcuts or arrow keys to move the selected star." viewBox="0 0 660 405"></svg>
+              </div>
+              <div class="pad-message" role="status">Drag a star or try adding a branch.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="install" id="install" tabindex="-1" aria-labelledby="setup-title">
+        <div class="frame section">
+          <div class="eyebrow section-index"><i>03</i> Installation</div>
+          <div class="install-layout">
+            <div class="kit">
+              <h2 id="setup-title">Unpack <em>Revamped.</em></h2>
+              <a class="pack" aria-label="Download the v0.6.0 extension ZIP" href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.6.0/excalidraw-revamped-v0.6.0.zip">
+                <img src="./assets/images/packet.webp" alt="" width="1120" height="1024" loading="lazy">
+                <svg viewBox="0 0 90 75" aria-hidden="true"><path d="M2 50Q32 57 49 4M63 44l12-22m-6 42 17-3"/></svg>
+              </a>
+            </div>
+            <div class="instructions">
+              <p>For desktop Chrome 120 or later. Your school or workplace may block unpacked extensions.</p>
+              <ol>
+                <li><h3>Download the extension ZIP.</h3><p>Extract it to a permanent folder. Use the install ZIP, not GitHub’s source archive. <a href="https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.6.0">Release notes and checksum</a></p></li>
+                <li><h3>Load it in Chrome.</h3><p>Open <noscript><code>chrome://extensions</code></noscript><button class="copy-url js" title="Copy Chrome extensions address">chrome://extensions<svg class="ic" aria-hidden="true"><use href="#copy"/></svg></button> and turn on <strong>Developer mode</strong>. Click <strong>Load unpacked</strong> and choose the folder containing <code>manifest.json</code>.</p><span id="copied" role="status"></span></li>
+                <li><h3>Choose a workspace folder.</h3><p>Open or reload <a href="https://excalidraw.com/">excalidraw.com</a>. Start with an empty folder or copies of your boards. Keep the <strong>Workspace access</strong> tab open while you draw.</p></li>
+              </ol>
+              <div class="actions">
+                <a class="button dark" href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.6.0/excalidraw-revamped-v0.6.0.zip"><svg class="ic" aria-hidden="true"><use href="#save"/></svg>Download v0.6.0</a>
+                <a class="ink-link js" href="#/docs/updates">Updating? <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <div id="handbook" hidden></div>
+    <noscript><style>.js,.practice,.gallery,.annotation,#nav,.margin,footer nav,.up{display:none!important}.folio,.loose-keys{pointer-events:none}</style>
+    <p class="frame">Interactive examples and the searchable handbook need JavaScript. <a href="https://github.com/K0g1/Excalidraw-Revamped/blob/main/docs/USER-GUIDE.md">Read the user guide on GitHub.</a></p></noscript>
+  </main>
+  <footer>
+    <div class="frame">
+      <a href="#" class="brand"><img src="./assets/icon.svg" width="43" height="40" alt="">Revamped</a>
+      <nav aria-label="Resources">
+        <a href="#/docs">Docs</a><a href="#/docs/shortcuts">Shortcuts</a><a href="#/docs/privacy">Privacy</a><a href="#/docs/releases">Releases</a><a href="./notices/">Notices</a>
+      </nav>
+      <p>An independent project. Not affiliated with Excalidraw or Blankpaper.</p>
+      <a class="up" href="#/" aria-label="Back to homepage"><svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></a>
+    </div>
+  </footer>
+  <dialog id="lightbox" aria-label="Full screenshot">
+    <div><span></span><a id="original" target="_blank" rel="noopener noreferrer">Original image <svg class="ic" aria-hidden="true"><use href="#away"/></svg></a><button aria-label="Close screenshot" class="dot-button"><svg class="ic" aria-hidden="true"><use href="#close"/></svg></button></div>
+    <button class="zoom" aria-label="Toggle image zoom" aria-pressed="false"><img alt=""></button>
+  </dialog>
+  <dialog id="finder" aria-label="Search the handbook">
+    <div class="finder-head">
+      <svg class="ic" aria-hidden="true"><use href="#search"/></svg>
+      <input type="search" id="find" placeholder="Search docs and shortcuts" aria-label="Search docs and shortcuts" autocomplete="off">
+      <button class="dot-button" aria-label="Close search"><svg class="ic" aria-hidden="true"><use href="#close"/></svg></button>
+    </div>
+    <div id="hits"></div>
+  </dialog>
+</body>
 </html>
