@@ -262,13 +262,23 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot,pdf_pane,c
     assert disk()==initial
     passed("Native dark/light switch, unchanged board file and pixel-identical PNG exports with paper on and off")
 
+    # Keep Playwright and Chromium's physical input area in sync across
+    # the DPR sweep. Clearing a second CDP session's override alone can
+    # leave the bottom of a later split PDF outside the input surface.
+    viewport = page.viewport_size
+    assert viewport and [viewport["width"],viewport["height"]] == page.evaluate("[innerWidth,innerHeight]")
+    probe_size = {"width":1300,"height":830}
     session=page.context.new_cdp_session(page)
+    window = session.send("Browser.getWindowForTarget")
+    bounds = {key:window["bounds"][key] for key in ("width","height")}
+    page.set_viewport_size(probe_size)
     for ratio in [1.5,2]:
-        session.send("Emulation.setDeviceMetricsOverride",{"width":1300,"height":830,"mobile":False,
+        session.send("Emulation.setDeviceMetricsOverride",{**probe_size,"mobile":False,
                                                             "deviceScaleFactor":ratio})
         for mode in ["graph","dots"]:
             choose(mode)
             camera(page,1.273,-13.325,14.625)
+            assert page.evaluate("[innerWidth,innerHeight]") == [probe_size["width"],probe_size["height"]]
             assert state(page)["dpr"]==ratio
             scale=page.locator(STATIC).evaluate("c=>c.width/c.getBoundingClientRect().width")
             assert abs(scale-ratio)<.005,scale
@@ -277,6 +287,13 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot,pdf_pane,c
                 shot("retina-dots")
     session.send("Emulation.clearDeviceMetricsOverride")
     session.detach()
+    page.set_viewport_size(viewport)
+    # A viewport resize can reset the extra space reserved by the full
+    # Chromium workflow for controls near the bottom of the screen.
+    restore = page.context.new_cdp_session(page)
+    restore.send("Browser.setWindowBounds", {"windowId":window["windowId"],"bounds":bounds})
+    restore.detach()
+    eventually(lambda:page.evaluate("[innerWidth,innerHeight]") == [viewport["width"],viewport["height"]])
     eventually(lambda:state(page)["dpr"]==1)
     camera(page)
     passed("Fractional and 2× device pixel ratios with fractional, negative pan stay aligned through the far edge")
@@ -364,6 +381,20 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot,pdf_pane,c
     # is receiving input. Prove a trusted pointer move in that frame, click
     # once, then use the focus set by the real button (no forced refocus).
     pdf = pdf_pane()
+    # A visible, enabled footer alone doesn't prove the target is reachable.
+    # Record both DOM hit tests before the trusted input check below.
+    owner = pdf.frame_element()
+    button = pdf.locator("#select").bounding_box()
+    assert button
+    point = [button["x"] + button["width"] / 2, button["y"] + button["height"] / 2]
+    report["paperInput"] = hit = owner.evaluate("""(el,[x,y])=>{
+      const r = el.getBoundingClientRect();
+      return {frame:el.getRootNode().elementFromPoint(x,y)===el, inert:!!el.closest("[inert]"),
+        local:[x-r.x,y-r.y], viewport:[innerWidth,innerHeight,outerWidth,outerHeight]};
+    }""", point)
+    hit["button"] = pdf.evaluate("""([x,y])=>document.getElementById("select")
+      .contains(document.elementFromPoint(x,y))""", hit["local"])
+    assert hit["frame"] and hit["button"] and not hit["inert"], hit
     click_control(pdf, "#select")
     pdf.locator("#cropBody").wait_for(state="visible")
     eventually(lambda:pdf.evaluate('document.hasFocus() && document.activeElement?.id==="cropBody"'))
