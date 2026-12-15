@@ -387,6 +387,8 @@ def exercise(ctx, ext, manifest, report, out, installed, scenario=None):
         ax = boot()
         if scenario:
             options = {'boot': boot} if getattr(scenario, 'with_boot', False) else {}
+            if getattr(scenario, 'with_pdf_controls', False):
+                options.update(pdf_pane=pdf_pane, click_control=click_control)
             return scenario.run(page, ax, disk, out, report, passed, reference, navigation_idle, **options)
         assert not disk()['elements']
         passed('Opened a nested board from the extracted ZIP through workspace RPC')

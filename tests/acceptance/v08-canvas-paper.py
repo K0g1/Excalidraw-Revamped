@@ -20,7 +20,7 @@ spec = importlib.util.spec_from_file_location("workflow", Path(__file__).with_na
 workflow = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(workflow)
 native = workflow.native
-with_boot = True
+with_boot = with_pdf_controls = True
 STATIC = ".excalidraw__canvas-wrapper > canvas.excalidraw__canvas.static"
 
 
@@ -134,7 +134,7 @@ def verify_pitch(im,mode,spacing,z=1,dpr=1,x=0,y=0):
     return dict(pitch=pitch,near=on,right=right,bottom=bottom,between=off,bar=horizontal)
 
 
-def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot):
+def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot,pdf_pane,click_control):
     key = page.keyboard.press
     shot = lambda name:page.screenshot(path=out/(name+".png"))
     initial = disk()
@@ -358,17 +358,20 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot):
 
     # Insert an actual PDF.js crop onto the board, then compare its complete
     # interior with the paper switched off. Only the surrounding area may vary.
-    with page.expect_event("framenavigated",predicate=lambda f:f.url==reference+"pdf-pane.html") as mounted:
-        ax.click("Rocks.pdf","treeitem",contains=True)
-        key("Enter")
-    pdf = mounted.value
-    pdf.locator("#select:enabled").wait_for()
-    pdf.locator("#select").click()
-    pdf.locator("#cropBody").press("Enter")
+    ax.click("Rocks.pdf","treeitem",contains=True)
+    key("Enter")
+    # A newly painted PDF can become actionable before its separate renderer
+    # is receiving input. Prove a trusted pointer move in that frame, click
+    # once, then use the focus set by the real button (no forced refocus).
+    pdf = pdf_pane()
+    click_control(pdf, "#select")
+    pdf.locator("#cropBody").wait_for(state="visible")
+    eventually(lambda:pdf.evaluate('document.hasFocus() && document.activeElement?.id==="cropBody"'))
+    key("Enter")
     crop = eventually(lambda:next((e for e in disk()["elements"] if e["type"]=="image"),None))
     assert crop["id"].startswith("rev-crop-")
     with page.expect_event("framedetached",predicate=lambda f:f==pdf):
-        pdf.locator("#close").click()
+        click_control(pdf, "#close")
     native.select_native(page,[])
     camera(page,1,210-crop["x"],220-crop["y"])
     page.wait_for_timeout(240)
