@@ -178,6 +178,44 @@ def guarded_x11_drag(pg,source,target):
 def receipt_run(r,key,fn):
     if not r.run(key,fn):raise RuntimeError(key+' failed; see case receipt')
 
+def wait_crop_surface(pg,f,a,start,report):
+    # A painted OOPIF can precede Chromium's host-to-child pointer routing.
+    # Move only. Never retry the actual stroke or issue a synthetic press.
+    probe=report.runtime['pdfCropStart']={'attempts':0,'ready':False}
+    f.evaluate("""()=>{
+        const s=window.qaCropStart={motions:0,inside:false};
+        const controller=new AbortController();
+        s.stop=()=>controller.abort();
+        window.addEventListener('pointermove',e=>{
+          if (!e.isTrusted || e.buttons!==0 || !e.isPrimary || e.pointerType!=='mouse')return;
+          const el=document.querySelector('#surface'), hit=document.elementFromPoint(e.clientX,e.clientY);
+          s.motions++;s.point=[e.clientX,e.clientY];
+          s.inside=!!el && el.contains(e.target) && el.contains(hit) && !el.hasAttribute('aria-busy');
+        },{capture:true,passive:true,signal:controller.signal});
+    }""")
+    x,y=rectpoint(a,*start)
+    def ready():
+        probe['attempts']+=1
+        start_count=f.evaluate('qaCropStart.motions')
+        # A distinct, nearby move lets the next sample land on the exact
+        # start point even if the first move was routed to the parent.
+        pg.mouse.move(x+(-3 if probe['attempts']%2 else 3),y)
+        pg.mouse.move(x,y)
+        child=probe['child']=f.evaluate("""([u,v])=>{
+            const s=qaCropStart,el=document.querySelector('#surface'),b=el.getBoundingClientRect();
+            const [x,y]=s.point||[];
+            return {motions:s.motions,inside:s.inside,hover:el.matches(':hover'),down:qaGestureProof.down,
+                atStart:Math.abs(x-b.x-u*b.width)<=1.25 && Math.abs(y-b.y-v*b.height)<=1.25};
+        }""",start)
+        return child['motions']>start_count and child['inside'] and child['atStart'] and child['hover'] and child['down']==0
+    try:
+        probe['ready']=bool(eventually(ready,4))
+    except AssertionError as err:
+        raise AssertionError(('Trusted hover never reached the PDF surface before the first drag',probe)) from err
+    finally:
+        f.evaluate('()=>{qaCropStart.stop();delete window.qaCropStart;}')
+        report.flush()
+
 class Driver:
     def __init__(self,r,pg,folder,temp,ext,play,opts,args):
         self.r,self.pg,self.folder,self.temp,self.ext,self.play,self.opts,self.args=r,pg,folder,temp,ext,play,opts,args
@@ -233,7 +271,15 @@ class Driver:
         def mark():
             f=self.f;a=info_area(f);start,end=(.18,.19),(.70,.68)
             f.evaluate("""()=>{window.qaGestureProof={down:0,up:0,drag:0};for(const [k,v] of [['pointerdown','down'],['pointerup','up'],['dragstart','drag']])document.addEventListener(k,e=>{if(e.isTrusted)window.qaGestureProof[v]++},{capture:true,passive:true});}""")
-            mousepull(pg,rectpoint(a,*start),rectpoint(a,*end));s0=selection(f)
+            wait_crop_surface(pg,f,a,start,self.r)
+            mousepull(pg,rectpoint(a,*start),rectpoint(a,*end))
+            try:
+                s0=selection(f)
+            except AssertionError:
+                # Distinguish a missed first press from a delivered, ineffective gesture.
+                self.r.runtime['pdfCropStart']['missedBoxGesture']=f.evaluate('window.qaGestureProof')
+                self.r.flush()
+                raise
             assert near(s0,[.18,.19,.52,.49]),s0
             pg.mouse.move(*native_target(pg));pg.wait_for_timeout(180);assert near(s0,selection(f))
             # Four distinct handles each move the two expected boundaries only.
