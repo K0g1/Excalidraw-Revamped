@@ -364,7 +364,8 @@
       const label=actual[0];
       if(label&&groupLocked(label,byId,lockedGroups)){skip("locked");continue;}
       const links=arrows.get(shape.id)||[],advertisedLinks=bound.filter(b=>b.type==="arrow");
-      const supportedArrow=a=>!groupLocked(a,byId,lockedGroups)&&!(labels.get(a.id)||[]).length;
+      const supportedArrow=a=>!groupLocked(a,byId,lockedGroups)&&
+        (!labels.has(a.id)||strategy?.allowCaption?.(a)===true);
       if(!strategy?.permissiveConnectors){
         if(advertisedLinks.length!==links.length||!advertisedLinks.every(b=>links.some(a=>a.id===b.id))){skip("incompleteBinding");continue;}
         if(links.some(a=>!supportedArrow(a)||!properArrow(a))){skip("complexConnector");continue;}

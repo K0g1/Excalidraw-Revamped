@@ -42,7 +42,14 @@ PORT = """
 function events() {
   const listeners=new Set();
   return {addListener:f=>listeners.add(f),removeListener:f=>listeners.delete(f),
-    emit:v=>listeners.forEach(f=>f(v))};
+    emit:(...args)=>listeners.forEach(f=>f(...args))};
+}
+function sendGeometry(worker,geometry,frameId) {
+  const {port1,port2}=new MessageChannel();
+  return new Promise(resolve=>{
+    port1.onmessage=e=>{port1.close();resolve(e.data)};
+    worker.postMessage({geometry,port:port2,frameId},[port2]);
+  });
 }
 function wire(port,name) {
   const onMessage=events(),onDisconnect=events();
@@ -60,24 +67,74 @@ globalThis.chrome={
   tabs:{onRemoved:events(),get:async id=>({id})},action:{onClicked:events()}
 };
 importScripts('workspace-worker.js');
-onmessage=({data:{port,name}})=>{
+onmessage=({data:{port,name,geometry,frameId}})=>{
+  if(geometry){
+    const url=frameId===0?'https://excalidraw.com/':chrome.runtime.getURL('editor-pane.html');
+    const sender={id:'fixture',url,tab:{id:1},frameId};
+    chrome.runtime.onMessage.emit(geometry,sender,result=>{port.postMessage(result);port.close()});
+    return;
+  }
   const receiver=wire(port,name);
   receiver.sender={id:'fixture',url:'https://excalidraw.com/',tab:{id:1},frameId:0,documentId:'test'};
   onConnect.emit(receiver);
 };
 """
+# The synthetic host and its cross-origin editor frame need a single extension
+# storage area across navigations. Only the offline fixture implements it.
+STORAGE = """
+{
+  const onChanged=events(), topic='fixture-storage-changed';
+  const send=async op=>{
+    const r=await fetch('/__fixture_storage__',{method:'POST',body:JSON.stringify(op)});
+    if(!r.ok)throw Error('Storage fixture unavailable');
+    return r.json();
+  };
+  // Frames in the shell's closed shadow tree aren't indexed by window.frames.
+  // Register only the intercepted fixture windows that install this shim.
+  const peers=new Set();
+  function broadcast(changes,source){
+    for(const child of peers){
+      if(child.closed)peers.delete(child);
+      else if(child!==source)child.postMessage({topic,changes},'https://reference.test');
+    }
+  }
+  addEventListener('message',e=>{
+    if(e.data?.topic!==topic)return;
+    if(top===window){
+      if(e.origin!=='https://reference.test'||!e.source)return;
+      peers.add(e.source);
+      if(e.data.register)return;
+      broadcast(e.data.changes,e.source);
+    }else if(e.source!==top||e.origin!=='https://excalidraw.com')return;
+    onChanged.emit(e.data.changes,'local');
+  });
+  if(top!==window)top.postMessage({topic,register:true},'https://excalidraw.com');
+  chrome.storage={onChanged,local:{
+    get:async key=>send({get:key??null}),
+    set:async items=>{
+      const changes=await send({set:items});
+      if(!Object.keys(changes).length)return;
+      onChanged.emit(changes,'local');
+      if(top===window)broadcast(changes);
+      else top.postMessage({topic,changes},'https://excalidraw.com');
+    }
+  }};
+}
+"""
 SHELL = """(()=>{""" + PORT + """
 const worker=new Worker('/test-worker.js');
 globalThis.chrome??={};
 chrome.runtime={id:'fixture',getURL:k=>'https://reference.test/'+k,onMessage:events(),
-  sendMessage:async m=>m.op==='mint'?{ok:true,token:'a'.repeat(64)}:{ok:true},
+  sendMessage:async m=>{
+    if(m.type!=='exr.organize.geometry.v1')return ['mint','hello'].includes(m.op)?{ok:true,token:'a'.repeat(64)}:{ok:true};
+    return sendGeometry(worker,m,0);
+  },
   connect({name}){
     const {port1,port2}=new MessageChannel();
     worker.postMessage({port:port2,name},[port2]);
     return wire(port1,name);
   }};
-chrome.storage={onChanged:events(),local:{get:async k=>({[k]:JSON.parse(localStorage.getItem(k)||'null')}),
-  set:async o=>Object.keys(o).forEach(k=>localStorage.setItem(k,JSON.stringify(o[k])))}};
+"""+STORAGE+"""
 })()"""
 SEED = """async data=>{
   const {Database,Manager,blankScene}=RevWorkspaceCore,db=await Database.open();
@@ -119,7 +176,7 @@ def slides():
     return bytes(data) + f'trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n'.encode()
 
 
-def exercise(ctx, ext, manifest, report, out, installed):
+def exercise(ctx, ext, manifest, report, out, installed, scenario=None):
     errors, outside = [], []
     main = next(g['js'] for g in manifest['content_scripts'] if g['world']=='MAIN')
     shell = resume.HTML.replace('<script src="/editor-core.js"></script>',
@@ -127,7 +184,7 @@ def exercise(ctx, ext, manifest, report, out, installed):
 
     reference = REFERENCE
     if installed:
-        shell = resume.HTML
+        shell = resume.HTML.replace('<script src="/editor-core.js"></script>','')
         worker = next((w for w in ctx.service_workers if w.url.startswith('chrome-extension://')),None)
         worker = worker or ctx.wait_for_event('serviceworker',timeout=20000)
         reference = worker.url.rsplit('/',1)[0]+'/'
@@ -136,6 +193,27 @@ def exercise(ctx, ext, manifest, report, out, installed):
         assert identity == [urlsplit(reference).hostname, manifest['version']]
         report['installedVersion'] = identity[1]
 
+    preferences = {}
+
+    def storage(payload):
+        if 'get' in payload:
+            keys = payload['get']
+            if keys is None:
+                return preferences
+            if isinstance(keys, str):
+                keys = [keys]
+            result = dict(keys) if isinstance(keys, dict) else {}
+            result.update((k, preferences[k]) for k in keys if k in preferences)
+            return result
+        changes = {}
+        for k, v in payload['set'].items():
+            if k not in preferences or v != preferences[k]:
+                changes[k] = {'newValue': v}
+                if k in preferences:
+                    changes[k]['oldValue'] = preferences[k]
+                preferences[k] = v
+        return changes
+
     def route(r):
         url = urlsplit(r.request.url)
         if installed and url.scheme=='chrome-extension' and r.request.url.startswith(reference):
@@ -143,6 +221,8 @@ def exercise(ctx, ext, manifest, report, out, installed):
         if url.hostname not in ('excalidraw.com', 'reference.test'):
             outside.append(url.hostname)
             return r.abort()
+        if not installed and url.path == '/__fixture_storage__' and r.request.method == 'POST':
+            return r.fulfill(json=storage(r.request.post_data_json))
         if url.path == '/':
             return r.fulfill(content_type='text/html', body=shell)
         if url.path == '/seed':
@@ -157,9 +237,17 @@ def exercise(ctx, ext, manifest, report, out, installed):
 
     ctx.route('**/*', route)
     if not installed:
-        ctx.add_init_script("""if(location.hostname==='reference.test'){
-      globalThis.chrome??={};chrome.runtime={getURL:k=>'https://reference.test/'+k,sendMessage:async m=>({ok:m.op==='claim'&&m.token==='a'.repeat(64)})};
-      chrome.storage={local:{get:async()=>({})},onChanged:{addListener(){}}};}""")
+        ctx.add_init_script("""if(location.hostname==='reference.test'){"""+PORT+"""
+      let worker;
+      globalThis.chrome??={};
+      chrome.runtime={getURL:k=>'https://reference.test/'+k,sendMessage:async m=>{
+        if(m.type==='exr.organize.geometry.v1'&&location.pathname==='/editor-pane.html'){
+          worker??=new Worker('/test-worker.js');
+          return sendGeometry(worker,m,1);
+        }
+        return {ok:m.op==='claim'&&m.token==='a'.repeat(64)};
+      }};
+      """+STORAGE+"""}""")
     store = ctx.new_page()
     if installed:
         store.goto(reference+'workspace-picker.html#companion')
@@ -167,6 +255,8 @@ def exercise(ctx, ext, manifest, report, out, installed):
         store.goto(HOST+'seed')
         store.add_script_tag(path=str(ext/'workspace-core.js'))
     store.evaluate(SEED, base64.b64encode(slides()).decode())
+    if scenario:
+        scenario.seed(store)
     page = ctx.new_page()
     page.set_default_timeout(9000)
     page.on('pageerror', lambda e: errors.append(str(e)))
@@ -236,11 +326,11 @@ def exercise(ctx, ext, manifest, report, out, installed):
         report['passed'].append(description)
 
     def disk(path=BOARD):
-        return store.evaluate("""async path=>{
+        return json.loads(store.evaluate("""async path=>{
           const db=await RevWorkspaceCore.Database.open();
-          try{return (await (await RevWorkspaceCore.Manager.open(db)).read(path)).scene;}
+          try{return JSON.stringify((await (await RevWorkspaceCore.Manager.open(db)).read(path)).scene);}
           finally{db.db.close();}
-        }""", path)
+        }""", path))
 
     def click_control(frame, selector):
         # A single move can miss while a new process takes over hit testing.
@@ -295,6 +385,9 @@ def exercise(ctx, ext, manifest, report, out, installed):
 
     try:
         ax = boot()
+        if scenario:
+            options = {'boot': boot} if getattr(scenario, 'with_boot', False) else {}
+            return scenario.run(page, ax, disk, out, report, passed, reference, navigation_idle, **options)
         assert not disk()['elements']
         passed('Opened a nested board from the extracted ZIP through workspace RPC')
         ax.click('Rocks.pdf', 'treeitem', contains=True)
@@ -512,7 +605,7 @@ def exercise(ctx, ext, manifest, report, out, installed):
                 saved(created)
             edge = next(e for e in native.native_elements(target) if e['type']=='arrow')
             native.select_native(target,[edge['id']])
-            key('Alt+Shift+i')
+            key('Alt+Shift+i' if manifest['version']=='0.7.0' else 'Alt+Shift+j')
             eventually(lambda:target.evaluate('document.activeElement?.hasAttribute("data-exr-key-dialog")'))
             page.keyboard.insert_text('Middle')
             key('Enter')
@@ -574,11 +667,13 @@ def exercise(ctx, ext, manifest, report, out, installed):
         raise
 
 
-def main():
+def main(scenario=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--zip', type=Path, required=True)
     parser.add_argument('--digest', required=True)
     parser.add_argument('--installed', action='store_true')
+    parser.add_argument('--version', default='0.8.0' if scenario else '0.7.0')
+    parser.add_argument('--record', action='store_true', help='Record page video in the evidence directory.')
     parser.add_argument('--browser', required=True)
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
@@ -590,7 +685,8 @@ def main():
     report = dict(mode=mode, sha256=args.digest, passed=[])
     with tempfile.TemporaryDirectory(prefix='workflow-') as folder, sync_playwright() as pw:
         ext = Path(folder).resolve()/'extension'
-        manifest = native.unpack(args.zip, ext, '0.7.0')
+        manifest = native.unpack(args.zip, ext, args.version)
+        report['version'] = manifest['version']
         flags = ['--disable-dev-shm-usage','--force-renderer-accessibility','--site-per-process']
         opts = dict(headless=True,executable_path=args.browser,args=flags,viewport={'width':1630,'height':960},
                     screen={'width':1920,'height':1280})
@@ -599,10 +695,12 @@ def main():
             flags.extend(['--disable-extensions-except='+str(ext),'--load-extension='+str(ext)])
         else:
             flags.append('--isolate-origins='+REFERENCE.rstrip('/'))
+        if args.record:
+            opts.update(record_video_dir=args.out/'video', record_video_size=opts['viewport'])
         ctx = pw.chromium.launch_persistent_context(Path(folder)/'profile', **opts)
         report['browser'] = ctx.pages[0].evaluate('navigator.userAgent').split('Chrome/')[-1].split()[0]
         try:
-            exercise(ctx,ext,manifest,report,args.out,args.installed)
+            exercise(ctx,ext,manifest,report,args.out,args.installed,scenario)
             report['complete'] = True
         finally:
             ctx.close()

@@ -1,0 +1,253 @@
+{
+  "experiment": "synthetic-sibling-ties-v1",
+  "dataSha256": "546a32950cee4765eb4b7a627631768093595146556ab8aec7e5570c415d5bf4",
+  "geometry": [
+    {
+      "shape": "fork",
+      "nodes": 11,
+      "arrows": 10,
+      "verifiedTiedLayouts": 4,
+      "pairsScoredPerBoard": 8
+    },
+    {
+      "shape": "chain",
+      "nodes": 11,
+      "arrows": 10,
+      "verifiedTiedLayouts": 4,
+      "pairsScoredPerBoard": 8
+    }
+  ],
+  "development": {
+    "boards": 8,
+    "labelledBranches": 14,
+    "trials": 28,
+    "totals": {
+      "structure": {
+        "correct": 14,
+        "helped": 0,
+        "hurt": 0,
+        "abstained": 28
+      },
+      "tfidf": {
+        "correct": 16,
+        "helped": 6,
+        "hurt": 4,
+        "abstained": 8
+      },
+      "guarded": {
+        "correct": 18,
+        "helped": 6,
+        "hurt": 2,
+        "abstained": 12
+      }
+    },
+    "correctByCue": {
+      "overlap": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 4,
+        "guarded": 4
+      },
+      "direction": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 2,
+        "guarded": 4
+      },
+      "negation": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 0,
+        "guarded": 2
+      },
+      "paraphrase": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 2,
+        "guarded": 2
+      },
+      "crossBranch": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 4,
+        "guarded": 4
+      },
+      "oppositeRole": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 0,
+        "guarded": 0
+      },
+      "benignNegation": {
+        "trials": 2,
+        "structure": 1,
+        "tfidf": 2,
+        "guarded": 1
+      },
+      "oneClue": {
+        "trials": 2,
+        "structure": 1,
+        "tfidf": 2,
+        "guarded": 1
+      }
+    },
+    "controls": {
+      "exactCrossBranchDecoys": 2,
+      "genericTrials": 4,
+      "genericChanges": 0
+    }
+  },
+  "unseenTopics": {
+    "boards": 8,
+    "labelledBranches": 14,
+    "trials": 28,
+    "totals": {
+      "structure": {
+        "correct": 14,
+        "helped": 0,
+        "hurt": 0,
+        "abstained": 28
+      },
+      "tfidf": {
+        "correct": 16,
+        "helped": 6,
+        "hurt": 4,
+        "abstained": 8
+      },
+      "guarded": {
+        "correct": 18,
+        "helped": 6,
+        "hurt": 2,
+        "abstained": 12
+      }
+    },
+    "correctByCue": {
+      "overlap": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 4,
+        "guarded": 4
+      },
+      "direction": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 2,
+        "guarded": 4
+      },
+      "negation": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 0,
+        "guarded": 2
+      },
+      "paraphrase": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 2,
+        "guarded": 2
+      },
+      "crossBranch": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 4,
+        "guarded": 4
+      },
+      "oppositeRole": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 0,
+        "guarded": 0
+      },
+      "benignNegation": {
+        "trials": 2,
+        "structure": 1,
+        "tfidf": 2,
+        "guarded": 1
+      },
+      "oneClue": {
+        "trials": 2,
+        "structure": 1,
+        "tfidf": 2,
+        "guarded": 1
+      }
+    },
+    "controls": {
+      "exactCrossBranchDecoys": 2,
+      "genericTrials": 4,
+      "genericChanges": 0
+    }
+  },
+  "stress": {
+    "boards": 4,
+    "labelledBranches": 8,
+    "trials": 16,
+    "totals": {
+      "structure": {
+        "correct": 8,
+        "helped": 0,
+        "hurt": 0,
+        "abstained": 16
+      },
+      "tfidf": {
+        "correct": 6,
+        "helped": 2,
+        "hurt": 4,
+        "abstained": 4
+      },
+      "guarded": {
+        "correct": 8,
+        "helped": 2,
+        "hurt": 2,
+        "abstained": 8
+      }
+    },
+    "correctByCue": {
+      "passive": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 2,
+        "guarded": 2
+      },
+      "exclusion": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 0,
+        "guarded": 0
+      },
+      "wordSense": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 0,
+        "guarded": 2
+      },
+      "punctuation": {
+        "trials": 4,
+        "structure": 2,
+        "tfidf": 4,
+        "guarded": 4
+      }
+    },
+    "controls": {
+      "exactCrossBranchDecoys": 0,
+      "genericTrials": 0,
+      "genericChanges": 0
+    }
+  },
+  "hiddenIntent": {
+    "structure": {
+      "first": 2,
+      "opposite": 2,
+      "total": 8
+    },
+    "tfidf": {
+      "first": 2,
+      "opposite": 2,
+      "total": 8
+    },
+    "guarded": {
+      "first": 2,
+      "opposite": 2,
+      "total": 8
+    }
+  }
+}

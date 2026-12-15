@@ -5,13 +5,14 @@
   const local=()=>window===top&&location.href==="https://excalidraw.com/";
   if(!local())return;
   const valid=t=>typeof t==="string"&&/^[a-f0-9]{64}$/.test(t);
-  function mount(container,{permit,onDone,onError}={}){
+  function mount(container,{permit,onDone,onError,dark=false}={}){
     const url=new URL(chrome.runtime.getURL("workspace-drop.html")),origin=url.protocol+"//"+url.host;
     const frame=document.createElement("iframe");
     frame.title="Private file drop";
     frame.setAttribute("sandbox","allow-scripts allow-same-origin");
     frame.setAttribute("referrerpolicy","no-referrer");
     let closed=false,loaded=false,ready=false,port=null,current=null,revision=0,job=null,focus=false;
+    let darkMode=dark===true;
     const live=()=>!closed&&local()&&frame.isConnected&&frame.parentElement===container;
     const post=(type,fields={})=>port?.postMessage({type,...fields});
     const auth=(op,fields={})=>chrome.runtime.sendMessage({type:AUTH,op,...fields});
@@ -37,7 +38,7 @@
     async function receive(m){
       if(!live())return;
       if(m?.type==="ready"&&!ready){
-        ready=true;clearTimeout(trailer);show();if(focus){post("focus");focus=false;}return;
+        ready=true;clearTimeout(trailer);post("theme",{dark:darkMode});show();if(focus){post("focus");focus=false;}return;
       }
       if(!ready||!Number.isSafeInteger(m?.id)||m.id<=0)return;
       if(m.type==="complete"){
@@ -90,6 +91,12 @@
     });
     frame.src=url.href;container.append(frame);
     return Object.freeze({
+      // Presentation only. No new request, grant, scope or revision.
+      theme(value){
+        if(typeof value!=="boolean"||value===darkMode)return;
+        darkMode=value;
+        if(ready&&live())post("theme",{dark:darkMode});
+      },
       scope(v){
         if(v?.id===current?.id&&v?.dir===current?.dir&&v?.label===current?.label)return;
         current=v||null;revision++;show();

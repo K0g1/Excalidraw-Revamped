@@ -5,7 +5,7 @@
 | Where | What lives there |
 | :--- | :--- |
 | Your selected folder | Standard `.excalidraw` drawings, locally imported PDFs or other files, subfolders, and local recovery copies when a board is deleted or a conflict copy is requested. |
-| Your Chrome profile | Remembered folder handles, workspace/session state, preferences, and recovery metadata. Removing the extension or resetting profile data can clear these. |
+| Your Chrome profile | Remembered folder handles, workspace and session state, preferences, draft drawings, recovery snapshots and local crop links. Removing the extension or resetting profile data can clear these. |
 | The editor | The current drawing is passed to the active Excalidraw renderer so it can display and edit the scene. Opening a file in the website is not the same as keeping that file invisible to the site. |
 
 ### Why the extension needs permission
@@ -21,6 +21,14 @@ Revamped does not include an account, analytics endpoint, paid-feature unlock, o
 A remembered handle is not permanent access. Chrome can end a session’s permission or ask again after restarting; Revamped cannot grant it silently. [Chrome’s permission-persistence explanation](https://developer.chrome.com/blog/persistent-permissions-for-the-file-system-access-api) describes the browser’s choices.
 
 The [Chrome File System Access guide](https://developer.chrome.com/docs/capabilities/web-apis/file-system-access) explains the browser’s consent model and why a returning browser session may ask for permission again. For a sensitive mistake, close open boards, resolve any unsaved edits, and follow [the uninstall steps](USER-GUIDE.md#install-or-update).
+
+### What your workspace remembers
+
+[Folder pins, icons, colors, highlights and custom order](USER-GUIDE.md#sort-and-pin-folders) use names and relative paths in this Chrome profile, separately for each workspace. Sorting by size or modification date reads file metadata on demand. Changing the display order doesn't move files or create a settings file in your folder.
+
+Creating or renaming a folder changes it on disk. A [confirmed folder move](USER-GUIDE.md#move-a-folder-on-disk) reads and copies the folder contents, verifies the copies, then removes source entries individually. An interruption can leave copies in both locations. Before removing a board or PDF, Revamped verifies a temporary copy in this workspace’s private browser storage. It holds one file at a time and removes the copy after a safe move or verified rollback. If recovery is still pending, that file stays in this profile until you recover it.
+
+Your [selection mode](CANVAS-TOOLS.md#box-and-lasso-selection) and [canvas paper](APPEARANCE.md#canvas-paper) apply across local workspaces in this profile. The drawing panes receive those preferences to display them. They aren't saved in the drawing or its exports.
 
 ### What searches and crop links store
 

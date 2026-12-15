@@ -1,0 +1,1059 @@
+{
+  "schema": 1,
+  "solverSha256": "c540a9b1ae5d457600b374e781dec16b67f0fde9c587754878f98ace11f2077a",
+  "runs": {
+    "comparison": {
+      "options": {
+        "split": "train",
+        "families": [
+          "canopy",
+          "spine",
+          "plume",
+          "neighborhoods",
+          "archipelago"
+        ],
+        "sizes": [
+          35,
+          100,
+          118,
+          135
+        ],
+        "seeds": [
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "scale": 1,
+        "scrambles": [
+          "scatter",
+          "permute",
+          "pile",
+          "perturb"
+        ],
+        "labels": false
+      },
+      "coverage": {
+        "graphs": 120,
+        "topologyLowerBound": 120,
+        "pairs": 480
+      },
+      "current": {
+        "total": 480,
+        "refused": 0,
+        "unsafe": 0,
+        "safe": 480,
+        "violations": {
+          "nodeOverlaps": 0,
+          "obstacleOverlaps": 0,
+          "portErrors": 0,
+          "bodyHits": 0,
+          "ownBodyHits": 0,
+          "inkHits": 0,
+          "labelBoxHits": 0,
+          "labelLineHits": 0,
+          "labelLabelHits": 0
+        },
+        "safeCounts": {
+          "edges": 51384,
+          "crossings": 305,
+          "bends": 10,
+          "bentRoutes": 5
+        },
+        "safeMeans": {
+          "crossings": 0.635,
+          "incidentCrossings": 0,
+          "contacts": 0,
+          "sharedLength": 0,
+          "closeTraces": 0,
+          "bends": 0.021,
+          "bentRoutes": 0.01,
+          "straightPct": 99.992,
+          "horizontalPct": 23.443,
+          "verticalPct": 35.731,
+          "diagonalPct": 40.819,
+          "meanLength": 146.132,
+          "weightedMean": 140.681,
+          "headlineMean": 108.281,
+          "secondaryMean": 150.153,
+          "heavyMean": 102.172,
+          "gapP20": 92.732,
+          "gapMedian": 122.358,
+          "nearestMedian": 82.778,
+          "crampedPct": 25.016,
+          "areaFactor": 5.611,
+          "occupancyPct": 18.742,
+          "aspect": 1.499,
+          "cohesionPct": 65.834,
+          "hubSpan": 253.504,
+          "hubStraightPct": 100,
+          "movedNodes": 95.652
+        }
+      },
+      "failures": [],
+      "baseline": {
+        "total": 480,
+        "refused": 0,
+        "unsafe": 0,
+        "safe": 480,
+        "violations": {
+          "nodeOverlaps": 0,
+          "obstacleOverlaps": 0,
+          "portErrors": 0,
+          "bodyHits": 0,
+          "ownBodyHits": 0,
+          "inkHits": 0,
+          "labelBoxHits": 0,
+          "labelLineHits": 0,
+          "labelLabelHits": 0
+        },
+        "safeCounts": {
+          "edges": 51384,
+          "crossings": 4960,
+          "bends": 10886,
+          "bentRoutes": 4500
+        },
+        "safeMeans": {
+          "crossings": 10.333,
+          "incidentCrossings": 1.558,
+          "contacts": 0.085,
+          "sharedLength": 39.891,
+          "closeTraces": 0.052,
+          "bends": 22.679,
+          "bentRoutes": 9.375,
+          "straightPct": 92.742,
+          "horizontalPct": 18.205,
+          "verticalPct": 40.064,
+          "diagonalPct": 34.473,
+          "meanLength": 152.434,
+          "weightedMean": 150.248,
+          "headlineMean": 130.012,
+          "secondaryMean": 154.713,
+          "heavyMean": 152.954,
+          "gapP20": 57.179,
+          "gapMedian": 86.508,
+          "nearestMedian": 41.436,
+          "crampedPct": 69.991,
+          "areaFactor": 4.76,
+          "occupancyPct": 22.515,
+          "aspect": 1.251,
+          "cohesionPct": 56.184,
+          "hubSpan": 233.35,
+          "hubStraightPct": 90.86,
+          "movedNodes": 95.862
+        }
+      },
+      "delta": {
+        "crossings": {
+          "pairs": 480,
+          "lower": 334,
+          "higher": 0,
+          "meanChange": -9.698
+        },
+        "bends": {
+          "pairs": 480,
+          "lower": 390,
+          "higher": 4,
+          "meanChange": -22.658
+        },
+        "meanLength": {
+          "pairs": 480,
+          "lower": 166,
+          "higher": 314,
+          "meanChange": -6.302
+        },
+        "crampedPct": {
+          "pairs": 480,
+          "lower": 478,
+          "higher": 0,
+          "meanChange": -44.975
+        }
+      }
+    },
+    "reserved": {
+      "options": {
+        "split": "holdout",
+        "families": [
+          "corona",
+          "braid"
+        ],
+        "sizes": [
+          8,
+          36,
+          72,
+          98,
+          114,
+          135,
+          220
+        ],
+        "seeds": [
+          41,
+          42,
+          43
+        ],
+        "scale": 1,
+        "scrambles": [
+          "scatter",
+          "pile",
+          "perturb"
+        ],
+        "labels": false
+      },
+      "coverage": {
+        "graphs": 42,
+        "topologyLowerBound": 40,
+        "pairs": 126
+      },
+      "current": {
+        "total": 126,
+        "refused": 0,
+        "unsafe": 0,
+        "safe": 126,
+        "violations": {
+          "nodeOverlaps": 0,
+          "obstacleOverlaps": 0,
+          "portErrors": 0,
+          "bodyHits": 0,
+          "ownBodyHits": 0,
+          "inkHits": 0,
+          "labelBoxHits": 0,
+          "labelLineHits": 0,
+          "labelLabelHits": 0
+        },
+        "safeCounts": {
+          "edges": 14382,
+          "crossings": 191,
+          "bends": 16,
+          "bentRoutes": 8
+        },
+        "safeMeans": {
+          "crossings": 1.516,
+          "incidentCrossings": 0,
+          "contacts": 0,
+          "sharedLength": 0,
+          "closeTraces": 0,
+          "bends": 0.127,
+          "bentRoutes": 0.063,
+          "straightPct": 99.974,
+          "horizontalPct": 22.179,
+          "verticalPct": 36.258,
+          "diagonalPct": 41.538,
+          "meanLength": 166.952,
+          "weightedMean": 159.226,
+          "headlineMean": 125.677,
+          "secondaryMean": 173.578,
+          "heavyMean": 120.9,
+          "gapP20": 94.507,
+          "gapMedian": 132.856,
+          "nearestMedian": 91.211,
+          "crampedPct": 30.173,
+          "areaFactor": 6.078,
+          "occupancyPct": 18.592,
+          "aspect": 1.598,
+          "cohesionPct": 74.975,
+          "hubSpan": 222.751,
+          "hubStraightPct": 100,
+          "movedNodes": 85.286
+        }
+      },
+      "failures": [],
+      "baseline": {
+        "total": 126,
+        "refused": 0,
+        "unsafe": 0,
+        "safe": 126,
+        "violations": {
+          "nodeOverlaps": 0,
+          "obstacleOverlaps": 0,
+          "portErrors": 0,
+          "bodyHits": 0,
+          "ownBodyHits": 0,
+          "inkHits": 0,
+          "labelBoxHits": 0,
+          "labelLineHits": 0,
+          "labelLabelHits": 0
+        },
+        "safeCounts": {
+          "edges": 14382,
+          "crossings": 2172,
+          "bends": 4660,
+          "bentRoutes": 1624
+        },
+        "safeMeans": {
+          "crossings": 17.238,
+          "incidentCrossings": 1.706,
+          "contacts": 0.54,
+          "sharedLength": 494.867,
+          "closeTraces": 0.024,
+          "bends": 36.984,
+          "bentRoutes": 12.889,
+          "straightPct": 92.152,
+          "horizontalPct": 15.639,
+          "verticalPct": 45.545,
+          "diagonalPct": 30.968,
+          "meanLength": 149.407,
+          "weightedMean": 142.866,
+          "headlineMean": 111.063,
+          "secondaryMean": 155.425,
+          "heavyMean": 122.945,
+          "gapP20": 45.048,
+          "gapMedian": 69.905,
+          "nearestMedian": 33.832,
+          "crampedPct": 83.502,
+          "areaFactor": 4.82,
+          "occupancyPct": 23.408,
+          "aspect": 1.385,
+          "cohesionPct": 63.048,
+          "hubSpan": 213.13,
+          "hubStraightPct": 94.127,
+          "movedNodes": 96.571
+        }
+      },
+      "delta": {
+        "crossings": {
+          "pairs": 126,
+          "lower": 102,
+          "higher": 0,
+          "meanChange": -15.722
+        },
+        "bends": {
+          "pairs": 126,
+          "lower": 99,
+          "higher": 0,
+          "meanChange": -36.857
+        },
+        "meanLength": {
+          "pairs": 126,
+          "lower": 38,
+          "higher": 88,
+          "meanChange": 17.545
+        },
+        "crampedPct": {
+          "pairs": 126,
+          "lower": 119,
+          "higher": 4,
+          "meanChange": -53.329
+        }
+      }
+    },
+    "reserved-labels": {
+      "options": {
+        "split": "holdout",
+        "families": [
+          "corona",
+          "braid"
+        ],
+        "sizes": [
+          8,
+          36,
+          72,
+          98,
+          114,
+          135,
+          220
+        ],
+        "seeds": [
+          41,
+          42,
+          43
+        ],
+        "scale": 1,
+        "scrambles": [
+          "scatter",
+          "pile",
+          "perturb"
+        ],
+        "labels": true
+      },
+      "coverage": {
+        "graphs": 42,
+        "topologyLowerBound": 40,
+        "pairs": 126
+      },
+      "current": {
+        "total": 126,
+        "refused": 0,
+        "unsafe": 0,
+        "safe": 126,
+        "violations": {
+          "nodeOverlaps": 0,
+          "obstacleOverlaps": 0,
+          "portErrors": 0,
+          "bodyHits": 0,
+          "ownBodyHits": 0,
+          "inkHits": 0,
+          "labelBoxHits": 0,
+          "labelLineHits": 0,
+          "labelLabelHits": 0
+        },
+        "safeCounts": {
+          "edges": 14382,
+          "crossings": 166,
+          "bends": 43,
+          "bentRoutes": 33
+        },
+        "safeMeans": {
+          "crossings": 1.317,
+          "incidentCrossings": 0.024,
+          "contacts": 0,
+          "sharedLength": 0,
+          "closeTraces": 0,
+          "bends": 0.341,
+          "bentRoutes": 0.262,
+          "straightPct": 99.862,
+          "horizontalPct": 21.792,
+          "verticalPct": 36.231,
+          "diagonalPct": 41.839,
+          "meanLength": 182.883,
+          "weightedMean": 175.46,
+          "headlineMean": 148.761,
+          "secondaryMean": 188.863,
+          "heavyMean": 136.259,
+          "gapP20": 109.082,
+          "gapMedian": 144.125,
+          "nearestMedian": 109.174,
+          "crampedPct": 26.151,
+          "areaFactor": 6.807,
+          "occupancyPct": 17.026,
+          "aspect": 1.497,
+          "cohesionPct": 76.245,
+          "hubSpan": 224.569,
+          "hubStraightPct": 100,
+          "movedNodes": 84.802
+        }
+      },
+      "failures": []
+    },
+    "reserved-large": {
+      "options": {
+        "split": "holdout",
+        "families": [
+          "corona",
+          "braid"
+        ],
+        "sizes": [
+          342,
+          570,
+          1140
+        ],
+        "seeds": [
+          44,
+          47
+        ],
+        "scale": 1,
+        "scrambles": [
+          "scatter",
+          "pile"
+        ],
+        "labels": 0.1
+      },
+      "coverage": {
+        "graphs": 12,
+        "topologyLowerBound": 12,
+        "pairs": 24
+      },
+      "current": {
+        "total": 24,
+        "refused": 0,
+        "unsafe": 0,
+        "safe": 24,
+        "violations": {
+          "nodeOverlaps": 0,
+          "obstacleOverlaps": 0,
+          "portErrors": 0,
+          "bodyHits": 0,
+          "ownBodyHits": 0,
+          "inkHits": 0,
+          "labelBoxHits": 0,
+          "labelLineHits": 0,
+          "labelLabelHits": 0
+        },
+        "safeCounts": {
+          "edges": 19276,
+          "crossings": 631,
+          "bends": 64,
+          "bentRoutes": 40
+        },
+        "safeMeans": {
+          "crossings": 26.292,
+          "incidentCrossings": 0.083,
+          "contacts": 0,
+          "sharedLength": 0,
+          "closeTraces": 0,
+          "bends": 2.667,
+          "bentRoutes": 1.667,
+          "straightPct": 99.803,
+          "horizontalPct": 25.016,
+          "verticalPct": 32.056,
+          "diagonalPct": 42.731,
+          "meanLength": 200.367,
+          "weightedMean": 193.831,
+          "headlineMean": 158.439,
+          "secondaryMean": 202.649,
+          "heavyMean": 130.661,
+          "gapP20": 109.902,
+          "gapMedian": 139.529,
+          "nearestMedian": 101.794,
+          "crampedPct": 19.019,
+          "areaFactor": 9.872,
+          "occupancyPct": 10.457,
+          "aspect": 1.597,
+          "cohesionPct": 70.11,
+          "hubSpan": 226.107,
+          "hubStraightPct": 100,
+          "movedNodes": 683
+        }
+      },
+      "failures": []
+    },
+    "stress": {
+      "options": {
+        "split": "stress",
+        "families": [
+          "switchyard",
+          "whorl"
+        ],
+        "sizes": [
+          19,
+          36,
+          81,
+          107,
+          114,
+          127,
+          220
+        ],
+        "seeds": [
+          5,
+          6,
+          7
+        ],
+        "scale": 1,
+        "scrambles": [
+          "pile",
+          "squash",
+          "branches"
+        ],
+        "labels": [
+          false,
+          true
+        ]
+      },
+      "coverage": {
+        "graphs": 42,
+        "topologyLowerBound": 41,
+        "pairs": 252
+      },
+      "current": {
+        "total": 252,
+        "refused": 0,
+        "unsafe": 0,
+        "safe": 252,
+        "violations": {
+          "nodeOverlaps": 0,
+          "obstacleOverlaps": 0,
+          "portErrors": 0,
+          "bodyHits": 0,
+          "ownBodyHits": 0,
+          "inkHits": 0,
+          "labelBoxHits": 0,
+          "labelLineHits": 0,
+          "labelLabelHits": 0
+        },
+        "safeCounts": {
+          "edges": 28386,
+          "crossings": 0,
+          "bends": 16,
+          "bentRoutes": 13
+        },
+        "safeMeans": {
+          "crossings": 0,
+          "incidentCrossings": 0,
+          "contacts": 0,
+          "sharedLength": 0,
+          "closeTraces": 0,
+          "bends": 0.063,
+          "bentRoutes": 0.052,
+          "straightPct": 99.951,
+          "horizontalPct": 23.525,
+          "verticalPct": 15.509,
+          "diagonalPct": 60.916,
+          "meanLength": 151.345,
+          "weightedMean": 175.407,
+          "headlineMean": 542.341,
+          "secondaryMean": 117.848,
+          "heavyMean": 172.207,
+          "gapP20": 80.556,
+          "gapMedian": 98.314,
+          "nearestMedian": 74.179,
+          "crampedPct": 16.9,
+          "areaFactor": 12.356,
+          "occupancyPct": 12.973,
+          "aspect": 1.552,
+          "cohesionPct": 79.121,
+          "hubSpan": 263.87,
+          "hubStraightPct": 99.926,
+          "movedNodes": 99.571
+        }
+      },
+      "failures": []
+    },
+    "many-labels": {
+      "options": {
+        "split": "varied",
+        "families": [
+          "truss",
+          "feedback",
+          "ribbon",
+          "islets"
+        ],
+        "sizes": [
+          8,
+          52,
+          114,
+          158
+        ],
+        "seeds": [
+          50,
+          51,
+          52
+        ],
+        "scale": 1,
+        "scrambles": [
+          "branches",
+          "permute"
+        ],
+        "labels": 0.45
+      },
+      "coverage": {
+        "graphs": 48,
+        "topologyLowerBound": 38,
+        "pairs": 96
+      },
+      "current": {
+        "total": 96,
+        "refused": 0,
+        "unsafe": 0,
+        "safe": 96,
+        "violations": {
+          "nodeOverlaps": 0,
+          "obstacleOverlaps": 0,
+          "portErrors": 0,
+          "bodyHits": 0,
+          "ownBodyHits": 0,
+          "inkHits": 0,
+          "labelBoxHits": 0,
+          "labelLineHits": 0,
+          "labelLabelHits": 0
+        },
+        "safeCounts": {
+          "edges": 10488,
+          "crossings": 18,
+          "bends": 686,
+          "bentRoutes": 381
+        },
+        "safeMeans": {
+          "crossings": 0.188,
+          "incidentCrossings": 0.021,
+          "contacts": 0,
+          "sharedLength": 0,
+          "closeTraces": 0,
+          "bends": 7.146,
+          "bentRoutes": 3.969,
+          "straightPct": 96.549,
+          "horizontalPct": 41.131,
+          "verticalPct": 28.96,
+          "diagonalPct": 26.458,
+          "meanLength": 146.077,
+          "weightedMean": 144.823,
+          "headlineMean": 137.071,
+          "secondaryMean": 146.253,
+          "heavyMean": 134.245,
+          "gapP20": 94.275,
+          "gapMedian": 125.821,
+          "nearestMedian": 96.993,
+          "crampedPct": 10.27,
+          "areaFactor": 6.765,
+          "occupancyPct": 16.028,
+          "aspect": 1.595,
+          "cohesionPct": 83.312,
+          "hubSpan": 206.381,
+          "hubStraightPct": 99.236,
+          "movedNodes": 80.604
+        }
+      },
+      "failures": []
+    },
+    "retention": {
+      "options": {
+        "split": "train",
+        "families": [
+          "canopy",
+          "spine",
+          "plume",
+          "neighborhoods",
+          "archipelago"
+        ],
+        "sizes": [
+          36,
+          72,
+          114,
+          128
+        ],
+        "seeds": [
+          260,
+          261,
+          262,
+          263
+        ],
+        "scale": 1,
+        "scrambles": [
+          "clean"
+        ],
+        "labels": [
+          false,
+          true
+        ]
+      },
+      "coverage": {
+        "graphs": 80,
+        "topologyLowerBound": 80,
+        "pairs": 160
+      },
+      "current": {
+        "total": 160,
+        "refused": 0,
+        "unsafe": 0,
+        "safe": 160,
+        "violations": {
+          "nodeOverlaps": 0,
+          "obstacleOverlaps": 0,
+          "portErrors": 0,
+          "bodyHits": 0,
+          "ownBodyHits": 0,
+          "inkHits": 0,
+          "labelBoxHits": 0,
+          "labelLineHits": 0,
+          "labelLabelHits": 0
+        },
+        "safeCounts": {
+          "edges": 15416,
+          "crossings": 0,
+          "bends": 78,
+          "bentRoutes": 75
+        },
+        "safeMeans": {
+          "crossings": 0,
+          "incidentCrossings": 0.05,
+          "contacts": 0,
+          "sharedLength": 0,
+          "closeTraces": 0,
+          "bends": 0.487,
+          "bentRoutes": 0.469,
+          "straightPct": 99.573,
+          "horizontalPct": 17.609,
+          "verticalPct": 31.778,
+          "diagonalPct": 50.185,
+          "meanLength": 159.302,
+          "weightedMean": 160.154,
+          "headlineMean": 163.104,
+          "secondaryMean": 158.632,
+          "heavyMean": 164.253,
+          "gapP20": 79.384,
+          "gapMedian": 116.605,
+          "nearestMedian": 80.058,
+          "crampedPct": 21.636,
+          "areaFactor": 5.58,
+          "occupancyPct": 18.835,
+          "aspect": 1.501,
+          "cohesionPct": 72.063,
+          "hubSpan": 249.216,
+          "hubStraightPct": 99.786,
+          "movedNodes": 0.8
+        }
+      },
+      "failures": [],
+      "unchangedPositions": 142
+    },
+    "scale-train": {
+      "options": {
+        "split": "train",
+        "families": [
+          "canopy",
+          "spine",
+          "plume",
+          "neighborhoods",
+          "archipelago"
+        ],
+        "sizes": [
+          2,
+          5,
+          36,
+          72,
+          114,
+          228,
+          342,
+          456,
+          570,
+          912,
+          1140,
+          1280,
+          1536
+        ],
+        "seeds": [
+          17
+        ],
+        "scale": 1,
+        "scrambles": [
+          "scatter",
+          "pile"
+        ],
+        "labels": 0.03
+      },
+      "coverage": {
+        "graphs": 65,
+        "topologyLowerBound": 60,
+        "pairs": 130
+      },
+      "current": {
+        "total": 130,
+        "refused": 0,
+        "unsafe": 0,
+        "safe": 130,
+        "violations": {
+          "nodeOverlaps": 0,
+          "obstacleOverlaps": 0,
+          "portErrors": 0,
+          "bodyHits": 0,
+          "ownBodyHits": 0,
+          "inkHits": 0,
+          "labelBoxHits": 0,
+          "labelLineHits": 0,
+          "labelLabelHits": 0
+        },
+        "safeCounts": {
+          "edges": 74360,
+          "crossings": 2310,
+          "bends": 338,
+          "bentRoutes": 183
+        },
+        "safeMeans": {
+          "crossings": 17.769,
+          "incidentCrossings": 0.215,
+          "contacts": 0,
+          "sharedLength": 0,
+          "closeTraces": 0.008,
+          "bends": 2.6,
+          "bentRoutes": 1.408,
+          "straightPct": 99.847,
+          "horizontalPct": 24.786,
+          "verticalPct": 40.474,
+          "diagonalPct": 34.587,
+          "meanLength": 187.779,
+          "weightedMean": 184.348,
+          "headlineMean": 163.948,
+          "secondaryMean": 189.624,
+          "heavyMean": 134.704,
+          "gapP20": 109.622,
+          "gapMedian": 131.883,
+          "nearestMedian": 101.54,
+          "crampedPct": 19.49,
+          "areaFactor": 8.3,
+          "occupancyPct": 17.539,
+          "aspect": 1.489,
+          "cohesionPct": 73.322,
+          "hubSpan": 214.755,
+          "hubStraightPct": 98.352,
+          "movedNodes": 513.846
+        }
+      },
+      "failures": []
+    },
+    "scale-stress": {
+      "options": {
+        "split": "stress",
+        "families": [
+          "switchyard",
+          "whorl"
+        ],
+        "sizes": [
+          2,
+          5,
+          36,
+          72,
+          114,
+          228,
+          342,
+          456,
+          570,
+          912,
+          1140,
+          1280,
+          1536
+        ],
+        "seeds": [
+          17
+        ],
+        "scale": 1,
+        "scrambles": [
+          "scatter",
+          "pile"
+        ],
+        "labels": 0.03
+      },
+      "coverage": {
+        "graphs": 26,
+        "topologyLowerBound": 25,
+        "pairs": 52
+      },
+      "current": {
+        "total": 52,
+        "refused": 0,
+        "unsafe": 0,
+        "safe": 52,
+        "violations": {
+          "nodeOverlaps": 0,
+          "obstacleOverlaps": 0,
+          "portErrors": 0,
+          "bodyHits": 0,
+          "ownBodyHits": 0,
+          "inkHits": 0,
+          "labelBoxHits": 0,
+          "labelLineHits": 0,
+          "labelLabelHits": 0
+        },
+        "safeCounts": {
+          "edges": 30504,
+          "crossings": 0,
+          "bends": 0,
+          "bentRoutes": 0
+        },
+        "safeMeans": {
+          "crossings": 0,
+          "incidentCrossings": 0,
+          "contacts": 0,
+          "sharedLength": 0,
+          "closeTraces": 0,
+          "bends": 0,
+          "bentRoutes": 0,
+          "straightPct": 100,
+          "horizontalPct": 24.95,
+          "verticalPct": 16.876,
+          "diagonalPct": 58.175,
+          "meanLength": 134.409,
+          "weightedMean": 147.963,
+          "headlineMean": 750.525,
+          "secondaryMean": 117.285,
+          "heavyMean": 146.315,
+          "gapP20": 89.098,
+          "gapMedian": 97.708,
+          "nearestMedian": 82.982,
+          "crampedPct": 11.159,
+          "areaFactor": 13.533,
+          "occupancyPct": 15.204,
+          "aspect": 1.614,
+          "cohesionPct": 85.576,
+          "hubSpan": 244.303,
+          "hubStraightPct": 100,
+          "movedNodes": 513.846
+        }
+      },
+      "failures": []
+    },
+    "scale-varied": {
+      "options": {
+        "split": "varied",
+        "families": [
+          "truss",
+          "feedback",
+          "ribbon",
+          "islets"
+        ],
+        "sizes": [
+          2,
+          5,
+          36,
+          72,
+          114,
+          228,
+          342,
+          456,
+          570,
+          912,
+          1140,
+          1280,
+          1536
+        ],
+        "seeds": [
+          17
+        ],
+        "scale": 1,
+        "scrambles": [
+          "scatter",
+          "pile"
+        ],
+        "labels": 0.03
+      },
+      "coverage": {
+        "graphs": 52,
+        "topologyLowerBound": 50,
+        "pairs": 104
+      },
+      "current": {
+        "total": 104,
+        "refused": 0,
+        "unsafe": 0,
+        "safe": 104,
+        "violations": {
+          "nodeOverlaps": 0,
+          "obstacleOverlaps": 0,
+          "portErrors": 0,
+          "bodyHits": 0,
+          "ownBodyHits": 0,
+          "inkHits": 0,
+          "labelBoxHits": 0,
+          "labelLineHits": 0,
+          "labelLabelHits": 0
+        },
+        "safeCounts": {
+          "edges": 72322,
+          "crossings": 386,
+          "bends": 3058,
+          "bentRoutes": 1553
+        },
+        "safeMeans": {
+          "crossings": 3.712,
+          "incidentCrossings": 0.087,
+          "contacts": 0,
+          "sharedLength": 0,
+          "closeTraces": 0,
+          "bends": 29.404,
+          "bentRoutes": 14.933,
+          "straightPct": 96.987,
+          "horizontalPct": 47.125,
+          "verticalPct": 23.967,
+          "diagonalPct": 25.895,
+          "meanLength": 132.887,
+          "weightedMean": 131.741,
+          "headlineMean": 128.022,
+          "secondaryMean": 133.063,
+          "heavyMean": 100.952,
+          "gapP20": 87.983,
+          "gapMedian": 113.234,
+          "nearestMedian": 91.578,
+          "crampedPct": 12.615,
+          "areaFactor": 5.867,
+          "occupancyPct": 20.272,
+          "aspect": 1.607,
+          "cohesionPct": 86.165,
+          "hubSpan": 197.083,
+          "hubStraightPct": 97.329,
+          "movedNodes": 513.779
+        }
+      },
+      "failures": []
+    }
+  },
+  "baselineSha256": "ac4af462d538340f0023a39bf9dc83c5a02eca425a9cd1163461bde9d3401286"
+}

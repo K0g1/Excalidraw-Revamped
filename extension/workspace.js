@@ -283,6 +283,9 @@
     search(q,options={}){const {signal,...rest}=options||{};return rpc("search",[q,{limit:rest.limit,dir:rest.dir,kind:rest.kind}],this.activeId,signal);}
     listEntries(p=""){return rpc("listEntries",[p],this.activeId);}
     entryInfo(p){return rpc("entryInfo",[p],this.activeId);}
+    getExplorer(){return rpc("getExplorer",[],this.activeId);}
+    updateExplorer(request){return rpc("updateExplorer",[request],this.activeId);}
+    fileStats(paths,signal){return rpc("fileStats",[paths],this.activeId,signal);}
     searchEntries(q,options={}){const {signal,limit,dir,kind}=options||{};return rpc("searchEntries",[q,{limit,dir,kind}],this.activeId,signal);}
     searchBoards(q,{dir="",open=[],signal,onProgress}={}){
       return rpc("searchBoards",[q,{dir,open}],this.activeId,signal,onProgress);
@@ -294,15 +297,16 @@
     createFile(p,scene){return rpc("createFile",scene===undefined?[p]:[p,scene],this.activeId);}
     createFolder(p){return rpc("createFolder",[p],this.activeId);}
     rename(p,n){return rpc("rename",[p,n],this.activeId);}
-    renameEntry(p,n){return rpc("renameEntry",[p,n],this.activeId);}
+    renameEntry(p,n,kind){return rpc("renameEntry",kind?[p,n,kind]:[p,n],this.activeId);}
     archiveCanvas(p,s,reason){return rpc("archiveCanvas",[p,s,reason],this.activeId);}
     listCanvasBackups(){return rpc("listCanvasBackups",[],this.activeId);}
     recoverCanvas(token){return rpc("recoverCanvas",[token],this.activeId);}
     getUiSession(){return rpc("getUiSession",[],this.activeId);}
     setUiSession(s){return rpc("setUiSession",[s],this.activeId);}
-    move(p,d){return rpc("move",[p,d],this.activeId);}
+    move(p,d,kind){return rpc("move",kind?[p,d,kind]:[p,d],this.activeId);}
+    moveFolder(p,d,placement=null){return rpc("moveFolder",[p,d,placement],this.activeId);}
     duplicate(p,d){return rpc("duplicate",d===undefined?[p]:[p,d],this.activeId);}
-    remove(p){return rpc("remove",[p],this.activeId);}
+    remove(p,kind){return rpc("remove",kind?[p,kind]:[p],this.activeId);}
     saveCopy(p,s){return rpc("saveCopy",[p,s],this.activeId);}
     keepDraft(p,s,rev){return rpc("keepDraft",[p,s,rev],this.activeId);}
     getDraft(p){return rpc("getDraft",[p],this.activeId);}

@@ -385,11 +385,13 @@ def main():
     # The hosted exact-ZIP entry point already supplies the version, digest,
     # full Chromium and extracted files. Isolate the additional v0.7 journeys
     # in fresh profiles and propagate any failure to the existing job.
-    if args.installed and os.getenv('EXR_VERSION')=='0.7.0' and os.getenv('EXR_DIGEST'):
+    version=os.getenv('EXR_VERSION')
+    if args.installed and version in ('0.7.0','0.8.0') and os.getenv('EXR_DIGEST'):
         if not args.browser or not args.out:
             raise ValueError('Exact ZIP checks require a browser and evidence path')
         cmd=[sys.executable,str(T/'acceptance'/'v07-workflow.py'),'--installed','--browser',args.browser,
-             '--zip',str(T.parent/'dist'/'excalidraw-revamped-v0.7.0.zip'),'--digest',os.environ['EXR_DIGEST'],
+             '--version',version,'--zip',str(T.parent/'dist'/f'excalidraw-revamped-v{version}.zip'),
+             '--digest',os.environ['EXR_DIGEST'],
              '--out',str(args.out.parent)]
         search=[sys.executable,str(T/'board-search-browser.py'),'--installed','--browser',args.browser,
                 '--extension',str(e)]

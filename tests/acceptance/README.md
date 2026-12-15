@@ -28,6 +28,12 @@ Three separate tracks install a single candidate ZIP with the same digest. See [
 
 Run `python map-installed.py --track interaction --zip PATH --version VERSION --evidence DIRECTORY` on its own hosted, headed test desktop. Run `--track upgrade` with `--old-version`, `--old-zip`, and `--old-sha256` in another fresh Linux Chromium profile. One job upgrades from the actual published v0.1.0 ZIP; the other tests the pinned internal C7 candidate as a supplement. The driver reuses the adjacent native picker and fit support, not a fixture authorization bypass. See the [case inventory](map-contract.json). Separately, the pure layout oracles examine only synthetic inputs and returned geometry, not native rendering.
 
+### v0.8.0 interaction checks
+
+The installed interaction track runs six additional workflows in disposable Chromium profiles against the same checked ZIP. It requires at least 13 Organize/palette checks, three keyboard-move checks, nine connected-image checks, 20 lasso checks, 14 adaptive paper checks and 22 file-browser checks. The folder-test data lives in a disposable origin-private file system. See `runtime.installedSynthetic…Workflow` in the evidence for each gate. A single skipped workflow, wrong version or failed assertion is not a pass.
+
+The same scripts can run locally without `--installed` as a faster packaged-editor check with synthetic Chrome transport. This verifies native drawing interactions, not extension installation, service-worker startup, real file permissions or an upgrade from a published ZIP. Keep those two kinds of evidence separate.
+
 ## Same-ID upgrades from v0.4.0, v0.5.0 and v0.6.0
 
 The native **Exact ZIP / camera, keyboard and motion** job also runs [the unpacked upgrade tests](v05-upgrade.py). Its first invocation checks v0.4.0. The hosted v0.5.0 invocation checks both v0.5.0 and v0.6.0 in separate disposable profiles. The latter fetches the public v0.6.0 ZIP over HTTPS and checks its pinned SHA-256 before extraction. A failed or missing baseline fails the job.
@@ -48,4 +54,9 @@ python3 tests/acceptance/v07-workflow.py --installed --browser "$CHROME_BIN" \
 
 This checks the digest before loading a fresh profile. It turns slides, finds text on nonadjacent pages, crops a result, inspects the exported drawing, reloads, and reopens the source region. It also creates a map, inserts a shape, verifies Undo/Redo and saved bindings, then searches for a label on the closed board. Only synthetic files and a local test host are used. Neither mode tests the OS folder picker or a live site.
 
-Omit `--installed` for an offline component run with the packaged worker and simulated Chrome messaging. A component result does not prove installation. In the hosted Exact ZIP job, the installed workspace-resume entry point runs this workflow and the separate folder search suite for v0.7.0. These checks each use a fresh temporary profile.
+Omit `--installed` for an offline component run with the packaged worker and simulated Chrome messaging. A component result does not prove installation. In the hosted Exact ZIP job, the installed workspace-resume entry point runs this workflow and the separate folder search suite for v0.7.0 and v0.8.0. Pass `--version 0.8.0` to test the newer ZIP manually. These checks each use a fresh temporary profile.
+
+
+## v0.8.0 Organize and fill workflow
+
+The [map workflow](v08-map-workflow.py) runs against the packaged editor in a disposable profile. It exercises both color cycles, current and dragged labels, imported long captions, native Undo/Redo, local selection scope, OPFS save and reopening. The exact-ZIP map interaction track calls this script separately with `--installed` for v0.8.0. The [scale probe](v08-organize-scale.py) records timing and images on generated boards. It is an additional local check, not a required hosted track. For commands and limitations, see [the development guide](../../docs/DEVELOPMENT.md#test-the-map-tools).

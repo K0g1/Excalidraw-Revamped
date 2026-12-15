@@ -24,10 +24,13 @@
   });
   const limit = (n, min, max) => Math.max(min, Math.min(n, max));
   const uniq = (v) => [...new Set(v)];
-  const topPaths = (paths) =>
-    uniq(paths).filter(
-      (p) => !paths.some((other) => other !== p && within(p, other)),
-    );
+  const topPaths = (paths) => {
+    const set=new Set(paths);
+    return [...set].filter(p=>{
+      for(let d=parent(p);d;d=parent(d))if(set.has(d))return false;
+      return true;
+    });
+  };
   const icons = {
     source: '<path d="M14 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-6M10 14 21 3m-7 0h7v7M7 9v8h8"/>',
     board:
@@ -37,6 +40,20 @@
     desk: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16 M5 9h2 M5 12h2"/>',
     folder:
       '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+    book: '<path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1Zm0 0v14"/>',
+    notebook: '<rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 7h4m-4 5h4m-4 5h4M11 8h5m-5 4h3"/>',
+    layers: '<path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/>',
+    archive: '<rect x="2" y="4" width="20" height="4" rx="1"/><path d="M4 8v10q0 2 2 2h12q2 0 2-2V8m-10 4h4"/>',
+    flask: '<path d="M9 3h6m-5 0v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M7 15h10"/>',
+    code: '<path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/>',
+    briefcase: '<rect x="2" y="7" width="20" height="13" rx="2"/><path d="M8 7V5q0-2 2-2h4q2 0 2 2v2M2 12q10 4 20 0m-10 1v3"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3q-8 9 0 18 8-9 0-18Z"/>',
+    music: '<circle cx="6" cy="17" r="3"/><circle cx="17" cy="15" r="3"/><path d="M9 17V6l11-3v12"/>',
+    heart: '<path d="M12 21 4 13Q0 9 4 5q4-3 8 1 4-4 8-1 4 4 0 8Z"/>',
+    image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m4 19 5-5 3 2 5-6 4 4"/>',
+    calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M8 14h1m6 0h1m-8 3h1"/>',
+    spark: '<path d="M11 4Q10 12 3 13q7 1 8 9 1-8 8-9-7-1-8-9Zm8-2v6m-3-3h6"/>',
+    palette: '<path d="M12 3a9 9 0 1 0 0 18c3 0 1-3 1-4q0-2 2-2h3c6 0 4-12-6-12Z"/><circle cx="7" cy="11" r=".7"/><circle cx="11" cy="7.5" r=".7"/><circle cx="16" cy="9" r=".7"/>',
     star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/>',
     template:
@@ -53,6 +70,7 @@
       '<path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10"/><circle cx="12" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>',
     sort: '<path d="M3 6h13M3 11h9M3 16h5m9-7v11m-3-3 3 3 3-3"/>',
     pin: '<path d="M8 4h8l-1 7 3 3H6l3-3Z M12 14v6"/>',
+    pencil: '<path d="m4 16 12-12q1.5-1.5 3 0l1 1q1.5 1.5 0 3L8 20l-5 1Zm10-10 4 4"/>',
     download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>',
     keys: '<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1m3 0h.1m3 0h.1m3 0h.1m3 0h.1M7 12h.1m3 0h.1m3 0h.1m3 0h.1M8 15h8"/>',
     check: '<path d="m4 12 5 5L20 6"/>',
@@ -104,7 +122,7 @@
   // Directory names and inactive tabs should not be readable through the site's DOM.
   const sh = host.attachShadow({ mode: "closed" });
   const style = node("style");
-  style.textContent = window.RevTheme || "";
+  style.textContent = (window.RevTheme || "") + (window.RevPaperSettings?.css || "");
   sh.append(style);
   const launch = btn("Workspace", openShell, { icon: "desk", cls: "launch" });
   sh.append(launch);
@@ -133,6 +151,20 @@
     (/\.excalidraw$/i.test(e?.name || e?.path || "") ? "board" :
      /\.pdf$/i.test(e?.name || e?.path || "") ? "pdf" : "other");
   const canManage = e => !!e && ["folder","board"].includes(fileType(e));
+  const glyphs = new Map([
+    ["folder","Folder"], ["book","Book"], ["notebook","Notebook"], ["layers","Layers"],
+    ["archive","Archive"], ["flask","Lab"], ["code","Code"], ["briefcase","Work"],
+    ["globe","Globe"], ["music","Music"], ["heart","Heart"], ["star","Star"],
+    ["image","Image"], ["calendar","Calendar"], ["spark","Spark"], ["check","Check"],
+  ]);
+  const folderSorts = [["az","Name, A to Z"], ["za","Name, Z to A"], ["manual","Custom order"],
+    ["color","Color"], ["icon","Icon"]];
+  const fileSorts = [["az","Name, A to Z"], ["za","Name, Z to A"], ["type","File type"],
+    ["recent","Recently opened"], ["newest","Modified, newest first"], ["oldest","Modified, oldest first"],
+    ["largest","Size, largest first"], ["smallest","Size, smallest first"]];
+  const defaultFolder = Object.freeze({ icon:"folder", color:"", highlight:"", pinned:false });
+  const folderStyle = p => explorer.styles.get(p) || defaultFolder;
+  let explorer = explorerSettings(null), explorerRequest = 0;
   const panel = {
     open: false,
     side: true,
@@ -249,6 +281,7 @@
   }
   let sidebarTitle,
     filter,
+    sortButton,
     tree,
     barTabs,
     statusA,
@@ -395,6 +428,9 @@
     }
   }
   // This is a profile preference, not part of a workspace or Excalidraw file.
+  const paper = window.RevPaperSettings?.connect(chrome.storage, sh,
+    () => !panel.open || !clean() ? [] : panel.split ? ["primary","secondary"] : ["primary"],
+    (id, value) => E.command(id, {type:"canvasPaper", value}));
   const A = window.RevAppearance;
   function syncPaletteFields(v) {
     const select = sh.querySelector("#exr-interface-palette");
@@ -435,6 +471,7 @@
     if (clean()) document.documentElement.dataset.exrInterface = next;
     if (host.dataset.theme !== next) {
       host.dataset.theme = next;
+      dropBox?.theme?.(dark);
       if (panel.split) void E.secondaryConfig(secondaryCfg()).catch(() => {});
     }
   }
@@ -573,6 +610,7 @@
         name,
         () => {
           closeMenu();
+          if(anchor===tree)tree.focus({preventScroll:true});
           return fn();
         },
         { icon: opts.icon, cls: opts.danger ? "danger" : "" },
@@ -704,7 +742,7 @@
           ...card.querySelectorAll(
             'button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex="0"]',
           ),
-        ].filter((el) => el.offsetWidth || el.offsetHeight);
+        ].filter((el) => el.tabIndex>=0&&(el.offsetWidth || el.offsetHeight));
       }
       cover.addEventListener("keydown", (e) => {
         if (!e.isTrusted) return;
@@ -928,9 +966,11 @@
       ["favorites", "Favorites", "star"],
       ["recent", "Recent", "clock"],
       ["templates", "Templates", "template"],
+      ["pinned", "Pinned folders", "pin"],
     ]) {
       const b = iconBtn(title, ic, () => view(key));
       b.dataset.view = key;
+      if(key==="pinned")b.hidden=true;
       nav.append(b);
     }
     side.append(nav);
@@ -959,24 +999,9 @@
         tree.focus();
       }
     });
-    sr.append(
-      filter,
-      iconBtn("Search inside boards", "search", () => searchBoardText()),
-      iconBtn("Sort files", "sort", (e, b) =>
-        menu(b, [
-          [
-            "Name, A to Z",
-            () => setSort("az"),
-            { checked: panel.sort === "az" },
-          ],
-          [
-            "Name, Z to A",
-            () => setSort("za"),
-            { checked: panel.sort === "za" },
-          ],
-        ]),
-      ),
-    );
+    sortButton=iconBtn("Sort files","sort",sortOptions);
+    sortButton.setAttribute("aria-haspopup","dialog");
+    sr.append(filter,iconBtn("Search inside boards", "search", () => searchBoardText()),sortButton);
     setSearchReturn(null);
     side.append(sr,searchReturn);
     tree = node("div", "tree");
@@ -1007,7 +1032,7 @@
         x.entry.kind === "directory" &&
         ev.target.closest(".arrow")
       )
-        void perform(() => expand(x.entry.path));
+        void perform(() => activate(x.entry));
     });
     tree.addEventListener("dblclick", (ev) => {
       if (!ev.isTrusted) return;
@@ -1020,12 +1045,15 @@
       const r = ev.target.closest(".item");
       if (r) {
         const x = rowObj.get(r);
+        tree.focus({preventScroll:true});
         if (!panel.selected.has(x.entry.path)) selectRow(x.index, false, false);
         fileMenu(tree, { x: ev.clientX, y: ev.clientY }, x.entry.path);
       } else newMenu(tree, { x: ev.clientX, y: ev.clientY });
     });
     tree.addEventListener("dragstart", (ev) => {
       if (!ev.isTrusted) return;
+      clearExplorerDrag();
+      if(opBusy||!clean()||permission!=="granted"||modal||popup){ev.preventDefault();return;}
       const r = ev.target.closest(".item"), x = r && rowObj.get(r);
       if(x&&fileType(x.entry)==="pdf"){
         ev.dataTransfer.setData("application/x-exr-reference","ref");ev.dataTransfer.effectAllowed="copy";
@@ -1034,29 +1062,28 @@
       if (!x || !canManage(x.entry)) { ev.preventDefault(); return; }
       if (!panel.selected.has(x.entry.path)) selectRow(x.index, false, false);
       if (!manageable([...panel.selected])) { ev.preventDefault(); return; }
-      drag = topPaths([...panel.selected]);
-      if(drag.length===1&&fileType(x.entry)==="board")armSplitDrag(x.entry.path,"application/x-exr-workspace");
+      const paths=topPaths([...panel.selected]),selected=new Set(paths);
+      const source=panel.rows.filter(e=>selected.has(e.path));
+      drag={paths,folders:source.length===paths.length&&source.every(e=>e.kind==="directory"),
+        root:ws.activeId,epoch,rows:panel.rows,view:panel.view,filter:panel.filter};
+      if(paths.length===1&&paths[0]===x.entry.path&&fileType(x.entry)==="board")armSplitDrag(x.entry.path,"application/x-exr-workspace");
       ev.dataTransfer.setData("application/x-exr-workspace", "items");
       ev.dataTransfer.effectAllowed = "move";
     });
     // Host explorer drag events only move existing workspace rows. Desktop
     // files are accepted by the extension-owned drop zone below, never here.
-    const internalMove = ev => ev.isTrusted && !!drag &&
-      Array.from(ev.dataTransfer?.types || []).includes("application/x-exr-workspace");
-    tree.addEventListener("dragover", ev => {
-      if (!internalMove(ev)) return;
-      ev.preventDefault(); ev.stopPropagation();
-      ev.dataTransfer.dropEffect=opBusy || permission!=="granted" ? "none" : "move";
-    });
-    tree.addEventListener("drop", ev => {
-      if (!internalMove(ev)) return;
-      ev.preventDefault(); ev.stopImmediatePropagation();
-      const r=ev.target.closest(".item"),e=r && rowObj.get(r)?.entry;
-      const to=e ? e.kind==="directory" ? e.path : parent(e.path) : "";
-      const paths=drag;drag=null;
-      void perform(()=>exclusive(()=>relocate(paths,to)));
-    });
-    tree.addEventListener("dragend", () => { drag=null; });
+    connectExplorerDrop(tree,false);
+    connectExplorerDrop(shd,true);
+    window.addEventListener("dragend",clearExplorerDrag,true);
+    window.addEventListener("drop",()=>{
+      const current=drag;
+      setTimeout(()=>{if(drag===current)clearExplorerDrag();},0);
+    },true);
+    window.addEventListener("blur",clearExplorerDrag);
+    window.addEventListener("pagehide",clearExplorerDrag);
+    // Removing a virtualized source during a long drag can suppress dragend.
+    // A new physical gesture can never inherit such a stale capability.
+    window.addEventListener("pointerdown",clearExplorerDrag,true);
     dropDock=node("div","private-drop");
     dropDock.hidden=true;side.append(dropDock);
     const ft = node("div", "foot");
@@ -1180,31 +1207,177 @@
     tree.focus({ preventScroll: true });
     record();
   }
-  function setSort(x) {
-    panel.sort = x;
-    void perform(() => rebuild(true));
-    record();
+  function explorerSettings(data,legacy="az") {
+    const orders=new Map();
+    for(const [dir,names] of data?.orders||[])
+      orders.set(dir,new Map(names.map((name,i)=>[name,i])));
+    return {
+      revision:data?.revision||null,styles:new Map(data?.styles||[]),orders,
+      fileSort:data?.fileSort||legacy,folderSort:data?.folderSort||legacy,baseSort:data?.baseSort||legacy,
+      groups:data?.groups||"folders",
+    };
+  }
+  async function loadExplorer(reset=false) {
+    if(reset)explorer=explorerSettings(null,panel.sort);
+    if(!ws.getExplorer)return;
+    const token=++explorerRequest,root=ws.activeId,source=epoch;
+    try{
+      const data=await ws.getExplorer();
+      if(token===explorerRequest&&ws.activeId===root&&source===epoch&&clean())
+        explorer=explorerSettings(data,panel.sort);
+    }catch(e){
+      if(token===explorerRequest&&source===epoch)
+        showMessage("Folder preferences could not be loaded. "+errorMessage(e));
+    }
+  }
+  async function saveExplorer(request) {
+    ensureWorkspace();
+    if(!ws.updateExplorer)throw Error("Reload the extension to change folder preferences.");
+    const root=ws.activeId,source=epoch;
+    const data=await ws.updateExplorer(request);
+    if(root!==ws.activeId||source!==epoch||!clean())throw Object.assign(Error(),{code:"CANCELLED"});
+    ++explorerRequest;
+    explorer=explorerSettings(data,panel.sort);
+  }
+  async function updateExplorerView(request,focusPath) {
+    await saveExplorer(request);
+    if(panel.view==="pinned"&&request.op==="pin"&&!request.pinned&&![...explorer.styles.values()].some(v=>v.pinned))
+      return reveal(focusPath);
+    await rebuild();
+    const i=panel.rows.findIndex(e=>e.path===focusPath);
+    if(i>=0){panel.anchor=i;setCursor(i);}
+  }
+  async function sortOptions() {
+    return exclusive(async()=>{
+      ensureWorkspace();
+      const top=sortButton.getBoundingClientRect().bottom+5;
+      const next=await dialog("Sort files and folders",(card,end)=>{
+        card.classList.add("sort-options");
+        card.parentElement.classList.add("sort-surface");
+        card.parentElement.style.setProperty("--sort-top",top+"px");
+        function field(title,values,current) {
+          const label=node("label","sort-option",title),select=node("select");
+          for(const [value,text] of values){
+            const option=node("option","",text);
+            option.value=value;select.append(option);
+          }
+          select.value=current;label.append(select);card.append(label);return select;
+        }
+        const folders=field("Folders",folderSorts,explorer.folderSort);
+        folders.setAttribute("autofocus","");
+        const files=field("Files",fileSorts,explorer.fileSort);
+        const groups=field("Group",[["folders","Folders first"],["files","Files first"]],explorer.groups);
+        const branch=parent(panel.rows[panel.cursor]?.path||"");
+        const clear=node("input");
+        if(!panel.filter&&explorer.orders.has(branch)){
+          const label=node("label","row sort-clear");
+          label.title="Clear custom order in "+(branch?"/"+branch:ws.activeName+" (root)");
+          clear.type="checkbox";
+          label.append(clear,node("span","clip",label.title));card.append(label);
+        }
+        const buttons=node("div","buttons");
+        buttons.append(btn("Reset",()=>{folders.value=files.value="az";groups.value="folders";clear.checked=false;}),
+          node("span","grow"),btn("Cancel",()=>end(null)),
+          btn("Apply",()=>end({op:"sort",folderSort:folders.value,fileSort:files.value,groups:groups.value,
+            clearOrder:clear.checked?branch:null,revision:explorer.revision}),{cls:"primary"}));
+        card.append(buttons);
+      });
+      if(next)await updateExplorerView(next,panel.rows[panel.cursor]?.path);
+    });
   }
   const visibleFile = (e) =>
     e?.kind === "directory" ||
     (e?.kind === "file" && /\.excalidraw$/i.test(e.name));
   async function listing(dir) {
     if (!panel.cache.has(dir)) {
-      const source = epoch;
+      const source = epoch, request=lookupSeq;
       const res = await (ws.listEntries ? ws.listEntries(dir) : ws.list(dir));
-      if (source !== epoch) return [];
+      if (source !== epoch || request!==lookupSeq) return [];
       panel.cache.set(dir, res.filter(e => e?.kind === "file" || e?.kind === "directory"));
     }
     return panel.cache.get(dir);
   }
-  function sorted(entries) {
-    return entries
-      .slice()
-      .sort(
-        (a, b) =>
-          (a.kind === b.kind ? 0 : a.kind === "directory" ? -1 : 1) ||
-          (panel.sort === "za" ? -1 : 1) * sorter.compare(a.name, b.name),
-      );
+  const needsFileStats=()=>["newest","oldest","largest","smallest"].includes(explorer.fileSort);
+  const fileFacts=new WeakMap();
+  // A save invalidates one cached fact, never an entire workspace. Rank
+  // changes are cosmetic and must never block or fail an open/autosave.
+  async function refreshFileRank(path,saved=false){
+    if(saved){
+      const entry=panel.cache.get(parent(path))?.find(e=>e.path===path);
+      if(entry)fileFacts.delete(entry);
+    }
+    if(!panel.open||panel.view!=="files"||panel.filter||drag||
+      (saved?!needsFileStats():explorer.fileSort!=="recent")||!panel.rows.some(e=>e.path===path))return;
+    const source=epoch;
+    await rebuild();
+    if(source===epoch&&panel.rows[panel.cursor]?.path===path&&panel.selected.has(path))setCursor(panel.cursor);
+  }
+  // Follow the swatch strip, with custom shades between neighboring hues,
+  // neutrals at the end and untouched folders last.
+  function folderHue(color) {
+    if(!color)return 362;
+    const rgb=parseInt(color.slice(1),16),r=rgb>>16,g=(rgb>>8)&255,b=rgb&255;
+    const max=Math.max(r,g,b),span=max-Math.min(r,g,b);
+    if(!span)return 361;
+    const sector=max===r?(g-b)/span:max===g?(b-r)/span+2:(r-g)/span+4;
+    return (sector*60+375)%360;
+  }
+  async function sorted(entries,signal,branch) {
+    if(needsFileStats()&&ws.fileStats){
+      const missing=entries.filter(e=>e.kind==="file"&&!fileFacts.has(e));
+      for(let i=0;i<missing.length;i+=384){
+        if(signal.aborted)return [];
+        const batch=missing.slice(i,i+384);
+        let facts;
+        try{facts=await ws.fileStats(batch.map(e=>e.path),signal);}
+        catch(e){
+          if(signal.aborted||e.name==="AbortError"||e.code==="CANCELLED")return [];
+          // Optional stats must not prevent opening the workspace. Unknown
+          // sizes/dates sort last; a refresh retries the failed batch.
+          facts=[];
+          showMessage("Some file details are unavailable. Refresh files to try again.");
+        }
+        if(signal.aborted)return [];
+        const map=new Map(facts.map(f=>[f.path,f]));
+        for(const entry of batch)fileFacts.set(entry,map.get(entry.path)||{});
+      }
+    }
+    const {fileSort,groups}=explorer;
+    const manual=explorer.folderSort==="manual";
+    const order=manual?explorer.orders.get(branch):null;
+    // Dragging in one directory must not flip untouched siblings elsewhere
+    // from Z-A (or their color or icon groups) back to alphabetical order.
+    const folderSort=manual?explorer.baseSort:explorer.folderSort;
+    const recent=fileSort==="recent"?new Map(panel.recent.map((p,i)=>[p,i])):null;
+    const compareName=(a,b)=>sorter.compare(a.name,b.name)||(a.path<b.path?-1:a.path>b.path?1:0);
+    const rank=(map,id)=>map?.get(id)??Number.MAX_SAFE_INTEGER;
+    const extension=e=>e.name.match(/\.[^.]+$/)?.[0]||"";
+    function compareFile(a,b) {
+      if(fileSort==="type")return sorter.compare(extension(a),extension(b));
+      if(fileSort==="recent")return rank(recent,a.path)-rank(recent,b.path);
+      if(!needsFileStats())return 0;
+      const key=fileSort==="largest"||fileSort==="smallest"?"size":"modified";
+      const x=fileFacts.get(a)?.[key],y=fileFacts.get(b)?.[key];
+      if(x==null||y==null)return Number(x==null)-Number(y==null);
+      return fileSort==="largest"||fileSort==="newest"?y-x:x-y;
+    }
+    const group=e=>e.kind==="directory"?folderStyle(e.path).pinned?0:groups==="folders"?1:2:groups==="files"?1:2;
+    return entries.slice().sort((a,b)=>{
+      const difference=group(a)-group(b);
+      if(difference)return difference;
+      if(a.kind==="file")return compareFile(a,b)||(fileSort==="za"?-1:1)*compareName(a,b);
+      if(order){
+        const offset=rank(order,a.name)-rank(order,b.name);
+        if(offset)return offset;
+      }
+      if(folderSort==="color"||folderSort==="icon"){
+        const x=folderStyle(a.path),y=folderStyle(b.path);
+        const delta=folderSort==="color"?folderHue(x.color||x.highlight)-folderHue(y.color||y.highlight):
+          sorter.compare(glyphs.get(x.icon),glyphs.get(y.icon));
+        if(delta)return delta;
+      }
+      return (folderSort==="za"?-1:1)*compareName(a,b);
+    });
   }
   async function rebuild(reset = false) {
     const seq = ++lookupSeq,
@@ -1212,6 +1385,7 @@
     const rows = [];
     if (dirSearch) dirSearch.abort();
     dirSearch = new AbortController();
+    const signal=dirSearch.signal;
     if (ws?.activeId && permission === "granted") {
       if (panel.filter && panel.view === "files") {
         let found;
@@ -1224,10 +1398,11 @@
           if (e.name === "AbortError" || e.code === "CANCELLED") return;
           throw e;
         }
-        for (const e of sorted(found.filter(e => e?.kind === "file" || e?.kind === "directory")))
+        for (const e of await sorted(found.filter(e => e?.kind === "file" || e?.kind === "directory"),signal))
           rows.push({ ...e, depth: 0, hint: parent(e.path) });
       } else if (panel.view !== "files") {
         const entries =
+          panel.view === "pinned" ? [...explorer.styles].filter(([,v])=>v.pinned).map(([p])=>p) :
           panel.view === "recent"
             ? panel.recent
             : panel.view === "templates"
@@ -1244,16 +1419,18 @@
           let entry;
           for(const group of panel.cache.values()) { entry=group.find(e=>e.path===p); if(entry)break; }
           if(!entry && ws.entryInfo) {
-            try { entry=await ws.entryInfo(p); } catch(e){ if(e.code==="NOT_FOUND")continue; throw e; }
+            try { entry=await ws.entryInfo(p); } catch(e){ if(e.code==="NOT_FOUND"||e.code==="WRONG_KIND")continue; throw e; }
             if(seq!==lookupSeq || source!==epoch)return;
           }
+          if(panel.view==="pinned"&&entry?.kind!=="directory")continue;
           rows.push({...(entry || {path:p,name:base(p),kind:/\.(excalidraw|pdf)$/i.test(p)?"file":"directory"}),depth:0,hint:parent(p)});
         }
       } else {
         async function branch(dir, depth) {
           const entries = await listing(dir);
           if (seq !== lookupSeq || source !== epoch) return;
-          for (const e of sorted(entries)) {
+          for (const e of await sorted(entries,signal,dir)) {
+            if(signal.aborted)return;
             rows.push({ ...e, depth });
             if (e.kind === "directory" && panel.folds.has(e.path))
               await branch(e.path, depth + 1);
@@ -1263,12 +1440,17 @@
       }
     }
     if (seq !== lookupSeq || source !== epoch) return;
+    const cursor=panel.rows[panel.cursor]?.path,anchor=panel.rows[panel.anchor]?.path;
     panel.rows = rows;
     if (reset) {
       panel.cursor = rows.length ? 0 : -1;
       panel.anchor = panel.cursor;
       tree.scrollTop = 0;
-    } else panel.cursor = Math.min(rows.length - 1, Math.max(0, panel.cursor));
+    } else {
+      const current=rows.findIndex(r=>r.path===cursor);
+      panel.cursor=current>=0?current:Math.min(rows.length-1,Math.max(0,panel.cursor));
+      panel.anchor=rows.findIndex(r=>r.path===anchor);
+    }
     const names = new Set(rows.map((r) => r.path));
     for (const p of panel.selected) if (!names.has(p)) panel.selected.delete(p);
     tree.setAttribute(
@@ -1283,8 +1465,35 @@
   function renderNav() {
     if (!sidebarTitle) return;
     sidebarTitle.textContent = ws?.activeName || "Choose folder";
-    for (const b of nav.children)
+    sortButton.disabled=panel.view!=="files"||permission!=="granted";
+    sortButton.title=panel.view==="files"?"Sort files and folders":"Switch to Files to sort";
+    for (const b of nav.children){
       b.setAttribute("aria-pressed", String(b.dataset.view === panel.view));
+      if(b.dataset.view==="pinned")b.hidden=panel.view!=="pinned"&&![...explorer.styles.values()].some(v=>v.pinned);
+    }
+  }
+  // Restrict all custom ink to the fixed glyph set and six-digit sRGB. A
+  // very light/dark swatch still needs to read on the opposite theme.
+  const folderTones=new Map();
+  function paintFolder(el,style) {
+    function ink(name,hex){
+      const custom=typeof hex==="string"&&/^#[\da-f]{6}$/i.test(hex);
+      el.classList.toggle("has-"+name,custom);
+      if(!custom)return;
+      let tones=folderTones.get(hex);
+      if(!tones){
+        tones=["light","dark"].map(mode=>{
+          const dark=mode==="dark",base=dark?"#1f1e23":"#fbfafc";
+          return A?.tones&&A.contrast(hex,base)<4?A.tones(hex,dark).strong:hex;
+        });
+        if(folderTones.size>255)folderTones.clear();
+        folderTones.set(hex,tones);
+      }
+      el.style.setProperty("--"+name+"-light",tones[0]);
+      el.style.setProperty("--"+name+"-dark",tones[1]);
+    }
+    ink("folder-color",style.color);
+    ink("folder-highlight",style.highlight);
   }
   let renderedTree = null;
   function treeRow(i) {
@@ -1306,14 +1515,34 @@
     );
     r.setAttribute("aria-current",String(panes[panel.active]?.path===e.path));
     r.draggable = canManage(e)||fileType(e)==="pdf";
-    r.style.paddingLeft = 5 + Math.min(15, e.depth) * 13 + "px";
-    if (dir) r.setAttribute("aria-expanded", String(panel.folds.has(e.path)));
+    const indent=5+Math.min(15,e.depth)*13;
+    r.style.paddingLeft="min("+indent+"px,max(5px,100% - 133px))";
+    const expanded=panel.view==="files"&&!panel.filter&&panel.folds.has(e.path);
+    if (dir) r.setAttribute("aria-expanded", String(expanded));
     const arrow = node("span", "arrow");
-    if (dir) arrow.append(ico(panel.folds.has(e.path) ? "down" : "right"));
+    if (dir) arrow.append(ico(expanded ? "down" : "right"));
     const name = node("span", "clip name", dir ? e.name : label(e.path));
     name.title = e.path;
-    r.append(arrow, ico(dir ? "folder" : fileType(e) === "board" ? "board" : "file"), name);
+    const look=dir?folderStyle(e.path):null;
+    r.append(arrow, ico(dir ? look.icon : fileType(e) === "board" ? "board" : "file"), name);
+    if(dir){
+      paintFolder(r,look);
+      if(panel.view==="files"&&!panel.filter){
+        r.setAttribute("aria-keyshortcuts","Alt+ArrowUp Alt+ArrowDown");
+        r.title="Drag between folders to reorder, or use Alt + ↑ / ↓.";
+      }
+      r.setAttribute("aria-description",[
+        look.pinned?"Pinned folder":"Folder",
+        look.icon!=="folder"?glyphs.get(look.icon)+" icon":"",
+        look.color,look.highlight?"Highlight "+look.highlight:"",
+      ].filter(Boolean).join(". "));
+    }
     if (e.hint) r.append(node("small", "clip muted", e.hint));
+    if(look?.pinned){
+      const mark=node("span","folder-pin");
+      mark.title="Pinned folder";
+      mark.append(ico("pin"));r.append(mark);
+    }
     if (panel.favs.includes(e.path)) {
       const s = node("span", "star");
       s.append(ico("star"));
@@ -1334,7 +1563,7 @@
       if (geometryOnly && renderedTree?.rows === rows) return;
       const text = permission !== "granted" && ws?.activeId ? "Reconnect your folder to open files." :
         panel.filter ? "No matching files." : panel.view === "files" ?
-        "Drop files here, or create a whiteboard." : "No " + panel.view + " yet.";
+        "Drop files here, or create a whiteboard." : panel.view==="pinned"?"No pinned folders.":"No " + panel.view + " yet.";
       renderedTree = {rows, start:0, end:0};
       tree.replaceChildren(node("div", "empty", text));
       tree.removeAttribute("aria-activedescendant");
@@ -1459,6 +1688,131 @@
     await rebuild();
     record();
   }
+  // Drop intent is calculated independently on dragover and drop. Only a
+  // trusted drag started in this exact shell can move a workspace item. The
+  // OS drag payload carries a constant, never a folder name or path.
+  let dragMark=null,dragHint=null;
+  function resetDropFeedback() {
+    if(dragMark){
+      delete dragMark.dataset.drop;dragMark.style.removeProperty("--line-start");
+      dragMark=null;
+    }
+    dragHint?.remove();dragHint=null;
+  }
+  function clearExplorerDrag() {
+    drag=null;resetDropFeedback();
+  }
+  function dropIntent(ev,root) {
+    if(!drag||!clean()||!panel.open||!panel.side||modal||popup||opBusy||
+      permission!=="granted"||drag.root!==ws.activeId||drag.epoch!==epoch||
+      drag.rows!==panel.rows||drag.view!==panel.view||drag.filter!==panel.filter)return null;
+    const {paths,folders}=drag;
+    const row=root?null:ev.target.closest(".item"),target=row&&rowObj.get(row),entry=target?.entry;
+    const blocked=text=>({blocked:true,text});
+    if(row&&!entry)return null;
+    if(!root&&!entry){
+      // Blank space below the final item goes to root. The narrow padding
+      // beside every row (or a spacer while scrolling) is not a destination.
+      const treeTop=tree.getBoundingClientRect().top;
+      if(ev.clientY-treeTop+tree.scrollTop<panel.rows.length*30)return null;
+    }
+    const inFiles=panel.view==="files"&&!panel.filter;
+    if(entry?.kind==="directory"&&folders&&inFiles){
+      const {top,height}=row.getBoundingClientRect(),fraction=(ev.clientY-top)/height;
+      if(fraction<.27||fraction>.73){
+        const edge=fraction<.27?"before":"after",to=parent(entry.path);
+        if(paths.includes(entry.path))return blocked("Already here");
+        if(paths.some(p=>within(to,p)))return blocked("A folder can’t go inside itself");
+        const same=paths.every(p=>parent(p)===to);
+        if(!same&&paths.length!==1)return blocked("Move one folder at a time between parents");
+        if(paths.some(p=>folderStyle(p).pinned!==folderStyle(entry.path).pinned))
+          return blocked("Pinned folders stay together at the top");
+        let marker=row;
+        if(edge==="after"&&panel.rows[target.index+1]?.depth>entry.depth){
+          let i=target.index;
+          while(renderedTree?.nodes.has(i+1)&&panel.rows[i+1].depth>entry.depth)i++;
+          const tail=renderedTree.nodes.get(i);
+          if(tail&&tail.getBoundingClientRect().bottom<=tree.getBoundingClientRect().bottom)marker=tail;
+        }
+        const action=same?"Reorder":"Move to /"+to+",";
+        return {to,anchor:entry.path,edge,marker,same,indent:parseFloat(getComputedStyle(row).paddingLeft),
+          text:action+" "+edge+" “"+entry.name+"”"};
+      }
+    }
+    const to=!entry?"":entry.kind==="directory"?entry.path:parent(entry.path);
+    if(paths.some(p=>within(to,p)))return blocked("A folder can’t go inside itself");
+    if(paths.every(p=>parent(p)===to))return blocked("Already in this folder");
+    return {to,marker:row||side.querySelector(".side-head"),edge:"into",
+      text:"Move into "+(to?"/"+to:ws.activeName+" (root)")};
+  }
+  function showDropFeedback(intent,ev) {
+    if(!intent){resetDropFeedback();return;}
+    if(dragMark!==intent.marker||dragHint?.textContent!==intent.text)resetDropFeedback();
+    if(intent.marker){
+      dragMark=intent.marker;
+      dragMark.dataset.drop=intent.edge;
+      if(Number.isFinite(intent.indent))dragMark.style.setProperty("--line-start",intent.indent+6+"px");
+    }
+    if(!dragHint){
+      dragHint=node("div","explorer-drop-hint"+(intent.blocked?" blocked":""),intent.text);
+      dragHint.setAttribute("role","status");sh.append(dragHint);
+    }
+    const left=side.getBoundingClientRect().right+8,wide=left+dragHint.offsetWidth<innerWidth;
+    dragHint.style.left=(wide?left:Math.max(4,innerWidth-dragHint.offsetWidth-6))+"px";
+    dragHint.style.top=limit(ev.clientY+(wide?-14:ev.clientY>innerHeight/2?-dragHint.offsetHeight-28:28),
+      4,innerHeight-dragHint.offsetHeight-6)+"px";
+  }
+  function connectExplorerDrop(element,root) {
+    const internal=ev=>ev.isTrusted&&drag&&Array.from(ev.dataTransfer?.types||[]).includes("application/x-exr-workspace");
+    element.addEventListener("dragover",ev=>{
+      if(!internal(ev))return;
+      ev.preventDefault();ev.stopPropagation();
+      const intent=dropIntent(ev,root);
+      ev.dataTransfer.dropEffect=intent&&!intent.blocked?"move":"none";
+      showDropFeedback(intent,ev);
+    });
+    element.addEventListener("dragleave",ev=>{
+      if(drag&&!element.contains(ev.relatedTarget))resetDropFeedback();
+    });
+    element.addEventListener("drop",ev=>{
+      if(!internal(ev))return;
+      ev.preventDefault();ev.stopImmediatePropagation();
+      const {paths}=drag,intent=dropIntent(ev,root);
+      clearExplorerDrag();
+      if(!intent||intent.blocked)return;
+      tree.focus({preventScroll:true});
+      void perform(()=>exclusive(async()=>{
+        if(intent.same)return reorderFolders(paths,intent.anchor,intent.edge);
+        const placement=intent.anchor?folderOrder(paths,intent.anchor,intent.edge):null;
+        await confirmMove(paths,intent.to,placement);
+      }));
+    });
+  }
+  function folderOrder(paths,anchor,edge) {
+    const dir=parent(anchor),moving=new Set(paths);
+    const siblings=panel.rows.filter(e=>e.kind==="directory"&&parent(e.path)===dir);
+    const names=siblings.filter(e=>!moving.has(e.path)).map(e=>e.name);
+    const insert=names.indexOf(base(anchor));
+    if(insert<0)throw Error("The destination changed. Refresh files and try again.");
+    const group=paths.length===1?[base(paths[0])]:siblings.filter(e=>moving.has(e.path)).map(e=>e.name);
+    names.splice(insert+(edge==="after"?1:0),0,...group);
+    return {dir,names,revision:explorer.revision,edge,anchor};
+  }
+  async function reorderFolders(paths,anchor,edge) {
+    const {dir,names,revision}=folderOrder(paths,anchor,edge);
+    await updateExplorerView({op:"order",dir,names,revision},paths[0]);
+    showMessage("Custom folder order saved.");
+  }
+  function stepFolder(entry,step) {
+    return exclusive(async()=>{
+      const p=entry.path,dir=parent(p),pinned=folderStyle(p).pinned;
+      const group=panel.rows.filter(e=>e.kind==="directory"&&parent(e.path)===dir&&folderStyle(e.path).pinned===pinned);
+      const sibling=group[group.indexOf(entry)+step];
+      if(!sibling){showMessage(step<0?"Already first in this group.":"Already last in this group.");return;}
+      selectRow(panel.cursor,false,false);
+      await reorderFolders([p],sibling.path,step<0?"before":"after");
+    });
+  }
   function activate(e) {
     if (e.kind === "directory") {
       if (panel.view !== "files" || panel.filter) return reveal(e.path);
@@ -1479,11 +1833,17 @@
     await rebuild();
     const i = panel.rows.findIndex((x) => x.path === path);
     if (i >= 0) selectRow(i, false, false);
+    record();
   }
   function treeKey(ev) {
     if (!ev.isTrusted) return;
     const r = panel.rows[panel.cursor],
       k = ev.key;
+    if(ev.altKey&&!ev.shiftKey&&!ev.ctrlKey&&!ev.metaKey&&r?.kind==="directory"&&
+      panel.view==="files"&&!panel.filter&&["ArrowDown","ArrowUp"].includes(k)){
+      ev.preventDefault();
+      void perform(()=>stepFolder(r,k==="ArrowUp"?-1:1));return;
+    }
     if (
       k === "ArrowDown" ||
       k === "ArrowUp" ||
@@ -1513,8 +1873,8 @@
       selectRow(n, ev.shiftKey, ev.metaKey || ev.ctrlKey);
     } else if (k === "ArrowRight" && r) {
       ev.preventDefault();
-      if (r.kind === "directory" && !panel.folds.has(r.path))
-        void perform(() => expand(r.path));
+      if (r.kind === "directory" && (!panel.folds.has(r.path)||panel.filter||panel.view!=="files"))
+        void perform(() => activate(r));
       else if (
         r.kind === "directory" &&
         panel.rows[panel.cursor + 1]?.depth > r.depth
@@ -1522,7 +1882,7 @@
         selectRow(panel.cursor + 1, false, false);
     } else if (k === "ArrowLeft" && r) {
       ev.preventDefault();
-      if (r.kind === "directory" && panel.folds.has(r.path))
+      if (r.kind === "directory" && panel.folds.has(r.path)&&!panel.filter&&panel.view==="files")
         void perform(() => expand(r.path));
       else {
         const i = panel.rows.findIndex((x) => x.path === parent(r.path));
@@ -1627,6 +1987,7 @@
   async function loadLinkedScene(id,file,path){
     const p=panes[id],token=crypto.randomUUID(),camera=cameras.get(path)||null;
     const result=await E.loadScene(id,file,{token,camera});
+    void paper?.apply(id);
     // This readback samples the outgoing camera in the renderer at the
     // exact moment of replacement. No last-frame pan can fall between two
     // independent RPCs, and a failed load cannot reassign the old board.
@@ -1699,7 +2060,8 @@
     panel.ratio = limit(+s?.ratio || 0.5, 0.2, 0.8);
     panel.secondarySide=s?.secondarySide==="left"?"left":"right";
     panel.sort = s?.sort === "za" ? "za" : "az";
-    panel.view = ["files", "recent", "templates", "favorites"].includes(s?.view)
+    await loadExplorer(true);
+    panel.view = ["files", "recent", "templates", "favorites","pinned"].includes(s?.view)
       ? s.view
       : "files";
     panel.session = s || {};
@@ -2053,6 +2415,8 @@
           // Promote this verified save for fresh tabs; reloads keep their own.
           await persistNow();
         }
+        if(result.revision!==rev&&ws.activeId===wsId&&p.path===path)
+          void perform(()=>refreshFileRank(path,true));
         // A background save writes its single captured revision. If editing
         // continued during it, debounce the newer revision instead of spinning.
         // Explicit saves and board switches still drain edits before proceeding.
@@ -2243,6 +2607,7 @@
     if(!automatic){pendingResume=null;lastActivityAt=Date.now();}
     markActive(id);
     followBoard(path);
+    if(!automatic)void perform(()=>refreshFileRank(path));
     if (newTab) renderTabs();
     else updateTabHighlight();
     paintTree();await persistNow();
@@ -2431,7 +2796,9 @@
     polling = true;
     try {
       const id = ws.activeId;
-      permission = await ws.permission(false);
+      const access = await ws.permission(false);
+      if(opBusy||id!==ws.activeId)return;
+      permission = access;
       if (permission !== "granted") {
         status();
         return;
@@ -2451,6 +2818,7 @@
         const ext = await ws.changed(path, rev);
         if (
           ext &&
+          !opBusy &&
           id === ws.activeId &&
           p.path === path &&
           p.revision === rev &&
@@ -2678,6 +3046,7 @@
       }
       const i=panel.recent.indexOf(path); if(i>=0) panel.recent.splice(i,1);
       panel.recent.unshift(path); panel.recent.length=Math.min(100,panel.recent.length);
+      void perform(()=>refreshFileRank(path));
       record(); treeIndicators();
       if(!panes.primary.path)showMessage("PDF open. Choose a workspace whiteboard to save crops there, or use the current canvas.");
     }catch(e){if(pdf===state)stopPdf(false,false); if(!ctrl.signal.aborted)throw e;}
@@ -2711,7 +3080,7 @@
     });
     zone.addEventListener("drop",e=>{
       if(!validSplitDrag(e))return;
-      e.preventDefault();e.stopPropagation();const item=splitDrag;clearSplitDrag();tabDrag=null;drag=null;
+      e.preventDefault();e.stopPropagation();const item=splitDrag;clearSplitDrag();tabDrag=null;clearExplorerDrag();
       void perform(()=>toggleSplit(item.path,physical));
     });
   }
@@ -2836,6 +3205,7 @@
     permission = await ws.permission(true);
     if (permission !== "granted") throw Error("Folder access was not granted.");
     panel.cache.clear();
+    await loadExplorer();
     await rebuild(true);
     status();
     if(pendingResume && !panes.primary.path)await exclusive(()=>restoreSession(), { duringResume: true });
@@ -2843,7 +3213,7 @@
   }
   async function activateWorkspace(restore) {
     setSearchReturn(null);
-    clearSplitDrag();stopPdf(false); closePrivateDrop();pendingResume=null;
+    clearExplorerDrag();clearSplitDrag();stopPdf(false); closePrivateDrop();pendingResume=null;
     ++epoch;
     ++lookupSeq;
     for (const p of Object.values(panes)) cancelTimer(p);
@@ -2876,6 +3246,7 @@
     }
     panel.open = true;
     settingsChanged();
+    void paper?.apply("primary");
     layout();
     renderNav();
     renderTabs();
@@ -2925,6 +3296,7 @@
     if (!ws?.activeId) return;
     permission = await ws.permission(false);
     panel.cache.clear();
+    await loadExplorer();
     await rebuild();
     await checkDisk();
   }
@@ -2970,12 +3342,14 @@
       const root=ws.activeId,gen=epoch,items=await ws.listCanvasBackups();
       if(!items.length){showMessage("No previous canvases to recover.");return;}
       const token=await dialog("Recover a previous canvas",(card,end)=>{
-        card.append(node("p","","Save a separate whiteboard in the workspace root. Your open file will not be changed."));
+        card.append(node("p","","Save a separate copy in the workspace root. Your open file will not be changed."));
         const list=node("div","list");card.append(list);
         for(const r of items){
           const revision=r.baseRevision?" · based on "+r.baseRevision.split(":").at(-1).slice(0,10):"";
           const detail=new Date(r.time).toLocaleString()+" · "+r.path+revision;
-          const row=option(r.reason+" · "+base(r.path),()=>end(r.token),detail,"board");
+          const row=option(r.reason+" · "+base(r.path),()=>end(r.token),detail,/\.pdf$/i.test(r.path)?"file":"board");
+          row.classList.add("recovery-item");
+          row.setAttribute("aria-description",detail);
           row.title=detail;list.append(row);
         }
         card.append(btn("Cancel",()=>end(null)));
@@ -3018,6 +3392,7 @@
       const workspace=ws.activeId,source=epoch;
       dropDock.hidden=false;
       dropBox=RevWorkspaceDrop.mount(dropDock,{
+        dark:host.dataset.theme==="dark",
         permit:(id,dir)=>id===workspace && ws?.activeId===id && epoch===source &&
           panel.open && panel.side && clean() && permission==="granted" && !opBusy && !modal && !popup &&
           privateDropPath()===dir,
@@ -3071,6 +3446,9 @@
         if (p.path && within(p.path, path)) p.path = transform(p.path);
     panel.cache.clear();
     renderTabs();
+    // A confirmed rename, move or trash is a user action, not a background
+    // camera checkpoint. Durable resume must follow the now-valid paths.
+    lastActivityAt=Date.now();
     record();
   }
   function newMenu(anchor, point) {
@@ -3109,6 +3487,14 @@
           () => toggleSplit(one),
           { icon: "split" },
         ]);
+      if(type==="folder")items.push(
+        ["Customize folder…",()=>renameEntry(one,true),{icon:"palette"}],
+        [folderStyle(one).pinned?"Unpin folder":"Pin folder",()=>exclusive(async()=>{
+          const pinned=!folderStyle(one).pinned;
+          await updateExplorerView({op:"pin",path:one,pinned},one);
+          showMessage((pinned?"Pinned ":"Unpinned ")+base(one)+".");
+        }),{icon:"pin"}],
+      );
       if(type==="folder"&&window.RevBoardSearch?.folder(one))
         items.push(["Search inside boards",()=>searchBoardText(one),{icon:"search"}]);
       if(type==="folder"&&globalThis.RevWorkspaceDrop)items.push(["Import files here",()=>{
@@ -3293,16 +3679,166 @@
       }),
     );
   }
+  function folderNameError(name) {
+    if(!name.trim())return "Enter a folder name.";
+    if(/^\./.test(name)||/[.\s]$/.test(name))return "Use a visible name without a trailing space or period.";
+    if(/[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(name))
+      return "Remove path separators or reserved characters.";
+    if(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name))
+      return "Choose a name that isn’t reserved by the operating system.";
+    if(new TextEncoder().encode(name).length>255)return "Use a shorter folder name.";
+    return "";
+  }
+  async function folderPicker(dir,path,customize) {
+    // A collapsed parent might not have been loaded yet. Check live names
+    // for immediate feedback; the worker still rechecks before any writes.
+    const root=ws.activeId,source=epoch;
+    const entries=await (ws.listEntries||ws.list).call(ws,dir);
+    if(!clean()||source!==epoch||root!==ws.activeId)return null;
+    const siblings=new Set(entries.filter(e=>e.path!==path).map(e=>e.name.normalize("NFC")));
+    const initial=path?folderStyle(path):defaultFolder;
+    const look={...initial},exists=n=>siblings.has(n.normalize("NFC"));
+    let start=path?base(path):"New folder";
+    for(let i=2;!path&&exists(start);i++)start="New folder "+i;
+    const title=path?customize?"Customize folder":"Rename":"New folder";
+    return dialog(title,(card,end)=>{
+      card.classList.add("folder-picker");
+      const form=node("form"),preview=node("label","folder-name"),
+        name=node("input","namebox"),mark=node("span","folder-glyph");
+      name.type="text";name.autocomplete="off";name.spellcheck=false;
+      name.required=true;name.maxLength=255;name.value=start;
+      name.setAttribute("aria-label","Name");name.setAttribute("autofocus","");
+      preview.title="Edit folder name";
+      preview.append(mark,name,ico("pencil"));
+      const parentPath=node("div","folder-location clip",ws.activeName+(dir?" / "+dir.split("/").join(" / "):""));
+      parentPath.title=parentPath.textContent;
+      const buttons=node("div","buttons"),submit=node("button","primary"),
+        error=node("div","folder-error");
+      error.id="folder-error";error.setAttribute("role","status");
+      name.setAttribute("aria-describedby",error.id);
+      submit.type="submit";
+      buttons.append(btn("Cancel",()=>end(null)),submit);
+      form.append(preview,parentPath);
+      function refreshPreview(){
+        paintFolder(preview,look);
+        mark.replaceChildren(ico(look.icon));
+        const rename=path&&name.value!==start;
+        const message=path&&!rename?"":folderNameError(name.value)||
+          (exists(name.value)?"That name is already in use here.":"");
+        error.textContent=message;
+        name.setAttribute("aria-invalid",String(!!message));
+        name.setCustomValidity(message);
+        submit.textContent=!path?"Create":rename&&customize?"Rename and save":customize?"Save":"Rename";
+      }
+      // Exactly one Tab stop in each swatch strip. Arrow keys change the
+      // preview only. Nothing is persisted until native form submission.
+      function strip(title,values,columns,draw,change) {
+        const group=node("div","folder-strip");
+        group.setAttribute("role","radiogroup");group.setAttribute("aria-label",title);
+        group.style.setProperty("--columns",columns);
+        const choices=values.map(([value,label])=>{
+          const choice=btn(label,()=>change(value),{short:true});
+          choice.setAttribute("role","radio");
+          draw(choice,value);group.append(choice);return choice;
+        });
+        function sync(value) {
+          const selected=values.findIndex(([v])=>v===value);
+          choices.forEach((b,i)=>{
+            b.tabIndex=i===Math.max(0,selected)?0:-1;
+            b.setAttribute("aria-checked",String(i===selected));
+          });
+        }
+        group.addEventListener("keydown",e=>{
+          if(!e.isTrusted)return;
+          const i=choices.indexOf(sh.activeElement);
+          const vertical=choices.length===columns?1:columns;
+          const step={ArrowLeft:-1,ArrowRight:1,ArrowUp:-vertical,ArrowDown:vertical}[e.key];
+          if(i<0||(!step&&e.key!=="Home"&&e.key!=="End"))return;
+          e.preventDefault();
+          const j=e.key==="Home"?0:e.key==="End"?choices.length-1:(i+step+choices.length)%choices.length;
+          change(values[j][0]);choices[j].focus();
+        });
+        form.append(group);return sync;
+      }
+      const iconHead=node("div","row folder-label");
+      const reset=btn("Reset style",()=>{
+        look.icon="folder";iconsChecked(look.icon);
+        color("");highlight("");refreshPreview();
+      });
+      iconHead.append(node("span","grow","Icon"),reset);form.append(iconHead);
+      const iconsChecked=strip("Folder icon",[...glyphs],8,
+        (b,icon)=>b.append(ico(icon)),value=>{look.icon=value;iconsChecked(value);refreshPreview();});
+      iconsChecked(look.icon);
+      const colors=[["#d54b52","Red"],["#db7631","Orange"],["#b18a12","Gold"],["#39955d","Green"],
+        ["#168d91","Teal"],["#3879d9","Blue"],["#8052ce","Violet"],["#c8488d","Pink"]];
+      function colorRow(title,key) {
+        const line=node("div","row folder-label"),hex=node("input","folder-hex"),native=node("input");
+        native.type="color";native.title="Custom "+title.toLowerCase();
+        native.setAttribute("aria-label",native.title);
+        hex.type="text";hex.maxLength=7;hex.spellcheck=false;hex.autocomplete="off";
+        hex.placeholder=key==="color"?"Default":"None";hex.setAttribute("aria-label",title+" hex");
+        line.append(node("span","grow",title),hex,native);form.append(line);
+        const choices=[["",key==="color"?"Default icon color":"No highlight"],
+          ...colors.map(([value,name])=>[value,title+": "+name])];
+        const checked=strip(title,choices,choices.length,(b,value)=>{
+          const dot=node("span","swatch");
+          if(value)dot.style.backgroundColor=value;
+          else dot.classList.add("none");
+          b.append(dot);
+        },v=>set(v));
+        function set(value,typing=false) {
+          look[key]=value;
+          if(!typing)hex.value=value;
+          hex.setCustomValidity("");hex.removeAttribute("aria-invalid");
+          native.value=value||"#6965db";
+          checked(value);refreshPreview();
+        }
+        native.addEventListener("input",()=>set(native.value));
+        hex.addEventListener("input",()=>{
+          const text=hex.value.trim();
+          if(text&&!/^#?[0-9a-f]{6}$/i.test(text)){
+            hex.setCustomValidity("Use a six-digit hex color, such as #3879d9.");
+            hex.setAttribute("aria-invalid","true");
+          }else set(text?"#"+text.replace(/^#/,"").toLowerCase():"",true);
+        });
+        hex.addEventListener("blur",()=>{if(hex.validity.valid)hex.value=look[key];});
+        set(look[key]);return set;
+      }
+      const color=colorRow("Icon color","color"),highlight=colorRow("Highlight","highlight");
+      form.append(error,buttons);card.append(form);
+      name.addEventListener("input",refreshPreview);
+      form.addEventListener("submit",e=>{
+        e.preventDefault();
+        if(!e.isTrusted)return;
+        refreshPreview();
+        if(!form.reportValidity())return;
+        const changed=["icon","color","highlight"].some(k=>look[k]!==initial[k]);
+        end({name:name.value,look,changed});
+      });
+      queueMicrotask(()=>name.select());
+    });
+  }
+  async function applyFolderLook(path,edit) {
+    if(!edit?.changed)return "";
+    try{
+      const {icon,color,highlight}=edit.look;
+      await saveExplorer({op:"style",path,icon,color,highlight});
+      return "";
+    }catch(e){return " Folder style could not be saved. "+errorMessage(e);}
+  }
   async function createFolder() {
     return exclusive(async () => {
       ensureWorkspace();
-      const dir = targetDir(),
-        n = await getName("New folder", "New folder");
-      if (!n) return;
-      const e = await ws.createFolder(join(dir, n));
+      const root=ws.activeId,gen=epoch,dir=targetDir();
+      const edit=await folderPicker(dir);
+      if (!edit||root!==ws.activeId||gen!==epoch||!clean())return;
+      const e = await ws.createFolder(join(dir,edit.name));
+      if(e.explorerChanged)await loadExplorer();
+      const note=await applyFolderLook(e.path,edit);
       panel.cache.clear();
       await reveal(e.path);
-      showMessage("Created " + e.name + ".");
+      await persistNow();
+      showMessage("Created "+e.name+"."+note+(e.explorerStale?" Previous folder settings could not be cleared.":""));
     });
   }
   async function fromTemplate() {
@@ -3310,8 +3846,9 @@
     if (p) await createBoard(p);
   }
   function manageable(paths) {
+    const items=paths.length>8?new Map(panel.rows.map(e=>[e.path,e])):null;
     return paths.length>0 && paths.every(p=>{
-      const e=panel.rows.find(r=>r.path===p);
+      const e=items?items.get(p):panel.rows.find(r=>r.path===p);
       // Board-only move/duplicate/trash commands can also start from tabs.
       return e?canManage(e):panel.tabs.includes(p) && /\.excalidraw$/i.test(p);
     });
@@ -3319,14 +3856,22 @@
   function guardManaged(paths) {
     if(!manageable(paths))throw Error("Move, duplicate and trash apply only to whiteboards or folders of whiteboards.");
   }
-  async function renameEntry(p) {
+  async function renameEntry(p,customize=false) {
     if (!p) return;
     return exclusive(async () => {
       ensureWorkspace();
       const root=ws.activeId,gen=epoch,e=panel.rows.find(r=>r.path===p);
       const file=e?.kind==="file"||(!e&&panel.tabs.includes(p));
-      let n=await getName("Rename",base(p),"Rename","Name",file);
-      if(!n||n===base(p)||ws.activeId!==root||epoch!==gen||!clean())return;
+      const edit=file?null:await folderPicker(parent(p),p,customize);
+      let n=file?await getName("Rename",base(p),"Rename","Name",true):edit?.name;
+      if(!n||ws.activeId!==root||epoch!==gen||!clean())return;
+      if(n===base(p)){
+        if(edit?.changed){
+          const {icon,color,highlight}=edit.look;
+          await updateExplorerView({op:"style",path:p,icon,color,highlight},p);
+        }
+        return;
+      }
       const oldSuffix=file&&base(p).match(/\.[^.]+$/)?.[0],newSuffix=n.match(/\.[^.]+$/)?.[0];
       if(oldSuffix && !/\.excalidraw$/i.test(oldSuffix) && newSuffix && oldSuffix.toLowerCase()!==newSuffix.toLowerCase()){
         if(/\.pdf$/i.test(oldSuffix)&&/^\.\d+$/.test(newSuffix))n+=oldSuffix;
@@ -3341,17 +3886,24 @@
         ensureWorkspace();await protect();
         let renamed=null;
         try{
-          const result=await (ws.renameEntry||ws.rename).call(ws,p,n);
+          const result=await (ws.renameEntry||ws.rename).call(ws,p,n,file?"file":"directory");
           if(ws.activeId!==root||epoch!==gen||!clean())return;
           renamed=result.path;remap(p,renamed);
+          if(!file)await loadExplorer();
+          const note=await applyFolderLook(renamed,edit);
           // Renaming copies bytes exactly. Never rebase a dirty native
           // drawing on an outside writer's different revision.
           await rebaseOpen(result.path);await persistNow();
-          showMessage("Renamed to "+result.name+"."+(result.cropLinksStale?" Some local PDF source links could not be updated.":""));
+          showMessage("Renamed to "+result.name+"."+note+(result.cropLinksStale?" Some local PDF source links could not be updated.":"")+
+            (result.explorerStale?" Some folder preferences could not be updated.":""));
         } finally {
           panel.cache.clear();await rebuild();
           const active=panes[panel.active].path;
           if(renamed&&active&&within(active,renamed))followBoard(active);
+          else if(renamed){
+            const i=panel.rows.findIndex(r=>r.path===renamed);
+            if(i>=0){panel.anchor=i;setCursor(i);}
+          }
         }
       });
     });
@@ -3372,43 +3924,84 @@
       ensureWorkspace();
       await protect();
       const copies = [];
+      let explorerChanged=false,explorerStale=false;
       try {
         for (const p of topPaths(paths)) {
           const copy = await ws.duplicate(p);
           copies.push(copy.path);
+          explorerChanged ||= copy.explorerChanged;
+          explorerStale ||= copy.explorerStale;
         }
       } finally {
         panel.cache.clear();
+        if(explorerChanged)await loadExplorer();
         await rebuild();
       }
       showMessage(
         "Duplicated " +
           copies.length +
           " item" +
-          (copies.length === 1 ? "" : "s") +
-          ".",
+          (copies.length === 1 ? "" : "s") + "." +
+          (explorerStale?" Previous folder settings could not be cleared.":""),
       );
     });
   }
-  async function relocate(paths, to) {
-    return lockEditors(()=>relocateLocked(paths,to));
+  async function confirmMove(paths,to,placement=null) {
+    ensureWorkspace();guardManaged(paths);
+    const selected=topPaths(paths).filter(p=>parent(p)!==to),root=ws.activeId,source=epoch;
+    if(!selected.length)return;
+    if(selected.some(p=>within(to,p)))throw Error("A folder cannot be moved into itself.");
+    const selection=new Set(selected),hasFolder=panel.rows.some(e=>e.kind==="directory"&&selection.has(e.path));
+    const title=selected.length===1?(hasFolder?"Move folder?":"Move file?"):"Move "+selected.length+" items?";
+    const ok=await dialog(title,(card,end)=>{
+      const summary=node("dl","move-summary"),from=node("dd","move-paths");
+      for(const p of selected)from.append(node("div","","/"+p));
+      summary.append(node("dt","","From"),from,node("dt","","Into"),
+        node("dd","",to?"/"+to:ws.activeName+" (root)"));
+      if(placement)summary.append(node("dt","","Order"),
+        node("dd","",(placement.edge==="before"?"Before ":"After ")+base(placement.anchor)));
+      const buttons=node("div","buttons"),cancel=btn("Cancel",()=>end(false));
+      cancel.setAttribute("autofocus","");
+      buttons.append(cancel,btn("Move",()=>end(true),{cls:"primary"}));
+      card.append(summary,node("p","",hasFolder?
+        "This moves "+(selected.length===1?"the folder and its contents":"the selected items")+" on disk. Only whiteboards and PDFs are supported. Close other editors before moving.":
+        "This changes the location on disk."),buttons);
+    });
+    if(!ok||ws.activeId!==root||epoch!==source||!clean())return;
+    await relocate(selected,to,placement);
   }
-  async function relocateLocked(paths, to) {
+  async function relocate(paths, to,placement=null) {
+    return lockEditors(()=>relocateLocked(paths,to,placement));
+  }
+  async function relocateLocked(paths, to,placement) {
     guardManaged(paths);
     ensureWorkspace();
-    await protect();
-    const selected = topPaths(paths);
+    const selected=topPaths(paths).filter(p=>parent(p)!==to);
+    if(!selected.length)return;
     if (selected.some((p) => within(to, p)))
       throw Error("A folder cannot be moved into itself.");
-    let count = 0,linksStale=false;
+    const kinds=new Map(panel.rows.map(r=>[r.path,r.kind]));
+    // Catch batch name collisions before the first move or autosave. The
+    // worker rechecks each destination on its actual volume under lock.
+    const occupied=new Set((await (ws.listEntries||ws.list).call(ws,to)).map(e=>e.name));
+    for(const p of selected){
+      if(occupied.has(base(p)))throw Error("“"+base(p)+"” already exists at the destination. Nothing was moved.");
+      occupied.add(base(p));
+    }
+    await protect();
+    let count=0,linksStale=false,explorerStale=false,folderMoved=false,first=null;
     try {
       for (const p of selected) {
-        if (parent(p) === to) continue;
-        const r = await ws.move(p, to);
+        ensureWorkspace();
+        const folder=kinds.get(p)==="directory";
+        const r=folder&&ws.moveFolder?await ws.moveFolder(p,to,placement):await ws.move(p,to,folder?"directory":"file");
         linksStale ||= r.cropLinksStale;
+        explorerStale ||= r.explorerStale;
+        folderMoved ||= folder;
+        first ||= r.path;
         remap(p, r.path);
-        await rebaseOpen(r.path);
         count++;
+        await rebaseOpen(r.path);
       }
     } catch (e) {
       throw Error(
@@ -3416,9 +4009,18 @@
       );
     } finally {
       panel.cache.clear();
+      if(folderMoved)await loadExplorer();
+      if(count&&panel.view==="files"&&!panel.filter){
+        for(let d=to;d;d=parent(d))panel.folds.add(d);
+        await persistNow();
+      }
       await rebuild();
+      const i=panel.rows.findIndex(e=>e.path===first);
+      if(i>=0){panel.anchor=i;setCursor(i);}
     }
-    showMessage("Moved " + count + " item" + (count === 1 ? "" : "s") + "."+(linksStale?" Some local PDF source links could not be updated.":""));
+    showMessage("Moved "+count+" item"+(count===1?"":"s")+"."+
+      (linksStale?" Some local PDF source links could not be updated.":"")+
+      (explorerStale?" Some folder preferences could not be updated.":""));
   }
   async function moveDialog(paths) {
     if (!paths.length) return;
@@ -3430,7 +4032,9 @@
         (p) => !topPaths(paths).some((x) => within(p, x)),
         true,
       );
-      if (dest !== null) await relocate(paths, dest);
+      if(dest===null)return;
+      if(panel.rows.some(e=>paths.includes(e.path)&&e.kind==="directory"))await confirmMove(paths,dest);
+      else await relocate(paths,dest);
     });
   }
   async function removeEntries(paths) {
@@ -3439,6 +4043,7 @@
     return exclusive(async () => {
       ensureWorkspace();
       const selected = topPaths(paths);
+      const kinds=new Map(panel.rows.map(r=>[r.path,r.kind]));
       const msg =
         selected.length === 1
           ? "Move “" + base(selected[0]) + "” to the workspace trash?"
@@ -3458,10 +4063,12 @@
       for (const p of Object.values(panes))
         if (p.path && selected.some((path) => within(p.path, path)))
           throw Error("Close the open whiteboard before moving it to trash.");
-      let count = 0;
+      let count=0,folders=false,explorerStale=false;
       try {
         for (const path of selected) {
-          await ws.remove(path);
+          const result=await ws.remove(path,kinds.get(path)||"file");
+          folders ||= result?.kind==="directory";
+          explorerStale ||= result?.explorerStale;
           remap(path, null);
           count++;
         }
@@ -3472,10 +4079,12 @@
         );
       } finally {
         panel.cache.clear();
+        if(folders)await loadExplorer();
         await rebuild();
       }
       showMessage(
-        "Moved " + count + " item" + (count === 1 ? "" : "s") + " to trash.",
+        "Moved " + count + " item" + (count === 1 ? "" : "s") + " to trash."+
+          (explorerStale?" Some folder preferences could not be updated.":""),
       );
     });
   }
@@ -3984,8 +4593,10 @@
     if (!tok) return;
     const result = await ws.restore(tok);
     panel.cache.clear();
+    if(result.kind==="directory")await loadExplorer();
     await rebuild();
-    showMessage("Restored " + result.path + (parent(result.path) ? "." : " in the workspace root."));
+    showMessage("Restored " + result.path + (parent(result.path) ? "." : " in the workspace root.")+
+      (result.explorerStale?" Some folder preferences could not be restored.":""));
   }
   function shortcutDialog() {
     return dialog(
@@ -4167,6 +4778,14 @@
     ["holdDelay", "Hold delay (ms)", 5],
     ["animationMs", "Transition duration (ms)", 10],
   ];
+  function paperDialog() {
+    return dialog("Canvas paper", (card,end) => {
+      paper.render(card,true);
+      const row = node("div","buttons");
+      row.append(btn("Done", () => end(true), {cls:"primary"}));
+      card.append(row);
+    });
+  }
   function settings() {
     return dialog(
       "Workspace settings",
@@ -4254,6 +4873,7 @@
             void save({palette:"custom", accent:value});
           });
         }
+        paper?.render(body);
         const fitHeading = node("h3", "section", "Fit shape to text");
         const fitHelp = node("p", "muted", "1 em equals the label’s font size. Increase padding for more space around the text, or increase the preferred width / height for wider shapes.");
         fitHelp.id = "exr-fit-help";
@@ -4377,6 +4997,7 @@
     ["app.templates", "Show templates", "", () => browse("templates")],
     ["app.trash", "Workspace trash", "Mod+Alt+X", trash],
     ["app.settings", "Workspace settings", "Mod+Shift+B", settings],
+    ...(paper ? [["app.paper", "Canvas paper", "", paperDialog]] : []),
     ["app.add", "Add workspace", "Mod+Alt+Shift+W", chooseFolder],
     ["app.open", "Open whiteboard", "Mod+Alt+O", quickOpen],
     ["app.import", "Import whiteboard", "Mod+O", importBoard],
@@ -4568,6 +5189,7 @@
   function freeze() {
     if (E.allowed() && clean()) return;
     blocked = true;
+    clearExplorerDrag();
     stopPdf(false); closePrivateDrop();
     for (const p of Object.values(panes)) cancelTimer(p);
     closeMenu();
@@ -4577,6 +5199,7 @@
     launch.hidden = true;
     host.hidden = true;
     appearance?.close();
+    paper?.close();
     A?.paint(document.documentElement, A.defaults);
     document.documentElement.removeAttribute("data-exr-interface");
     host.removeAttribute("data-palette");

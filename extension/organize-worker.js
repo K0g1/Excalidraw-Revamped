@@ -10,10 +10,10 @@
        (s.frameId>0&&s.url===chrome.runtime.getURL("editor-pane.html")));
     if(!ok){reply({ok:false,reason:"Open an editable local whiteboard before organizing."});return false;}
     try{
-      const graph=m.graph;
+      const graph=m.graph,engine=globalThis.RevampedOrganizeLayout,limits=engine.limits;
       if(!Array.isArray(graph?.nodes)||!Array.isArray(graph.edges)||!Array.isArray(graph.obstacles)||
-         graph.nodes.length>512||graph.edges.length>1024||graph.obstacles.length>600)throw Error("This map exceeds the layout limits.");
-      reply(m.mode==="fixed"?globalThis.RevampedOrganizeLayout.routeFixedMindmap(graph):globalThis.RevampedOrganizeLayout.layoutMindmap(graph));
+         graph.nodes.length>limits.nodes||graph.edges.length>limits.edges||graph.obstacles.length>limits.obstacles)throw Error("This map exceeds the layout limits.");
+      reply(m.mode==="fixed"?engine.routeFixedMindmap(graph):engine.layoutMindmap(graph));
     }catch(e){reply({ok:false,reason:String(e?.message||"The map could not be organized.").slice(0,180)});}
     return false;
   });

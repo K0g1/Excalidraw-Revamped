@@ -31,7 +31,8 @@ def drawing(h,p=''):
     pair('leaf-c',(33,220),(190,104),'Test',18)
     pair('detail',(120,176),(185,104),'Examples',16)
     pair('other-a',(620,48),(240,104),'Other topic',20)
-    pair('other-b',(640,70),(205,96),'Other related topic',15)
+    # This positive selection case needs a valid boundary wire, facing away from A.
+    pair('other-b',(940,70),(205,96),'Other related topic',15)
     pair('locked',(350,125),(165,83),'Fixed annotation',18,locked=True)
     pair('rotated',(-180,-95),(180,83),'Rotated entity',18,angle=.36)
     pair('grouped',(-195,206),(174,80),'Grouped entity',16,groupIds=[identifier('g')])
@@ -302,6 +303,47 @@ def stale(h,drive,folder,which):
     finally:
         pg.evaluate('()=>globalThis.__mapReceipt?.restore()')
 
+def installed_map_workflow(args, report, root, browser, ext):
+    """Fresh Chromium profiles. The separate native folder tests still run."""
+    digest=report.metadata['artifact_sha256']
+    cases=(
+        ('map', HERE/'v08-map-workflow.py',13),
+        ('snap', HERE/'v08-keyboard-snap.py',3),
+        ('images', HERE/'connected-images.py',9),
+        ('lasso', HERE.parent/'lasso-browser.py',20),
+        ('paper', HERE/'v08-canvas-paper.py',14),
+        ('folders', HERE.parent/'workspace-folders-browser.py',22),
+    )
+    for name,script,minimum in cases:
+        out=root/('synthetic-'+name)
+        record='installedSynthetic'+name.title()+'Workflow'
+        command=[sys.executable,str(script),'--installed','--browser',browser,'--out',str(out)]
+        if name=='folders':
+            # Use only the extension unpacked from the same checked ZIP.
+            command+=['--extension',str(ext)]
+        else:
+            command+=['--zip',str(args.zip),'--digest',digest,'--version',args.version]
+        try:
+            subprocess.run(command,check=True,timeout=240)
+        finally:
+            receipt=out/('folder-ui.json' if name=='folders' else 'workflow.json')
+            if receipt.exists():
+                report.runtime[record]=json.loads(receipt.read_text())
+            for png in out.glob('*.png'):
+                (args.evidence/(name+'-workflow-'+png.name)).write_bytes(png.read_bytes())
+            report.flush()
+        details=report.runtime[record]
+        assert details.get('complete') and details.get('installedVersion')==args.version,name
+        assert len(details.get('passed',[]))>=minimum,name
+        if name=='folders':
+            assert details.get('scope')=='installed extension'
+        else:
+            assert details.get('sha256')==digest and details.get('mode','').startswith('installed extension')
+        if name=='map':
+            for key in ('organizeClearance','wideCaptionBeforeRedo','wideCaptionAfterRedo','optimizeClearance'):
+                assert details.get(key,0)>=15,key
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--zip',type=Path,required=True);parser.add_argument('--version',required=True)
@@ -321,6 +363,8 @@ def main():
                 if args.old_version=='0.1.0':assert args.old_sha256==h.OLD_SHA
                 report.metadata.update(baseline=args.old_version,baseline_sha256=args.old_sha256)
             h.unpack(args.old_zip if args.track=='upgrade' else args.zip,ext,args.old_version if args.track=='upgrade' else args.version)
+            if args.track=='interaction' and args.version=='0.8.0':
+                installed_map_workflow(args,report,root,args.browser or play.chromium.executable_path,ext)
             for name,p in [('Alpha',''),('Beta','B-')]:h.render(folder/(name+'.excalidraw'),drawing(h,p))
             if args.track=='interaction':h.render(folder/'Routed map.excalidraw',json.loads((HERE/'map-routed-board.json').read_text()))
             else:

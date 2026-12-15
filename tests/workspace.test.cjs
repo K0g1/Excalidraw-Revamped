@@ -18,19 +18,23 @@ class Disk {
   async queryPermission(){return this.opts.permission;}
   async requestPermission(){return this.opts.permission;}
   async isSameEntry(b){return this.p===b?.p;}
-  async resolve(other){try{const rel=P.relative(await fs.realpath(this.p),await fs.realpath(other.p));return !rel?[]:rel.startsWith('..')||P.isAbsolute(rel)?null:rel.split(P.sep);}catch{return null;}}
+  async resolve(other){
+    let rel;try{rel=P.relative(await fs.realpath(this.p),await fs.realpath(other.p));}catch{return null;}
+    await this.opts.hooks.resolved?.(this,other);
+    return !rel?[]:rel.startsWith('..')||P.isAbsolute(rel)?null:rel.split(P.sep);
+  }
   async child(n,kind,create){
     const p=P.join(this.p,n);let st;
     try{st=await fs.stat(p);}catch(e){if(e.code!=='ENOENT')throw e;}
     if(!st&&create){if(kind==='file'){await fs.writeFile(p,'',{flag:'wx'});}else await fs.mkdir(p);st=await fs.stat(p);}
-    if(!st)throw dom('NotFoundError');
+    if(!st){await this.opts.hooks.absent?.(this,n,kind);throw dom('NotFoundError');}
     if((st.isDirectory()?'directory':'file')!==kind)throw dom('TypeMismatchError');
     return new Disk(p,this.opts,kind);
   }
   getDirectoryHandle(n,o={}){this.opts.lookups=(this.opts.lookups||0)+1;return this.child(n,'directory',o.create);}
   getFileHandle(n,o={}){return this.child(n,'file',o.create);}
   async *entries(){for(const name of await fs.readdir(this.p)){const p=P.join(this.p,name);let st;try{st=await fs.stat(p);}catch{continue;}yield[name,new Disk(p,this.opts,st.isDirectory()?'directory':'file')];}}
-  async getFile(){try{const contents=await fs.readFile(this.p);return new Blob([contents]);}catch(e){if(e.code==='ENOENT')throw dom('NotFoundError');throw e;}}
+  async getFile(){try{const contents=await fs.readFile(this.p);await this.opts.hooks.read?.(this,contents);return new Blob([contents]);}catch(e){if(e.code==='ENOENT')throw dom('NotFoundError');throw e;}}
   async createWritable({mode}){
     assert.equal(mode,'exclusive');if(this.opts.permission!=='granted')throw dom('NotAllowedError');
     const handle=this;let buf,abort=false;
@@ -46,6 +50,7 @@ class Disk {
     const p=P.join(this.p,n),s=await fs.stat(p);
     if(s.isDirectory()){try{await fs.rmdir(p);}catch(e){if(e.code==='ENOTEMPTY')throw dom('InvalidModificationError');throw e;}}
     else await fs.unlink(p);
+    await this.opts.hooks.afterRemove?.(this,n);
   }
 }
 async function run(fn){
@@ -574,3 +579,443 @@ test('malformed crop metadata cannot name an external, hidden, non-PDF or out-of
   }
   assert.equal((await db.prefix('meta',['crop-source-v1',m.activeId])).length,0);
 }));
+
+const paint=path=>({op:'style',path,icon:'flask',color:'#AA33CC',highlight:'#12ab8f'});
+const pinFolder=path=>({op:'pin',path,pinned:true});
+const styleOf=(prefs,path)=>new Map(prefs.styles).get(path);
+const ranksOf=(prefs,path)=>Array.from(new Map(prefs.orders).get(path)||[]);
+const setOrder=async(m,dir,names)=>m.updateExplorer({
+  op:'order',dir,names,revision:(await m.getExplorer())?.revision??null,
+});
+test('explorer preferences are local, independent of resume, atomic across tabs, and separate per registered root',()=>run(async({m,db,root,temp,opts})=>{
+  for(const p of ['A','B','__proto__','__proto__/constructor'])await m.createFolder(p);
+  const path=(await m.createFile('A/Board',scene('draft'))).path;
+  const before=await fs.readFile(P.join(root,path)),id=m.activeId,other=await Manager.open(db,id);
+  assert.equal(await m.getExplorer(),null);
+  opts.hooks.write=opts.hooks.remove=()=>assert.fail('a cosmetic change must not touch the filesystem');
+  await Promise.all([m.updateExplorer(paint('__proto__')),other.updateExplorer(pinFolder('__proto__')),
+    other.updateExplorer({op:'sort',fileSort:'smallest',folderSort:'za',groups:'files'})]);
+  await setOrder(m,'',['__proto__','B','A']);
+  await other.setMeta('workspace-ui-v1',{sort:'az',favs:['B']});
+  const saved=await (await Manager.open(db)).getExplorer();
+  const style=styleOf(saved,'__proto__');
+  assert.equal(saved.fileSort,'smallest');assert.equal(saved.folderSort,'manual');assert.equal(saved.groups,'files');
+  assert.equal(style.icon,'flask');assert.equal(style.color,'#aa33cc');assert.equal(style.pinned,true);
+  assert.deepEqual(ranksOf(saved,''),['__proto__','B','A']);
+  assert.deepEqual(await fs.readdir(root),['A','B','__proto__']);
+  assert.deepEqual(await fs.readFile(P.join(root,path)),before);
+  const separate=P.join(temp,'Separate');await fs.mkdir(separate);
+  await other.attach(new Disk(separate,opts));await other.createFolder('__proto__');
+  assert.equal(await other.getExplorer(),null);
+  await other.updateExplorer(pinFolder('__proto__'));
+  assert.equal(styleOf(await other.getExplorer(),'__proto__').icon,'folder');
+  assert.deepEqual(await m.getExplorer(),saved);
+  assert.equal(saved.baseSort,'za');
+  const reset={op:'sort',folderSort:'manual',fileSort:'smallest',groups:'files',clearOrder:''};
+  await assert.rejects(m.updateExplorer({...reset,revision:null}),code('CONFLICT'));
+  const cleared=await m.updateExplorer({...reset,revision:saved.revision});
+  assert.equal(cleared.orders.length,0);assert.equal(styleOf(cleared,'__proto__').pinned,true);
+}));
+test('explorer rejects unsafe data, missing siblings, duplicate ranks and stale concurrent changes without saving them',()=>run(async({m,opts})=>{
+  await m.createFolder('A');await m.createFolder('B');
+  const original=await setOrder(m,'',['B','A']);
+  const order={op:'order',dir:'',revision:original.revision,names:['A','B']};
+  for(const invalid of [paint('../A'),pinFolder('.hidden'),{...paint('A'),icon:'<svg>'},{...paint('A'),color:'red'},
+      {...paint('A'),highlight:'url(invalid)'},{...pinFolder('A'),pinned:1},
+      {op:'sort',folderSort:'az',fileSort:'az',groups:'files',clearOrder:'/etc',revision:original.revision},
+      {op:'sort',fileSort:'az',folderSort:'za',groups:'arbitrary'},{op:'remove'},{...order,names:['A','A']},
+      {...order,names:['A','B/Child']}]){
+    await assert.rejects(m.updateExplorer(invalid),code('INVALID_PATH'));
+  }
+  for(const names of [['A','missing'],['B'],['B','A','extra']])
+    await assert.rejects(m.updateExplorer({...order,names}),code('CONFLICT'));
+  await assert.rejects(m.updateExplorer({...order,names:Array(20001).fill('B')}),code('TOO_LARGE'));
+  assert.deepEqual(await m.getExplorer(),original);
+  await m.createFolder('C');
+  await assert.rejects(m.updateExplorer(order),code('CONFLICT'));
+  const updated=await m.updateExplorer(pinFolder('A'));
+  await assert.rejects(m.updateExplorer({...order,names:['A','B','C']}),code('CONFLICT'));
+  opts.permission='denied';
+  await assert.rejects(m.updateExplorer(paint('A')),code('PERMISSION'));
+  opts.permission='granted';assert.deepEqual(await m.getExplorer(),updated);
+}));
+test('date/size sorting requests only public file metadata and handles deletion, bounds, cancellation and escaping links',()=>run(async({m,root,temp,opts})=>{
+  await m.createFolder('A');await fs.writeFile(P.join(root,'A','Note.txt'),'fixture');
+  const data=await m.fileStats(['missing.txt','A/Note.txt','A']);
+  assert.equal(data.length,1);assert.deepEqual(Object.keys(data[0]).sort(),['modified','path','size']);
+  assert.equal(data[0].path,'A/Note.txt');assert.equal(data[0].size,7);
+  await assert.rejects(m.fileStats(['A/.secret']),code('INVALID_PATH'));
+  await assert.rejects(m.fileStats(['../away']),code('INVALID_PATH'));
+  await assert.rejects(m.fileStats(Array(385).fill('A/Note.txt')),code('TOO_LARGE'));
+  await assert.rejects(m.fileStats(['A/Note.txt'],{aborted:true}),code('CANCELLED'));
+  const away=P.join(temp,'External.txt');await fs.writeFile(away,'out of bounds');
+  await fs.symlink(away,P.join(root,'A','Alias.txt'));
+  await assert.rejects(m.fileStats(['A/Alias.txt']),code('PERMISSION'));
+  opts.permission='denied';await assert.rejects(m.fileStats(['A/Note.txt']),code('PERMISSION'));
+}));
+test('rename, confirmed move with a saved placement and restore remap complete branches, never similarly named folders',()=>run(async({m,db,root})=>{
+  for(const p of ['Bio','Biology','Bio/N','Bio/M','Target','Target/Sibling'])await m.createFolder(p);
+  await m.createFile('Bio/N/Board',scene('preserve'));
+  await m.updateExplorer(paint('Bio/N'));await m.updateExplorer(pinFolder('Bio'));
+  await m.updateExplorer(pinFolder('Biology'));await setOrder(m,'Bio',['N','M']);
+  await setOrder(m,'',['Target','Bio','Biology']);await m.renameEntry('Bio','Music','directory');
+  const prefs=await m.getExplorer();assert.deepEqual(ranksOf(prefs,''),['Target','Music','Biology']);
+  assert.deepEqual(ranksOf(prefs,'Music'),['N','M']);assert.equal(styleOf(prefs,'Music/N').icon,'flask');
+  assert.equal(styleOf(prefs,'Biology').pinned,true);assert(!styleOf(prefs,'Bio/N'));
+  const placement={revision:prefs.revision,names:['Music','Sibling']};
+  await assert.rejects(m.moveFolder('Music','Target',{...placement,revision:null}),code('CONFLICT'));
+  await assert.rejects(m.moveFolder('Music','Target',{...placement,names:['Music']}),code('CONFLICT'));
+  assert.deepEqual(await fs.readdir(P.join(root,'Target')),['Sibling']);
+  const moved=await m.moveFolder('Music','Target',placement);
+  const restart=await Manager.open(db),saved=await restart.getExplorer();
+  assert.equal(moved.path,'Target/Music');assert.deepEqual(ranksOf(saved,''),['Target','Biology']);
+  assert.deepEqual(ranksOf(saved,'Target'),['Music','Sibling']);assert.deepEqual(ranksOf(saved,moved.path),['N','M']);
+  assert.equal(styleOf(saved,moved.path+'/N').color,'#aa33cc');assert.equal(styleOf(saved,moved.path).pinned,true);
+  const rec=await restart.remove(moved.path),trashed=await m.getExplorer();
+  assert(!styleOf(trashed,moved.path));assert.deepEqual(ranksOf(trashed,'Target'),['Sibling']);
+  await m.createFolder(moved.path);await m.updateExplorer(paint(moved.path));
+  const recovered=await m.restore(rec.token),restored=await restart.getExplorer();
+  assert.notEqual(recovered.path,moved.path);assert.equal(styleOf(restored,moved.path).pinned,false);
+  assert.equal(styleOf(restored,recovered.path).pinned,true);
+  assert.equal(styleOf(restored,recovered.path+'/N').icon,'flask');
+  assert.deepEqual(ranksOf(restored,recovered.path),['N','M']);
+  assert.deepEqual(await db.prefix('meta',['explorer-trash-v1',m.activeId]),[]);
+  assert.equal((await diskScene(root,recovered.path+'/N/Board.excalidraw')).elements[0].id,'preserve');
+}));
+test('a newly created folder never inherits stale path-based pins, colors or child orders after an outside deletion',()=>run(async({m,root})=>{
+  for(const p of ['A','A/Child','A2'])await m.createFolder(p);
+  await m.updateExplorer(pinFolder('A'));await m.updateExplorer(paint('A/Child'));await m.updateExplorer(paint('A2'));
+  await setOrder(m,'',['A2','A']);await setOrder(m,'A',['Child']);
+  await fs.rename(P.join(root,'A'),P.join(root,'External'));
+  const created=await m.createFolder('A'),prefs=await m.getExplorer();
+  assert.equal(created.explorerChanged,true);assert(!styleOf(prefs,'A'));assert(!styleOf(prefs,'A/Child'));
+  assert.equal(styleOf(prefs,'A2').icon,'flask');assert.deepEqual(ranksOf(prefs,''),['A2']);assert.deepEqual(ranksOf(prefs,'A'),[]);
+}));
+test('a duplicate at a reused name drops stale style, pin and rank without changing the original or its sibling',()=>run(async({m,root,db})=>{
+  for(const name of ['S','S/N','S (copy)','S (copy)/N','Sibling'])await m.createFolder(name);
+  await m.updateExplorer(paint('S'));await m.updateExplorer(pinFolder('S (copy)'));
+  await m.updateExplorer(paint('S (copy)/N'));await m.updateExplorer(pinFolder('Sibling'));
+  await setOrder(m,'',['S (copy)','Sibling','S']);await setOrder(m,'S (copy)',['N']);
+  await fs.rename(P.join(root,'S (copy)'),P.join(root,'External'));
+  const copy=await m.duplicate('S'),prefs=await (await Manager.open(db)).getExplorer();
+  assert.equal(copy.path,'S (copy)');assert.equal(copy.explorerChanged,true);
+  assert(!styleOf(prefs,copy.path));assert(!styleOf(prefs,copy.path+'/N'));
+  assert.deepEqual(ranksOf(prefs,copy.path),[]);assert.deepEqual(ranksOf(prefs,''),['Sibling','S']);
+  assert.equal(styleOf(prefs,'S').icon,'flask');assert.equal(styleOf(prefs,'Sibling').pinned,true);
+  assert.deepEqual(await fs.readdir(P.join(root,'External')),['N']);
+}));
+for(const point of ['read','resolve']){
+  test('an external edit during final backup '+point+' survives with the verified destination retained',()=>run(async({m,root,opts})=>{
+    await m.createFolder('S');await m.createFolder('D');
+    const p=(await m.createFile('S/Board',scene('v1'))).path,dest=P.join(root,'D',p);
+    let reads=0,wrote=false;
+    const edit=async()=>{
+      if(reads!==2||wrote)return;
+      wrote=true;await fs.writeFile(P.join(root,p),JSON.stringify(scene('v2')));
+    };
+    opts.hooks.read=async(h,data)=>{if(h.p===dest&&data.length){reads++;if(point==='read')await edit();}};
+    opts.hooks.resolved=async(_,h)=>{if(h.p===dest&&point==='resolve')await edit();};
+    await assert.rejects(m.moveFolder('S','D'),e=>e.code==='CONFLICT'&&e.details?.partial);
+    assert(wrote,'late writer must actually run');
+    assert.equal((await diskScene(root,p)).elements[0].id,'v2');
+    assert.equal((await diskScene(root,'D/'+p)).elements[0].id,'v1');
+  }));
+}
+test('an empty source swapped to an unrelated file during final destination checks is never unlinked',()=>run(async({m,root,opts})=>{
+  await m.createFolder('S');await m.createFolder('D');
+  const src=P.join(root,'S'),dest=P.join(root,'D','S');
+  let sawDestination=false,verifiedSource=false,swapped=false;
+  opts.hooks.resolved=async(_,h)=>{
+    if(h.p===dest){
+      if(verifiedSource&&!swapped){
+        swapped=true;await fs.rename(src,P.join(root,'Elsewhere'));await fs.writeFile(src,'unrelated');
+      }
+      sawDestination=true;
+    }
+    if(sawDestination&&h.p===src)verifiedSource=true;
+  };
+  await assert.rejects(m.moveFolder('S','D'),e=>e.code==='CONFLICT'&&e.details?.partial);
+  assert(swapped);assert.equal(await fs.readFile(src,'utf8'),'unrelated');
+  assert.deepEqual(await fs.readdir(P.join(root,'Elsewhere')),[]);
+}));
+for(const check of [3,4]){
+  test('never merge into a directory populated during destination check '+check,()=>run(async({m,root,opts})=>{
+    await m.createFolder('S');await m.createFolder('D');
+    const board=(await m.createFile('S/Board',scene('safe'))).path,dest=P.join(root,'D','S');
+    let checks=0;
+    opts.hooks.absent=async(parent,name)=>{
+      if(P.join(parent.p,name)===dest&&++checks===check){
+        await fs.mkdir(dest);await fs.writeFile(P.join(dest,'unrelated.txt'),'keep');
+      }
+    };
+    await assert.rejects(m.moveFolder('S','D'),code('EXISTS'));
+    assert.equal(checks,check);assert.deepEqual(await fs.readdir(dest),['unrelated.txt']);
+    assert.equal(await fs.readFile(P.join(dest,'unrelated.txt'),'utf8'),'keep');
+    assert.equal((await diskScene(root,board)).elements[0].id,'safe');
+  }));
+}
+test('a stale trash confirmation cannot select a replacement of the other kind',()=>run(async({m,root})=>{
+  const p='Swap.excalidraw';await m.createFolder(p);
+  await assert.rejects(m.remove(p,'file'),code('CONFLICT'));
+  await fs.rename(P.join(root,p),P.join(root,'Original'));await m.createFile(p,scene('new'));
+  await assert.rejects(m.remove(p,'directory'),code('CONFLICT'));
+  assert.deepEqual(await m.listTrash(),[]);assert.equal((await m.read(p)).scene.elements[0].id,'new');
+}));
+test('registered roots and their ancestors cannot move, rename or enter trash; nested draft recovery still works',()=>run(async({m,db,root,opts})=>{
+  for(const p of ['S','S/Sub','D'])await m.createFolder(p);
+  const inner=await Manager.open(db);await inner.attach(new Disk(P.join(root,'S','Sub'),opts));
+  for(const p of ['S','S/Sub']){
+    for(const attempt of [()=>m.moveFolder(p,'D'),()=>m.move(p,'D'),()=>m.renameEntry(p,'Moved'),
+      ()=>m.rename(p,'Moved'),()=>m.remove(p,'directory')])await assert.rejects(attempt(),code('BUSY'));
+  }
+  const p=(await inner.createFile('Board',scene('disk'))).path,rev=(await inner.read(p)).revision;
+  const draft=await inner.keepDraft(p,scene('recover'),rev,'writer');
+  await assert.rejects(m.moveFolder('S','D'),code('BUSY'));
+  const recovered=await inner.recoverCanvas('draft:'+draft.token,'writer');
+  assert.equal((await inner.read(recovered.path)).scene.elements[0].id,'recover');
+  assert.equal((await inner.read(p)).revision,rev);assert.deepEqual(await m.listTrash(),[]);
+  assert.deepEqual(await fs.readdir(P.join(root,'D')),[]);
+}));
+for(const mover of ['ancestor','descendant']){
+  test('drafts through another root protect source and target when the '+mover+' moves a folder',()=>run(async({m,db,root,opts})=>{
+    for(const path of ['S','S/Plan','S/Plan/N','S/Plan 2','S/D'])await m.createFolder(path);
+    const p=(await m.createFile('S/Plan/N/Notes',scene('v1'))).path,rev=(await m.read(p)).revision;
+    const other=await Manager.open(db);await other.attach(new Disk(P.join(root,'S'),opts));
+    const [moving,writing,local,remote]=mover==='ancestor'?[m,other,'S/','']:[other,m,'','S/'];
+    const from=local+'Plan',to=local+'D';
+    for(const d of ['Plan','D/Plan']){
+      const at=remote+d+'/N/Notes.excalidraw',draft=await writing.keepDraft(at,scene('v2'),rev,'writer');
+      await assert.rejects(moving.moveFolder(from,to),code('BUSY'));
+      if(d==='Plan'){
+        await assert.rejects(moving.remove(from),code('BUSY'));
+        await assert.rejects(moving.renameEntry(from,'New'),code('BUSY'));
+        assert.equal((await moving.moveFolder(local+'Plan 2',to)).path,to+'/Plan 2');
+      }
+      assert.equal((await writing.getDraft(at,'writer')).token,draft.token);
+      await writing.clearDraft(at,draft.token,'writer');
+    }
+    assert.equal((await m.read(p)).revision,rev);
+    assert.equal((await moving.moveFolder(from,to)).path,to+'/Plan');
+  }));
+}
+test('overlapping roots serialize competing saves but do not block reads or search during a staged write', {timeout:5000},()=>run(async({m,db,root,opts})=>{
+  await m.createFolder('S');
+  const p=(await m.createFile('S/Notes',scene('disk'))).path,rev=(await m.read(p)).revision;
+  const other=await Manager.open(db);await other.attach(new Disk(P.join(root,'S'),opts));
+  let release,start,writers=0;
+  const gate=new Promise(r=>{release=r;}),entered=new Promise(r=>{start=r;});
+  opts.hooks.close=async()=>{writers++;start();await gate;};
+  const one=m.save(p,scene('first'),rev);
+  await entered;
+  const both=Promise.allSettled([one,other.save('Notes.excalidraw',scene('second'),rev)]);
+  try{
+    assert.equal((await other.read('Notes.excalidraw')).revision,rev);
+    assert.equal((await other.search('Notes'))[0].path,'Notes.excalidraw');
+  }finally{release();}
+  const result=await both;
+  assert.equal(writers,1);assert.equal(result[0].status,'fulfilled');assert.equal(result[1].reason.code,'CONFLICT');
+  assert.equal((await diskScene(root,p)).elements[0].id,'first');
+}));
+test('overlapping roots remap only their own settings, in both directions; an unavailable unrelated root cannot block them',()=>run(async({m,root,temp,opts,db})=>{
+  for(const p of ['S','S/Project','S/Project/Sub','S/Target'])await m.createFolder(p);
+  const inner=await Manager.open(db);await inner.attach(new Disk(P.join(root,'S'),opts));
+  const elsewhere=P.join(temp,'Away'),outside=await Manager.open(db);
+  await fs.mkdir(elsewhere);
+  const unavailable=new Disk(elsewhere,opts);await outside.attach(unavailable);
+  await outside.createFolder('Project');const untouched=await outside.updateExplorer(pinFolder('Project'));
+  unavailable.resolve=async()=>{throw dom('NotAllowedError');};
+  await m.updateExplorer(pinFolder('S/Project'));await setOrder(m,'S/Project',['Sub']);
+  await inner.updateExplorer(paint('Project'));await inner.moveFolder('Project','Target');
+  assert(!styleOf(await m.getExplorer(),'S/Project'));
+  assert.equal(styleOf(await m.getExplorer(),'S/Target/Project').pinned,true);
+  assert.deepEqual(ranksOf(await m.getExplorer(),'S/Target/Project'),['Sub']);
+  assert.equal(styleOf(await inner.getExplorer(),'Target/Project').pinned,false);
+  await m.renameEntry('S/Target/Project','Plans','directory');
+  const parent=styleOf(await m.getExplorer(),'S/Target/Plans'),child=styleOf(await inner.getExplorer(),'Target/Plans');
+  assert.equal(parent.icon,'folder');assert.equal(parent.pinned,true);
+  assert.equal(child.icon,'flask');assert.equal(child.pinned,false);
+  assert(!styleOf(await inner.getExplorer(),'Target/Project'));
+  assert.deepEqual(await outside.getExplorer(),untouched);
+}));
+for(const operation of ['move out','move in','trash','duplicate']){
+  test('a new folder in a nested workspace cannot inherit the old alias pin after '+operation,()=>run(async({m,db,root,opts})=>{
+    for(const p of ['S','S/Project','D'])await m.createFolder(p);
+    const inner=await Manager.open(db);await inner.attach(new Disk(P.join(root,'S'),opts));
+    await inner.updateExplorer(pinFolder('Project'));
+    if(operation==='trash')await m.remove('S/Project','directory');
+    else await m.moveFolder('S/Project','D');
+    if(operation==='move in'||operation==='duplicate'){
+      await m.createFolder('Project');await m.updateExplorer(paint('Project'));
+      if(operation==='move in')await m.moveFolder('Project','S');
+      else await m.duplicate('Project','S');
+    }else await m.createFolder('S/Project');
+    const restart=await Manager.open(db,inner.activeId);
+    assert.equal((await restart.entryInfo('Project')).kind,'directory');
+    assert(!styleOf(await restart.getExplorer(),'Project'));
+    if(operation==='move in')assert.equal(styleOf(await m.getExplorer(),'S/Project').icon,'flask');
+  }));
+}
+for(const mode of ['removed','overwritten']){
+  test('last containment check cannot leave a '+mode+' destination as the only copy',()=>run(async({m,root,opts})=>{
+    await m.createFolder('S');await m.createFolder('D');
+    const p=(await m.createFile('S/Board',scene('original'))).path,target=P.join(root,'D',p);
+    const verify=m.verify.bind(m);
+    let armed=false,hit=false;
+    m.verify=async(h,...args)=>{await verify(h,...args);if(h.p===P.join(root,'S'))armed=true;};
+    opts.hooks.resolved=async(_,h)=>{
+      if(!armed||hit||h.p!==target)return;
+      hit=true;
+      if(mode==='removed')await fs.unlink(target);else await fs.writeFile(target,'newer');
+    };
+    await assert.rejects(m.moveFolder('S','D'));
+    assert(hit);assert.equal((await diskScene(root,p)).elements[0].id,'original');
+    if(mode==='overwritten')assert.equal(await fs.readFile(target,'utf8'),'newer');
+    assert.equal((await m.listCanvasBackups()).length,0);
+  }));
+}
+for(const type of ['pdf','excalidraw'])for(const occupied of [false,true]){
+  test('interrupted '+type+' removal with destination gone and source '+(occupied?'occupied':'vacant'),()=>run(async({m,root,db,opts,temp})=>{
+    await m.createFolder('Source');await m.createFolder('Target');
+    const path='Source/Item.'+type,file=P.join(root,path),target=P.join(root,'Target',path);
+    const bytes=Buffer.from(type==='pdf'?'%PDF-1.7\nlesson\n%%EOF':JSON.stringify(scene('key note')));
+    await fs.writeFile(file,bytes);
+    let hit=false;
+    opts.hooks.afterRemove=async(parent,name)=>{
+      if(P.join(parent.p,name)!==file)return;
+      hit=true;await fs.unlink(target);if(occupied)await fs.writeFile(file,'outside edit');
+    };
+    await assert.rejects(m.moveFolder('Source','Target'),e=>e.details?.partial&&
+      (occupied?e.message.includes('Interrupted move'):e.details.rolledBack===1));
+    assert(hit);
+    const restart=await Manager.open(db,m.activeId),items=await restart.listCanvasBackups();
+    if(!occupied){
+      assert.equal(items.length,0);assert.deepEqual(await fs.readFile(file),bytes);return;
+    }
+    assert.equal(await fs.readFile(file,'utf8'),'outside edit');
+    assert.equal(items.length,1);const [item]=items;
+    assert.equal(item.path,path);assert.equal(item.reason,'Interrupted move');
+    assert.deepEqual(Object.keys(item).sort(),['path','reason','time','token']);
+    await assert.rejects(restart.moveFolder('Source','Target'),code('BUSY'));
+    await assert.rejects(restart.recoverCanvas('move:'+crypto.randomUUID()),code('BUSY'));
+    const other=P.join(temp,'Other');await fs.mkdir(other);
+    const wrong=new Manager(db,{id:m.activeId,handle:new Disk(other,opts)});
+    assert.equal((await wrong.listCanvasBackups()).length,0);
+    await assert.rejects(wrong.recoverCanvas(item.token),code('BUSY'));
+    assert.deepEqual(await fs.readdir(other),[]);
+    opts.permission='denied';await assert.rejects(restart.recoverCanvas(item.token),code('PERMISSION'));
+    opts.permission='granted';assert.equal((await restart.listCanvasBackups())[0].token,item.token);
+    opts.hooks.afterClose=h=>fs.writeFile(h.p,'interference');
+    await assert.rejects(restart.recoverCanvas(item.token),code('CONFLICT'));
+    delete opts.hooks.afterClose;
+    const attempts=await Promise.allSettled([restart.recoverCanvas(item.token),m.recoverCanvas(item.token)]);
+    const [success]=attempts.filter(x=>x.status==='fulfilled');
+    assert.equal(attempts.filter(x=>x.reason?.code==='BUSY').length,1);
+    assert(!success.value.path.includes('/'));assert(success.value.path.endsWith('.'+type));
+    assert.deepEqual(await fs.readFile(P.join(root,success.value.path)),bytes);
+    assert.equal(await fs.readFile(file,'utf8'),'outside edit');assert.equal((await m.listCanvasBackups()).length,0);
+  }));
+}
+for(const failure of ['quota','corruption']){
+  test('staging '+failure+' stops a folder move before source removal',()=>run(async({m,root,db,opts})=>{
+    await m.createFolder('A');await m.createFolder('B');
+    const p=(await m.createFile('A/Board',scene('safe'))).path,put=db.put;
+    let hit=false,removed=false;
+    db.put=async(table,key,value)=>{
+      if(table==='meta'&&key[0]==='folder-move-recovery-v1'){
+        hit=true;if(failure==='quota')throw dom('QuotaExceededError');
+        value={...value,blob:new Blob(['damaged'])};
+      }
+      return put(table,key,value);
+    };
+    opts.hooks.remove=()=>{removed=true;};
+    await assert.rejects(m.moveFolder('A','B'),code(failure==='quota'?'QUOTA':'STORAGE'));
+    assert(hit);assert(!removed);assert.equal((await diskScene(root,p)).elements[0].id,'safe');
+    assert.equal((await m.listCanvasBackups()).length,0);
+  }));
+}
+test('dedicated folder move preserves PDF bytes, empty directories, board signatures and crop sources without widening legacy actions',()=>run(async({m,root,db})=>{
+  for(const p of ['Notes','Notes/Empty','Destination'])await m.createFolder(p);
+  const board=(await m.createFile('Notes/Study',scene('payload'))).path,source=cropRecord();
+  const data=Buffer.from('%PDF-1.7\n\x00fixture\n%%EOF','binary');
+  await fs.writeFile(P.join(root,source.pdf),data);await m.setCropSource(board,source);
+  const before=await m.read(board);
+  for(const f of [()=>m.move('Notes','Destination'),()=>m.rename('Notes','Another'),()=>m.duplicate('Notes'),()=>m.remove('Notes')])
+    await assert.rejects(f(),code('MIXED_FOLDER'));
+  assert.deepEqual(await m.listTrash(),[]);
+  const result=await m.moveFolder('Notes','Destination'),next=await Manager.open(db);
+  assert.equal(result.path,'Destination/Notes');assert.equal(result.kind,'directory');
+  assert.equal((await next.read('Destination/'+board)).revision,before.revision);
+  assert.equal((await sourceFor(next,'Destination/'+board,source)).pdf,'Destination/'+source.pdf);
+  assert.equal(await sourceFor(next,board,source),null);
+  assert.deepEqual(await fs.readdir(P.join(root,result.path,'Empty')),[]);
+  assert.deepEqual(await fs.readFile(P.join(root,'Destination',source.pdf)),data);
+  assert.deepEqual(await fs.readdir(root),['Destination']);
+  assert.equal((await next.moveFolder(result.path,'')).path,'Notes');
+}));
+test('confirmed folder move refuses hidden or unsupported contents, malformed PDFs and outside aliases before copying anything',()=>run(async({m,root,temp})=>{
+  await m.createFolder('A');await m.createFolder('Target');await m.createFile('A/Board',scene('local'));
+  await m.createFolder('A/Nested');const saved=await m.updateExplorer(pinFolder('A'));
+  const away=P.join(temp,'Away');await fs.writeFile(away,'outside');
+  for(const [name,expected] of [['.DS_Store','MIXED_FOLDER'],['A.txt','MIXED_FOLDER'],['broken.Pdf','INVALID_PDF'],['Alias.excalidraw','PERMISSION']]){
+    const f=P.join(root,'A','Nested',name);
+    if(name==='Alias.excalidraw')await fs.symlink(away,f);else await fs.writeFile(f,'untouched');
+    await assert.rejects(m.moveFolder('A','Target'),code(expected));
+    assert.deepEqual(await fs.readdir(P.join(root,'Target')),[]);
+    assert.deepEqual(await m.getExplorer(),saved);assert.equal((await diskScene(root,'A/Board.excalidraw')).elements[0].id,'local');
+    assert.equal(await fs.readFile(f,'utf8'),name==='Alias.excalidraw'?'outside':'untouched');
+    await fs.unlink(f);
+  }
+}));
+test('cycle, collision, stale kind, and unsaved source or destination draft never permit a confirmed folder transfer',()=>run(async({m,root,db})=>{
+  for(const p of ['A','A/N','Target','Other','Target/A'])await m.createFolder(p);
+  const board=(await m.createFile('A/Study',scene('original'))).path,rev=(await m.read(board)).revision;
+  await m.createFile('Target/A/Study',scene('existing'));
+  for(const d of ['A','A/N',''])await assert.rejects(m.moveFolder('A',d),code('INVALID_PATH'));
+  await assert.rejects(m.moveFolder('A','Target'),code('EXISTS'));
+  await assert.rejects(m.moveFolder(board,'Target'),code('WRONG_KIND'));
+  await assert.rejects(m.renameEntry(board,'Wrong','directory'),code('CONFLICT'));
+  await assert.rejects(m.move('A','Other','file'),code('CONFLICT'));
+  const other=await Manager.open(db);
+  for(const path of [board,'Other/'+board]){
+    const draft=await m.keepDraft(path,scene('new work'),rev,'editing');
+    await assert.rejects(other.moveFolder('A','Other'),code('BUSY'));
+    assert.equal((await m.getDraft(path,'editing')).token,draft.token);
+    await m.clearDraft(path,draft.token,'editing');
+  }
+  assert.equal((await diskScene(root,'Target/A/Study.excalidraw')).elements[0].id,'existing');
+  assert.equal((await m.read(board)).revision,rev);assert.deepEqual(await fs.readdir(P.join(root,'Other')),[]);
+}));
+test('a source moved out of the workspace during rollback is never written through a replacement link',()=>run(async({m,root,temp,opts})=>{
+  await m.createFolder('A');await m.createFolder('Target');
+  const path=(await m.createFile('A/Board',scene('original'))).path;
+  const external=P.join(temp,'Elsewhere'),original=await fs.readFile(P.join(root,path));
+  opts.hooks.remove=async(d,name)=>{
+    if(name!=='A')return;
+    await fs.rename(P.join(d.p,name),external);await fs.symlink(external,P.join(d.p,name));
+    throw dom('InvalidModificationError');
+  };
+  await assert.rejects(m.moveFolder('A','Target'),e=>e.details?.partial&&e.details?.skipped>0);
+  assert.deepEqual(await fs.readdir(external),[]);
+  assert.deepEqual(await fs.readFile(P.join(root,'Target',path)),original);
+}));
+for(const mode of ['quota','replaced','revoked','late sibling']){
+  test('a confirmed folder move retains original boards and preferences on '+mode,()=>run(async({m,root,opts})=>{
+    await m.createFolder('A');await m.createFolder('Target');
+    const board=(await m.createFile('A/Study',scene('keep'))).path;
+    const original=await fs.readFile(P.join(root,board)),saved=await m.updateExplorer(pinFolder('A'));
+    if(mode==='quota')opts.hooks.close=()=>{throw dom('QuotaExceededError');};
+    if(mode==='replaced')opts.hooks.afterClose=h=>fs.writeFile(h.p,'new destination');
+    if(mode==='revoked')opts.hooks.afterClose=()=>{opts.permission='denied';};
+    if(mode==='late sibling')opts.hooks.remove=async(dir,n)=>{
+      if(n==='A')await fs.writeFile(P.join(dir.p,'A','new.txt'),'new sibling');
+    };
+    await assert.rejects(m.moveFolder('A','Target'),e=>e.details?.partial===true);
+    opts.permission='granted';
+    assert.deepEqual(await fs.readFile(P.join(root,board)),original);assert.deepEqual(await m.getExplorer(),saved);
+    if(mode==='replaced')assert.equal(await fs.readFile(P.join(root,'Target',board),'utf8'),'new destination');
+    if(mode==='late sibling'){
+      assert.equal(await fs.readFile(P.join(root,'A','new.txt'),'utf8'),'new sibling');
+      assert.deepEqual(await fs.readFile(P.join(root,'Target',board)),original);
+    }
+  }));
+}

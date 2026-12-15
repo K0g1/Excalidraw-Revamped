@@ -128,6 +128,13 @@ async function handle(source,packet,abort,onProgress) {
       try{await chrome.storage.session.set({[tabKey]:info});}catch{}return info;
     });}
   if(op==="permission")return manager.permission(false);
+  if(["getExplorer","updateExplorer","fileStats","moveFolder"].includes(op)){
+    if(!knownId(id)||manager.activeId!==id)throw fault("NO_WORKSPACE","Choose a workspace folder first.");
+    if(op==="getExplorer")return manager.getExplorer();
+    if(op==="updateExplorer")return manager.updateExplorer(args[0]);
+    if(op==="fileStats")return manager.fileStats(args[0],abort.signal);
+    return manager.moveFolder(args[0],args[1],args[2]);
+  }
   // A browser tab should reopen its own board after a reload. A newly opened
   // tab (and a fresh browser session) falls back to the durable last workspace UI.
   // Store no canvas bytes/file handles in chrome.storage.session.

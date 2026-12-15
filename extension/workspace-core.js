@@ -64,6 +64,81 @@
   const leaf = p => p.slice(p.lastIndexOf(SEP) + 1);
   const dir = p => p.includes(SEP) ? p.slice(0, p.lastIndexOf(SEP)) : "";
   const record = (p,kind) => ({ path:p, name:leaf(p), kind });
+  // Explorer settings live in the extension origin only. Keep them separate
+  // from per-tab resume checkpoints: a late camera save from an older tab
+  // must never overwrite a pin, a custom order or a folder's appearance.
+  const explorerKey=id=>["workspace-explorer-v1",id];
+  const moveSlot=id=>["folder-move-recovery-v1",id];
+  const moveRecoveryHint="Choose Workspace folders → Recover a previous canvas → Interrupted move to save a separate copy.";
+  const automaticSorts=["az","za","color","icon"];
+  const folderSorts=[...automaticSorts,"manual"];
+  const fileSorts=["az","za","type","recent","newest","oldest","largest","smallest"];
+  const folderIcons=new Set(["folder","book","notebook","layers","archive","flask","code","briefcase",
+    "globe","music","heart","star","image","calendar","spark","check"]);
+  const invalidExplorer=()=>fault("INVALID_PATH","Invalid folder preference.");
+  const isChoice=(v,options)=>{if(!options.includes(v))throw invalidExplorer();return v;};
+  function folderStyle(v) {
+    const color=x=>{if(typeof x!=="string" || x!==""&&!/^#[0-9a-f]{6}$/i.test(x))throw invalidExplorer();return x.toLowerCase();};
+    if(!folderIcons.has(v?.icon)||typeof v.pinned!=="boolean")throw invalidExplorer();
+    return {icon:v.icon,color:color(v.color),highlight:color(v.highlight),pinned:v.pinned};
+  }
+  function orderedNames(names) {
+    if(!Array.isArray(names)||names.length>20000)throw fault("TOO_LARGE","Choose a folder with at most 20,000 subfolders to reorder.");
+    const entries=names.map(part);
+    if(new Set(entries).size!==entries.length)throw invalidExplorer();
+    return entries;
+  }
+  function unpackExplorer(data) {
+    const state={revision:null,folderSort:null,baseSort:null,fileSort:null,groups:"folders",styles:new Map(),orders:new Map()};
+    if(data==null)return state;
+    if(typeof data.revision!=="string"||data.revision.length!==36||
+       !Array.isArray(data.styles)||!Array.isArray(data.orders))throw invalidExplorer();
+    state.revision=data.revision;
+    state.folderSort=isChoice(data.folderSort,[null,...folderSorts]);
+    state.baseSort=isChoice(data.baseSort??null,[null,...automaticSorts]);
+    state.fileSort=isChoice(data.fileSort,[null,...fileSorts]);
+    state.groups=isChoice(data.groups,["folders","files"]);
+    for(const [p,v] of data.styles)state.styles.set(path(p),folderStyle(v));
+    for(const [p,v] of data.orders)state.orders.set(path(p,true),orderedNames(v));
+    return state;
+  }
+  function packExplorer(state) {
+    const v={...state,styles:[...state.styles],orders:[...state.orders]};
+    if(JSON.stringify(v).length>1000000)throw fault("TOO_LARGE","Folder preferences are full. Reset some custom orders or styles.");
+    return v;
+  }
+  // Component boundaries matter: moving Bio must not change Biology. The
+  // root entry in a manual order is stored as a leaf name, not a full path.
+  function hasFolderState(state,p) {
+    if(state.orders.get(dir(p))?.includes(leaf(p)))return true;
+    for(const m of [state.styles,state.orders])for(const k of m.keys())
+      if(k===p||k.startsWith(p+"/"))return true;
+    return false;
+  }
+  function mapFolders(state,from,to) {
+    const inside=(p,root)=>p===root||p.startsWith(root+"/");
+    for(const field of ["styles","orders"]){
+      const source=state[field],next=new Map();
+      for(const [p,value] of source){
+        if(inside(p,from)){
+          if(to!==null)next.set(path(to+p.slice(from.length)),value);
+        }else if(to===null||!inside(p,to))next.set(p,value);
+      }
+      state[field]=next;
+    }
+    if(to!==null){
+      const target=state.orders.get(dir(to));
+      if(target)state.orders.set(dir(to),target.filter(name=>name!==leaf(to)));
+    }
+    const order=state.orders.get(dir(from));
+    if(order){
+      const updated=to!==null&&dir(from)===dir(to)
+        ?order.map(name=>name===leaf(from)?leaf(to):name)
+        :order.filter(name=>name!==leaf(from));
+      if(updated.length)state.orders.set(dir(from),updated);
+      else state.orders.delete(dir(from));
+    }
+  }
   function attachmentRecord(p,kind) {
     return {...record(p,kind),fileType:kind==="directory"?"folder":BOARD.test(p)?"board":PDF.test(p)?"pdf":"other"};
   }
@@ -155,14 +230,14 @@
     }
   }
   const existsError = name => fault("EXISTS", "An entry named “" + name + "” already exists. Choose another name.");
-  const copyLabel = (name, postfix, n) => {
-    const ext = name.match(BOARD)?.[0] ?? "";
+  const copyLabel = (name, postfix, n, extension=BOARD) => {
+    const ext = name.match(extension)?.[0] ?? "";
     const base = name.slice(0, name.length - ext.length);
     const suffix = " (" + postfix + (n ? " " + (n+1) : "") + ")" + ext;
     return withSuffix(base,suffix);
   };
-  async function availableName(parent, src, postfix) {
-    for (let i=0;i<10000;i++) { const n = copyLabel(src,postfix,i); if (!(await find(parent,n))) return n; }
+  async function availableName(parent, src, postfix, extension=BOARD) {
+    for (let i=0;i<10000;i++) { const n = copyLabel(src,postfix,i,extension); if (!(await find(parent,n))) return n; }
     throw fault("EXISTS", "There are too many similarly named copies. Choose a different name.");
   }
   async function checkContained(root, child, relative) {
@@ -205,6 +280,16 @@
     }
     return f;
   }
+  async function newDirectory(parent,name,verify) {
+    // getDirectoryHandle(create:true) can also open an existing directory.
+    // Chrome offers no exclusive mkdir, so recheck as late as possible and
+    // never merge our children into a folder that is already populated.
+    if(await find(parent,name))throw existsError(name);
+    const created=await parent.getDirectoryHandle(name,{create:true});
+    await verify(created);
+    for await(const _ of created.entries())throw existsError(name);
+    return created;
+  }
 
   class Database {
     constructor(db) { this.db=db; }
@@ -235,9 +320,18 @@
     del(t,k) { return this.tx(t,"readwrite",s=>s.delete(k)); }
     all(t) { return this.tx(t,"readonly",s=>s.getAll()); }
     prefix(t,keys) { const range=IDBKeyRange.bound(keys,[...keys,[]],false,true);return this.tx(t,"readonly",s=>s.getAll(range)); }
+    async draftPaths(id) {
+      // Destructive-operation guards need only paths, never the draft blobs.
+      const range=IDBKeyRange.bound([id],[id,[]],false,true);
+      const keys=await this.tx("drafts","readonly",s=>s.getAllKeys(range));
+      return keys.map(([,p])=>p);
+    }
   }
   async function underLock(id,fn,changesDisk=true) {
-    const key="revamped-workspace-"+id;
+    // Registered roots can overlap. Serialize writes, rolling drafts and
+    // registration across IDs without taking locks for reads or searches.
+    // Resume archives have a separate lock: recovery calls saveCopy inside it.
+    const key="revamped-workspace-"+(id.startsWith("draft:resume:")?id:"mutations");
     const task=changesDisk?async()=>{invalidate(id);try{return await fn();}finally{invalidate(id);}}:fn;
     if (G.navigator?.locks?.request) return G.navigator.locks.request(key,{mode:"exclusive"},task);
     // Fallback serializes within this worker when Web Locks isn't exposed.
@@ -305,6 +399,156 @@
     async entryInfo(p) {
       await this.allowed(); if(p==="")return {path:"",name:this.activeName,kind:"directory",fileType:"folder"};
       const {h}=await this.inspectHandle(p);return attachmentRecord(p,h.kind);
+    }
+    // Only requested for an explicit date/size sort. Listing and searching
+    // remain names-only by default. Never read a file body or return a handle.
+    async fileStats(paths,signal) {
+      if(!Array.isArray(paths)||paths.length>384)throw fault("TOO_LARGE","Too many files in one metadata request.");
+      for(const p of paths)path(p);
+      const root=await this.allowed(),folders=new Map(),rows=[];
+      let index=0,stopped=false;
+      const check=()=>{if(stopped||signal?.aborted)throw fault("CANCELLED","File sorting canceled.");};
+      async function scan(manager) {
+        while(index<paths.length){
+          check();
+          const i=index++,p=paths[i],parent=dir(p);
+          try{
+            if(!folders.has(parent))folders.set(parent,manager.folder(parent));
+            const h=await (await folders.get(parent)).getFileHandle(leaf(p));
+            await checkContained(root,h,p);
+            check();
+            const f=await h.getFile();
+            check();
+            await checkContained(root,h,p);
+            rows[i]={path:p,size:Number.isSafeInteger(f.size)?f.size:null,
+              modified:Number.isFinite(f.lastModified)?f.lastModified:null};
+          }catch(e){
+            // A disappearing entry must not hide the rest of the directory.
+            if(!["NOT_FOUND","WRONG_KIND","CONFLICT","BUSY"].includes(translate(e).code))throw e;
+          }
+        }
+      }
+      try{
+        await Promise.all(Array.from({length:Math.min(8,paths.length)},()=>scan(this)));
+        check();await this.allowed();return rows.filter(Boolean);
+      }finally{stopped=true;}
+    }
+    async getExplorer() {
+      this.root();
+      const data=await this.db.get("meta",explorerKey(this.activeId));
+      return data==null?null:packExplorer(unpackExplorer(data));
+    }
+    async storeExplorer(state) {
+      state.revision=uuid();
+      const data=packExplorer(state);
+      await this.db.put("meta",explorerKey(this.activeId),data);
+      return data;
+    }
+    async checkOrder(state,directory,request,incoming=null) {
+      if(request?.revision!==state.revision)
+        throw fault("CONFLICT","Folder settings changed in another tab. Refresh files and try again.");
+      const names=orderedNames(request?.names);
+      const live=new Set((await this.list(directory)).filter(e=>e.kind==="directory").map(e=>e.name));
+      if(incoming!==null){
+        if(live.has(incoming))throw existsError(incoming);
+        live.add(incoming);
+      }
+      if(live.size!==names.length||names.some(n=>!live.has(n)))
+        throw fault("CONFLICT","The folder list changed. Refresh files and try again.");
+      return names;
+    }
+    async updateExplorer(request) {
+      this.root();
+      return underLock(this.activeId,async()=>{
+        await this.allowed();
+        const state=unpackExplorer(await this.db.get("meta",explorerKey(this.activeId)));
+        switch(request?.op){
+          case "sort":
+            state.folderSort=isChoice(request.folderSort,folderSorts);
+            if(state.folderSort!=="manual")state.baseSort=state.folderSort;
+            state.fileSort=isChoice(request.fileSort,fileSorts);
+            state.groups=isChoice(request.groups,["folders","files"]);
+            if(request.clearOrder!=null){
+              if(request.revision!==state.revision)
+                throw fault("CONFLICT","Folder settings changed in another tab. Refresh files and try again.");
+              state.orders.delete(path(request.clearOrder,true));
+            }
+            break;
+          case "order": {
+            const p=path(request.dir,true);
+            state.orders.set(p,await this.checkOrder(state,p,request));
+            state.folderSort="manual";
+            break;
+          }
+          case "pin":
+          case "style": {
+            const p=path(request.path);
+            await this.folder(p);
+            const before=state.styles.get(p)||{icon:"folder",color:"",highlight:"",pinned:false};
+            const v=request.op==="pin"?folderStyle({...before,pinned:request.pinned})
+              :folderStyle({icon:request.icon,color:request.color,highlight:request.highlight,pinned:before.pinned});
+            if(v.icon==="folder"&&!v.color&&!v.highlight&&!v.pinned)state.styles.delete(p);
+            else state.styles.set(p,v);
+            break;
+          }
+          default:throw invalidExplorer();
+        }
+        return this.storeExplorer(state);
+      },false);
+    }
+    // Called only after a verified filesystem operation under its workspace
+    // lock. Cosmetic metadata errors cannot turn a completed move into a
+    // misleading "move failed" receipt or trigger another disk operation.
+    async remapAfter(from,result,options={}) {
+      await this.remapCropSources(from,result,options);
+      if(result.kind!=="directory")return result;
+      // A nested workspace may also have its own preferences for this same
+      // directory. Remap only an independently verified, in-scope pair. Never
+      // transfer style values, orders, crop links or drafts across IDs.
+      for(const alias of options.aliases||[]){
+        try{
+          const {row,from,to}=alias;
+          if((await row.handle.resolve(options.moved))?.join("/")!==to)continue;
+          invalidate(row.id);
+          const raw=await this.db.get("meta",explorerKey(row.id));
+          if(!raw)continue;
+          const state=unpackExplorer(raw);
+          if(!hasFolderState(state,from)&&!hasFolderState(state,to))continue;
+          mapFolders(state,from,to);
+          await new Manager(this.db,row).storeExplorer(state);
+        }catch{result.explorerStale=true;}
+      }
+      if(options.moved)await this.freshAliases(options.moved,result,options.aliases);
+      try{
+        const {trash,restore,order}=options,id=this.activeId;
+        const raw=await this.db.get("meta",explorerKey(id));
+        if(!raw&&!restore&&!order)return result;
+        const state=unpackExplorer(raw),archive=["explorer-trash-v1",id,trash||restore];
+        if(restore){
+          const saved=await this.db.get("meta",archive);
+          mapFolders(state,result.path,null);
+          if(saved){
+            for(const field of ["styles","orders"])for(const [p,v] of saved[field]){
+              const target=path(result.path+p.slice(from.length));
+              state[field].set(target,field==="styles"?folderStyle(v):orderedNames(v));
+            }
+          }
+        }else{
+          if(trash){
+            const capture=m=>[...m].filter(([p])=>p===from||p.startsWith(from+"/"));
+            const styles=capture(state.styles),orders=capture(state.orders);
+            if(styles.length||orders.length)await this.db.put("meta",archive,{styles,orders});
+          }
+          mapFolders(state,from,trash?null:result.path);
+          if(order){
+            state.orders.set(dir(result.path),order);
+            state.folderSort="manual";
+          }
+        }
+        await this.storeExplorer(state);
+        if(restore)await this.db.del("meta",archive);
+      }catch{result.explorerStale=true;}
+      return result;
     }
     // Same handle/containment checks as the board path, but no reading arbitrary
     // blobs or passing handles to the content script. Only an explicit PDF open
@@ -543,7 +787,47 @@
     }
     async createFolder(p) {
       path(p); await this.allowed(true);
-      return underLock(this.activeId,async()=>{const d=await this.folder(dir(p)); if(await find(d,leaf(p))) throw existsError(leaf(p)); await d.getDirectoryHandle(leaf(p),{create:true});return record(p,"directory");});
+      return underLock(this.activeId,async()=>{
+        const d=await this.folder(dir(p));
+        if(await find(d,leaf(p)))throw existsError(leaf(p));
+        await this.allowed(true);await checkContained(this.root(),d,dir(p));
+        const created=await newDirectory(d,leaf(p),h=>checkContained(this.root(),h,p));
+        return this.freshFolder(record(p,"directory"),created);
+      });
+    }
+    // Create and duplicate both materialize a new folder. An external move
+    // or deletion must not pass an old pin, style or manual rank to it.
+    async clearFolderState(p) {
+      const raw=await this.db.get("meta",explorerKey(this.activeId));
+      if(!raw)return false;
+      const state=unpackExplorer(raw);
+      if(!hasFolderState(state,p))return false;
+      mapFolders(state,p,null);
+      await this.storeExplorer(state);
+      return true;
+    }
+    // A new name may be inside a second workspace even if its source was
+    // outside. Only clear that root's own stale preference at the verified
+    // target, never an alias already remapped with both endpoints in scope.
+    async freshAliases(handle,result,mapped=[]) {
+      try{
+        const skip=new Set([this.activeId,...mapped.map(a=>a.row.id)]);
+        for(const row of await this.db.all("roots")){
+          if(skip.has(row.id))continue;
+          let relative;
+          try{relative=await row.handle.resolve(handle);}catch{continue;}
+          if(!relative?.length)continue;
+          invalidate(row.id);
+          await new Manager(this.db,row).clearFolderState(path(relative.join("/")));
+        }
+      }catch{result.explorerStale=true;}
+    }
+    async freshFolder(result,handle) {
+      try{
+        if(await this.clearFolderState(result.path))result.explorerChanged=true;
+      }catch{result.explorerStale=true;}
+      await this.freshAliases(handle,result);
+      return result;
     }
     async save(p,scene,expectedRevision) {
       boardPath(p); const blob=encode(scene);
@@ -578,11 +862,16 @@
     }
     // Called with the workspace lock held. Verify what can actually be reopened
     // by name, not just the stream or the handle used to stage the write.
-    async writeRecovery(p,blob) {
-      boardPath(p);await this.allowed(true);
+    async writeRecovery(p,blob,fromMove=false) {
+      const pdf=fromMove&&PDF.test(path(p));
+      if(pdf){
+        sizeLimit(blob.size);
+        if(!/^%PDF-\d\.\d/.test(await blob.slice(0,10).text()))throw fault("INVALID_PDF","The saved copy has no PDF header.");
+      }else boardPath(p);
+      await this.allowed(true);
       const {parent,folder}=await this.recoveryFolder(p);
-      const name=await availableName(folder,leaf(p),"recovered "+stamp());
-      const target=boardPath(join(parent,name)),revision=await sign(blob);
+      const name=await availableName(folder,leaf(p),"recovered "+stamp(),pdf?PDF:BOARD);
+      const target=path(join(parent,name)),revision=await sign(blob);
       const check=async handle=>{
         await this.allowed(true);
         if(!await folder.isSameEntry(await this.folder(parent)))throw fault("CONFLICT","The recovery folder changed.");
@@ -590,7 +879,7 @@
       };
       const handle=await newFile(folder,name,blob,check);
       await check(handle);
-      const {h}=await this.entry(target);
+      const {h}=await this.inspectHandle(target);
       if(h.kind!=="file"||!await h.isSameEntry(handle)||await sign(await h.getFile())!==revision)
         throw fault("CONFLICT","The recovery file changed before it could be verified. Your draft was not cleared.");
       return {...record(target,"file"),revision};
@@ -599,19 +888,40 @@
       boardPath(p);this.root();const blob=encode(scene);
       return underLock(this.activeId,()=>this.writeRecovery(p,blob));
     }
-    async snapshot(h,renameTree=false) {
-      const signature=renameTree?renameSignature:sign;
-      const resolved=renameTree?await this.root().resolve(h):null;
-      if(renameTree&&!resolved)throw fault("PERMISSION","The selected item is outside this workspace.");
+    async snapshot(h,mode=null) {
+      // Generic move, duplicate and trash remain board-only. A specifically
+      // confirmed folder move uses rename-strength containment and verification
+      // but NEVER its broad permission to preserve hidden or arbitrary files.
+      const strict=!!mode,renameTree=mode==="rename",folderMove=mode?.kind==="folder";
+      const signature=strict?renameSignature:sign;
+      const resolved=strict?await this.root().resolve(h):null;
+      if(strict&&!resolved)throw fault("PERMISSION","The selected item is outside this workspace.");
       const tree=[];
+      let bytes=0;
       const scan=async(entry,rel,depth)=>{
         if(depth>100) throw fault("TOO_DEEP","This folder is nested too deeply to move safely.");
-        if(renameTree && tree.length>=25000)throw fault("TOO_LARGE","Use your file manager to rename folders containing more than 25,000 entries.");
-        await checkContained(this.root(),entry,renameTree?join(resolved.join("/"),rel).replace(/\/$/,""):undefined);
-        if (entry.kind==="file") {const f=await entry.getFile(); tree.push({rel,kind:"file",h:entry,size:f.size,revision:await signature(f)});return;}
+        if(strict && tree.length>=25000)throw fault("TOO_LARGE","Use your file manager for folders containing more than 25,000 entries.");
+        await checkContained(this.root(),entry,strict?join(resolved.join("/"),rel).replace(/\/$/,""):undefined);
+        if(folderMove&&rel){path(join(mode.from,rel));path(join(mode.to,rel));}
+        if (entry.kind==="file") {
+          const f=await entry.getFile();
+          if(folderMove){
+            if(PDF.test(rel)){
+              sizeLimit(f.size);
+              if(!/^%PDF-\d\.\d/.test(await f.slice(0,10).text()))
+                throw fault("INVALID_PDF","A file named .pdf has no PDF header. Move this folder in your system file manager.");
+            }else checkLimit(f.size);
+            if((bytes+=f.size)>512*1024*1024)
+              throw fault("TOO_LARGE","Use your system file manager for folders larger than 512 MiB.");
+          }
+          tree.push({rel,kind:"file",h:entry,size:f.size,revision:await signature(f)});return;
+        }
         tree.push({rel,kind:"directory",h:entry});
         for await(const [name,child] of entry.entries()) {
-          if (!renameTree && (name.startsWith(".") || (child.kind==="file"&&!BOARD.test(name)))) throw fault("MIXED_FOLDER","This folder contains hidden or non-board files. Manage it in your system file manager instead.");
+          if(folderMove&&(name.startsWith(".")||!["file","directory"].includes(child.kind)||
+              child.kind==="file"&&!BOARD.test(name)&&!PDF.test(name)))
+            throw fault("MIXED_FOLDER","Only folders of whiteboards and PDFs can move here. Use your system file manager for hidden or other files.");
+          if (!renameTree&&!folderMove && (name.startsWith(".") || (child.kind==="file"&&!BOARD.test(name)))) throw fault("MIXED_FOLDER","This folder contains hidden or non-board files. Manage it in your system file manager instead.");
           // A directory rename preserves its existing children, including dotfiles
           // such as .DS_Store. Hidden paths still cannot be individually selected
           // through the RPC, and cannot point to another entry or escape the root.
@@ -624,31 +934,60 @@
       };
       await scan(h,"",0);return tree;
     }
-    async verify(h,original,renameTree=false) {
-      const now=await this.snapshot(h,renameTree),expected=new Map(original.map(e=>[e.rel,e]));
+    async verify(h,original,mode=null) {
+      const now=await this.snapshot(h,mode),expected=new Map(original.map(e=>[e.rel,e]));
       if (now.length!==expected.size || now.some(e=>{const was=expected.get(e.rel);return !was||was.kind!==e.kind||e.revision!==was.revision;})) {
         throw fault("CONFLICT","The folder changed during the operation. Both copies were left in place.");
       }
     }
-    async transfer(src, srcParent, dstParent, dstName, removeSource, initial,renameTree=false) {
-      const signature=renameTree?renameSignature:sign;
+    // Hold at most one current file per workspace across the unlink gap. A
+    // File or File.slice can itself become unreadable if its path changes;
+    // detach bounded chunks, commit and hash the *stored* blob before removal.
+    // A crash leaves a separately recoverable record, never a replayed write.
+    async ownsMoveSlot(saved) {
+      return !!(saved&&saved.workspaceId===this.activeId&&saved.root&&await this.root().isSameEntry(saved.root));
+    }
+    async stageMoveFile(file,e,from) {
+      if(file.size!==e.size)throw fault("CONFLICT","The copy changed during the move.");
+      checkLimit(file.size);
+      const chunks=[],step=4*1024*1024;
+      for(let i=0;i<file.size;i+=step)chunks.push(new Blob([await file.slice(i,i+step).arrayBuffer()]));
+      const key=moveSlot(this.activeId),token="move:"+uuid(),p=path(join(from,e.rel));
+      const blob=new Blob(chunks);
+      if(await renameSignature(blob)!==e.revision)throw fault("CONFLICT","The copy changed during the move.");
+      await this.db.put("meta",key,{workspaceId:this.activeId,root:this.root(),blob,token,path:p,revision:e.revision,time:iso()});
+      const saved=await this.db.get("meta",key);
+      if(saved?.token!==token||!await this.ownsMoveSlot(saved)||saved.path!==p||saved.revision!==e.revision||
+         !(saved.blob instanceof Blob)||await renameSignature(saved.blob)!==e.revision){
+        if(saved?.token===token)await this.db.del("meta",key);
+        throw fault("STORAGE","Could not verify the recovery copy. The original has not been removed.");
+      }
+      return {key,blob,rel:e.rel,atRisk:false};
+    }
+    async transfer(src, srcParent, dstParent, dstName, removeSource, initial,mode=null) {
+      const strict=!!mode,signature=strict?renameSignature:sign;
       if (await find(dstParent,dstName)) throw existsError(dstName);
-      const snap=initial||await this.snapshot(src,renameTree);
-      const sourceDir=renameTree?await this.root().resolve(srcParent):null;
-      const destinationDir=renameTree?await this.root().resolve(dstParent):null;
-      if(renameTree&&(!sourceDir||!destinationDir))throw fault("PERMISSION","A rename folder moved outside the workspace.");
+      const snap=initial||await this.snapshot(src,mode);
+      const sourceDir=strict?await this.root().resolve(srcParent):null;
+      const destinationDir=strict?await this.root().resolve(dstParent):null;
+      if(strict&&(!sourceDir||!destinationDir))throw fault("PERMISSION","A folder moved outside the workspace.");
+      if(mode?.kind==="folder"){
+        await checkContained(this.root(),src,mode.from);
+        await checkContained(this.root(),srcParent,dir(mode.from));
+        await checkContained(this.root(),dstParent,dir(mode.to));
+      }
       const expected=(dir,base,relative)=>[...dir,base,...(relative?relative.split("/"):[])].join("/");
       const targetCheck=async(entry,e)=>{
-        if(!renameTree)return;
+        if(!strict)return;
         await this.allowed(true);
         await checkContained(this.root(),entry,expected(destinationDir,dstName,e.rel));
       };
-      const copied=new Map(), originals=new Map(snap.map(e=>[e.rel,e.h])), removed=[]; let dst;
+      const copied=new Map(), originals=new Map(snap.map(e=>[e.rel,e.h])), removed=[]; let dst,rescue;
       try {
         for (const e of snap) {
           const parent=e.rel ? copied.get(dir(e.rel)) : dstParent, name=e.rel ? leaf(e.rel):dstName;
           if (await find(parent,name)) throw existsError(name);
-          if(renameTree){
+          if(strict){
             await this.allowed(true);
             await checkContained(this.root(),e.h,expected(sourceDir,src.name,e.rel));
             await checkContained(this.root(),parent,e.rel?expected(destinationDir,dstName,dir(e.rel)):destinationDir.join("/"));
@@ -656,47 +995,58 @@
           if(e.kind==="file") {
             const file=await e.h.getFile();
             if(await signature(file)!==e.revision)throw fault("CONFLICT","Source changed during copy.");
-            const n=await newFile(parent,name,file,renameTree?handle=>targetCheck(handle,e):undefined);copied.set(e.rel,n);if(!e.rel)dst=n;
+            const n=await newFile(parent,name,file,strict?handle=>targetCheck(handle,e):undefined);copied.set(e.rel,n);if(!e.rel)dst=n;
           } else {
-            const n=await parent.getDirectoryHandle(name,{create:true});copied.set(e.rel,n);if(!e.rel)dst=n;
+            const n=await newDirectory(parent,name,h=>strict?targetCheck(h,e):checkContained(this.root(),h));
+            copied.set(e.rel,n);if(!e.rel)dst=n;
           }
         }
-        await this.verify(dst,snap,renameTree);
+        await this.verify(dst,snap,mode);
         if(!removeSource)return dst;
-        await this.verify(src,snap,renameTree);
+        await this.verify(src,snap,mode);
         // Never recursively unlink a live tree. Unexpected new entries survive; a partial move
         // is recoverable because a full, hash-verified destination already exists.
-        for (const e of snap.filter(x=>x.kind==="file")) {
+        const files=snap.filter(e=>e.kind==="file"),dirs=snap.filter(e=>e.kind==="directory").reverse();
+        for (const e of [...files,...dirs]) {
           const owner=e.rel?originals.get(dir(e.rel)):srcParent;
           const name=e.rel?leaf(e.rel):src.name;
-          const current=await find(owner,name), backup=copied.get(e.rel);
-          if(!current || current.kind!=="file" || !(await current.isSameEntry(e.h)) || await signature(await current.getFile())!==e.revision || await signature(await backup.getFile())!==e.revision) {
-            throw fault("CONFLICT","Source or destination changed during move. No further entries were removed.");
+          const backup=copied.get(e.rel);
+          const checkDestination=async()=>{
+            const destination=await find(e.rel?copied.get(dir(e.rel)):dstParent,e.rel?leaf(e.rel):dstName);
+            if(!destination||destination.kind!==e.kind||!await destination.isSameEntry(backup))
+              throw fault("CONFLICT","The destination changed during the move.");
+            await targetCheck(destination,e);
+          };
+          if(mode?.kind==="folder"&&e.kind==="file"){
+            await checkDestination();
+            rescue=await this.stageMoveFile(await backup.getFile(),e,mode.from);
           }
-          if(renameTree){
+          await checkDestination();
+          if(strict){
             await this.allowed(true);
             await checkContained(this.root(),owner,e.rel?expected(sourceDir,src.name,dir(e.rel)):sourceDir.join("/"));
-            const destination=await find(e.rel?copied.get(dir(e.rel)):dstParent,e.rel?leaf(e.rel):dstName);
-            if(!destination||!await destination.isSameEntry(copied.get(e.rel)))throw fault("CONFLICT","The destination was moved during rename.");
-            await targetCheck(destination,e);
+            await checkContained(this.root(),e.h,expected(sourceDir,src.name,e.rel));
           }
-          await owner.removeEntry(name,{recursive:false});removed.push(e);
-        }
-        const dirs=snap.filter(e=>e.kind==="directory").reverse();
-        for (const e of dirs) {
-          const owner=e.rel ? originals.get(dir(e.rel)):srcParent;
-          const name=e.rel?leaf(e.rel):src.name;
+          if(e.kind==="file"&&await signature(await backup.getFile())!==e.revision)
+            throw fault("CONFLICT","Destination changed during move. No further entries were removed.");
+          // Resolve by name and verify the source LAST. A desktop editor can
+          // replace it during any backup read or containment check. Chrome
+          // has no atomic compare-and-unlink or lock against external writers.
           const current=await find(owner,name);
-          if (!current||!(await current.isSameEntry(e.h))) throw fault("CONFLICT","A folder was replaced during the move.");
-          // recursive:false is intentional even after verifying the snapshot.
-          if(renameTree){
-            await this.allowed(true);
-            await checkContained(this.root(),owner,e.rel?expected(sourceDir,src.name,dir(e.rel)):sourceDir.join("/"));
-            const destination=await find(e.rel?copied.get(dir(e.rel)):dstParent,e.rel?leaf(e.rel):dstName);
-            if(!destination||!await destination.isSameEntry(copied.get(e.rel)))throw fault("CONFLICT","The destination was moved during rename.");
-            await targetCheck(destination,e);
-          }
+          if(!current||current.kind!==e.kind||!await current.isSameEntry(e.h)||
+             e.kind==="file"&&await signature(await current.getFile())!==e.revision)
+            throw fault("CONFLICT","Source changed during move. No further entries were removed.");
+          // A rejected filesystem promise need not prove the entry still
+          // exists. Preserve recovery even if the removal outcome is unclear.
+          if(rescue)rescue.atRisk=true;
           await owner.removeEntry(name,{recursive:false});removed.push(e);
+          if(rescue){
+            await checkDestination();
+            if(await signature(await backup.getFile())!==e.revision)
+              throw fault("CONFLICT","Destination changed during removal.");
+            await this.db.del("meta",rescue.key);
+            rescue=null;
+          }
         }
         return dst;
       } catch(e) {
@@ -709,6 +1059,12 @@
             try {
               const rootNow=await find(srcParent,src.name);
               if(!rootNow||!(await src.isSameEntry(rootNow)))throw fault("CONFLICT","Source location changed.");
+              const rollbackCheck=async(handle,rel)=>{
+                if(!strict)return;
+                await this.allowed(true);
+                await checkContained(this.root(),handle,expected(sourceDir,src.name,rel));
+              };
+              await rollbackCheck(rootNow,"");
               const rebuilt=new Map([["",rootNow]]);
               const removedDirs=new Set(removed.filter(e=>e.kind==="directory").map(e=>e.rel));
               for(const e of snap.filter(e=>e.rel&&e.kind==="directory")){
@@ -717,39 +1073,95 @@
                 const name=leaf(e.rel),current=await find(parent,name);
                 if(removedDirs.has(e.rel)){
                   if(current){skipped++;continue;}
-                  rebuilt.set(e.rel,await parent.getDirectoryHandle(name,{create:true}));rolledBack++;
+                  await rollbackCheck(parent,dir(e.rel));
+                  const restored=await newDirectory(parent,name,h=>rollbackCheck(h,e.rel));
+                  rebuilt.set(e.rel,restored);rolledBack++;
                 }else if(current&&await current.isSameEntry(e.h)){rebuilt.set(e.rel,current);}
               }
-              for(const e of removed.filter(e=>e.kind==="file")){
+              for(const e of removed.filter(e=>e.kind==="file").reverse()){
                 const parent=rebuilt.get(dir(e.rel)),name=leaf(e.rel),backup=copied.get(e.rel);
                 if(!parent||!backup||await find(parent,name)){skipped++;continue;}
-                const blob=await backup.getFile();
+                const staged=rescue?.rel===e.rel;
+                if(!staged)await targetCheck(backup,e);
+                const blob=staged?rescue.blob:await backup.getFile();
                 if(await signature(blob)!==e.revision){skipped++;continue;}
-                await newFile(parent,name,blob);rolledBack++;
+                await rollbackCheck(parent,dir(e.rel));
+                const restored=await newFile(parent,name,blob,strict?h=>rollbackCheck(h,e.rel):undefined);
+                if(staged){
+                  await rollbackCheck(restored,e.rel);
+                  const current=await find(parent,name);
+                  if(!current||current.kind!=="file"||!await current.isSameEntry(restored)||
+                     await signature(await current.getFile())!==e.revision){skipped++;continue;}
+                  rescue.atRisk=false;
+                }
+                rolledBack++;
               }
             }catch{skipped++;}
           }
+          if(rescue&&!rescue.atRisk){
+            try{await this.db.del("meta",rescue.key);rescue=null;}catch{ /* keep the verified recovery available */ }
+          }
           const note=removed.length?(skipped?" Unchanged items were restored where possible; check both folders.":" Removed source entries were restored without overwriting changes."):"";
-          throw fault(original.code,original.message+note+" Destination copies were retained for recovery.",{partial:true,destinationName:dstName,rolledBack,skipped});
+          const hint=rescue?moveRecoveryHint+" ":"";
+          throw fault(original.code,hint+original.message+note+" Check the destination before retrying.",{partial:true,destinationName:dstName,rolledBack,skipped});
         }
         throw e;
       }
     }
-    // All paths that can remove a source share this lock with rolling drafts.
-    // Test whole path components, including drafts under a selected ancestor.
-    async guardDrafts(...paths) {
-      const roots=paths.map(p=>p.normalize("NFC"));
-      const rows=await this.db.prefix("drafts",[this.activeId]);
-      for(const row of rows){
-        const p=row.path.normalize("NFC");
-        if(roots.some(root=>p===root||p.startsWith(root+"/")))
-          throw fault("BUSY","Save outstanding edits in the other tab or use Workspace options → Recover a previous canvas before moving, renaming or trashing this item.");
+    // The mutation lock covers the registry and rolling drafts. Compare
+    // component paths relative to a common root; an overlapping workspace
+    // can have a checkpoint for either end of this move under a different ID.
+    async guardDrafts(source,...paths) {
+      const root=this.root(),selected=paths.map(p=>p.normalize("NFC")),aliases=[];
+      const within=(p,base)=>p===base||p.startsWith(base+"/");
+      const draftPaths=async id=>this.db.draftPaths?this.db.draftPaths(id):
+        (await this.db.prefix("drafts",[id])).map(row=>row.path);
+      const check=async(row,localPrefix="",draftPrefix="")=>{
+        const targets=selected.map(p=>join(localPrefix,p).normalize("NFC"));
+        for(const name of await draftPaths(row.id)){
+          const p=join(draftPrefix,name).normalize("NFC");
+          if(targets.some(target=>within(p,target)))
+            throw fault("BUSY","Save outstanding edits in the other tab or use Workspace options → Recover a previous canvas before moving, renaming or trashing this item.");
+        }
+        if(row.id===this.activeId||source.kind!=="directory"||paths.length!==2)return;
+        if(draftPrefix&&paths.some(p=>!p.startsWith(draftPrefix+"/")))return;
+        // For cosmetics require exact spellings, not just NFC-equivalence.
+        // The target will be resolved separately after a successful move.
+        try{
+          const [from,to]=paths.map(p=>path(draftPrefix?p.slice(draftPrefix.length+1):join(localPrefix,p)));
+          if((await row.handle.resolve(source))?.join("/")===from)aliases.push({row,from,to});
+        }catch{ /* optional alias is not proven */ }
+      };
+      await check(this.row);
+      for(const row of await this.db.all("roots")){
+        const {id,handle}=row;
+        if(id===this.activeId)continue;
+        if(source.kind==="directory"&&await source.resolve(handle)!==null)
+          throw fault("BUSY","This folder is or contains another workspace. Move its contents from that workspace instead.");
+        const nested=await root.resolve(handle);
+        if(nested!==null){
+          const prefix=nested.join("/"),normalized=prefix.normalize("NFC");
+          if(!prefix||selected.some(p=>within(p,normalized)||within(normalized,p)))await check(row,"",prefix);
+        }else{
+          let enclosing;
+          try{enclosing=await handle.resolve(root);}
+          catch{
+            // A disconnected, non-nested root cannot itself be moved here.
+            // Without a checkpoint there's no reason to block other folders.
+            if((await draftPaths(id)).length)
+              throw fault("BUSY","Reconnect your other workspace to check its unsaved edits before moving this item.");
+            continue;
+          }
+          if(enclosing!==null)await check(row,enclosing.join("/"));
+        }
       }
+      return aliases;
     }
-    async reorder(p,destDir,destName,move,duplicate) {
+    async reorder(p,destDir,destName,move,duplicate,expectedKind) {
       path(p);path(destDir,true);if(destName!==undefined)part(destName);await this.allowed(true);
       return underLock(this.activeId,async()=>{
         const {h,parent}=await this.entry(p),to=await this.folder(destDir);
+        if(expectedKind&&h.kind!==expectedKind)throw fault("CONFLICT","The item changed. Refresh files and try again.");
         // Resolve handles, not only textual path: covers case-insensitive volumes.
         if (h.kind==="directory" && typeof h.resolve==="function" && await h.resolve(to)!==null) throw fault("INVALID_PATH","A folder cannot be moved or copied into itself.");
         let name=destName || h.name;
@@ -757,17 +1169,19 @@
         if(!duplicate && join(destDir,name)===p)return record(p,h.kind);
         if(duplicate && await find(to,name))name=await availableName(to,name,"copy");
         const target=path(join(destDir,name));
-        if(move)await this.guardDrafts(p,target);
-        await this.transfer(h,parent,to,name,move);
+        const aliases=move?await this.guardDrafts(h,p,target):null;
+        const moved=await this.transfer(h,parent,to,name,move);
         const result=record(target,h.kind);
-        return move?this.remapCropSources(p,result):result;
+        if(move)return this.remapAfter(p,result,{aliases,moved});
+        return h.kind==="directory"?this.freshFolder(result,moved):result;
       });
     }
     rename(p,name){part(name);return this.reorder(p,dir(p),name,true,false);}
-    async renameEntry(p,input) {
+    async renameEntry(p,input,expectedKind) {
       path(p);part(input);await this.allowed(true);
       return underLock(this.activeId,async()=>{
         const {h,parent}=await this.inspectHandle(p),old=h.name;
+        if(expectedKind&&expectedKind!==h.kind)throw fault("CONFLICT","The item changed. Refresh files and try again.");
         let name=input;
         if(h.kind==="file"){
           const suffix=old.match(/\.[^.]+$/)?.[0]||"";
@@ -780,28 +1194,29 @@
         if(name===old)return result;
         const collision=await find(parent,name);
         if(collision && !await collision.isSameEntry(h))throw existsError(name);
-        await this.guardDrafts(p,result.path);
+        const aliases=await this.guardDrafts(h,p,result.path);
         if(!collision){
-          await this.transfer(h,parent,parent,name,true,null,true);
-          return this.remapCropSources(p,result);
+          const moved=await this.transfer(h,parent,parent,name,true,null,"rename");
+          return this.remapAfter(p,result,{aliases,moved});
         }
         // A case-insensitive volume aliases the two spellings. Take a verified
         // temporary copy first; do not call native move(), which can replace a
         // separately created destination. Recoverable visible name on interruption.
         const staging=part("Rename recovery "+uuid()+(h.kind==="file"?(old.match(/\.[^.]+$/)?.[0]||""):""));
-        const temp=await this.transfer(h,parent,parent,staging,true,null,true);
-        try{await this.transfer(temp,parent,parent,name,true,null,true);}
+        const temp=await this.transfer(h,parent,parent,staging,true,null,"rename");
+        let moved;
+        try{moved=await this.transfer(temp,parent,parent,name,true,null,"rename");}
         catch(e){
           const err=translate(e);
           try{
-            if(!await find(parent,old))await this.transfer(temp,parent,parent,old,true,null,true);
+            if(!await find(parent,old))await this.transfer(temp,parent,parent,old,true,null,"rename");
             else throw fault("EXISTS","Original name is now occupied.");
           }catch{
             throw fault(err.code,"Rename stopped. A verified copy was kept as “"+staging+"”. Inspect both names before retrying.",{partial:true,destinationName:staging});
           }
           throw fault(err.code,err.message+" The original name was restored.");
         }
-        return this.remapCropSources(p,result);
+        return this.remapAfter(p,result,{aliases,moved});
       });
     }
     // Private extension storage only; preserve a divergent native drawing before
@@ -826,6 +1241,8 @@
     async listCanvasBackups(actor,live=async()=>false){
       this.root();
       const items=await this.db.prefix("meta",["resume-index",this.activeId]);
+      const move=await this.db.get("meta",moveSlot(this.activeId));
+      if(await this.ownsMoveSlot(move))items.push({token:move.token,path:move.path,reason:"Interrupted move",time:move.time});
       // A delayed checkpoint can arrive *after* a move or external rename.
       // Include it even when the old path no longer exists. No scene bytes
       // or other tabs' actor IDs cross the wire with this list.
@@ -837,6 +1254,18 @@
     }
     async recoverCanvas(token,actor,live=async()=>false) {
       this.root();
+      if(typeof token==="string"&&/^move:[a-f0-9-]{36}$/.test(token)){
+        return underLock(this.activeId,async()=>{
+          const key=moveSlot(this.activeId),saved=await this.db.get("meta",key);
+          if(saved?.token!==token||!await this.ownsMoveSlot(saved))throw fault("BUSY","This recovery changed. Recheck the recovery list.");
+          if(!(saved.blob instanceof Blob)||await renameSignature(saved.blob)!==saved.revision)
+            throw fault("STORAGE","The recovery copy could not be verified. Nothing was written.");
+          const result=await this.writeRecovery(leaf(path(saved.path)),saved.blob,true);
+          try{await this.db.del("meta",key);}
+          catch{throw fault("STORAGE","Saved "+result.name+" in the workspace root. The recovery record could not be cleared. Check the file before retrying.");}
+          return result;
+        });
+      }
       if(typeof token==="string"&&/^draft:[a-f0-9-]{36}$/.test(token)){
         return underLock(this.activeId,async()=>{
           const rows=await this.db.prefix("drafts",[this.activeId]);
@@ -861,7 +1290,31 @@
         return entry;
       });
     }
-    move(p,destDir){return this.reorder(p,destDir,undefined,true,false);}
+    move(p,destDir,expectedKind){return this.reorder(p,destDir,undefined,true,false,expectedKind);}
+    async moveFolder(p,destDir,placement=null) {
+      path(p);path(destDir,true);await this.allowed(true);
+      return underLock(this.activeId,async()=>{
+        if(await this.db.get("meta",moveSlot(this.activeId)))throw fault("BUSY",moveRecoveryHint);
+        const {h,parent}=await this.inspectHandle(p),to=await this.folder(destDir);
+        if(h.kind!=="directory")throw fault("WRONG_KIND","Select a folder to move.");
+        if(typeof h.resolve!=="function"||await h.resolve(to)!==null)
+          throw fault("INVALID_PATH","A folder cannot be moved into itself.");
+        if(await parent.isSameEntry(to))throw fault("INVALID_PATH","That folder is already here.");
+        const target=path(join(destDir,h.name));
+        if(await find(to,h.name))throw existsError(h.name);
+        const aliases=await this.guardDrafts(h,p,target);
+        let order=null;
+        if(placement!==null){
+          const state=unpackExplorer(await this.db.get("meta",explorerKey(this.activeId)));
+          order=await this.checkOrder(state,destDir,placement,h.name);
+          mapFolders(state,p,target);
+          state.orders.set(destDir,order);
+          packExplorer(state); // refuse an impossible placement before touching disk
+        }
+        const moved=await this.transfer(h,parent,to,h.name,true,null,{kind:"folder",from:p,to:target});
+        return this.remapAfter(p,record(target,"directory"),{order,aliases,moved});
+      });
+    }
     duplicate(p,destDir=dir(p)){return this.reorder(p,destDir,undefined,false,true);}
     async recycleRoot() {
       const root=this.root();let h=await find(root,TRASH);
@@ -878,11 +1331,12 @@
       if(parsed?.format!=="excalidraw-revamped/trash"||parsed.version!==1)throw fault("EXISTS","The recovery folder could not be verified.");
       return h;
     }
-    async remove(p) {
+    async remove(p,expectedKind) {
       path(p);await this.allowed(true);
       return underLock(this.activeId,async()=>{
         const {h,parent}=await this.entry(p);
-        await this.guardDrafts(p);
+        if(expectedKind&&h.kind!==expectedKind)throw fault("CONFLICT","The item changed. Refresh files and try again.");
+        await this.guardDrafts(h,p);
         const initial=await this.snapshot(h);
         const vault=await this.recycleRoot(), token=uuid();
         const bin=await vault.getDirectoryHandle(token,{create:true});
@@ -892,7 +1346,7 @@
         await newFile(bin,".recovery.json",new Blob([JSON.stringify({originalPath:p,removedAt:r.removedAt,kind:r.kind},null,2)]));
         await this.transfer(h,parent,bin,h.name,true,initial);
         r.state="removed";await this.db.put("trash",token,r);
-        return this.remapCropSources(p,r,{trash:token});
+        return this.remapAfter(p,r,{trash:token});
       });
     }
     async listTrash(){return (await this.db.all("trash")).filter(r=>r.workspaceId===this.activeId && r.state!=="restored").sort((a,b)=>b.removedAt.localeCompare(a.removedAt));}
@@ -911,7 +1365,7 @@
         await checkContained(this.root(),copy,target);
         if(!await copy.isSameEntry((await this.entry(target)).h))throw fault("CONFLICT","The restored file moved. The backup is still available.");
         await this.db.put("trash",token,{...r,state:"restored"});
-        return this.remapCropSources(r.originalPath,record(target,h.kind),{restore:token});
+        return this.remapAfter(r.originalPath,record(target,h.kind),{restore:token,moved:copy});
       });
     }
     draftPrefix(p) { boardPath(p);this.root();return [this.activeId,p]; }

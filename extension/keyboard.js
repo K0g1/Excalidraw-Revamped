@@ -13,8 +13,9 @@
   const scaling=new Set(['scaleUp','scaleDown','grow','shrink']);
   const priorOwner={scaleUp:'grow',scaleDown:'shrink'};
   const mapCommands=new Set(['organizeMap','optimizeConnections','pasteOutline','insertStep']);
+  const extendedFill='style.backgroundColorExtended',fillCommands=new Set(['style.backgroundColor',extendedFill]);
   const pdfCommands=new Set(['app.pdfNext','app.pdfPrevious']);
-  const protectedShortcut=id=>scaling.has(id)||id==='fitText'||mapCommands.has(id)||pdfCommands.has(id);
+  const protectedShortcut=id=>scaling.has(id)||id==='fitText'||mapCommands.has(id)||fillCommands.has(id)||pdfCommands.has(id);
   const base=[], directionIds=new Map(), nativeDefaults=new Map();
   const clipboard='Chrome handles this clipboard shortcut. Use its shown keys or the editor’s clipboard menu; Revamped does not request clipboard access.';
   const imagePicker='Use 9 or the editor’s Insert image button. The native picker requires a user gesture.';
@@ -47,12 +48,13 @@
     ['organizeMap','Organize mind map','Alt+Shift+O'],
     ['optimizeConnections','Optimize connections','Alt+Shift+K'],
     ['pasteOutline','Paste outline as mind map','Alt+Shift+V'],
-    ['insertStep','Insert shape into arrow','Alt+Shift+I'],
+    ['insertStep','Insert shape into arrow','Alt+Shift+J'],
     ['convert','Cycle the shape or connector type','Tab'],['mermaid','Open Mermaid diagram insertion','Mod+Alt+Shift+T'],
     ['ink','Convert selected ink to a shape','Mod+Alt+Shift+O'],['pen','Toggle pen mode','Mod+Alt+Shift+Y'],
   ].forEach(([i,l,k])=>def(i,l,'Drawing',k));
   [
-    ['strokeColor','Stroke colour','O'],['backgroundColor','Fill colour','I'],['strokeWidth','Stroke width','W'],['fillStyle','Fill pattern','L'],
+    ['strokeColor','Stroke colour','O'],['backgroundColor','Fill colour','I'],['backgroundColorExtended','Fill colour (10 colours)','Shift+I'],
+    ['strokeWidth','Stroke width','W'],['fillStyle','Fill pattern','L'],
     ['roughness','Sketch style','D'],['opacity','Opacity','T'],['fontSize','Label size','U'],['fontFamily','Label font','Y'],['textAlign','Label alignment','J']
   ].forEach(([i,l,k])=>def('style.'+i,'Cycle '+l.toLowerCase(),'Style','Alt+'+k));
   def('components.add','Save selected elements as a component','Components','Mod+Alt+L');
@@ -148,7 +150,7 @@
     }
     // An upgrade must not steal a chord already assigned to another command, even
     // a workspace command registered after drawing commands. Do not write a migration.
-    for(const id of ['fitText','scaleUp','scaleDown','grow','shrink',...mapCommands]){
+    for(const id of ['fitText','scaleUp','scaleDown','grow','shrink',...mapCommands,...fillCommands]){
       const rec=byId.get(id);
       if(!rec?.binding||Object.hasOwn(overrides,id))continue;
       // Keep explicitly freed E/C free, and honor all existing commands (including
@@ -283,7 +285,7 @@
     // No viewer (including two-board splits), no claim on the shortcut.
     if(pdfCommands.has(r.id)&&(!options.canStepPdf?.()||!e.target?.closest?.('.excalidraw')))return;
     const p=pane(),s=state(p);
-    const editFocused=r.id==='native.label'&&s.focus&&!s.marks.length&&s.view&&!s.view.selectedElementIds?.[s.focus]&&(!s.view.activeTool||s.view.activeTool==='selection');
+    const editFocused=r.id==='native.label'&&s.focus&&!s.marks.length&&s.view&&!s.view.selectedElementIds?.[s.focus]&&(!s.view.activeTool||['selection','lasso'].includes(s.view.activeTool));
     if(r.remappable===false||(r.native&&k===norm(r.native)&&!editFocused))return;
     if(s.view?.editing||s.view?.editingElementId)return;
     // The cached view can trail a native selection by one frame. Never use
@@ -298,9 +300,19 @@
       const d=directionIds.get(r.id);startMove(e.code||e.key,d.dir,p,d.mode);return;
     }
     if(e.repeat)return;
-    run(r.id,p).catch(err=>notice(err.message||String(err)));
+    // v0.7 used Alt+Shift+I to insert a step. Keep that gesture on one
+    // selected arrow only, never on palette invocation or after a remap.
+    const insertOnArrow=r.id===extendedFill&&[r,byId.get('insertStep')].every(
+      row=>row.binding===row.defaultBinding&&!Object.hasOwn(overrides,row.id));
+    run(r.id,p,insertOnArrow).catch(err=>notice(err.message||String(err)));
   }
-  function keyUp(e){if(!e.isTrusted)return;const code=e.code||e.key;if(held.has(code)){held.delete(code);if(!held.size)finishMotion();}}
+  function keyUp(e){
+    if(!e.isTrusted||!held.delete(e.code||e.key))return;
+    // Excalidraw rebinds selected arrows on arrow-key release even when it
+    // never saw a nudge. Don't let that second edit replace saved anchors.
+    if(/^Arrow(Up|Down|Left|Right)$/.test(e.key)&&canHandle(e)){e.preventDefault();e.stopImmediatePropagation();}
+    if(!held.size)finishMotion();
+  }
   function releaseAll(){held.clear();finishMotion();closeType();}
   const viewData=v=>({...v,viewModeEnabled:!!(v?.viewModeEnabled||v?.readOnly),zoom:typeof v?.zoom==='number'?v.zoom:v?.zoom?.value||1});
   const selection=v=>Object.keys(v?.selectedElementIds||{}).filter(id=>v.selectedElementIds[id]);
@@ -349,7 +361,7 @@
   }
   async function cmd(p,data){
     const s=state(p),epoch=s.boardEpoch||0;assertEpoch(p);
-    if(['fitText','scaleText','legacyScale','patch','remove','translate','createBranch','applyCanvasTool'].includes(data.type)){s.memo=null;s.generation=(s.generation||0)+1;}
+    if(['fitText','scaleText','legacyScale','cycleFill','patch','remove','translate','createBranch','applyCanvasTool'].includes(data.type)){s.memo=null;s.generation=(s.generation||0)+1;}
     // A pane may already have replaced its scene before its view reaches the
     // keyboard. Check the scene identity again where the command actually runs.
     const result=await ed()?.command(p,Number.isSafeInteger(s.loadedScene)?{...data,expectedSceneGeneration:s.loadedScene}:data);
@@ -532,7 +544,7 @@
   function selectedTargets(els,s,v){const ids=new Set(s.marks.length?s.marks:s.focus?[s.focus]:selection(v));
     const selectedGroups=new Set();for(const e of els)if(ids.has(e.id)&&e.groupIds?.length)selectedGroups.add(e.groupIds.at(-1));
     return els.filter(e=>!e.locked&&(ids.has(e.id)||e.groupIds?.some(g=>selectedGroups.has(g))));}
-  const styles={strokeColor:['#1e1e1e','#e03131','#2f9e44','#1971c2','#f08c00'],backgroundColor:['transparent','#ffc9c9','#b2f2bb','#a5d8ff','#ffec99'],
+  const styles={strokeColor:['#1e1e1e','#e03131','#2f9e44','#1971c2','#f08c00'],
     strokeWidth:[1,2,4],fillStyle:['hachure','cross-hatch','solid'],roughness:[0,1,2],opacity:[100,75,50,25],fontSize:[16,20,28,36],fontFamily:[1,2,3,5],textAlign:['left','center','right']};
   function nextVal(list,x){return list[(list.indexOf(x)+1)%list.length];}
   function sizeGroup(selected,k){
@@ -574,7 +586,7 @@
     return [summary,skipped+' skipped.',reason?fitSkipHelp[reason]:!summary?'Use an unlocked rectangle, ellipse or diamond with a bound label.':''].filter(Boolean).join(' ');
   }
   const readActions=new Set(['focus.first','focus.next','focus.previous','focus.part','focus.forward','focus.back','focus.islandNext','focus.islandPrevious','focus.clear','focus.properties']);
-  function run(id,p=pane()){
+  function run(id,p=pane(),insertOnArrow=false){
     const r=byId.get(id);if(!r)return Promise.reject(Error('Unknown command.'));
     if(r.remappable===false){notice(r.limitation||'Use the displayed Chrome shortcut.');return Promise.resolve(false);}
     if(id!=='convert')closeType();
@@ -584,9 +596,9 @@
     if(!base.some(e=>e.id===id))return Promise.resolve().then(()=>options.onAppCommand?.(id,{pane:p}));
     const epoch=state(p).boardEpoch||0;const task=busy.catch(()=>{}).then(async()=>{
       if(epoch!==(state(p).boardEpoch||0))return false;activeRun={p,epoch};
-      try{return await perform(r,p);}catch(e){if(e instanceof ChangedDrawing)return false;throw e;}finally{activeRun=null;}});busy=task.catch(()=>{});return task;
+      try{return await perform(r,p,insertOnArrow);}catch(e){if(e instanceof ChangedDrawing)return false;throw e;}finally{activeRun=null;}});busy=task.catch(()=>{});return task;
   }
-  async function perform(r,p){
+  async function perform(r,p,insertOnArrow){
     const id=r.id;
     if(!base.some(x=>x.id===id))return options.onAppCommand?.(id,{pane:p});
     if(!ed())throw Error('The drawing editor is not ready.');
@@ -633,21 +645,30 @@
       notice(fitNotice(result));
       return changed>0;
     }
-    if(id==='pasteOutline'||id==='insertStep'){
+    if(fillCommands.has(id)||id==='pasteOutline'||id==='insertStep'){
       if(profileState!=='ready'){notice(profileNotice());return false;}
-      const {token,canAttach}=await cmd(p,{type:'prepareCanvasTool',tool:id});
+      let tool=id,prepared;
+      if(fillCommands.has(id)){
+        const selected=selection(v),targets=s.marks.length?[...s.marks]:s.focus?[s.focus]:null;
+        if(!selected.length&&!targets)return false;
+        const result=await cmd(p,{type:'cycleFill',selected,targets,extended:id===extendedFill,insertOnArrow});
+        if(!Number.isInteger(result?.changed))throw Error('The editor could not confirm the fill change.');
+        if(!result.step)return result.changed>0;
+        tool='insertStep';prepared=result.step;
+      }else prepared=await cmd(p,{type:'prepareCanvasTool',tool});
+      const {token,canAttach}=prepared;
       if(!token)throw Error('The drawing tool is unavailable.');
       let result;
       try{
-        result=await canvasToolDialog(id,canAttach,(text,attach)=>cmd(p,{type:'applyCanvasTool',token,text,attach}));
+        result=await canvasToolDialog(tool,canAttach,(text,attach)=>cmd(p,{type:'applyCanvasTool',token,text,attach}));
       }finally{
         if(!result)try{await cmd(p,{type:'cancelCanvasTool',token});}catch{}
       }
       if(!result)return false;
-      if(result.outline)options.onOutline?.(p,result.outline,id);
+      if(result.outline)options.onOutline?.(p,result.outline,tool);
       clearRing(p);s.marks=[];s.selectMode=false;
       if(p===pane())await ed().focus(p);
-      notice(id==='insertStep'?'Inserted one shape. Press Enter to edit its label.':
+      notice(tool==='insertStep'?'Inserted one shape. Press Enter to edit its label.':
         'Added '+result.boxes+' shape'+(result.boxes===1?'':'s')+' and '+result.arrows+' arrow'+(result.arrows===1?'':'s')+'.');
       return true;
     }
@@ -658,7 +679,8 @@
       if(!r||!Number.isInteger(r.changed)||!Number.isInteger(r.unchanged)||!Number.isInteger(r.skipped))
         throw Error('The editor could not confirm the connection update.');
       const summary=r.changed?'Optimized '+r.changed+' connection'+(r.changed===1?'':'s')+'.':
-        r.unchanged?'Connections are already optimized.':r.skipped?'No connections could be optimized.':'No bound connections to optimize.';
+        r.reasons?.obstructed?'No clear shortcut. Leave more space for the arrows and labels.':
+        r.skipped?'No connections could be optimized.':r.unchanged?'Connections are already optimized.':'No bound connections to optimize.';
       notice(summary+(r.skipped?' '+r.skipped+' left unchanged.':''));
       if(r.changed){s.memo=null;s.generation=(s.generation||0)+1;
         if(s.focus){const target=(await sceneEls(p,true)).find(e=>e.id===s.focus);if(target){s.box=bounds(target);drawRing(p);}}}
@@ -670,7 +692,7 @@
       // selection and must not silently replace the promised whole-board scope.
       const ids=selection(v);
       notice('Organizing the mind map…');
-      const prep=await cmd(p,{type:'prepareOrganize',ids,settings:{paddingEm:settings.fitPaddingEm,maxWidthEm:settings.fitMaxWidthEm,aspectRatio:settings.fitAspectRatio}});
+      const prep=await cmd(p,{type:'prepareOrganize',ids,requireCurrentSelection:true,settings:{paddingEm:settings.fitPaddingEm,maxWidthEm:settings.fitMaxWidthEm,aspectRatio:settings.fitAspectRatio}});
       if(prep?.empty){notice(prep.message);return false;}
       if(!prep?.graph||typeof prep.token!=='string')throw Error('The editor could not prepare this map.');
       let finished=false;

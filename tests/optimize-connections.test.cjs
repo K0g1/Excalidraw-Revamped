@@ -39,7 +39,7 @@ test("partially occluded parallel corridor shifts to another shortest horizontal
  let r=await plan([a,b,e,wall]),p=points({...e,...r.patches.get("e")});near(p[0][1],p[1][1]);near(p[1][0]-p[0][0],200);assert.ok(p[0][1]<35||p[0][1]>65);
  wall.y=-100;wall.height=300;r=await plan([a,b,e,wall]);assert.equal(r.result.reasons.obstructed,1);assert.equal(r.patches.size,0);
 });
-test("inside port is fixed; labels, elbows, self, locks, one-sided and broken backlinks all stay intact",async()=>{
+test("inside port is fixed; orphan labels, elbows, self, locks, one-sided and broken backlinks stay intact",async()=>{
  const a=node("a",0,0),b=node("b",300,50),e=link(a,b,"e");e.startBinding={...e.startBinding,mode:"inside",fixedPoint:[.25,.25]};
  const [p]=points({...e,...(await plan([a,b,e])).patches.get("e")});assert.deepEqual(p,[25,20]);
  for(const make of [x=>x.locked=true,x=>x.elbowed=true,x=>x.fixedSegments=[1],x=>x.boundElements=[{type:"text",id:"label"}],x=>x.endBinding={...x.endBinding,elementId:"a"},x=>x.startBinding=null]){
@@ -70,4 +70,19 @@ test("pane switch cancels an in-flight optimize with zero native writes",async()
  const api={getAppState:()=>ui,getSceneElements:()=>els,getFiles:()=>({}),addFiles(){},updateScene:p=>writes.push(p),onChange:()=>()=>{}};
  const ed=RevEditorCore.adapter(api,{querySelector:()=>null},()=>{}),pending=ed.command({type:"optimizeConnections"});
  ed.command({type:"cancelOptimize"});await assert.rejects(pending,/changed/);assert.equal(writes.length,0);
+});
+test("in-place edits to a label, binding, waypoint or lock during Optimize cancel the entire write",async()=>{
+ for(const mutate of [
+  ({l})=>{l.labelPosition=.7;},({l})=>{l.text="Updated";},({l})=>{l.locked=true;},({l})=>{l.containerId=null;},
+  ({e})=>{e.endBinding.fixedPoint[0]=.15;},({e})=>{e.points[1][0]=95;},({e})=>{e.strokeWidth=3;},
+  ({e})=>{e.boundElements.pop();},({a})=>{a.boundElements.pop();}
+ ]){
+   const a=node("a",0,0),b=node("b",400,20),e=link(a,b,"e");
+   const l={...node("l",110,20,62,20,"text"),text:"contains",originalText:"contains",containerId:e.id,fontSize:16};
+   e.boundElements.push({id:l.id,type:"text"});
+   const els=[a,b,e,l],writes=[],ui={selectedElementIds:{e:true},lockedMultiSelections:{},activeTool:{type:"selection"}};
+   const api={getAppState:()=>ui,getSceneElements:()=>els,getFiles:()=>({}),addFiles(){},updateScene:p=>writes.push(p),onChange:()=>()=>{}};
+   const ed=RevEditorCore.adapter(api,{querySelector:()=>null},()=>{}),pending=ed.command({type:"optimizeConnections"});
+   mutate({a,b,e,l});await assert.rejects(pending,/changed/);assert.equal(writes.length,0);
+ }
 });

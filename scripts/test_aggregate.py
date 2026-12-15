@@ -65,4 +65,64 @@ class Evidence(unittest.TestCase):
         self.assertTrue(any('v0.3.0' in m for m in problems))
         self.assertTrue(any('identity' in m for m in problems))
         self.assertTrue(any('missing:' in m for m in problems))
+    def installed_runtime(self):
+        # Synthetic copies of the two CLI schemas. Only the folder runner has no ZIP argument.
+        runtime={}
+        for name,count in [('Map',13),('Snap',3),('Images',9),('Lasso',20),('Paper',14),('Folders',22)]:
+            row=dict(complete=True,installedVersion='0.8.0',passed=[f'{name} {i}' for i in range(count)])
+            if name=='Folders':row.update(scope='installed extension',workspace='disposable OPFS')
+            else:row.update(mode='installed extension, synthetic host and OPFS',version='0.8.0',sha256=self.sha)
+            if name=='Map':
+                row.update(organizeClearance=15,wideCaptionBeforeRedo=41.0,wideCaptionAfterRedo=41.0,optimizeClearance=129.49)
+            runtime[f'installedSynthetic{name}Workflow']=row
+        return runtime
+
+    def map_passes(self,runtime,version='0.8.0',track='map-interaction'):
+        folder=self.root/f'acceptance-{track}-{self.git}'
+        path=folder/'observations.json'
+        data=json.loads(path.read_text())
+        data['metadata']['version']=version
+        if runtime is None:data.pop('runtime',None)
+        else:data['runtime']=runtime
+        path.write_text(json.dumps(data))
+        (folder/'SHA256SUMS.txt').write_text(f'{self.sha}  excalidraw-revamped-v{version}.zip\n')
+        return mod.aggregate(self.root,self.git,self.sha,version,[track])['passed']
+
+    def test_v08_nested_proof_applies_only_to_candidate_map_interaction(self):
+        self.assertTrue(self.map_passes(None,version='0.7.0'))
+        for track in mod.MAP_BASELINES:self.assertTrue(self.map_passes(None,track=track))
+        for missing in (None,{},[]):self.assertFalse(self.map_passes(missing))
+        self.assertTrue(self.map_passes(self.installed_runtime()))
+        runtime=self.installed_runtime()
+        runtime['installedSyntheticSnapWorkflow']=runtime['installedSyntheticImagesWorkflow']
+        self.assertFalse(self.map_passes(runtime))
+
+    def test_v08_rejects_missing_or_corrupt_installed_workflows(self):
+        runtime=self.installed_runtime()
+        for key,row in runtime.items():
+            with self.subTest(key=key):
+                self.assertFalse(self.map_passes({k:v for k,v in runtime.items() if k!=key}))
+                self.assertFalse(self.map_passes({**runtime,key:[]}))
+            checks=row['passed']
+            invalid={'complete':[False,1,'true'],'installedVersion':['0.7.0'],
+                     'passed':[checks[:-1],checks[:-1]+checks[:1],checks[:-1]+[' '],checks[:-1]+[{}],'x'*len(checks)]}
+            if 'scope' in row:invalid['scope']=['synthetic Chrome transport']
+            else:invalid.update(mode=['offline component, synthetic host and Chrome transport'],version=['0.7.0'],sha256=['c'*64])
+            for field,values in invalid.items():
+                for value in [None,*values]:
+                    with self.subTest(key=key,field=field,value=value):
+                        changed=row.copy()
+                        if value is None:changed.pop(field)
+                        else:changed[field]=value
+                        self.assertFalse(self.map_passes({**runtime,key:changed}))
+
+    def test_v08_map_clearances_are_individually_required(self):
+        key='installedSyntheticMapWorkflow'
+        for field in ('organizeClearance','wideCaptionBeforeRedo','wideCaptionAfterRedo','optimizeClearance'):
+            for value in (None,14.99,'15',float('inf'),float('nan')):
+                with self.subTest(field=field,value=value):
+                    runtime=self.installed_runtime()
+                    if value is None:runtime[key].pop(field)
+                    else:runtime[key][field]=value
+                    self.assertFalse(self.map_passes(runtime))
 if __name__=='__main__':unittest.main()

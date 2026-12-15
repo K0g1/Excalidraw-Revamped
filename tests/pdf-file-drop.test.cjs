@@ -119,6 +119,54 @@ test('discovering visible files does not open their bytes; legacy board-only loo
   }
   await assert.rejects(ws.remove('Week'),code('MIXED_FOLDER'));
 }));
+test('private drop theme sends only a boolean over the ready port, without retargeting or issuing another grant',async()=>{
+  const sent=[],calls=[],events={},frame={isConnected:true,setAttribute(){},addEventListener:(k,f)=>events[k]=f,
+    contentWindow:{postMessage(){}},remove(){this.isConnected=false;}};
+  const container={append(n){n.parentElement=this;}},port={postMessage:msg=>sent.push(parse(msg)),close(){}};
+  const world={window:{},location:{href:plain},document:{createElement:()=>frame},URL,setTimeout,clearTimeout,
+    MessageChannel:class {constructor(){this.port1=port;this.port2={};}},
+    chrome:{runtime:{getURL:k=>'chrome-extension://test/'+k,sendMessage:async m=>{
+      calls.push(m.op);return {ok:true,token:'a'.repeat(64)};
+    }}}};
+  world.top=world.window;
+  vm.runInNewContext(sync.readFileSync(p.join(ext,'workspace-drop-client.js'),'utf8'),world);
+  const box=world.RevWorkspaceDrop.mount(container);
+  try{
+    box.scope({id:'private',dir:'Nested',label:'Into /Nested'});await events.load();
+    box.theme(true);assert.deepEqual(sent.map(m=>m.type),['authenticate']);
+    port.onmessage({data:{type:'ready'}});
+    box.theme('false');box.theme(true);box.theme(false);
+    assert.deepEqual(sent.filter(m=>m.type==='theme'),[{type:'theme',dark:true},{type:'theme',dark:false}]);
+    assert.deepEqual(sent.filter(m=>m.type==='scope'),[{type:'scope',label:'Into /Nested',revision:1}]);
+    assert.deepEqual(calls,['hello']);
+  }finally{box.close();}
+});
+test('private drop theme requires the existing authenticated parent port and rejects malformed or unknown appearance messages',async()=>{
+  const bindings={},calls=[],nodes=new Map(),dataset={},parent={};
+  const frame={window:{addEventListener:(k,f)=>bindings[k]=f,removeEventListener:k=>delete bindings[k]},top:{},parent,
+    location:{href:'chrome-extension://test/workspace-drop.html'},setTimeout,clearTimeout,
+    document:{documentElement:{dataset},getElementById(k){if(!nodes.has(k))nodes.set(k,{setAttribute(){}});return nodes.get(k);}},
+    chrome:{runtime:{getURL:k=>'chrome-extension://test/'+k,sendMessage:async m=>{calls.push(m.op);return {ok:true};}}}};
+  vm.runInNewContext(sync.readFileSync(p.join(ext,'workspace-drop-frame.js'),'utf8'),frame);
+  const connect=(source=parent,origin='https://excalidraw.com')=>{
+    const port={start(){},close(){this.closed=true;},postMessage(m){this.reply=m.type;}};
+    bindings.message({data:{kind:'excalidraw-revamped:private-drop-v1'},ports:[port],source,origin});return port;
+  };
+  assert.equal(connect({}).onmessage,undefined);assert.equal(connect(parent,'https://other.test').onmessage,undefined);
+  const denied=connect();await denied.onmessage({data:{type:'theme',dark:true}});
+  assert(denied.closed);assert.equal(dataset.theme,undefined);
+  const live=connect();await live.onmessage({data:{type:'authenticate',token:'b'.repeat(64)}});
+  assert.equal(live.reply,'ready');
+  live.onmessage({data:{type:'scope',label:'Into /Archive',revision:7}});
+  for(const bad of [null,0,1,'true',{},[true]])live.onmessage({data:{type:'theme',dark:bad}});
+  live.onmessage({data:{type:'newer-message',dark:true}});
+  assert.equal(dataset.theme,undefined);
+  for(const dark of [true,false]){
+    live.onmessage({data:{type:'theme',dark}});
+    assert.equal(dataset.theme,dark?'dark':'light');assert.equal(nodes.get('drop-destination').textContent,'Into /Archive');
+  }
+  assert.deepEqual(calls,['claim']);
+});
 test('real on-disk multi-file copy: PDF, binary, arbitrary extension, zero-byte file, directory skip; source bytes exact',()=>fixture(async({ws,root,packets,opt,drop:dropper})=>{
   await fs.mkdir(p.join(root,'Nested'));const pdf=Buffer.concat([Buffer.from('%PDF-1.7\n'),randomBytes(811321)]),bin=Buffer.from([0,255,1,26,0]);
   const drop=new Gesture([item('Lect üre.PDF',pdf),item('image.raw',bin,'fallback'),item('inert.html','<b>literal bytes</b>'),item('EMPTY',''),item('directory','x','directory'),{kind:'string'}]);

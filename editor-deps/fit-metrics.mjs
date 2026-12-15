@@ -1,7 +1,8 @@
 /* Both realms use the same pinned native metrics as the bundled editor. The
  * release builds this as a local IIFE; an installed extension makes no fetch. */
 import {getFontString,getVerticalOffset,isRTL} from "@excalidraw/common";
-import {wrapText,measureText,ShapeCache,getElementBounds,updateBoundPoint} from "@excalidraw/element";
+import {wrapText,measureText,ShapeCache,getElementBounds,updateBoundPoint,
+  isBindableElement,LinearElementEditor,moveFrameArrows,mutateElement,updateBoundArrow} from "@excalidraw/element";
 const font = element => getFontString(element);
 const baseline=(element,lineHeight)=>getVerticalOffset(element.fontFamily,element.fontSize,lineHeight);
 function wrap(element, width) {
@@ -36,5 +37,41 @@ function canonicalRoute(arrow,map,fields){
   const [x,y]=raw[0],points=raw.map(p=>[p[0]-x,p[1]-y]),xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
   return {x,y,width:Math.max(...xs)-Math.min(...xs),height:Math.max(...ys)-Math.min(...ys),points};
 }
+// The same helpers Excalidraw calls for a drag or a native nudge. Restrict
+// their mutable scene to one private arrow and its verified caption. Binding
+// owners supply geometry only; the adapter owns history, versions and writes.
+function moveBoundArrow(arrow,map,label,frameOffset){
+  const copy=b=>b&&{...b,fixedPoint:b.fixedPoint&&[...b.fixedPoint]};
+  const wire={...arrow,startBinding:copy(arrow.startBinding),endBinding:copy(arrow.endBinding),
+    points:arrow.points.map(p=>[...p]),boundElements:null};
+  if(arrow.fixedSegments)wire.fixedSegments=arrow.fixedSegments.map(s=>({...s,start:[...s.start],end:[...s.end]}));
+  const local=new Map([[wire.id,wire]]);
+  for(const binding of [wire.startBinding,wire.endBinding]){
+    if(!binding)continue;
+    const owner=map.get(binding.elementId);
+    if(!isBindableElement(owner)||owner.isDeleted)throw Error("Missing binding owner.");
+    local.set(owner.id,owner);
+  }
+  const caption=label&&{...label};
+  if(caption){
+    wire.boundElements=[{type:"text",id:caption.id}];
+    local.set(caption.id,caption);
+  }
+  const scene={
+    getNonDeletedElementsMap:()=>local,
+    mutateElement(target,patch,options){
+      if(target!==wire&&target!==caption)throw Error("Unexpected binding target.");
+      return mutateElement(target,local,patch,options);
+    }
+  };
+  if(frameOffset)moveFrameArrows([wire.id],frameOffset,scene);
+  else updateBoundArrow(wire,scene,local);
+  const {x,y,width,height,points}=wire,geometry={x,y,width,height,points};
+  if(wire.elbowed)Object.assign(geometry,{fixedSegments:wire.fixedSegments,
+    startIsSpecial:wire.startIsSpecial,endIsSpecial:wire.endIsSpecial});
+  const text=caption&&{text:caption.text,width:caption.width,height:caption.height,
+    ...LinearElementEditor.getBoundTextElementPosition(wire,caption,local)};
+  return {geometry,text};
+}
 const nativeBounds=(e,map)=>getElementBounds({...e},map);
-Object.defineProperty(globalThis,"RevFitMetrics",{value:Object.freeze({font,wrap,baseline,isRTL,ink,nativeBounds,canonicalRoute}),configurable:true});
+Object.defineProperty(globalThis,"RevFitMetrics",{value:Object.freeze({font,wrap,baseline,isRTL,ink,nativeBounds,canonicalRoute,moveBoundArrow}),configurable:true});

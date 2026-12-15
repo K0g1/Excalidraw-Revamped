@@ -5,6 +5,9 @@
   if(top!==window||location.origin!=="https://excalidraw.com")return;
   const local=()=>location.pathname==="/"&&!location.search&&!location.hash;
   let blocked=!local(),enabled=false,s=null,primary;
+  let pointerMenu=null;
+  function stopMenu(){pointerMenu?.close();pointerMenu=null;}
+  window.addEventListener("pagehide",stopMenu,{once:true});
   const events={change:new Set,view:new Set,focus:new Set,app:new Set};
   const on=(k,cb)=>{if(typeof cb!=="function")throw TypeError("Callback required.");events[k].add(cb);return()=>events[k].delete(cb);};
   const fire=(k,...a)=>{for(const cb of events[k])try{cb(...a);}catch{/* independent subscribers */}};
@@ -12,7 +15,7 @@
   function link(pane,port,timeout=13000){
     let n=0,closed=false;const pending=new Map;
     port.onmessage=({data:m})=>{if(!m||closed)return;if(m.type){
-        if(m.type==="blocked"){blocked=true;enabled=false;return;}
+        if(m.type==="blocked"){blocked=true;enabled=false;stopMenu();return;}
         if(m.type==="connected")return;
         if(!enabled||!allowed())return;
         if(m.type==="change")fire("change",pane);
@@ -24,7 +27,10 @@
       if(m.ok===true)work.resolve(m.result);else work.reject(Error(m.error||"Editor operation failed."));};
     port.start();
     return {call(op,value){if(closed)return Promise.reject(Error("Editor pane closed."));return new Promise((resolve,reject)=>{const id=++n;
-      const timer=setTimeout(()=>{pending.delete(id);reject(Error("The editor did not respond. No file was saved."));},timeout);
+      // Geometry commands yield between native measurements. Give dense
+      // selections more time without slowing failure on other operations.
+      const mapCommand=op==="command"&&["prepareOrganize","commitOrganize","optimizeConnections"].includes(value?.type);
+      const timer=setTimeout(()=>{pending.delete(id);reject(Error(mapCommand?"The editor did not confirm the map update. Check the board before trying again.":"The editor did not respond. No file was saved."));},mapCommand?60000:timeout);
       pending.set(id,{resolve,reject,timer});try{port.postMessage({id,op,value});}catch(e){clearTimeout(timer);pending.delete(id);reject(e);}});},
       close(){closed=true;port.close();for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error("Editor pane closed."));}pending.clear();}};
   }
@@ -38,11 +44,13 @@
     if(pane==="secondary"&&s?.port)return s.port.call(op,value);
     return Promise.reject(Error("The selected pane is unavailable."));
   }
-  async function setEnabled(v){if(v===true){if(!allowed())throw Error("This shared or non-local board is protected.");await connection().call("set",true);enabled=true;}
-    else{enabled=false;await unmountSecondary();if(primary)await primary.call("set",false);}return enabled;}
-  function navigation(){if(!local()){blocked=true;enabled=false;void unmountSecondary();}}
+  async function setEnabled(v){if(v===true){if(!allowed())throw Error("This shared or non-local board is protected.");await connection().call("set",true);enabled=true;
+      pointerMenu??=globalThis.RevSelectionMode?.mount({win:window,storage:chrome.storage,
+        available:()=>enabled&&allowed(),apply:(mode,activate)=>action("primary","command",{type:"selectionMode",mode,activate})});}
+    else{enabled=false;stopMenu();await unmountSecondary();if(primary)await primary.call("set",false);}return enabled;}
+  function navigation(){if(!local()){blocked=true;enabled=false;stopMenu();void unmountSecondary();}}
   window.addEventListener("hashchange",navigation,true);window.addEventListener("popstate",navigation,true);
-  window.navigation?.addEventListener("navigate",ev=>{if(typeof ev.downloadRequest==="string")return;try{const u=new URL(ev.destination.url);if(u.origin!==location.origin||u.pathname!=="/"||u.search||u.hash){blocked=true;enabled=false;void unmountSecondary();}}catch{}});
+  window.navigation?.addEventListener("navigate",ev=>{if(typeof ev.downloadRequest==="string")return;try{const u=new URL(ev.destination.url);if(u.origin!==location.origin||u.pathname!=="/"||u.search||u.hash){blocked=true;enabled=false;stopMenu();void unmountSecondary();}}catch{}});
   document.addEventListener("pointerdown",e=>{if(enabled&&e.isTrusted&&e.target?.closest?.(".excalidraw"))fire("focus","primary");},true);
   async function mountSecondary(container){
     if(!enabled||!allowed())throw Error("Activate a local workspace before opening a split.");
@@ -62,7 +70,7 @@
     });return state.promise;
   }
   async function unmountSecondary(){if(!s)return;const old=s;s=null;old.port?.close();old.frame.remove();}
-  const api={allowed,setEnabled,ready:(p="primary")=>action(p,"ready"),
+  const api={allowed,setEnabled,ready:async(p="primary")=>{const result=await action(p,"ready");if(p==="primary")pointerMenu?.restore();return result;},
     getScene:(p="primary",o)=>action(p,"scene",o?.files!==false),getElements:(p="primary")=>action(p,"elements"),
     getView:(p="primary")=>action(p,"view"),loadScene:(p,sc,view)=>action(p,"load",view?{scene:sc,cameraToken:view.token,camera:view.camera}:sc),command:(p,c)=>action(p,"command",c),focus:(p="primary")=>action(p,"focus"),
     hasUnsavedNativeScene:async()=>allowed()?(await connection().call("info")).nonempty:true,

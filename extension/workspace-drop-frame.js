@@ -19,6 +19,12 @@
     active?.controller.abort();if(active)clearTimeout(active.timeout);active=null;target=null;zone.removeAttribute("data-over");update();
   }
   async function currentMessage(m){
+    // This handler is bound only to the authenticated port. The optional
+    // appearance signal is deliberately independent of any in-flight copy.
+    if(m?.type==="theme"){
+      if(typeof m.dark==="boolean")document.documentElement.dataset.theme=m.dark?"dark":"light";
+      return;
+    }
     if(m?.type==="close"){reset();port?.close();port=null;return;}
     if(m?.type==="focus"){zone.focus();return;}
     if(m?.type==="scope"){

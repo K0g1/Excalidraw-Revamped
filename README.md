@@ -1,7 +1,7 @@
 # [![Excalidraw Revamped](docs/media/wordmark.svg)](https://k0g1.github.io/Excalidraw-Revamped/)
 
 <p align="center">
-  <a href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.7.0/excalidraw-revamped-v0.7.0.zip"><strong>Download v0.7.0 beta</strong></a> ·
+  <a href="https://github.com/K0g1/Excalidraw-Revamped/releases"><strong>Download the latest beta</strong></a> ·
   <a href="#install">Install</a> ·
   <a href="https://k0g1.github.io/Excalidraw-Revamped/">Project&nbsp;site</a> ·
   <a href="https://k0g1.github.io/Excalidraw-Revamped/#/s/screens">Gallery</a> ·
@@ -22,15 +22,21 @@
 
 ## Install
 
-The release ZIP works without Node.js, an Excalidraw account, or an API key.
+Choose **excalidraw-revamped-vX.Y.Z.zip** to install the extension. No Node.js, Excalidraw account or API key needed. The separate **organize-training** ZIP contains [synthetic maps and experiments](tests/training/README.md). Chrome doesn't need that file.
 
-1. Download **excalidraw-revamped-v0.7.0.zip** from the [release assets](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.7.0). Skip GitHub’s source archives. Check the ZIP against `SHA256SUMS.txt`, then unzip the extension somewhere permanent.
+1. Download **excalidraw-revamped-vX.Y.Z.zip** from the [newest release’s assets](https://github.com/K0g1/Excalidraw-Revamped/releases). Skip GitHub’s source archives. Check the ZIP against `SHA256SUMS.txt`, then unzip the extension somewhere permanent.
 2. In desktop Chrome 120 or later, open `chrome://extensions`. Turn on **Developer mode**, click **Load unpacked**, and choose the folder that contains `manifest.json`.
 3. Open or reload [excalidraw.com](https://excalidraw.com/). Select **Choose folder** and start with an empty folder or a copy of your drawings. Keep your drawings separate from the extension files. Leave the **Workspace access** tab open while drawing. To look around first, select **Continue without a folder**.
 
 To try [Night sky](docs/media/night-sky.excalidraw) or [Field notes](docs/examples/field-notes.excalidraw), click **Download raw file** on GitHub. Save the file in your drawing folder, then choose **Refresh files** in Revamped. Press <kbd>Shift + 1</kbd> to fit the drawing on screen.
 
-**Updating?** Save your boards, back them up and close the workspace and Excalidraw tabs. Replace the contents of the original extension folder and click **Reload** on the same Chrome extension card. [Update and recovery steps](docs/USER-GUIDE.md#install-or-update) · [What’s new in v0.7.0](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.7.0)
+**Updating?** Save your boards, back them up and close the workspace and Excalidraw tabs. Replace the contents of the original extension folder and click **Reload** on the same Chrome extension card. [Update and recovery steps](docs/USER-GUIDE.md#install-or-update) · [What’s new in v0.8.0](docs/releases/0.8.0.md)
+
+## Set up your workspace
+
+In **Files**, use the sort button beside **Search files** to sort folders and files separately. Right-click a folder to pin it or choose an icon, color and highlight. To [change the order](docs/USER-GUIDE.md#reorder-folders), drag between folders under the same parent. Dropping **inside** another folder asks you to [move it on disk](docs/USER-GUIDE.md#move-a-folder-on-disk).
+
+Right-click the pointer in the drawing toolbar to switch between [Box and Lasso select](docs/CANVAS-TOOLS.md#box-and-lasso-selection). For graph lines or dots, open [Settings → Appearance → Canvas paper](docs/APPEARANCE.md#canvas-paper). Paper follows the drawing as you zoom and stays out of exports.
 
 ## Draw with the keyboard
 
@@ -45,13 +51,20 @@ Start with one rectangle. Use <kbd>Alt + Enter</kbd> to focus it and <kbd>Ctrl +
 | :--- | :--- | :--- |
 | Add a branch | Ctrl + arrow | Cmd + arrow |
 | Move focus | Alt + arrow | Option + arrow |
+| Move a selection | Arrow | Arrow |
 | Paste outline as mind map | Alt + Shift + V | Option + Shift + V |
-| Insert shape into arrow | Alt + Shift + I | Option + Shift + I |
+| Insert shape into arrow | Alt + Shift + J | Option + Shift + J |
+| Cycle five fills | Alt + I | Option + I |
+| Cycle ten fills | Alt + Shift + I | Option + Shift + I |
 | Fit to label | Alt + Shift + E | Option + Shift + E |
 | Resize shape and text | Alt + E or Alt + C | Option + E or Option + C |
 | Find a command | Ctrl + K | Cmd + K |
 
-Already have an outline? Open [**Paste outline as mind map**](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/CANVAS-TOOLS.md), paste one point per line and indent each child. Choose **Create map** to turn the list into editable shapes and arrows. To add a missing step, select a straight, unlabeled one-way arrow between two shapes and choose **Insert shape into arrow**. One Undo reverses either action.
+[Move a connected shape](docs/CANVAS-TOOLS.md#move-connected-shapes) past its neighbor with the arrow keys. Both ends of an attached arrow can switch sides, just as when you drag. Manually pinned bends stay pinned.
+
+Try the [two fill shortcuts](docs/USER-GUIDE.md#change-a-shapes-fill) together. Start on red, hold Shift for purple, then press either shortcut for blue. With both defaults unchanged, the old Alt/Option + Shift + I combination still inserts a step when just one arrow is selected.
+
+Already have an outline? Open [**Paste outline as mind map**](docs/CANVAS-TOOLS.md#paste-outline-as-mind-map), paste one point per line and indent each child. Choose **Create map** to turn the list into editable shapes and arrows. To add a missing step, select a straight, unlabeled one-way arrow between two shapes and choose **Insert shape into arrow**. One Undo reverses either action.
 
 In **Workspace settings → Fit shape to text**, choose whether a shape fits its label manually, as you type or when you finish a changed label. Manual fitting is the default.
 
@@ -59,7 +72,7 @@ In **Workspace settings → Fit shape to text**, choose whether a shape fits its
 
 ## Tidy a crowded map
 
-**Organize** (<kbd>Alt/Option + Shift + O</kbd>) rearranges a map and gives priority to links between large headings. Select part of a diagram to work on it, or clear the selection to organize the connected maps on the active board.
+**Organize** (<kbd>Alt/Option + Shift + O</kbd>) looks for clear paths between topics. Larger type, bolder strokes and well-connected hubs help decide which branches stay close together. Select part of a diagram to work on it, or clear the selection to organize the connected maps on the active board.
 
 <p align="center">
   <a href="docs/media/scrambled-board.png"><img width="49%" src="docs/media/scrambled-board.png" alt="Before Organize: the Field Atlas map has eight arrow crossings."></a>
@@ -68,7 +81,7 @@ In **Workspace settings → Fit shape to text**, choose whether a shape fits its
 
 In this example, Field Atlas went from [eight arrow crossings](docs/media/scrambled-board.png) to [one](docs/media/organized-board.png).
 
-If the boxes are already where you want them, use **Optimize connections** (<kbd>Alt/Option + Shift + K</kbd>). It shortens eligible arrows without moving the boxes. One Undo reverses either command. [Compare the arrow routes](https://k0g1.github.io/Excalidraw-Revamped/#/s/screens/connections) · [What stays fixed](docs/ORGANIZE.md)
+Organize can move connected images and PDF crops without resizing them. To shorten arrows while keeping everything they connect in place, use **Optimize connections** (<kbd>Alt/Option + Shift + K</kbd>). Both tools keep arrow labels attached and check the space around the words. One Undo reverses either command. [Compare the arrow routes](https://k0g1.github.io/Excalidraw-Revamped/#/s/screens/connections) · [What stays fixed](docs/ORGANIZE.md)
 
 ## Bring a figure into your notes
 
@@ -81,20 +94,21 @@ Draw a box around a figure, adjust its corners and drag from inside the box onto
   <img src="docs/media/pdf-crop.gif" width="100%" alt="A pointer selects the Saturn illustration on the PDF page and drags it into a colour study on the left board.">
 </picture>
 
-[Full PDF workspace](docs/media/pdf-workspace.png) · [Keyboard controls and importing files](docs/PDF-WORKSPACE.md) · [PDF search](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/PDF-SEARCH.md) · [Crop links](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/CROP-SOURCE.md)
+[Full PDF workspace](docs/media/pdf-workspace.png) · [Keyboard controls and importing files](docs/PDF-WORKSPACE.md) · [PDF search](docs/PDF-SEARCH.md) · [Crop links](docs/CROP-SOURCE.md)
 
 ## Compare two drawings
 
 Drag a tab or a board from the explorer to either edge of the canvas. Each pane remembers its own zoom and saves to a different file. Right-click a board in the explorer to rename it, add it to favorites, or use it as a template.
 
-To find a label across drawings, right-click a folder and choose [**Search inside boards**](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/BOARD-SEARCH.md). It searches subfolders and closed boards locally. Pick a match to jump to it, then choose **Back to previous view** to return.
+To find a label across drawings, right-click a folder and choose [**Search inside boards**](docs/BOARD-SEARCH.md). It searches subfolders and closed boards locally. Pick a match to jump to it, then choose **Back to previous view** to return.
 
 ![Night sky and Moon phases open in separate editable panes, each with its own drawing tools.](docs/media/two-boards.png)
 
 ## Guides and project notes
 
-- **Workspace:** [Files, tabs and save conflicts](docs/USER-GUIDE.md) · [Interface colors](docs/APPEARANCE.md) · [SVG, PDF and PNG exports](docs/DRAWING-EXPORTS.md)
+- **Workspace:** [Files, tabs and save conflicts](docs/USER-GUIDE.md) · [Colors and canvas paper](docs/APPEARANCE.md) · [SVG, PDF and PNG exports](docs/DRAWING-EXPORTS.md)
 - **Installation:** [Check for updates](docs/UPDATES.md) · [Release history](https://github.com/K0g1/Excalidraw-Revamped/releases) · [Privacy and permissions](docs/PRIVACY.md)
+- **Layout research:** [Dataset](tests/training/README.md) · [Ranking models](tests/training/ranker.md) · [Text experiment](tests/training/semantic/README.md)
 - **Development:** [Build the extension](docs/DEVELOPMENT.md) · [Test results and limits](docs/VERIFICATION.md) · [Installed split view](docs/media/installed-split.png)
 
 Revamped saves to the folder you choose. The Excalidraw website can see the active drawing. Keep backups of important files. Editable drawings can retain deleted images. To share only what’s visible, export a PNG or PDF and check it before sending.

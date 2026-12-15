@@ -46,5 +46,8 @@ def multiselect_drag(p,ax,first,second,target,verify):
     try:
         p.mouse.move(a[0]+12,a[1]+2,steps=5);p.mouse.move(*b,steps=14);p.mouse.move(b[0]+1,b[1]+1);p.wait_for_timeout(140)
     finally:p.mouse.up()
+    # A real drag across directories changes disk paths and must be confirmed.
+    ax.find('Move 2 items?', 'dialog')
+    ax.click('Move','button')
     result=eventually(verify,11)
     return {'two_items_selected':True,'real_drag_and_drop':True,'result':result}

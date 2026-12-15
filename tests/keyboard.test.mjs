@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {createContext,runInContext} from 'node:vm';
 import {webcrypto} from 'node:crypto';
 import '../extension/editor-core.js';
+import '../extension/editor-connections.js';
 const code=await readFile(new URL('../extension/keyboard.js',import.meta.url),'utf8');
 const scaleCode=await Promise.all(['editor-fit.js','editor-scale.js'].map(n=>readFile(new URL('../extension/'+n,import.meta.url),'utf8')));
 const box=(id,x=20,y=20,extra={})=>({id,type:'rectangle',x,y,width:100,height:60,boundElements:[],groupIds:[],isDeleted:false,locked:false,...extra});
@@ -13,11 +14,11 @@ function fixture(elements=[],selected=[], extra={}){
   const root={focus(){},dispatchEvent(e){input(e.type,e);return true;},matches:()=>false},fakeNode=()=>({style:{},setAttribute(){},dataset:{},remove(){},focus(){},matches:()=>false});
   const canvasDocument={body:{append(el){if('exrKeyboardFocus' in el.dataset)ring=el;}},activeElement:root,querySelector(s){if(s==='.excalidraw, [data-exr-editor], canvas'||s==='.excalidraw, [data-exr-editor]')return root;return null;},addEventListener(){},removeEventListener(){},createElement:fakeNode};
   const v={cameraToken:null,sceneGeneration:0,scrollX:0,scrollY:0,zoom:1,width:900,height:600,offsetLeft:0,offsetTop:0,selectedElementIds:Object.fromEntries(selected.map(id=>[id,true])),...extra.view};
-  const data=new Map(elements.map(e=>[e.id,e])),changes=new Set();
+  const data=new Map(elements.map(e=>[e.id,e])),changes=new Set(),updates=[];
   const editor={getView:async()=>({...v}),getElements:async()=>{fullReads++;return [...data.values()].filter(x=>!x.isDeleted);},
     getScene:async()=>({elements:[...data.values()],files:{}}),onView(fn){onView=fn;return ()=>{onView=null;};},
-    async command(p,c){log.push(structuredClone(c));if(c.type==='connectMarks'||c.type==='createBranch'||c.type==='remove'){
-      const adapter=RevEditorCore.adapter({getAppState:()=>v,getSceneElements:()=>[...data.values()],getFiles:()=>({}),onChange(){},addFiles(){},updateScene(u){for(const e of u.elements||[])data.set(e.id,e);Object.assign(v,u.appState);}}, {querySelector:()=>null},()=>{});
+    async command(p,c){log.push(structuredClone(c));if(c.type==='connectMarks'||c.type==='createBranch'||c.type==='remove'||c.type==='cycleFill'){
+      const adapter=RevEditorCore.adapter({getAppState:()=>v,getSceneElements:()=>[...data.values()],getFiles:()=>({}),onChange(){},addFiles(){},updateScene(u){updates.push(u);for(const e of u.elements||[])data.set(e.id,e);Object.assign(v,u.appState);}}, {querySelector:()=>null},()=>{});
       return adapter.command(c);}
       if(c.type==='focusGeometry'){const e=data.get(c.id);return e&&!e.isDeleted?{x:e.x,y:e.y,width:e.width,height:e.height,angle:e.angle||0}:null;}if(c.type==='scaleText'){
       const q=ctx.RevEditorScale.plan([...data.values()],c.ids,c,()=>{throw Error('unexpected text metrics in unlabelled fixture');});
@@ -43,13 +44,16 @@ function fixture(elements=[],selected=[], extra={}){
   function press(key,opts={}){const e=input('keydown',{key,code:key.length===1?'Key'+key.toUpperCase():key,...opts});return e;}
   function up(key){return input('keyup',{code:key,key});}
   async function frame(ms=16){now+=ms;const f=[...raf.values()];raf.clear();for(const cb of f)cb(now);await new Promise(r=>setImmediate(r));}
-  return {K,ctx,v,data,log,notices,press,up,frame,appLog,root,database,input,ring:()=>ring,fullReads:()=>fullReads,sceneChange:()=>onChange?.('primary'),camera:()=>onView?.({pane:'primary',view:{...v}})};
+  return {K,ctx,v,data,log,updates,notices,press,up,frame,appLog,root,database,input,ring:()=>ring,fullReads:()=>fullReads,sceneChange:()=>onChange?.('primary'),camera:()=>onView?.({pane:'primary',view:{...v}})};
 }
-test('public command inventory and recorded Blankpaper keys, including nine styles',()=>{
+test('public command inventory and recorded Blankpaper keys, including ten styles',()=>{
   const {K}=fixture(),a=K.commands(),find=id=>a.find(x=>x.id===id)?.binding;
   assert.ok(a.length>=135);assert.equal(new Set(a.map(x=>x.id)).size,a.length);
   for(const [id,k] of [['tool.sticky','N'],['tool.text.alternate','8'],['native.theme','Mod+Alt+T'],['mark.toggle','Alt+M'],['mark.mode','Alt+Shift+M'],['focus.back','Alt+A'],['focus.islandNext','Alt+G'],['focus.part','F8'],['style.strokeColor','Alt+O'],['scaleUp','Alt+E'],['scaleDown','Alt+C'],['grow','Alt+]'],['shrink','Alt+['],['create.right','Mod+Enter'],['branch.up','Mod+ArrowUp'],['walk.left','Alt+ArrowLeft'],['components.insert','/'],['coarse.right','Shift+ArrowRight'],['fine.up','Mod+Alt+Shift+ArrowUp']])assert.equal(find(id),k,id);
-  assert.equal(a.filter(c=>c.category==='Style').length,9);
+  assert.equal(a.filter(c=>c.category==='Style').length,10);
+  assert.equal(find('style.backgroundColor'),'Alt+I');
+  assert.equal(find('style.backgroundColorExtended'),'Alt+Shift+I');
+  assert.equal(find('insertStep'),'Alt+Shift+J');
   assert.equal(new Set(a.filter(k=>k.binding).map(x=>x.binding)).size,a.filter(k=>k.binding).length);
 });
 test('platform events normalize physical Option keys, punctuation and IME, and show platform Mod',()=>{
@@ -96,7 +100,7 @@ test('group/island and multi-select mode, styling text labels and safe deletion'
   await f.K.run('focus.clear');await f.K.run('focus.first');await f.K.run('focus.islandNext');await f.K.run('style.fontSize');assert.equal(f.data.get('txt').fontSize,28);
   await f.K.run('remove');assert.ok(f.data.get('c').isDeleted&&f.data.get('txt').isDeleted);assert.equal(f.data.get('a').isDeleted,false);
 });
-test('type cycles, nine style commands, grow/shrink and reciprocal connector bounds remain valid',async()=>{
+test('type cycles, styling, grow/shrink and reciprocal connector bounds remain valid',async()=>{
   const a=box('a'),f=fixture([a],['a']);await f.K.run('convert');assert.equal(f.data.get('a').type,'rectangle');await f.K.run('convert');assert.equal(f.data.get('a').type,'diamond');
   await f.K.run('convert');assert.equal(f.data.get('a').type,'ellipse');await f.K.run('style.strokeColor');assert.ok(f.data.get('a').strokeColor);
   await f.K.run('grow');assert.ok(f.data.get('a').width>100);await f.K.run('shrink');assert.equal(f.data.get('a').width,100);
@@ -165,7 +169,7 @@ test('all four directional walk actions prefer connected nodes over nearer unrel
     await f.K.run('walk.'+id);assert.deepEqual(f.v.selectedElementIds,{neighbor:true},id);
   }
 });
-test('all nine style actions change the intended properties on a selected shape or its bound label',async()=>{
+test('each style property changes on a selected shape or its bound label',async()=>{
   const f=fixture([box('a',20,20,{strokeColor:'#1e1e1e',backgroundColor:'transparent',strokeWidth:1,fillStyle:'hachure',roughness:0,opacity:100}),
     box('txt',24,25,{type:'text',containerId:'a',text:'sample',fontSize:16,fontFamily:1,textAlign:'left'})],['a']);
   for(const [id,item,value] of [['strokeColor','a','#e03131'],['backgroundColor','a','#ffc9c9'],['strokeWidth','a',2],['fillStyle','a','cross-hatch'],['roughness','a',1],
@@ -173,6 +177,119 @@ test('all nine style actions change the intended properties on a selected shape 
     await f.K.run('style.'+id);assert.equal(f.data.get(item)[id],value,id);
   }
   assert.equal(f.data.get('txt').text,'sample');
+});
+const fill='style.backgroundColor',moreFill='style.backgroundColorExtended';
+const clear='transparent',red='#ffc9c9',yellow='#ffec99',green='#b2f2bb',blue='#a5d8ff',
+  pink='#fcc2d7',purple='#d0bfff',turquoise='#96f2d7',lime='#d8f5a2',orange='#ffd8a8';
+const swatch=(id,color=clear,extra={})=>box(id,20,20,{backgroundColor:color,version:3,fillStyle:'hachure',strokeColor:'#34a',...extra});
+test('real key dispatch cycles exactly five or ten fills, interleaves both gestures and queues rapid taps',async()=>{
+  const f=fixture([swatch('a')],['a'],{mac:true});await f.frame();
+  const exercise=async(shift,expected)=>{
+    const start=f.updates.length;
+    for(const shiftKey of shift)assert.ok(f.press('Dead',{code:'KeyI',altKey:true,shiftKey}).stopped);
+    await f.K.flush();
+    assert.deepEqual(f.updates.slice(start).map(u=>u.elements[0].backgroundColor),expected);
+  };
+  await exercise(Array(5).fill(false),[red,yellow,green,blue,clear]);
+  await exercise(Array(10).fill(true),[pink,red,purple,blue,turquoise,green,lime,yellow,orange,clear]);
+  await exercise([false,true,false,true,true],[red,purple,blue,turquoise,green]);
+  assert.equal(f.fullReads(),0,'the scene never crosses the keyboard bridge');
+  assert.deepEqual(f.v.selectedElementIds,{a:true});
+  assert.ok(f.updates.every((u,i)=>u.captureUpdate==='IMMEDIATELY'&&!u.appState&&u.elements[0].version===i+4));
+  assert.ok(f.log.every(c=>c.type==='cycleFill'&&c.expectedSceneGeneration===0&&!c.elements));
+});
+test('mixed fills advance independently in one native history entry; either key reaches the next anchor from any intermediate',async()=>{
+  for(const cmd of [fill,moreFill]){
+    const mixed=[pink,purple,turquoise,lime,orange,'#123456',' #D0BFFF ','#D0BFFFFF'];
+    const whites=['#fff','#FFFFFF','#ffff','white','rgb(255, 255, 255)','#0000','#abcdef00','TRANSPARENT'];
+    const rows=[...mixed,...whites].map((color,i)=>swatch('box'+i,color,{type:i%2?'ellipse':'diamond'}));
+    const sticky=swatch('note',orange,{type:'stickynote'});rows.push(sticky);
+    const f=fixture(rows,rows.map(e=>e.id));await f.frame();
+    assert.equal(await f.K.run(cmd),true);
+    assert.equal(f.updates.length,1);assert.equal(f.updates[0].captureUpdate,'IMMEDIATELY');
+    const expected=[red,blue,green,yellow,clear,clear,blue,blue,...whites.map(()=>cmd===fill?red:pink),'#ffffff'];
+    for(const [i,before] of rows.entries()){
+      const {versionNonce,updated,...after}=f.data.get(before.id);
+      assert.deepEqual(after,{...before,version:4,backgroundColor:expected[i]});
+    }
+    assert.equal(await f.K.run(cmd),true);
+    assert.equal(f.data.get(sticky.id).backgroundColor,cmd===fill?red:pink);
+  }
+});
+test('fill expands groups within the editing scope, respecting native locks, frame ancestry and non-fillable members',async()=>{
+  const items=[swatch('a',red,{groupIds:['inner','outer']}),swatch('b',blue,{groupIds:['inner','outer']}),
+    swatch('c',lime,{groupIds:['outer']}),swatch('text',green,{type:'text',groupIds:['inner','outer'],containerId:'a'}),
+    swatch('lock',clear,{locked:true,groupIds:['locked']}),swatch('sibling',blue,{groupIds:['locked']}),
+    swatch('native'),swatch('grouped',blue,{groupIds:['nativeGroup']}),swatch('frame',clear,{type:'frame',locked:true}),
+    swatch('nested',green,{frameId:'frame'}),swatch('gone',clear,{isDeleted:true}),swatch('line',yellow,{type:'arrow'}),
+    swatch('img',red,{type:'image'}),swatch('other',blue)];
+  const excluded=items.slice(3,-1);
+  for(const [editingGroupId,expected] of [[null,[purple,turquoise,yellow]],['outer',[purple,turquoise,lime]],['inner',[purple,blue,lime]]]){
+    const f=fixture(items,['a',...excluded.map(e=>e.id)],{view:{editingGroupId,lockedMultiSelections:{native:true,nativeGroup:true}}});
+    await f.frame();assert.equal(await f.K.run(moreFill),true);
+    assert.deepEqual(['a','b','c'].map(id=>f.data.get(id).backgroundColor),expected);
+    for(const e of items.slice(3))assert.equal(f.data.get(e.id),e,e.id);
+    // The text is itself a handle on the active inner group. Deselect it
+    // too, leaving only locked, deleted and non-fillable targets.
+    f.v.selectedElementIds=Object.fromEntries(excluded.slice(1).map(e=>[e.id,true]));
+    assert.equal(await f.K.run(fill),false);assert.equal(f.updates.length,1,'no empty history entries');
+  }
+});
+test('keyboard focus and explicit marks still direct fill, and queued changes cannot cross boards',async()=>{
+  const f=fixture([swatch('a'),swatch('b',red),swatch('c',green)]);await f.frame();
+  assert.equal(await f.K.run(fill),false);
+  await f.K.run('focus.first');await f.K.run(fill);
+  assert.deepEqual(f.v.selectedElementIds,{});assert.equal(f.data.get('a').backgroundColor,red);
+  await f.K.run('mark.toggle');await f.K.run('focus.next');await f.K.run('mark.toggle');await f.K.run('focus.next');
+  await f.K.run(moreFill);
+  assert.deepEqual([...f.data.values()].map(e=>e.backgroundColor),[purple,purple,green]);
+  const pending=f.K.run(fill);f.K.clearFocus('primary');assert.equal(await pending,false);assert.equal(f.updates.length,2);
+});
+test('an in-flight fill reads the latest native colour and refuses stale selections, protected or busy scenes',async()=>{
+  const f=fixture([swatch('a'),swatch('b')],['a']);await f.frame();
+  const command=f.ctx.RevEditor.command;
+  let before=()=>f.data.set('a',swatch('a',purple,{x:999,version:80}));
+  f.ctx.RevEditor.command=(...args)=>{before();return command(...args);};
+  await f.K.run(fill);
+  assert.equal(f.data.get('a').backgroundColor,blue);assert.equal(f.data.get('a').x,999);assert.equal(f.data.get('a').version,81);
+  before=()=>{f.v.selectedElementIds={b:true};};await assert.rejects(f.K.run(fill),/select/);
+  before=()=>{f.data.get('b').locked=true;};assert.equal(await f.K.run(moreFill),false);
+  before=()=>{};f.data.get('b').locked=false;
+  for(const flag of ['isResizing','isRotating','editingTextElement','selectedElementsAreBeingDragged','openDialog']){
+    f.v[flag]=true;await assert.rejects(f.K.run(moreFill),/editing/);delete f.v[flag];
+  }
+  for(const flag of ['readOnly','editing','viewModeEnabled']){
+    f.v[flag]=true;assert.equal(await f.K.run(fill),false);delete f.v[flag];
+  }
+  assert.equal(f.updates.length,1);assert.equal(f.data.get('b').backgroundColor,clear);
+});
+test('a colliding live ID and deletion tombstone never receive the same fill patch',()=>{
+  const live=swatch('a'),old=swatch('a',yellow,{isDeleted:true,locked:true});
+  const ed=RevEditorCore.adapter({getAppState:()=>({selectedElementIds:{a:true}}),getSceneElements:()=>[live],
+    getSceneElementsIncludingDeleted:()=>[live,old],getFiles:()=>({}),onChange(){},addFiles(){},updateScene(){assert.fail('unexpected write');}},
+    {querySelector:()=>null},()=>{});
+  assert.throws(()=>ed.command({type:'cycleFill',selected:['a']}),/duplicate IDs/);
+});
+test('only a single selected arrow can prepare the old insert shortcut, never a mixed selection or a direct fill action',async()=>{
+  const f=fixture([swatch('a')],['a']);await f.frame();
+  await f.K.run('branch.right');
+  const edge=[...f.data.values()].find(e=>e.type==='arrow'),before=f.updates.length;
+  f.v.selectedElementIds={[edge.id]:true};
+  // The native selection changed without a pointer event, so the new branch
+  // still has its keyboard ring. Intercept only the handoff to the modal.
+  const command=f.ctx.RevEditor.command;let prepared;
+  f.ctx.RevEditor.command=async(...args)=>{
+    const result=await command(...args);
+    if(result.step){prepared=result;return {changed:0};}
+    return result;
+  };
+  f.press('I',{altKey:true,shiftKey:true});await f.K.flush();
+  assert.equal(f.updates.length,before);assert.ok(prepared?.step.token);assert.equal(prepared.changed,0);
+  f.K.clearFocus('primary');f.ctx.RevEditor.command=command;
+  assert.equal(await f.K.run(moreFill),false);assert.equal(await f.K.run(fill),false);
+  f.v.selectedElementIds.a=true;
+  f.press('I',{altKey:true,shiftKey:true});await f.K.flush();
+  assert.equal(f.data.get('a').backgroundColor,pink);assert.equal(f.data.get(edge.id),edge);assert.equal(f.updates.length,before+1);
 });
 test('fine and coarse increments apply in all directions and functional resize respects user setting',async()=>{
   for(const [command,step] of [['fine',.7],['coarse',8]])for(const [dir,axis,sign] of [['up','y',-1],['right','x',1],['down','y',1],['left','x',-1]]){
@@ -366,5 +483,27 @@ test('PDF page commands yield to native pan, IME, non-canvas focus and legacy bi
     await legacy.frame();
     assert.equal(legacy.K.commands().find(r=>r.id==='app.pdfPrevious').binding,'');
     assert.equal(legacy.K.commands().find(r=>r.id==='focus.first').binding,'Alt+PageUp');
+  }
+});
+
+test('consume only the matching canvas move release, not navigation, lost focus or controls',async()=>{
+  for(const mac of [false,true]){
+    const f=fixture([box('a')],['a'],{mac});
+    assert.notEqual(f.up('ArrowRight').stopped,true);
+    for(const mods of [{},{shiftKey:true},{shiftKey:true,altKey:true,[mac?'metaKey':'ctrlKey']:true}]){
+      assert.equal(f.press('ArrowRight',mods).stopped,true);
+      assert.notEqual(f.input('keyup',{key:'ArrowRight',code:'ArrowRight',isTrusted:false}).stopped,true);
+      assert.equal(f.up('ArrowRight').stopped,true);
+      assert.notEqual(f.up('ArrowRight').stopped,true);
+      await f.K.flush();
+    }
+    f.press('ArrowLeft',{altKey:true});
+    assert.notEqual(f.up('ArrowLeft').stopped,true);await f.K.flush();
+    f.press('ArrowDown');f.input('blur');
+    assert.notEqual(f.up('ArrowDown').stopped,true);await f.K.flush();
+    f.press('ArrowUp');
+    const input=f.input('keyup',{key:'ArrowUp',code:'ArrowUp',composedPath:()=>[{matches:()=>true}]});
+    assert.notEqual(input.stopped,true);await f.K.flush();
+    assert.notEqual(f.up('ArrowUp').stopped,true);
   }
 });

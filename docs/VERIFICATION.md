@@ -1,5 +1,23 @@
 # Verification notes
 
+## v0.8.0: layout, shape shortcuts and workspace controls
+
+The 26,753,024-byte local installer has SHA-256 `74db9cc42b1ead6b0116d5e82b8dad9c47863cafde8e65fc8670282e1dead4f5`. A second package build matched byte for byte.
+
+### What the browser tests covered
+
+The unpacked editor ran in headless Chromium with a disposable workspace and a simulated extension host. Seven suites passed 121 checks. They cover the two color cycles, labeled arrows, moving a connected shape past its neighbor, connected pictures and PDF crops, box and lasso selection, graph and dot paper, and sorting, pinning, styling, reordering and moving folders. A held connector drag tests the autosave boundary. In the keyboard matrix, a desktop mouse drag supplies the reference for where each tip should land.
+
+The same build passed 11 compatibility checks against the previous workflow and four checks across three browser file-system cases. Eight additional stress boards exercised Organize, a second click and Undo/Redo. The largest had 1,140 shapes, 1,524 arrows and 508 captions. It finished with straight links throughout. In that run, the layout worker took 2.3 seconds and the 95th-percentile frame interval was 16.7 ms. The longest frame took 1117 ms. Applying a large result can still pause the editor, especially with the whole drawing visible. Select a smaller branch when that matters.
+
+A visual review of an earlier build caught a captioned link cutting across a thick arrowhead on a 149-shape drawing. [The regression test](../tests/organize-weighted.test.cjs) reduces the same problem to eight shapes. On the original fixture, the revised route cleared the arrowhead by tilting the middle segment around the caption. No shapes moved between the two builds, and the other 221 links kept their routes. Dense layouts can still have crossings and close calls.
+
+These are component checks. They don't prove that a browser granted access to a real folder, that an unpacked extension loaded through Chrome’s extension manager or that macOS accepted the physical Option key. For installed desktop coverage, check the [validation workflow](../.github/workflows/check.yml) on the same commit and compare its installer digest with your download.
+
+### Layout checks
+
+The packaged layout engine passed 16 geometry fixtures and 48 randomized cases. The [benchmark guide](../tests/training/README.md) distinguishes the generated corpus from the subset actually run, and the first measurements from later regression runs. Geometry checks catch overlaps, broken bindings and confusing detours. They don't guarantee a crossing-free drawing or a layout that matches every reader's preferred order. Dense graphs can still need manual work.
+
 ## v0.6.0: weighted layouts, shorter connections, and physical split panes
 
 The 26,330,291-byte local installation archive has SHA-256 `7f546bd3c4895a928f7575ed3bcf2f0432ca80f0eb0ce5b76ffa07bbdc358f5f`. Two isolated source builds produced the same bytes. The local check passed 225 JavaScript and 32 Python tests. In the [gallery board](media/organized-board.png), Organize reduced arrow crossings from eight to one without overlapping nodes. Sixteen of seventeen links remained straight.

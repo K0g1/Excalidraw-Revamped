@@ -2,7 +2,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const source=fs.readFileSync(path.join(__dirname,'../extension/app.js'),'utf8');
 // Run the shell's real changed -> timer -> snapshot -> recovery -> save code.
-// Only the clock, editor, and workspace storage are substituted. No Chrome API.
+// The clock, editor, workspace storage and cosmetic rank update are substituted. No Chrome API.
 const section=(from,to)=>{const a=source.indexOf(from),b=source.indexOf(to,a);assert.ok(a>=0&&b>a);return source.slice(a,b);};
 const autosave=section('  function cancelTimer(p)','  async function protect('),makePane=section('  const newPane =','  const panes =');
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
@@ -12,6 +12,7 @@ function harness(){
  const p={console,Set,Promise,Date,performance:{now:()=>clock},ws:workspace,panel:{open:true},epoch:0,
   setTimeout(f,delay){const id=++serial;timers.set(id,{f,at:clock+delay});return id},clearTimeout:id=>timers.delete(id),
   clean:()=>true,status:()=>{},lastActivityAt:0,errorMessage:e=>e.message,showMessage:m=>messages.push(m),persistNow:async()=>{},
+  refreshFileRank:()=>{},
   E:{async getScene(){const n=sceneNo;log.push(['read',clock,n]);if(readGate)await readGate;return {elements:[{id:'stable',x:n}]}}},
   perform(fn){const job=Promise.resolve().then(fn).catch(e=>messages.push(e.message));flights.add(job);job.finally(()=>flights.delete(job));return job;}};
  Object.assign(workspace,{async keepDraft(board,scene){const n=scene.elements[0].x;log.push(['draft',clock,n]);if(failDraft)throw Error('Quota');draftNo=n;return {token:'d'+n}},async clearDraft(){log.push(['clear',clock,draftNo]);draftNo=0},async save(board,scene){const n=scene.elements[0].x;log.push(['save',clock,n]);if(gate)await gate;if(failSave)throw Object.assign(Error('Conflict'),{code:'CONFLICT'});savedNo=n;return {revision:'r'+n}}});
@@ -24,6 +25,17 @@ const saves=h=>h.log.filter(x=>x[0]==='save'),drafts=h=>h.log.filter(x=>x[0]==='
 test('short burst has one normal trailing save and keeps write-ahead ordering',async()=>{
  const h=harness();h.change();await h.to(180);h.change();await h.to(829);assert.equal(saves(h).length,0);await h.to(830);
  assert.deepEqual(h.log.map(x=>x[0]),['read','draft','save','clear']);assert.equal(h.state().savedNo,2);assert.equal(h.timers.size,0);
+});
+test('a failed explorer rank refresh cannot undo or misreport a verified autosave',async()=>{
+ const h=harness(),updates=[];
+ h.p.refreshFileRank=(path,saved)=>{updates.push([path,saved]);throw Error('Explorer unavailable');};
+ h.change();await h.p.flush('primary');await settle();
+ assert.deepEqual(updates,[['Study.excalidraw',true]]);
+ assert.deepEqual(h.state(),{savedNo:1,draftNo:0});
+ assert.equal(h.p.panes.primary.error,'');assert.equal(h.p.panes.primary.conflict,false);
+ assert.equal(h.timers.size,0);assert.equal(h.messages.at(-1),'Explorer unavailable');
+ h.fail(true);h.change();await h.to(1000);
+ assert.equal(updates.length,1,'a rejected write must not change the sort rank');
 });
 test('continuous edits checkpoint within every five-second window and settle on the final revision',async()=>{
  const h=harness();for(let n=0;n<100;n++){await h.to(n*300);h.change();assert.equal(h.timers.size,1)}await h.to(31000);

@@ -1,6 +1,6 @@
 # Keyboard shortcuts for Mac
 
-Defaults for Excalidraw Revamped v0.7.0. [Windows reference](SHORTCUTS-WINDOWS.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md)
+Defaults for Excalidraw Revamped v0.8.0. [Windows reference](SHORTCUTS-WINDOWS.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md)
 
 **Command palette:** `Command + K` · **Keyboard settings:** `Command + /` · **Open a board:** `Command + Option + O`
 
@@ -18,7 +18,7 @@ The defaults use **Command (⌘)** and **Option (⌥)**. They do not substitute 
 
 5. To connect a chain with the mouse, use the Selection tool. Click (or Shift-click) the first shape, then Shift-click each next shape in order. Press `Option + K`: selecting A, C, B makes A → C → B. A single Undo removes the newly added arrows. The shapes stay selected. Repeating the shortcut skips arrows that already point the same way.
 
-Shift-click a selected shape to remove it; Shift-click it again to put it last. A marquee or Select All has no click order. Click one shape to start fresh. Keyboard marks still take precedence and connect the last two marks as before.
+Shift-click a selected shape to remove it; Shift-click it again to put it last. Box select, Lasso select and Select All have no click order. Click one shape to start fresh. Keyboard marks still take precedence and connect the last two marks as before.
 
 The dashed outline is keyboard focus. Marks are a separate, ordered selection. In select mode (`Option + Shift + M`), navigation adds each target to the marks. Leave text fields and dialogs before using canvas shortcuts; their own keyboard controls take precedence.
 
@@ -48,13 +48,15 @@ The dashed outline is keyboard focus. Marks are a separate, ordered selection. I
 | Organize mind map | `Option + Shift + O` |
 | Optimize connections | `Option + Shift + K` |
 | Paste outline as mind map | `Option + Shift + V` |
-| Insert shape into arrow | `Option + Shift + I` |
+| Insert shape into arrow | `Option + Shift + J` |
 | Open or cycle the shape/connector type switcher | `Tab` |
 | Open Mermaid diagram insertion | `Command + Option + Shift + T` |
 | Convert selected ink to a shape | `Command + Option + Shift + O` |
 | Toggle pen mode | `Command + Option + Shift + Y` |
 
 Press `Tab` once to open the type switcher, then again to cycle the current shape or connector. Press `Esc` to close it. Tab keeps its usual focus behavior in text fields, dialogs and workspace controls. Mermaid and pen mode depend on the editor build or device. Ink conversion handles closed freehand loops; it does not replace open strokes.
+
+**[Box and lasso selection](CANVAS-TOOLS.md#box-and-lasso-selection):** Focus the toolbar pointer and press `Shift + F10` or `Option + ↓`. Use the arrow keys, Home or End to choose a mode. Press `Return` or Space to select it, or Esc to cancel. `V` returns to your choice. With the native **Box select** tool active, hold `Option` while dragging on empty canvas for a temporary lasso.
 
 ### Resize a shape and its label
 
@@ -78,7 +80,7 @@ On upgrade, if you already assigned `Option + Shift + E` to something else, that
 
 ### Organize or optimize connections
 
-Use **`Option + Shift + O`** to rearrange part of the board, or clear the selection to organize connected maps on the active board. **`Option + Shift + K`** shortens eligible arrows in the selection without moving shapes. Pick an arrow to optimize just that arrow, a shape to optimize arrows connected to it, or clear the selection to optimize the board. Both actions are also in the toolbar and command palette. If an existing shortcut already uses one of these keys, the existing assignment wins. [Scope and limits](ORGANIZE.md)
+Use **`Option + Shift + O`** to rearrange part of the board, or clear the selection to organize connected maps on the active board. **`Option + Shift + K`** shortens eligible arrows in the selection without moving shapes. Pick an arrow to optimize just that arrow, a shape to optimize arrows connected to it, or clear the selection to optimize the board. Both actions keep arrow labels attached. Organize can move connected images and PDF crops without resizing them. Optimize leaves the images in place. Finish cropping first. Both actions are in the toolbar and command palette. If an existing shortcut already uses one of these keys, the existing assignment wins. [Scope and limits](ORGANIZE.md)
 
 ### Spatial navigation
 
@@ -103,6 +105,8 @@ Use **`Option + Shift + O`** to rearrange part of the board, or clear the select
 
 A plain arrow moves **1 canvas unit**, Shift + arrow moves **5**, and `Command + Option + Shift` with an arrow moves **0.25**. Units are independent of zoom. Hold two perpendicular arrows to move diagonally at the same speed as a straight hold. Opposite arrows cancel on that axis. Releasing the keys, losing window focus, hiding the tab, or switching boards stops the gesture.
 
+Both ends of a [snapped arrow](CANVAS-TOOLS.md#move-connected-shapes) can switch sides as you move a shape past its neighbor. A manually pinned elbow may still cross a shape. Move the bend by hand if needed. One `Command + Z` reverses a continuous move.
+
 | Action | Default keys |
 |---|---|
 | Move up | `↑` |
@@ -126,6 +130,7 @@ Label size, font and alignment apply to text or a shape’s bound label. Changes
 |---|---|
 | Cycle stroke colour | `Option + O` |
 | Cycle fill colour | `Option + I` |
+| Cycle fill colour (10 colours) | `Option + Shift + I` |
 | Cycle stroke width | `Option + W` |
 | Cycle fill pattern | `Option + L` |
 | Cycle sketch style | `Option + D` |
@@ -133,6 +138,12 @@ Label size, font and alignment apply to text or a shape’s bound label. Changes
 | Cycle label size | `Option + U` |
 | Cycle label font | `Option + Y` |
 | Cycle label alignment | `Option + J` |
+
+**Five fills** (`Option + I`): clear → red → yellow → green → blue → clear.
+
+**Ten fills** (`Option + Shift + I`): clear → pink → red → purple → blue → turquoise → green → lime → yellow → orange → clear.
+
+You can switch mid-cycle. On purple, either shortcut takes you to blue. Clear shows the canvas through the shape. Sticky notes use white instead. With both default shortcuts unchanged, `Option + Shift + I` still opens **Insert shape into arrow** on a single selected arrow. Its dedicated shortcut is now `Option + Shift + J`.
 
 ### Reusable components
 
@@ -157,6 +168,7 @@ The library manager can rename or remove a saved component without deleting copi
 | Show templates | Unassigned |
 | Workspace trash | `Command + Option + X` |
 | Workspace settings | `Command + Shift + B` |
+| Canvas paper | Unassigned |
 | Add workspace | `Command + Option + Shift + W` |
 | Find and open a workspace board | `Command + Option + O` |
 | Import a .excalidraw file as a new board | `Command + O` |
@@ -187,6 +199,10 @@ The library manager can rename or remove a saved component without deleting copi
 | Export drawing as PNG, SVG or PDF | Unassigned |
 
 **In the file tree:** Up/Down, Home/End and Page Up/Page Down navigate. Right Arrow expands a folder or moves into it; Left Arrow collapses it or moves to its parent. `Return` opens the current board or toggles a folder. Space toggles selection; Shift plus a navigation key extends a range, and `Command + A` selects the listed items. Use `Shift + F10` (use Fn or Globe if needed) for file and tab context menus. `Forward Delete` or `Delete` opens the move-to-Trash confirmation in the file tree. On Apple keyboards, Delete alone works there because the tree accepts backspace as well.
+
+**[Folders](USER-GUIDE.md#reorder-folders):** In **Files**, clear the search and focus a folder. Press `Option + ↑` or `Option + ↓` to reorder it within its group without moving files. `Shift + F10` opens **Pin folder**, **Customize folder…** and **Move to…**. The last option asks you to confirm a folder move on disk. `F2` opens Rename. Tab between the name, icon and color controls and use the arrow keys within each set.
+
+**[Canvas paper](APPEARANCE.md#canvas-paper):** Press `Command + K` and search for **Canvas paper**. Paper doesn't change snapping. The native grid (`Command + '`) hides paper while it's on.
 
 **Tabs and split:** With focus on the tab strip, Left/Right Arrow cycles tab focus. With focus on the sidebar or split divider, Left/Right Arrow resizes it, Shift takes a larger step, and Home/End jump to the limits. From the canvas, `Option + Shift + P` focuses the other pane when a split is open.
 
@@ -304,6 +320,6 @@ For the Fit shortcut, Revamped matches the physical E key even when Option produ
 
 ## Coverage and limits
 
-The shortcut list covers Revamped and native editor actions, including unassigned actions and eight native-only defaults. The defaults in this guide are checked against the shipped resolver’s macOS configuration. Installed-release testing used headed Chromium on Linux; this list is not a claim that every shortcut was independently exercised on macOS.
+The shortcut list covers Revamped and native editor actions, including unassigned actions and eight native-only defaults. These are the macOS defaults. See the [verification record](VERIFICATION.md) for the specific builds and environments tested. A listed shortcut doesn't mean it was separately exercised on macOS.
 
 The [command coverage CSV](keyboard-coverage.csv) separates implementation evidence, host behavior, reserved keys and Blankpaper features that are not reproduced. Blankpaper’s cloud accounts, shared libraries, community and paid features are outside the local workspace. The original [keyboard guide](https://blankpaper.dev/guides/keyboard-diagramming), [recorded workflows](https://blankpaper.dev/workflows) and [public shortcut settings](https://blankpaper.dev/?shortcuts=1) informed the default mappings.

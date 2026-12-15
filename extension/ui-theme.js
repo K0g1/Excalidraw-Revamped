@@ -34,8 +34,9 @@ kbd{background:var(--canvas);border:1px solid var(--line);border-bottom-width:2p
 .sidebar{position:fixed;top:var(--exr-head);left:0;bottom:0;width:var(--exr-side);min-width:0;background:var(--canvas);border-right:1px solid var(--line);display:flex;flex-direction:column;pointer-events:auto;overflow:hidden}
 .side-head{display:flex;align-items:center;gap:2px;padding:10px 9px 5px}
 .ws-name{justify-content:flex-start;flex:1;min-width:0;font-weight:650;letter-spacing:-.012em}
-.tabs-mini{display:flex;align-items:center;align-self:flex-start;gap:1px;margin:0 11px 9px;padding:2px;background:var(--wash);border-radius:9px}
+.tabs-mini{display:flex;align-items:center;align-self:flex-start;max-width:calc(100% - 22px);gap:1px;margin:0 11px 9px;padding:2px;background:var(--wash);border-radius:9px}
 .tabs-mini button{width:31px;height:26px;min-height:26px;border-radius:7px;color:var(--sub)}
+.tabs-mini button{flex:1 1 31px;min-width:24px}
 .tabs-mini button:hover:not(:disabled){color:var(--ink);background:var(--bg)}
 .tabs-mini button[aria-pressed=true]{color:var(--brandfg);background:var(--bg);box-shadow:0 1px 2px #0001}
 .search-wrap{display:flex;gap:4px;align-items:center;padding:0 9px 8px}
@@ -63,7 +64,78 @@ kbd{background:var(--canvas);border:1px solid var(--line);border-bottom-width:2p
 /* A field of color is the entire active marker. Do not draw a left stripe.
    Keyboard focus is a separate full outline; it never decorates a mouse click. */
 .tree:focus-visible .item.focused{outline:2px solid var(--brand);outline-offset:-2px}
+.tree:focus-visible:has(.item.focused){outline:none}
 .item .star svg{width:12px;color:var(--brandfg)}
+.item .star,.folder-pin{display:flex;align-items:center}
+.item .folder-pin svg{width:13px;color:var(--brandfg);fill:color-mix(in srgb,var(--brand) 18%,transparent)}
+.item .name{min-width:0}
+.item small{max-width:38%;margin-left:auto}
+.item .name+.star,.item .name+.folder-pin{margin-left:auto}
+.item,.folder-name{--folder-ink:var(--folder-color-light);--mark-ink:var(--folder-highlight-light)}
+:host([data-theme=dark]) :is(.item,.folder-name){--folder-ink:var(--folder-color-dark);--mark-ink:var(--folder-highlight-dark)}
+.item.has-folder-color>svg,.folder-name.has-folder-color svg{color:var(--folder-ink);stroke-width:1.9}
+.item.has-folder-highlight:not([aria-selected=true]),.folder-name.has-folder-highlight{background:color-mix(in srgb,var(--mark-ink) 14%,var(--canvas))}
+.item.has-folder-highlight:hover:not([aria-selected=true]){background:color-mix(in srgb,var(--mark-ink) 22%,var(--canvas))}
+.item.has-folder-highlight[aria-selected=true]{background:color-mix(in srgb,var(--mark-ink) 13%,var(--lav));color:var(--ink)}
+.item.has-folder-highlight[aria-selected=true] .name{font-weight:600}
+.cover.sort-surface{background:transparent;place-items:start;grid-template-columns:minmax(0,1fr);padding:clamp(8px,var(--sort-top),max(8px,100dvh - 285px)) 9px 8px}
+.dialog.sort-options{width:min(100%,312px);max-height:calc(100dvh - 16px);border-radius:12px;padding:12px 14px 14px}
+.sort-options h2{font-size:16px}
+.sort-options .heading{margin-bottom:6px}
+.sort-option{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:13px;padding:4px 0}
+.sort-option select{width:70%;min-width:0;text-overflow:ellipsis;cursor:pointer}
+.sort-clear{margin:6px 0;font-size:13px;color:var(--sub);cursor:pointer;min-width:0}
+.sort-clear input[type=checkbox]{accent-color:var(--brand);margin:0;flex:none}
+.sort-options .buttons{margin-top:10px}
+.sort-options button:first-child{color:var(--sub)}
+.dialog.folder-picker{width:min(100%,402px);min-width:0}
+.cover:has(>.folder-picker,>.sort-options,.move-summary){z-index:9;grid-template-columns:minmax(0,1fr)}
+.folder-name{display:flex;align-items:center;gap:8px;background:var(--canvas);border:1px solid var(--line);border-radius:9px;padding:3px 10px;cursor:text}
+.folder-name>svg{width:15px;color:var(--sub);opacity:.7}
+.folder-name:is(:hover,:focus-within)>svg{opacity:1}
+.folder-name:focus-within{outline:2px solid var(--brand);outline-offset:1px}
+.folder-name input[type=text]{min-width:0;cursor:text;background:transparent;border:0;outline:none;font-weight:600;font-size:16px;padding:4px}
+.folder-glyph{display:flex;color:var(--sub)}
+.folder-glyph svg{width:20px;height:20px}
+.folder-location{font-size:12px;color:var(--sub);margin:6px 2px 0}
+.folder-label{font-size:13px;font-weight:600;margin:12px 0 4px}
+.folder-label button{font-size:12px;font-weight:500;color:var(--sub)}
+.folder-label input.folder-hex{width:80px;min-height:28px;border-radius:6px;padding:4px 7px;font:12px ui-monospace,SFMono-Regular,Consolas,monospace;font-variant-numeric:tabular-nums}
+.folder-label input[aria-invalid=true]{border-color:var(--danger)}
+.folder-label input[type=color]{width:30px;height:28px;padding:2px 4px}
+.folder-label input[type=color]::-webkit-color-swatch-wrapper{padding:2px 0}
+.folder-label input[type=color]::-webkit-color-swatch{border:1px solid color-mix(in srgb,var(--ink) 12%,transparent);border-radius:4px}
+.folder-strip{display:grid;grid-template-columns:repeat(var(--columns),minmax(0,1fr));gap:4px}
+.folder-strip button{min-width:0;min-height:31px;padding:3px;color:var(--sub)}
+.folder-strip button[aria-checked=true]{background:var(--lav);color:var(--brandfg)}
+.folder-strip button[aria-checked=true] svg{stroke-width:2}
+.folder-strip .swatch{display:block;width:18px;height:18px;border:1px solid color-mix(in srgb,var(--ink) 12%,transparent);border-radius:50%}
+.folder-strip .none{background:linear-gradient(135deg,transparent 46%,var(--sub) 46% 54%,transparent 54%);border-color:var(--sub)}
+.folder-strip [aria-checked=true] .swatch{outline:1.5px solid var(--brandfg);outline-offset:2px}
+.folder-error:not(:empty){font-size:13px;line-height:1.35;color:var(--danger);margin-top:10px}
+@media(max-height:550px){
+  .cover:has(>.folder-picker){padding-block:8px}
+  .dialog.folder-picker{max-height:calc(100dvh - 16px);padding-block:14px}
+  .folder-picker .folder-label{margin-top:7px}
+}
+.move-summary{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 14px;align-items:baseline;margin:4px 0 0}
+.move-summary dt{font-size:12px;color:var(--sub)}
+.move-summary dd{margin:0;overflow-wrap:anywhere;unicode-bidi:plaintext}
+.move-summary .move-paths{max-height:26dvh;overflow:auto}
+.move-paths div+div{margin-top:4px}
+.item[data-drop=before],.item[data-drop=after]{position:relative}
+.item[data-drop=before]::after,.item[data-drop=after]::after{content:"";position:absolute;left:var(--line-start,6px);right:3px;height:2px;background:var(--brand);pointer-events:none;border-radius:3px}
+.item[data-drop=before]::before,.item[data-drop=after]::before{content:"";position:absolute;left:calc(var(--line-start,6px) - 4px);width:7px;height:7px;box-shadow:0 0 0 2px var(--canvas);background:var(--brand);border-radius:50%;pointer-events:none}
+.item[data-drop=before]::after{top:0}.item[data-drop=after]::after{bottom:0}
+.item[data-drop=before]::before{top:-2px}.item[data-drop=after]::before{bottom:-2px}
+.item[data-drop=into],.side-head[data-drop=into] .ws-name{outline:2px solid var(--brand);outline-offset:-2px;background:var(--lav);color:var(--brandfg)}
+.explorer-drop-hint{position:fixed;z-index:5;pointer-events:none;font-size:13px;line-height:1.3;font-weight:560;border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:var(--bg);color:var(--brandfg);box-shadow:var(--shadow);max-width:min(320px,94vw);max-height:5.1em;overflow:hidden;overflow-wrap:anywhere;unicode-bidi:plaintext}
+.explorer-drop-hint.blocked{color:var(--sub)}
+@media(max-width:370px){
+  .folder-strip{gap:2px}.folder-strip button{min-height:28px;padding:2px}
+  .folder-strip .swatch{width:16px;height:16px}
+  .folder-picker .buttons{gap:3px}
+}
 .empty{padding:14px 10px;color:var(--sub);font-size:13px}
 .foot{display:flex;align-items:center;gap:4px;flex-wrap:nowrap;border-top:1px solid var(--line);padding:5px 8px;min-height:40px}
 .status{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;justify-content:flex-start;font-size:12px;color:var(--sub);gap:6px}
@@ -89,6 +161,8 @@ h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,5vw,36px);line-height:1.08;letter-sp
 .section{margin:12px 0 4px;color:var(--sub);font-weight:700;font-size:12px}.command,.field{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:6px 0}.command button{min-width:48px}.field input[type=number]{width:83px}.list{max-height:45vh;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-gutter:stable}.pick{display:flex;width:100%;text-align:start;justify-content:flex-start;gap:8px}.pick small{margin-left:auto;color:var(--sub)}.form-error{min-height:1em;color:var(--danger);font-size:13px;margin:6px 0}
 .demo{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:16px 0;padding:12px;border:1px solid var(--line);border-radius:8px}.demo span{height:33px;display:grid;place-items:center;border:1px solid var(--line);border-radius:6px;background:var(--bg)}.demo span.on{color:var(--brandfg);background:var(--lav);border-color:var(--brand)}
 .browser-managed{display:block;color:var(--sub);font-size:12px;line-height:1.35;margin:2px 0}
+.pick.recovery-item{display:grid;grid-template-columns:17px minmax(0,1fr);gap:2px 8px;padding-block:7px}
+.pick.recovery-item>.clip{grid-column:2;white-space:normal;overflow-wrap:anywhere;margin-left:0}
 .board-picker{max-width:100%;min-width:0}.board-picker::file-selector-button{border:1px solid var(--line);border-radius:6px;background:var(--wash);color:var(--ink);font:inherit;padding:5px 8px;margin-inline-end:7px;cursor:pointer}
 /* Opacity on interactive surfaces leaves hit targets fixed. Only icon ink
    and the pointer-transparent toast travel. Never animate native canvas size,
@@ -110,6 +184,9 @@ h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,5vw,36px);line-height:1.08;letter-sp
 @media(max-width:650px){.brand span,.bar>.rule{display:none}.bar{gap:1px;padding:4px 3px}.dialog{padding:16px}.tabs-mini{gap:1px}.tab{max-width:min(150px,100%)}.bar>.map-action{width:30px;min-width:30px;max-width:30px;padding:4px}.bar>.map-action>.clip{display:none}.bar>button[data-update-notice]>.clip{display:none}}
 @media(max-height:470px){.dialog{max-height:calc(100dvh - 16px)}.cover{padding:8px}.sidebar{overflow-y:auto}.tree{min-height:60px}.side-head{padding-top:4px}.tabs-mini{margin-bottom:5px}}
 @media(forced-colors:active){
+  .item[data-drop=before]::after,.item[data-drop=after]::after{background:Highlight}
+  .folder-strip button[aria-checked=true]{outline:2px solid Highlight;outline-offset:-2px}
+  .folder-strip .swatch{forced-color-adjust:none}
   .item[aria-current=true] .name{text-decoration:underline;text-underline-offset:2px}
   .tab[aria-current=true],.item[aria-selected=true],.tabs-mini button[aria-pressed=true]{outline:1px solid Highlight;outline-offset:-2px}
   .tree:focus-visible .item.focused{outline:2px dashed CanvasText}

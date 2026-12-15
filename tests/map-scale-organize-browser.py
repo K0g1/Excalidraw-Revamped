@@ -131,7 +131,61 @@ with sync_playwright() as p:
     for field in ['startBinding','endBinding','strokeWidth','strokeStyle','roundness','startArrowhead','endArrowhead','roughness','customData']:
         assert prior.get(field)==result.get(field),(manual,field)
     assert not frame.evaluate('e=>RevEditorOrganize.isManagedRoute(e)',result)
+    manual_notice=notice()
+    # Start each case with an untagged, bent connector. Only the real
+    # Organize/Optimize commands may give it a managed-route fingerprint.
+    maps=load('map_fixture',args.qa/'v08-map-workflow.py')
+    def check_caption(items):
+        edge=items['A-B'];label=items['A-B-label']
+        assert label['containerId']==edge['id'] and label['originalText']=='via'
+        assert edge['boundElements']==[dict(id=label['id'],type='text')]
+        assert frame.evaluate("""async data=>{
+          const scene=new Map(Object.entries(data)),a=scene.get('A-B'),l=scene.get('A-B-label');
+          const expected=RevFitMetrics.canonicalRoute(a,scene);
+          const at=RevEditorOrganize.arrowLabelPosition(a,l);
+          await RevEditorOrganize.verifyRoutes([...scene.values()],new Map(),[a.id],()=>{},[a.id]);
+          return RevEditorOrganize.isManagedRoute(a)&&Math.hypot(at.x-l.x,at.y-l.y)<.025&&
+            expected.points.every(([x,y],i)=>Math.hypot(expected.x+x-a.x-a.points[i][0],
+              expected.y+y-a.y-a.points[i][1])<.025);
+        }""",items),items
+    def same_route(before,after):
+        check_caption(after)
+        for name in ['A','B','A-B','A-B-label']:
+            for field in ['x','y','width','height']:checknear(before[name][field],after[name][field])
+            for field in ['customData','startBinding','endBinding','labelPosition','fontSize','text','boundElements']:
+                assert before[name].get(field)==after[name].get(field),(name,field)
+        assert len(world(before['A-B']))==len(world(after['A-B']))
+        for u,v in zip(world(before['A-B']),world(after['A-B'])):assert math.dist(u,v)<.025
+    traces={}
+    for action,fraction in [('organize',.5),('optimize',.33)]:
+        scene=maps.board([('A',50,100,240,100,'',18,'#dbe4ff',False),
+                          ('B',830,210,240,100,'',18,'#d3f9d8',False)],[('A','B','via',140,fraction)])
+        ask('load',scene);tab.wait_for_timeout(350);select([])
+        if action=='organize':org()
+        else:assert ask('command',{'type':'optimizeConnections'})['changed']==1
+        tab.wait_for_timeout(300);q.show_shapes(frame,None);select(['A']);before=native();check_caption(before)
+        press('Alt+e');grown=native();check_caption(grown)
+        checknear(grown['A']['width'],before['A']['width']*1.25)
+        checknear(grown['A']['height'],before['A']['height']*1.25)
+        assert math.dist(world(before['A-B'])[0],world(grown['A-B'])[0])>1
+        assert grown['A-B-label']['labelPosition']==fraction
+        tab.screenshot(path=str(out/(action+'-scaled-caption.png')))
+        press('Control+z');same_route(before,native())
+        press('Control+Shift+z');same_route(grown,native())
+        select(['A']);press('Alt+c');same_route(before,native())
+        traces[action]=dict(start=world(before['A-B'])[0],grown=world(grown['A-B'])[0],
+                            fraction=fraction,undoRedoAndReverse=True)
+        safe=ask('scene')
+        for mode in ['locked','edited']:
+            stale=json.loads(json.dumps(safe))
+            obj={i['id']:i for i in stale['elements']}
+            if mode=='locked':obj['A-B-label']['locked']=True
+            else:obj['A-B']['points'][-1][1]+=2
+            ask('load',stale);tab.wait_for_timeout(320);select(['A']);previous=native()
+            press('Alt+e');updated=native();checknear(updated['A']['width'],previous['A']['width']*1.25)
+            for k in ['A-B','A-B-label']:assert previous[k]==updated[k],(mode,k)
     report={'renderer':b.version,'layout':r,'actualManagedBends':len(bent),'hub':hub,'connectedArrows':len(connected),
       'deeperAbsoluteWaypointsAndEndpointGaps':True,'shortTerminalLeadsRepaired':sum(map(len,repaired.values())),'actualFontAndBothShapeAxes':True,'oneNativeUndoRedo':True,'reciprocalKey':True,
-      'reopenedSavedManagedRoute':True,'oldShapeOnlyResizeAfterOrganize':True,'manualWaypointsPreservedDuringResize':True,'manualToast':notice()}
+      'reopenedSavedManagedRoute':True,'oldShapeOnlyResizeAfterOrganize':True,'manualWaypointsPreservedDuringResize':True,'manualToast':manual_notice,
+      'managedCaptions':traces,'lockedOrEditedCaptionRouteUntouched':True}
     print(json.dumps(report,indent=2));(out/'native-route.json').write_text(json.dumps(report,indent=2)+'\n')

@@ -26,6 +26,10 @@ The packager enumerates regular runtime files under `extension/` in a fixed orde
 | Files | Responsibility |
 | :--- | :--- |
 | `extension/editor-core.js`, `editor-main.js`, `editor.js` | The narrow compatibility adapter for the live editor. Scene data crosses the boundary; filesystem handles do not. |
+| `extension/editor-organize.js`, `organize-layout.js`, `organize-worker.js` | Converts eligible native shapes, images and bindings to a geometry problem. The worker proposes a layout. The adapter rechecks the current scene and the actual drawn endpoints before making one edit. |
+| `extension/editor-connections.js`, `editor-scale.js` | Bound arrow routing and safe movement or resize transactions. |
+| `extension/editor-lasso.js`, `selection-mode.js` | Pointer menu, saved selection mode and per-editor gestures. |
+| `extension/editor-paper.js`, `paper-settings.js` | View decorations projected from each pane’s camera. Paper is never saved as drawing elements. |
 | `extension/editor-fit.js` | Measures bound labels using their own font, handles wrapping and plans one scene edit. Shared by both panes with the pinned renderer’s bundled native text metrics, so ordinary Undo/Redo can reproduce the layout. The helper is local and adds no dependency or network permission. |
 | `extension/update-core.js`, `update-worker.js`, `updates-page.js`, `updates.html` | Compare an explicitly viewed private release tag locally. Only a package already staged by Chrome can enter the native update path. |
 | `extension/workspace*.js`, `workspace-picker.*` | User-initiated folder selection, persistent extension-owned handles, local file operations, revision checks, and recovery. |
@@ -33,6 +37,95 @@ The packager enumerates regular runtime files under `extension/` in a fixed orde
 | `extension/app.js`, `ui-theme.js`, `styles.css` | Workspace layout, onboarding, accessible controls, and carefully scoped page styling. |
 | `editor-deps/`, `extension/editor-pane.html`, generated `extension/editor-vendor/` | The separately packaged, locally served official editor used for split view. |
 | `tests/`, `scripts/`, `.github/workflows/` | Automated checks, browser acceptance, deterministic packaging, and a two-step release. |
+
+## Test the map tools
+
+[The synthetic corpus](../tests/fixtures/README.md) provides reference layouts, seeded scrambles, labeled links and separate topology families for evaluation. Keep whole families out of tuning. Report skips and collisions as well as crossings, bends, spacing, movement and run time. Pure geometry can’t establish that the editor's actual arrowheads and labels clear each other.
+
+After packaging, run the browser journey with Python Playwright and a Chromium executable. The browser output directory should be outside the source tree.
+
+```sh
+zip=dist/excalidraw-revamped-v0.8.0.zip
+digest=$(cut -d ' ' -f1 dist/SHA256SUMS.txt)
+python3 tests/acceptance/v08-map-workflow.py --browser "$CHROMIUM_PATH" \
+  --zip "$zip" --digest "$digest" --out ../map-evidence
+python3 tests/acceptance/v07-workflow.py --version 0.8.0 --browser "$CHROMIUM_PATH" \
+  --zip "$zip" --digest "$digest" --out ../legacy-evidence
+```
+
+The first journey checks both fill cycles, a locked mixed selection, moved and centered arrow labels, native text bounds, selection-only changes, Undo, Redo, saving and reopening. The second exercises older PDF and canvas workflows and both Insert shortcuts. Add `--record` to capture video with Playwright's FFmpeg.
+
+By default the harness loads the ZIP’s packaged editor and workspace scripts in Chromium with a synthetic host, Chrome messaging fixture and a temporary origin-private file system. That does **not** test extension installation, the public site or a native folder picker. The v0.8.0 `map-interaction` job separately calls the new journey with `--installed`, checks the loaded extension version, and retains the existing live-site and native-folder checks in a different profile. The synthetic fixture never stands in for a successful live test.
+
+### Check the other v0.8 interactions
+
+Use the same validated ZIP as above. Each journey gets a fresh profile and a disposable workspace. Run these commands from the checkout in Bash. Choose a new evidence directory each time.
+
+```sh
+set -eu
+dest=$(mktemp -d)
+for journey in tests/acceptance/{v08-keyboard-snap,connected-images,v08-canvas-paper}.py tests/lasso-browser.py; do
+  python3 "$journey" --browser "$CHROMIUM_PATH" --version 0.8.0 \
+    --zip "$zip" --digest "$digest" --out "$dest/$(basename "$journey" .py)"
+done
+unzip -q "$zip" -d "$dest/extension"
+for journey in workspace-folders keyboard-connectors; do
+  python3 "tests/$journey-browser.py" --browser "$CHROMIUM_PATH" \
+    --extension "$dest/extension" --out "$dest/$journey"
+done
+```
+
+The installed interaction job runs six separate journeys against the verified archive. These cover the palette and labels, keyboard snapping, image bindings, lasso selection, canvas paper and folder controls. Installed mode checks the extension’s version and real messaging. It still uses synthetic boards. The separate live-site and native-directory checks answer different questions.
+
+### Large native boards
+
+Run this from the repository root with the same ZIP and digest. It seeds a synthetic graph, opens it through the normal workspace, clicks Organize, verifies native bindings and saved geometry, and clicks again to check for drift.
+
+```sh
+python3 tests/acceptance/v08-organize-scale.py --browser "$CHROMIUM_PATH" \
+  --zip "$zip" --digest "$digest" --out ../large-map-evidence \
+  --family archipelago --size 1140 --labels .03 --seed 17 --scramble scatter --history --details
+```
+
+Two regression cases catch layouts that squeeze a branch into a narrow column or put its endpoints several screens apart:
+
+```sh
+python3 tests/acceptance/v08-organize-scale.py --browser "$CHROMIUM_PATH" \
+  --zip "$zip" --digest "$digest" --out ../braid-evidence --history --details \
+  --family braid --size 116 --labels .25 --seed 47 --scramble permute --min-overview .22 --max-span 800
+python3 tests/acceptance/v08-organize-scale.py --browser "$CHROMIUM_PATH" \
+  --zip "$zip" --digest "$digest" --out ../canopy-evidence --history --details \
+  --family canopy --size 256 --labels .03 --seed 19 --scramble pile --min-overview .15 --max-span 1150
+```
+
+To exercise a board from the [independent transfer controls](../tests/training/README.md#a-second-test-of-unfamiliar-structures), use its full case ID instead of the family, size, seed and scramble flags:
+
+```sh
+python3 tests/acceptance/v08-organize-scale.py --browser "$CHROMIUM_PATH" \
+  --zip "$zip" --digest "$digest" --out ../split-join-evidence --history --details \
+  --transfer-case gallery/149/361772/clean/captioned
+```
+
+The generator supplies the same nodes, links, titles and start positions as the numerical test. The editor measures the actual text, fits shapes and creates native bindings. Its final pixel positions can differ from the geometry-only replay.
+
+The overview scale fits all nodes inside a 1600 × 1000 reference canvas before margins. Each link span is the height of the smallest 16:10 window containing both complete endpoint boxes and the routed line, in scene units. The limits above are specific to the two examples. Check other maps visually rather than applying these thresholds to every board.
+
+The optional `--history` check exercises a first Undo and Redo on imported data. The generator varies font and shape dimensions independently. On its first history replay, Excalidraw can expand a box whose text never fit, even after a color-only edit. The test predicts the exact import reflow from the native font metrics before clicking Organize. It allows no extra change to size or position. The `--details` option captures the main junction, one distant caption if present, and the longest route with both endpoint boxes in view.
+
+Keep the full-size screenshots and the timing report together. Frame gaps include rendering. The worker timing alone excludes native layout, save and paint. A valid saved view takes precedence when a board reopens. For a first visit, the adapter estimates costly arrow bitmap bounds before the first paint and opens broad maps zoomed out. This estimate doesn't limit the memory used by the native editor.
+
+### Reproduce the separate training download
+
+Use Linux x64, Python 3.10+ and the Node 22 version recorded in [the dataset guide](../tests/training/README.md). Run in a checkout with no publication credentials set.
+
+```sh
+python3 scripts/build-training.py --out dist/organize-training-v0.8.0.zip
+sha256sum dist/organize-training-v0.8.0.zip
+```
+
+The builder copies only the listed source files into a clean directory. It regenerates the corpus and ranking observations, checks them against the manifest and the fitted-model report, then archives the data and the code to reproduce it. The [ranking experiment](../tests/training/ranker.md) and [wording experiment](../tests/training/semantic/README.md) explain what the scores can and cannot tell us.
+
+After independent review, a v0.8.0 release request can opt into this asset by including its full lowercase SHA-256 in `training_sha256` alongside the separately approved installer digest. The existing read-only validation step generates any missing research ZIP, verifies both digests and passes both ZIPs to the publish step. The publish step only verifies files. It must never run the generators. It verifies downloads again from the draft and the public release. The installer sidecar stays `SHA256SUMS.txt`. The research archive uses `TRAINING-SHA256SUMS.txt`. Omitting the optional field keeps the installer-only flow.
 
 ## Live acceptance
 
@@ -44,10 +137,10 @@ The **Validate extension** GitHub Actions workflow runs on `main` and `candidate
 
 1. Push source and docs **without** a release request. Run the build and independent live audit, review its evidence, and resolve blocking findings. Keep unknowns in the release notes rather than claiming coverage.
 2. After the owner approves the release, update only `.github/release-request.json` in a **separate** commit on `main`. For this public repository, set `version` to the manifest version, `archive_sha256` to the full audited ZIP digest and `repository_visibility` to `PUBLIC`. Omitting visibility defaults to `PRIVATE`, which stops publication here. A normal source commit or a tag alone does not release anything.
-3. **Publish approved Chrome ZIP** independently rebuilds from the pinned dependencies, repeats checks, and refuses a mismatched digest. A separate, short-lived `contents: write` job creates a draft on that commit, downloads the ZIP and checksum from the draft, checks them against the approved bytes, and only then publishes the beta as a GitHub **Pre-release**, not the latest stable release. The job downloads both published assets again and verifies the digest and tag. Offline publication tests also simulate wrong tags, preexisting releases, and altered draft or published downloads without calling GitHub. The workflow does not overwrite existing releases or retarget tags. `workflow_dispatch` can retry the same gate; it does not skip the hash check.
+3. **Publish approved Chrome ZIP** independently rebuilds from the pinned dependencies, repeats checks, and refuses a mismatched digest. A separate, short-lived `contents: write` job creates a draft on that commit, downloads each ZIP and checksum from the draft, checks them against the approved bytes, and only then publishes the beta as a GitHub **Pre-release**, not the latest stable release. The job downloads all approved assets again and verifies the digests and tag. Offline publication tests also simulate wrong tags, preexisting releases, and altered draft or published downloads without calling GitHub. The workflow does not overwrite existing releases or retarget tags. `workflow_dispatch` can retry the same gate; it does not skip the hash check.
 4. Check the release URL, tag/commit, downloaded archive’s SHA, and asset names. If an interrupted run left a draft, inspect it instead of deleting, overwriting, or silently publishing it. A tag or GitHub’s automatic source archive by itself is not a release deliverable.
 
-If the repository does not allow workflow changes or Actions, a maintainer can use the authenticated GitHub **Draft a new release** UI: choose the independently checked commit, attach the tested ZIP and checksum, review the resulting draft assets, and publish. Do not enable new workflows, change repository visibility, or broaden account permissions merely to make a release.
+If the repository does not allow workflow changes or Actions, a maintainer can use the authenticated GitHub **Draft a new release** UI: choose the independently checked commit, attach each tested ZIP and its matching checksum, review the resulting draft assets, and publish. Do not enable new workflows, change repository visibility, or broaden account permissions merely to make a release.
 
 The distribution includes `editor-vendor/THIRD-PARTY-NOTICES.txt` and separate notices under `editor-vendor/notices/`. The source copies for Excalidraw and the bundled fonts are under [`editor-deps/notices/`](../editor-deps/notices/). These notices apply to their respective third-party material, not as a blanket license for this repository.
 

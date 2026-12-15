@@ -121,20 +121,35 @@
     const pad=2+(e.strokeWidth||1)/2+2.5*(e.roughness||0);
     return {id:e.id,owner:e.containerId,x0:x+(w-W)/2-pad,y0:y+(h-H)/2-pad,x1:x+(w+W)/2+pad,y1:y+(h+H)/2+pad};
   }
-  function boxIndex(boxes){
-    const cells=new Map(),big=[];
+  function boxIndex(){
+    const cells=new Map(),big=[],boxes=[];let stamp=0;
     function walk(l,t,r,b,f){
       l=Math.floor(l/192);t=Math.floor(t/192);r=Math.floor(r/192);b=Math.floor(b/192);
-      if((r-l+1)*(b-t+1)>128)return false;
-      for(let x=l;x<=r;x++)for(let y=t;y<=b;y++)f(x+":"+y);
-      return true;
+      if(![l,t,r,b].every(Number.isSafeInteger))throw Error("Could not verify these drawing coordinates safely.");
+      if((r-l+1)*(b-t+1)>128)return null;
+      for(let x=l;x<=r;x++)for(let y=t;y<=b;y++){
+        const k=Math.abs(x)<8388608&&Math.abs(y)<8388608?x*16777216+y:x+":"+y;
+        if(f(k))return true;
+      }
+      return false;
     }
-    for(const o of boxes)if(!walk(o.x0,o.y0,o.x1,o.y1,k=>{if(!cells.has(k))cells.set(k,[]);cells.get(k).push(o);}))big.push(o);
-    return (a,b,pad)=>{
-      const set=new Set(big);
-      if(!walk(Math.min(a[0],b[0])-pad,Math.min(a[1],b[1])-pad,Math.max(a[0],b[0])+pad,Math.max(a[1],b[1])+pad,k=>{for(const e of cells.get(k)||[])set.add(e);}))return boxes;
-      return set;
+    // A blocked alternate corridor only needs a single witness. Avoid
+    // materializing thousands of boxes for every long diagonal candidate.
+    const query=(a,b,pad,visit)=>{
+      const l=Math.min(a[0],b[0])-pad,t=Math.min(a[1],b[1])-pad,r=Math.max(a[0],b[0])+pad,h=Math.max(a[1],b[1])+pad;
+      const tick=++stamp,check=e=>{
+        if(e.seen===tick)return false;
+        e.seen=tick;const o=e.box;
+        return o.x0<=r&&o.y0<=h&&o.x1>=l&&o.y1>=t&&visit(o);
+      };
+      if(big.some(check))return true;
+      return walk(l,t,r,h,k=>cells.get(k)?.some(check))??boxes.some(check);
     };
+    query.add=o=>{
+      const entry={box:o,seen:0};boxes.push(entry);
+      if(walk(o.x0,o.y0,o.x1,o.y1,k=>{if(!cells.has(k))cells.set(k,[]);cells.get(k).push(entry);})===null)big.push(entry);
+    };
+    return query;
   }
   function intersects(a,b,o,g){
     let lo=0,hi=1;
@@ -145,17 +160,72 @@
     }
     return true;
   }
-  function straight(A,B,fa,fb,query,e){
+  function caption(l,position){
+    const pad=globalThis.RevEditorOrganize.labelPadding;
+    return {id:l.id,owner:l.containerId,x0:position.x-pad,y0:position.y-pad,
+      x1:position.x+(position.width??l.width)+pad,y1:position.y+(position.height??l.height)+pad};
+  }
+  function routeLength(points){
+    // Exact for a polyline. For an interpolating curve these chords are
+    // a lower bound: prefer the safe old route if the saving is uncertain.
+    let length=0;
+    for(let i=1;i<points.length;i++)length+=dist(points[i-1],points[i]);
+    return length;
+  }
+  function attachedTip(a,b,k,p,map){
+    // A stale imported arrow can claim bindings yet end far short of the
+    // shape. That apparent shortcut is not a working connection.
+    const tip=[a.x+p[0],a.y+p[1]],anchor=port(k,b);
+    // Native fixed points can shift .5 to .5001 on either axis. Orbit
+    // projections onto angled and rounded sides need not be exactly one
+    // perpendicular gap away. Reject only clearly detached tips, allowing
+    // the full supported 32-unit gap or a thick stroke's corner offset.
+    if(anchor){
+      if(dist(tip,anchor)<=EPS)return true;
+      const fixedPoint=b.fixedPoint.map(v=>Math.abs(v-.5)<1e-4?.5001:v);
+      return dist(tip,port(k,{...b,fixedPoint}))<=EPS;
+    }
+    const reach=Math.max(32,Math.SQRT2*(5+(map.get(k.id).strokeWidth??1)/2));
+    return dist(tip,closest(k,tip))<=reach+EPS;
+  }
+  function straight(A,B,fa,fb,query,wires,e,label,map,profile){
     const pair=closestPair(A,B,fa,fb),gap=3+(e.strokeWidth||1)/2+2*(e.roughness||0);
     if(dist(...pair)<EPS)return null; // overlapping endpoints / self-links
-    const blockers=([p,q])=>[...query(p,q,gap)].filter(o=>o.id!==A.id&&o.id!==B.id&&o.owner!==A.id&&o.owner!==B.id&&intersects(p,q,o,gap));
-    const hits=blockers(pair);if(!hits.length)return pair;
+    const org=globalThis.RevEditorOrganize;
+    function inspect(pair,limit=1){
+      const [p,q]=pair,hits=[];
+      query(p,q,gap,o=>o.id!==A.id&&o.id!==B.id&&o.owner!==A.id&&o.owner!==B.id&&
+        intersects(p,q,o,gap)&&hits.push(o)>=limit);
+      if(hits.length)return {hits};
+      const delta=geometry(e,A,B,pair,map);
+      if(!delta)return {hits};
+      if(!label)return {delta};
+      // Check the actual native text position *after* orbit projection. A
+      // clear centerline can still place a long word over a box or another
+      // relationship. The displaced word may be wider than the obstruction.
+      const arrow={...e,...delta},position=org.projectArrowLabel(arrow,label,profile),box=caption(label,position);
+      const corner=[box.x0,box.y0],opposite=[box.x1,box.y1];
+      const obstruction=o=>{
+        if(o.wire?!intersects(o.wire.p,o.wire.q,box,o.wire.pad):!overlaps(box,o,2))return false;
+        const w=(box.x1-box.x0)/2,h=(box.y1-box.y0)/2;
+        return hits.push({x0:o.x0-w,y0:o.y0-h,x1:o.x1+w,y1:o.y1+h})>=limit;
+      };
+      if(!query(corner,opposite,gap,obstruction))wires(corner,opposite,gap,obstruction);
+      if(hits.length||!org.labelTipsClear(arrow,{x:box.x0,y:box.y0,width:box.x1-box.x0,height:box.y1-box.y0}))return {hits};
+      return {delta,position,box};
+    }
+    const first=inspect(pair,12);if(first.delta)return first;
     // Before leaving an intentional detour alone, try straight corridors:
     // either side of each obstruction, then projected facing ports. All
     // candidates are checked against the entire scene; no elbow is invented.
-    const candidates=[],add=(p,q)=>{if(dist(p,q)>EPS)candidates.push([p,q]);};
+    if(fa&&fb)return null; // Unique fixed ports leave no alternate corridor.
+    const candidates=[],seen=new Set([pair.join()]);
+    const add=(p,q)=>{
+      const key=[p,q].join();
+      if(!seen.has(key)&&dist(p,q)>EPS){seen.add(key);candidates.push([p,q]);}
+    };
     const pSide=(k,at)=>closest(k,at);
-    for(const o of hits.slice(0,12)){
+    for(const o of first.hits){
       for(const y of [o.y0-gap-1,o.y1+gap+1])add(fa||pSide(A,[B.x,y]),fb||pSide(B,[A.x,y]));
       for(const x of [o.x0-gap-1,o.x1+gap+1])add(fa||pSide(A,[x,B.y]),fb||pSide(B,[x,A.y]));
     }
@@ -163,6 +233,15 @@
       const dx=k===A?B.x-A.x:A.x-B.x,dy=k===A?B.y-A.y:A.y-B.y,d=Math.hypot(dx,dy)||1,span=Math.max(k.a,k.b)*2;
       const v=pSide(k,[k.x+dx-f*span*dy/d,k.y+dy+f*span*dx/d]);
       add(k===A&&!fa?v:fa||closest(A,v),k===B&&!fb?v:fb||closest(B,v));
+    }
+    if(label){
+      // On broad facing edges a small diagonal can leave both tips visible
+      // where the absolute shortest line would disappear under the label.
+      const dx=B.x-A.x,dy=B.y-A.y,d=Math.hypot(dx,dy)||1,span=Math.max(A.a,A.b,B.a,B.b);
+      for(const f of [-1,-.65,.65,1]){
+        const x=f*span*dy/d,y=f*span*dx/d;
+        add(fa||pSide(A,[B.x-x,B.y+y]),fb||pSide(B,[A.x+x,A.y-y]));
+      }
     }
     candidates.sort((u,v)=>dist(...u)-dist(...v));
     // Reject a port on a back face: its path into the open corridor must
@@ -172,7 +251,11 @@
       const next=[p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t];
       return dist(next,closest(k,next))>step*1e-4;
     };
-    return candidates.find(([p,q])=>(fa||exits(A,p,q))&&(fb||exits(B,q,p))&&!blockers([p,q]).length)||null;
+    for(const [p,q] of candidates){
+      if(!fa&&!exits(A,p,q)||!fb&&!exits(B,q,p))continue;
+      const trial=inspect([p,q]);if(trial.delta)return trial;
+    }
+    return null;
   }
   function geometry(a,A,B,pair,map){
     const [p,q]=pair,len=dist(p,q),dx=(q[0]-p[0])/len,dy=(q[1]-p[1])/len;
@@ -196,40 +279,128 @@
     if(!validBinding(a.startBinding)||!validBinding(a.endBinding)||a.startBinding.elementId===a.endBinding.elementId)return "binding";
     return null;
   }
-  async function plan(elements,ids,locks={},guard=()=>{}){
+  async function plan(elements,ids,locks={},guard=()=>{},doc=globalThis.document){
     if(elements.length>12000)throw Error("Optimize connections supports up to 12,000 items on a board.");
-    const all=new Map(),shapes=new Map(),boxes=[],patches=new Map(),selected=new Set(ids);
+    const org=globalThis.RevEditorOrganize;
+    if(!org?.bindingIndex)throw Error("Native binding verification is unavailable. Nothing was optimized.");
+    const {all,inspect}=org.bindingIndex(elements,locks),shapes=new Map(),patches=new Map(),selected=new Set(ids);
     const result={changed:0,unchanged:0,skipped:0,reasons:{}},skip=r=>{result.skipped++;result.reasons[r]=(result.reasons[r]||0)+1;};
     let t=performance.now();
     const yieldIfBusy=async()=>{if(performance.now()-t>10){await new Promise(r=>setTimeout(r,0));guard();t=performance.now();}};
-    for(const e of elements)if(!e.isDeleted){if(all.has(e.id))throw Error("Duplicate element ID. Nothing was optimized.");
-      all.set(e.id,e);const b=body(e);if(b)shapes.set(e.id,b);if(e.type!=="arrow")boxes.push(bounds(e));
-      if((all.size&63)===0)await yieldIfBusy();}
-    const query=boxIndex(boxes);
+    let measured=0;
+    for(const e of all.values()){
+      const b=body(e);if(b)shapes.set(e.id,b);
+      if((++measured&63)===0)await yieldIfBusy();
+    }
+    const pending=new Map(),movingText=new Set();
     for(const a of all.values()){
       if(a.type!=="arrow")continue;
       const from=a.startBinding?.elementId,to=a.endBinding?.elementId;
       if(selected.size&&!selected.has(a.id)&&!selected.has(from)&&!selected.has(to))continue;
       await yieldIfBusy();
-      const reason=eligible(a,locks),A=shapes.get(from),B=shapes.get(to);
-      if(reason||!A||!B){skip(reason||"binding");continue;}
-      const backlink=k=>all.get(k)?.boundElements?.some(v=>v?.type==="arrow"&&v.id===a.id);
-      if(!backlink(from)||!backlink(to)){skip("binding");continue;}
-      const pair=straight(A,B,port(A,a.startBinding),port(B,a.endBinding),query,a);
-      if(!pair){skip("obstructed");continue;}
-      const delta=geometry(a,A,B,pair,all);if(!delta){skip("obstructed");continue;}
-      if(a.points.length===2&&same(a.x,delta.x)&&same(a.y,delta.y)&&same(a.width,delta.width)&&same(a.height,delta.height)&&
-        a.points.every((p,i)=>dist(p,delta.points[i])<EPS)&&delta.startBinding===a.startBinding&&delta.endBinding===a.endBinding){result.unchanged++;continue;}
-      const meta=globalThis.RevEditorOrganize?.stampRoute({...a,...delta});if(meta!==undefined&&meta!==a.customData)delta.customData=meta;
-      patches.set(a.id,delta);
+      const {reason,label}=inspect(a),A=shapes.get(from),B=shapes.get(to);
+      if(reason||!A||!B||from===to){skip(reason||"binding");continue;}
+      pending.set(a.id,{a,A,B,label,length:routeLength(a.points)});
+      if(label)movingText.add(label.id);
     }
-    if(patches.size){
-      // Batch optical verification, not just a centerline check: rough ink
-      // or the actual arrowhead may touch a nearby shape. Reject only that
-      // connector, never a safe change elsewhere on the whiteboard.
-      await globalThis.RevEditorOrganize.verifyRoutes(elements,patches,[...patches.keys()],guard,[],{rejectEdge:id=>{if(patches.delete(id))skip("obstructed");}});
+    if(!pending.size){guard();return {patches,result};}
+    const profiles=await org.prepareArrowLabels([...movingText].map(id=>all.get(id)),doc,guard);guard();
+    const query=boxIndex(),wires=boxIndex(),changed=new Set();let segments=0;
+    function reserveWire(a){
+      // Cheap corridor hints, including the spans of a bent wire. Never
+      // rely on the chords for safety: the final ink check below also
+      // tests real curves, marker paths and inaccessible fixed wires.
+      if(!movingText.size||a.angle||!Array.isArray(a.points)||a.points.length<2||a.points.length>256||
+         segments+a.points.length>30000||!a.points.every(xy))return;
+      const pad=3+(a.strokeWidth||1)/2+2*(a.roughness||0);
+      let p;
+      for(const [x,y] of a.points){
+        const q=[a.x+x,a.y+y];
+        if(p){
+          wires.add({id:a.id,wire:{p,q,pad},x0:Math.min(p[0],q[0])-pad,y0:Math.min(p[1],q[1])-pad,
+            x1:Math.max(p[0],q[0])+pad,y1:Math.max(p[1],q[1])+pad});
+          segments++;
+        }
+        p=q;
+      }
     }
-    guard();result.changed=patches.size;return {patches,result};
+    function reserveText(l){
+      const a=all.get(l.containerId);
+      if(a?.type!=="arrow")return query.add(bounds(l));
+      const b=org.arrowTextBox(a,l);
+      query.add({id:l.id,owner:a.id,x0:b.x,y0:b.y,x1:b.x+b.width,y1:b.y+b.height});
+    }
+    // Moving captions must not obstruct their own wire at the old location.
+    // Reserve fixed text first, then projected captions in stable order.
+    for(const e of all.values()){
+      if(e.type==="arrow"){if(!pending.has(e.id))reserveWire(e);}
+      else if(e.type==="text"&&e.containerId){if(!movingText.has(e.id))reserveText(e);}
+      else query.add(bounds(e));
+      if((++measured&31)===0)await yieldIfBusy();
+    }
+    const jobs=[...pending.values()].sort((l,r)=>{
+      if(!l.label||!r.label)return Number(!!r.label)-Number(!!l.label);
+      return l.a.id<r.a.id?-1:l.a.id>r.a.id?1:0;
+    });
+    // A sampled straight line can be longer than the existing path. Verify the
+    // actual old ink, including curves, masks and heads, before lengthening
+    // any connection. Batch this lazily, never once per connector.
+    let clearOriginals;
+    async function originalClear(id){
+      if(!clearOriginals){
+        clearOriginals=new Set();
+        for(const {a,A,B,length} of jobs){
+          if((++measured&63)===0)await yieldIfBusy();
+          if(length>EPS&&attachedTip(a,a.startBinding,A,a.points[0],all)&&
+             attachedTip(a,a.endBinding,B,a.points.at(-1),all))clearOriginals.add(a.id);
+        }
+        await org.verifyRoutes(elements,new Map(),clearOriginals,guard,[],{
+          includeUnpatchedManaged:false,rejectEdge:(key,owner)=>{clearOriginals.delete(key);clearOriginals.delete(owner);}
+        });
+      }
+      return clearOriginals.has(id);
+    }
+    for(const {a,A,B,label,length} of jobs){
+      await yieldIfBusy();
+      const route=straight(A,B,port(A,a.startBinding),port(B,a.endBinding),query,wires,a,label,all,profiles.get(label?.id));
+      if(!route){
+        skip("obstructed");if(label)reserveText(label);reserveWire(a);continue;
+      }
+      const {delta,position,box}=route;
+      if(length>EPS&&dist(...delta.points)>length+EPS&&await originalClear(a.id)){
+        result.unchanged++;if(label)reserveText(label);reserveWire(a);continue;
+      }
+      if(label){
+        query.add(box);
+        if(Object.keys(position).some(k=>k==="text"?label[k]!==position[k]:!same(label[k],position[k])))patches.set(label.id,position);
+      }
+      const candidate={...a,...delta};
+      reserveWire(candidate);
+      const noChange=a.points.length===2&&same(a.x,delta.x)&&same(a.y,delta.y)&&same(a.width,delta.width)&&same(a.height,delta.height)&&
+        a.points.every((p,i)=>dist(p,delta.points[i])<EPS)&&delta.startBinding===a.startBinding&&delta.endBinding===a.endBinding;
+      if(!noChange){
+        const meta=org.stampRoute(candidate);
+        if(meta!==a.customData)delta.customData=meta;
+        patches.set(a.id,delta);
+      }
+      if(noChange&&(!label||!patches.has(label.id)))result.unchanged++;
+      else changed.add(a.id);
+    }
+    // Reject an obstructed wire and its caption as a unit. Its *original*
+    // ink and caption become obstacles again, so recheck surviving edits.
+    for(let pass=0;changed.size;pass++){
+      const rejected=new Set(),reserveOriginals=pass>=7;
+      await org.verifyRoutes(elements,patches,changed,guard,[],{includeUnpatchedManaged:false,reserveOriginals,rejectEdge:id=>rejected.add(id)});
+      if(!rejected.size)break;
+      for(const id of rejected){
+        changed.delete(id);patches.delete(id);
+        const l=pending.get(id).label;if(l)patches.delete(l.id);
+        skip("obstructed");
+      }
+      if(!movingText.size||reserveOriginals)break;
+      guard();
+    }
+    guard();result.changed=changed.size;return {patches,result};
   }
   // Both drawing tools plan against a private copy and use only native objects.
   // No file access, DOM parsing, clipboard reads or executable outline markup.

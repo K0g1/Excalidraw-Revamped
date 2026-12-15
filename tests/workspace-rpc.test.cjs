@@ -45,6 +45,32 @@ test('accepts only the extension’s top-frame private canvas; rejects shared or
  await assert.rejects(h.call('unknown-operation'),e=>e.code==='UNSUPPORTED');
  assert.equal((await h.call('state')).activeId,null);
 });
+test('explorer RPCs require a named workspace in the private top frame and never expose raw metadata helpers',async()=>{
+  const h=harness(),id=crypto.randomUUID(),unknown=crypto.randomUUID(),read=h.db.get;
+  const handle={kind:'directory',name:'Test',queryPermission:async()=> 'granted'};
+  h.db.get=async(t,k)=>t==='roots'&&k===id?{id,name:'Test',handle}:read(t,k);
+  const actions=['getExplorer','updateExplorer','fileStats','moveFolder'];
+  for(const op of actions){
+    for(const root of [unknown,null])await assert.rejects(h.call(op,[],root),e=>e.code==='NO_WORKSPACE');
+    for(const extra of [{url:'https://excalidraw.com/#room=shared'},{id:'foreign'},{frameId:1}]){
+      await assert.rejects(h.call(op,[],id,{...h.sender,...extra}),e=>e.code==='PERMISSION');
+    }
+  }
+  for(const op of ['storeExplorer','checkOrder','remapAfter','snapshot','transfer','guardDrafts','freshFolder','draftPaths',
+    'freshAliases','clearFolderState','stageMoveFile','ownsMoveSlot','writeRecovery'])
+    await assert.rejects(h.call(op,[],id),e=>e.code==='UNSUPPORTED');
+  await h.call('setMeta',['workspace-explorer-v1',{injected:true}],id);
+  assert.equal(await h.call('getExplorer',[],id),null);
+  const saved=await h.call('updateExplorer',[{op:'sort',folderSort:'manual',fileSort:'type',groups:'folders',handle:'reject'}],id);
+  assert.equal(saved.handle,undefined);assert.equal(saved.fileSort,'type');
+  await h.call('setUiSession',[{sort:'za'}],id);
+  assert.equal((await h.call('getExplorer',[],id)).revision,saved.revision);
+  await assert.rejects(h.call('fileStats',[['../out']],id),e=>e.code==='INVALID_PATH');
+  await assert.rejects(h.call('moveFolder',['unsafe/path','../out'],id),e=>e.code==='INVALID_PATH');
+  await assert.rejects(h.call('updateExplorer',[{op:'trash'}],id),e=>e.code==='INVALID_PATH');
+  const abort=new AbortController();abort.abort();
+  await assert.rejects(h.ctx.handle(h.sender,{op:'fileStats',args:[['Board.excalidraw']],id},abort),e=>e.code==='CANCELLED');
+});
 test('picker tickets are scoped to the creating document and extension tab; unrelated route cannot complete',async()=>{
  const h=harness(),ticket=crypto.randomUUID();let result=await h.call('beginPick',['pick',ticket]);
  assert.equal(result.ticket,ticket);assert.equal(h.tabsCreated[0].url,h.ext+'workspace-picker.html#'+ticket);
@@ -151,6 +177,52 @@ test('two browser tabs may keep different cameras for the same file; a late came
   assert.equal(await read(a,id),13);
 });
 
+test('a confirmed move by an older tab remaps durable resume without replacing another tab’s private state',async()=>{
+  const h=harness(),id=crypto.randomUUID(),now=Date.now()-1000;
+  await h.db.put('roots',id,{id,name:'Fixture'});
+  const a=h.sender,b={...a,tab:{...a.tab,id:8},documentId:'b'},fresh={...a,tab:{...a.tab,id:9},documentId:'fresh'};
+  const before='S/Notes.excalidraw',after='D/'+before,initial={tabs:[before],primary:before,_activityAt:now};
+  await h.call('setUiSession',[initial],id,a);
+  await h.call('setUiSession',[{...initial,_activityAt:now+10}],id,b);
+  const app=fs.readFileSync(path.join(dir,'app.js'),'utf8');
+  const get=(from,to)=>app.slice(app.indexOf(from),app.indexOf(to,app.indexOf(from)));
+  const ctx={stopCameraTimer(){},ws:{activeId:id,setUiSession:state=>h.call('setUiSession',[state],id,a)},
+    sessionWrite:Promise.resolve(),cameraRows:()=>[],lastActivityAt:now,previousSearchView:null,pdf:null,
+    pendingResume:null,renderTabs(){},cameras:new Map(),panes:{primary:{path:before},secondary:{path:null}},
+    panel:{tabs:[before],recent:[before],favs:[before],pins:[before],templates:[],
+      folds:new Set(['S']),selected:new Set(['S']),cache:new Map()},
+    within:(p,root)=>p===root||p.startsWith(root+'/'),uniq:v=>[...new Set(v)]};
+  vm.runInNewContext(get('function record() {','async function readSavedSession() {')+
+    get('function remap(path, to) {','function newMenu(anchor, point) {')+';remap("S","D/S")',ctx);
+  await ctx.sessionWrite;
+  assert.equal((await h.call('getUiSession',[],id,a)).primary,after);
+  assert.equal((await h.call('getUiSession',[],id,b)).primary,before);
+  const durable=await h.call('getUiSession',[],id,fresh);
+  assert.equal(durable.primary,after);
+  for(const key of ['pins','favs','tabs','recent'])assert.deepEqual(durable[key],[after]);
+  assert.deepEqual(durable.folds,['D/S']);
+});
+test('a stale list response or disk poll cannot undo a completed move',async()=>{
+  const app=fs.readFileSync(path.join(dir,'app.js'),'utf8');
+  const get=(from,to)=>app.slice(app.indexOf(from),app.indexOf(to,app.indexOf(from)));
+  const panel={open:true,cache:new Map(),active:'primary'};
+  let release,entered,calls=0;
+  const wait=new Promise(r=>{release=r;}),ready=new Promise(r=>{entered=r;});
+  const p={path:'S/Board.excalidraw',revision:'r1',saved:0,edited:0,conflict:false};
+  const ui={document:{visibilityState:'visible'},clean:()=>true,status(){},showMessage(){},opBusy:false,permission:'granted',
+    base:x=>x,within:(p,base)=>p===base||p.startsWith(base+'/'),panel,panes:{primary:p},epoch:1,lookupSeq:0,
+    ws:{activeId:'id',permission:async()=> 'granted',read:async()=>({revision:'r1'}),
+      changed:async()=>{entered();await wait;return true;},
+      listEntries:async()=>{const n=++calls;if(n===1)await wait;return [{kind:'directory',name:n===1?'old':'new'}];}}};
+  vm.runInNewContext(get('async function listing(dir)','const needsFileStats=')+
+    get('let polling = false;','async function hideShell()')+get('async function rebaseOpen(dst)','async function duplicateEntries('),ui);
+  const stale=ui.listing(''),poll=ui.checkDisk();
+  await ready;
+  ui.opBusy=true;ui.lookupSeq++;panel.cache.clear();await ui.listing('');release();
+  await Promise.all([stale,poll]);
+  p.path='D/'+p.path;await ui.rebaseOpen('D/S');ui.opBusy=false;
+  assert.equal(p.conflict,false);assert.equal((await ui.listing(''))[0].name,'new');
+});
 test('the recovery menu uses the caller tab, ignores actor overrides and isolates unrelated workspaces',async()=>{
   const h=harness(),id=crypto.randomUUID(),other=crypto.randomUUID(),a=h.sender,b={...a,tab:{...a.tab,id:22}};
   for(const k of [id,other])await h.db.put('roots',k,{id:k,name:'Fixture',handle:{}});
@@ -167,4 +239,30 @@ test('the recovery menu uses the caller tab, ignores actor overrides and isolate
   const [orphan]=await h.call('listCanvasBackups',[],id,b);
   assert.equal(orphan.path,p);assert.equal(orphan.token,own.token);
   assert.ok(!('actor' in orphan)&&!('blob' in orphan)&&!('scene' in orphan));
+});
+
+test('organize worker forwards large geometry and rejects all oversize dimensions before search',()=>{
+  const h=harness(), msg='exr.organize.geometry.v1', limits=h.ctx.RevampedOrganizeLayout.limits;
+  // This dispatch-only test does not run the solver on malformed placeholders.
+  // The simulated engine reports counts, so clipping is observable as a failure.
+  const received=[];
+  Object.defineProperty(h.ctx,'RevampedOrganizeLayout',{configurable:true,value:{limits,
+    layoutMindmap:g=>{received.push(g);return {ok:true};},
+    routeFixedMindmap:g=>{received.push(g);return {ok:true};}
+  }});
+  for(const mode of ['layout','fixed']){
+    const graph={nodes:Array(1140),edges:Array(2700),obstacles:Array(3500)};
+    let result;
+    h.dispatch({type:msg,mode,graph},h.sender,r=>result=r);
+    assert.equal(result.ok,true);
+    assert.equal(received.at(-1),graph);
+    const n=received.length;
+    for(const field of ['nodes','edges','obstacles']){
+      const tooLarge={...graph,[field]:Array(limits[field]+1)};
+      h.dispatch({type:msg,mode,graph:tooLarge},h.sender,r=>result=r);
+      assert.equal(result.ok,false);
+      assert.match(result.reason,/limits/);
+      assert.equal(received.length,n);
+    }
+  }
 });

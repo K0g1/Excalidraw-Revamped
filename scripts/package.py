@@ -19,6 +19,15 @@ import pdf_vendor
 
 ROOT = Path(__file__).resolve().parents[1]
 EXT = ROOT / 'extension'
+
+# The renderer and the split editor load the same modules, in this order.
+# Storage and settings stay in the isolated world.
+EDITOR_STACK = [
+    'editor-vendor/fit-metrics.js','editor-fit.js','editor-scale.js',
+    'editor-organize.js','editor-connections.js','editor-lasso.js',
+    'editor-paper.js','editor-core.js',
+]
+SPLIT_STACK = [*EDITOR_STACK[:5],'selection-mode.js',*EDITOR_STACK[5:]]
 HOST = 'https://excalidraw.com/*'
 
 class InvalidPackage(ValueError):
@@ -66,12 +75,17 @@ def validate(root: Path = EXT) -> Result:
         require(cs.get('world', 'ISOLATED') in {'MAIN', 'ISOLATED'}, 'unknown content script world')
         require(not cs.get('match_about_blank') and not cs.get('match_origin_as_fallback') and not cs.get('all_frames'), 'unexpected fallback origins')
         if cs.get('world') == 'MAIN':
-            require(cs.get('js') == ['editor-vendor/fit-metrics.js','editor-fit.js','editor-scale.js','editor-organize.js','editor-connections.js','editor-core.js', 'editor-main.js'] and not cs.get('css'), 'only the editor geometry and bridge run in MAIN')
+            require(cs.get('js') == [*EDITOR_STACK,'editor-main.js'] and not cs.get('css'),
+                    'only the editor geometry, tools and bridge run in MAIN')
         paths.update(cs.get('js', [])); paths.update(cs.get('css', []))
     work=[cs for cs in scripts if 'app.js' in cs.get('js', [])]
     require(len(work)==1 and work[0].get('world','ISOLATED')=='ISOLATED' and
             work[0]['js'][-4:]==['editor-crop.js','pdf-pane-client.js','workspace-drop-client.js','app.js'],
             'PDF crop broker and UI must run only in the isolated gesture controller')
+    require(len(scripts)==3 and sum(cs.get('world')=='MAIN' for cs in scripts)==1 and
+            any(cs.get('world')=='ISOLATED' and cs.get('js')==['selection-mode.js','editor.js'] for cs in scripts)
+            and work[0]['js'][-6:-4]==['editor-paper.js','paper-settings.js'],
+            'selection and canvas settings need their isolated controllers')
     exposed=m.get('web_accessible_resources', [])
     require(len(exposed)==1 and exposed[0].get('resources')==['editor-pane.html','pdf-pane.html','workspace-drop.html'], 'only the split editor, PDF pane and private file-drop frame may be web-accessible')
     require(m.get('background')=={'service_worker':'workspace-worker.js'}, 'unexpected background worker')
@@ -118,9 +132,10 @@ def validate(root: Path = EXT) -> Result:
             if rel=='pdf-pane.html':
                 require(parser.scripts == ['appearance.js','pdf-pane.mjs'], 'the PDF frame may only load its local entry point')
             if rel=='editor-pane.html':
-                for module in ('editor-vendor/fit-metrics.js','editor-fit.js','editor-scale.js','editor-organize.js','editor-connections.js','editor-core.js'):
-                    require(parser.scripts.count(module)==1, 'split editor is missing or duplicating a geometry/bridge script')
-                require(parser.scripts.index('editor-vendor/fit-metrics.js') < parser.scripts.index('editor-fit.js') < parser.scripts.index('editor-scale.js') < parser.scripts.index('editor-organize.js') < parser.scripts.index('editor-connections.js') < parser.scripts.index('editor-core.js'), 'split geometry must run after native metrics and before the editor bridge')
+                require([m for m in parser.scripts if m in SPLIT_STACK] == SPLIT_STACK,
+                        'split editor geometry and tools must load once, in order, before the bridge')
+                require('paper-settings.js' not in parser.scripts,
+                        'paper settings stay outside the split editor')
         if fp.suffix in {'.js','.css','.html','.svg','.json'}: data.decode('utf-8')
         payload.append((rel,data))
     for size, name in icons.items():

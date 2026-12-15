@@ -1,0 +1,681 @@
+{
+  "schema": 1,
+  "challengeSha256": "3ca32cf61ff8f8ee622757b9a376d82bdfba6fd2958415d2474cd22054c21e95",
+  "solverSha256": "c540a9b1ae5d457600b374e781dec16b67f0fde9c587754878f98ace11f2077a",
+  "batches": [
+    {
+      "sizes": [
+        64,
+        101,
+        138
+      ],
+      "seeds": [
+        1907,
+        6823,
+        9137
+      ],
+      "scrambles": [
+        "scatter",
+        "pile",
+        "branches",
+        "clean"
+      ]
+    },
+    {
+      "sizes": [
+        1140
+      ],
+      "seeds": [
+        4217
+      ],
+      "scrambles": [
+        "scatter"
+      ]
+    }
+  ],
+  "coverage": {
+    "graphs": 20,
+    "topologyLowerBound": 20,
+    "pairs": 148,
+    "baselineEligible": 72
+  },
+  "target": {
+    "total": 148,
+    "safe": 148,
+    "refused": 0,
+    "unsafe": 0,
+    "allRetained": 36,
+    "violations": {
+      "nodeOverlaps": 0,
+      "obstacleOverlaps": 0,
+      "portErrors": 0,
+      "bodyHits": 0,
+      "ownBodyHits": 0,
+      "inkHits": 0,
+      "labelBoxHits": 0,
+      "labelLineHits": 0,
+      "labelLabelHits": 0
+    },
+    "safeCounts": {
+      "nodes": 19104,
+      "edges": 25676,
+      "labels": 3217,
+      "crossings": 0,
+      "incidentCrossings": 0,
+      "bends": 0,
+      "bentRoutes": 0,
+      "retainedNodes": 3636,
+      "movedNodes": 15468
+    },
+    "safeMeans": {
+      "crossings": 0,
+      "incidentCrossings": 0,
+      "contacts": 0,
+      "sharedLength": 0,
+      "closeTraces": 0,
+      "wire": 65609.10190895128,
+      "meanLength": 373.56873274215553,
+      "weightedMean": 370.4621386912574,
+      "bends": 0,
+      "bentRoutes": 0,
+      "straightPct": 100,
+      "retainedNodes": 24.56756756756757,
+      "retainedPct": 24.324324324324323,
+      "areaFactor": 20.731353978719852,
+      "cohesionPct": 74.2649276487525,
+      "nearestMedian": 225.8581081081081,
+      "crampedPct": 0
+    }
+  },
+  "current": {
+    "total": 148,
+    "safe": 148,
+    "refused": 0,
+    "unsafe": 0,
+    "allRetained": 0,
+    "violations": {
+      "nodeOverlaps": 0,
+      "obstacleOverlaps": 0,
+      "portErrors": 0,
+      "bodyHits": 0,
+      "ownBodyHits": 0,
+      "inkHits": 0,
+      "labelBoxHits": 0,
+      "labelLineHits": 0,
+      "labelLabelHits": 0
+    },
+    "safeCounts": {
+      "nodes": 19104,
+      "edges": 25676,
+      "labels": 3217,
+      "crossings": 750,
+      "incidentCrossings": 33,
+      "bends": 394,
+      "bentRoutes": 265,
+      "retainedNodes": 148,
+      "movedNodes": 18956
+    },
+    "safeMeans": {
+      "crossings": 5.0675675675675675,
+      "incidentCrossings": 0.22297297297297297,
+      "contacts": 0,
+      "sharedLength": 0,
+      "closeTraces": 0,
+      "wire": 23827.145689651174,
+      "meanLength": 129.07532429667285,
+      "weightedMean": 124.22517529842217,
+      "bends": 2.6621621621621623,
+      "bentRoutes": 1.7905405405405406,
+      "straightPct": 99.44893104324038,
+      "retainedNodes": 1,
+      "retainedPct": 1.0652583673235265,
+      "areaFactor": 10.039595599781586,
+      "cohesionPct": 76.31328689501436,
+      "nearestMedian": 67.38223045181826,
+      "crampedPct": 22.595879977999495
+    }
+  },
+  "groups": {
+    "stitch": {
+      "total": 74,
+      "safe": 74,
+      "unchanged": 0,
+      "nodes": 9552,
+      "edges": 12040,
+      "labels": 1511,
+      "crossings": 323,
+      "incidentCrossings": 7,
+      "bends": 120,
+      "bentRoutes": 100,
+      "retainedNodes": 74,
+      "movedNodes": 9478,
+      "meanLength": 132.5116567918231,
+      "cohesionPct": 71.94140625011
+    },
+    "iris": {
+      "total": 74,
+      "safe": 74,
+      "unchanged": 0,
+      "nodes": 9552,
+      "edges": 13636,
+      "labels": 1706,
+      "crossings": 427,
+      "incidentCrossings": 26,
+      "bends": 274,
+      "bentRoutes": 165,
+      "retainedNodes": 74,
+      "movedNodes": 9478,
+      "meanLength": 125.63899180152244,
+      "cohesionPct": 80.68516753991885
+    }
+  },
+  "byScramble": {
+    "scatter": {
+      "total": 40,
+      "safe": 40,
+      "unchanged": 0,
+      "nodes": 8196,
+      "edges": 11294,
+      "labels": 1414,
+      "crossings": 578,
+      "incidentCrossings": 31,
+      "bends": 315,
+      "bentRoutes": 195,
+      "retainedNodes": 40,
+      "movedNodes": 8156,
+      "meanLength": 131.97848211904432,
+      "cohesionPct": 76.23310386269745
+    },
+    "pile": {
+      "total": 36,
+      "safe": 36,
+      "unchanged": 0,
+      "nodes": 3636,
+      "edges": 4794,
+      "labels": 601,
+      "crossings": 56,
+      "incidentCrossings": 0,
+      "bends": 24,
+      "bentRoutes": 21,
+      "retainedNodes": 36,
+      "movedNodes": 3600,
+      "meanLength": 129.2127885200478,
+      "cohesionPct": 77.0896858133511
+    },
+    "branches": {
+      "total": 36,
+      "safe": 36,
+      "unchanged": 0,
+      "nodes": 3636,
+      "edges": 4794,
+      "labels": 601,
+      "crossings": 61,
+      "incidentCrossings": 0,
+      "bends": 25,
+      "bentRoutes": 24,
+      "retainedNodes": 36,
+      "movedNodes": 3600,
+      "meanLength": 129.28920848637074,
+      "cohesionPct": 77.84927929994805
+    },
+    "clean": {
+      "total": 36,
+      "safe": 36,
+      "unchanged": 0,
+      "nodes": 3636,
+      "edges": 4794,
+      "labels": 601,
+      "crossings": 55,
+      "incidentCrossings": 2,
+      "bends": 30,
+      "bentRoutes": 25,
+      "retainedNodes": 36,
+      "movedNodes": 3600,
+      "meanLength": 125.49824496985379,
+      "cohesionPct": 74.08998782987415
+    }
+  },
+  "bySize": {
+    "64": {
+      "total": 48,
+      "safe": 48,
+      "unchanged": 0,
+      "nodes": 3072,
+      "edges": 4320,
+      "labels": 544,
+      "crossings": 25,
+      "incidentCrossings": 0,
+      "bends": 20,
+      "bentRoutes": 20,
+      "retainedNodes": 48,
+      "movedNodes": 3024,
+      "meanLength": 121.07300810225364,
+      "cohesionPct": 80.37075369852035
+    },
+    "101": {
+      "total": 48,
+      "safe": 48,
+      "unchanged": 0,
+      "nodes": 4848,
+      "edges": 6512,
+      "labels": 816,
+      "crossings": 96,
+      "incidentCrossings": 1,
+      "bends": 35,
+      "bentRoutes": 27,
+      "retainedNodes": 48,
+      "movedNodes": 4800,
+      "meanLength": 130.49810732765445,
+      "cohesionPct": 75.66282481389679
+    },
+    "138": {
+      "total": 48,
+      "safe": 48,
+      "unchanged": 0,
+      "nodes": 6624,
+      "edges": 8344,
+      "labels": 1044,
+      "crossings": 104,
+      "incidentCrossings": 1,
+      "bends": 52,
+      "bentRoutes": 49,
+      "retainedNodes": 48,
+      "movedNodes": 6576,
+      "meanLength": 133.1040208311542,
+      "cohesionPct": 73.24385103470263
+    },
+    "1140": {
+      "total": 4,
+      "safe": 4,
+      "unchanged": 0,
+      "nodes": 4560,
+      "edges": 6500,
+      "labels": 813,
+      "crossings": 525,
+      "incidentCrossings": 31,
+      "bends": 287,
+      "bentRoutes": 169,
+      "retainedNodes": 4,
+      "movedNodes": 4556,
+      "meanLength": 159.68536384414568,
+      "cohesionPct": 72.26246055009679
+    }
+  },
+  "labelEffect": {
+    "pairs": 74,
+    "safePairs": 74,
+    "labelledOnlySafe": 0,
+    "unlabelledOnlySafe": 0,
+    "neitherSafe": 0,
+    "deltaLabelledMinusUnlabelled": {
+      "crossings": {
+        "pairs": 74,
+        "lower": 26,
+        "higher": 10,
+        "equal": 38,
+        "meanChange": -0.1891891891891892,
+        "labelledMean": 4.972972972972973,
+        "unlabelledMean": 5.162162162162162
+      },
+      "incidentCrossings": {
+        "pairs": 74,
+        "lower": 0,
+        "higher": 4,
+        "equal": 70,
+        "meanChange": 0.25675675675675674,
+        "labelledMean": 0.35135135135135137,
+        "unlabelledMean": 0.0945945945945946
+      },
+      "contacts": {
+        "pairs": 74,
+        "lower": 0,
+        "higher": 0,
+        "equal": 74,
+        "meanChange": 0,
+        "labelledMean": 0,
+        "unlabelledMean": 0
+      },
+      "sharedLength": {
+        "pairs": 74,
+        "lower": 0,
+        "higher": 0,
+        "equal": 74,
+        "meanChange": 0,
+        "labelledMean": 0,
+        "unlabelledMean": 0
+      },
+      "closeTraces": {
+        "pairs": 74,
+        "lower": 0,
+        "higher": 0,
+        "equal": 74,
+        "meanChange": 0,
+        "labelledMean": 0,
+        "unlabelledMean": 0
+      },
+      "wire": {
+        "pairs": 74,
+        "lower": 0,
+        "higher": 74,
+        "equal": 0,
+        "meanChange": 6237.603321592892,
+        "labelledMean": 26945.947350447612,
+        "unlabelledMean": 20708.344028854717
+      },
+      "meanLength": {
+        "pairs": 74,
+        "lower": 0,
+        "higher": 74,
+        "equal": 0,
+        "meanChange": 35.569238971135,
+        "labelledMean": 146.85994378224032,
+        "unlabelledMean": 111.29070481110527
+      },
+      "weightedMean": {
+        "pairs": 74,
+        "lower": 0,
+        "higher": 74,
+        "equal": 0,
+        "meanChange": 34.84652942929521,
+        "labelledMean": 141.64844001306975,
+        "unlabelledMean": 106.80191058377454
+      },
+      "bends": {
+        "pairs": 74,
+        "lower": 0,
+        "higher": 47,
+        "equal": 27,
+        "meanChange": 2.7567567567567566,
+        "labelledMean": 4.04054054054054,
+        "unlabelledMean": 1.2837837837837838
+      },
+      "bentRoutes": {
+        "pairs": 74,
+        "lower": 0,
+        "higher": 47,
+        "equal": 27,
+        "meanChange": 2.2837837837837838,
+        "labelledMean": 2.9324324324324325,
+        "unlabelledMean": 0.6486486486486487
+      },
+      "straightPct": {
+        "pairs": 74,
+        "lower": 47,
+        "higher": 0,
+        "equal": 27,
+        "meanChange": -1.0273913810070072,
+        "labelledMean": 98.93523535273687,
+        "unlabelledMean": 99.9626267337439
+      },
+      "retainedNodes": {
+        "pairs": 74,
+        "lower": 0,
+        "higher": 0,
+        "equal": 74,
+        "meanChange": 0,
+        "labelledMean": 1,
+        "unlabelledMean": 1
+      },
+      "retainedPct": {
+        "pairs": 74,
+        "lower": 0,
+        "higher": 0,
+        "equal": 74,
+        "meanChange": 0,
+        "labelledMean": 1.0652583673235283,
+        "unlabelledMean": 1.0652583673235283
+      },
+      "areaFactor": {
+        "pairs": 74,
+        "lower": 15,
+        "higher": 59,
+        "equal": 0,
+        "meanChange": 1.8903040647196008,
+        "labelledMean": 10.984747632141387,
+        "unlabelledMean": 9.094443567421784
+      },
+      "cohesionPct": {
+        "pairs": 74,
+        "lower": 23,
+        "higher": 46,
+        "equal": 5,
+        "meanChange": 3.3672613651629826,
+        "labelledMean": 77.99691757759594,
+        "unlabelledMean": 74.62965621243292
+      },
+      "nearestMedian": {
+        "pairs": 74,
+        "lower": 14,
+        "higher": 60,
+        "equal": 0,
+        "meanChange": 17.613943777980978,
+        "labelledMean": 76.18920234080879,
+        "unlabelledMean": 58.5752585628278
+      },
+      "crampedPct": {
+        "pairs": 74,
+        "lower": 54,
+        "higher": 17,
+        "equal": 3,
+        "meanChange": -8.74685251995884,
+        "labelledMean": 18.222453718020077,
+        "unlabelledMean": 26.969306237978923
+      }
+    }
+  },
+  "failures": [],
+  "comparison": {
+    "baselineSha256": "ac4af462d538340f0023a39bf9dc83c5a02eca425a9cd1163461bde9d3401286",
+    "baseline": {
+      "total": 72,
+      "safe": 72,
+      "refused": 0,
+      "unsafe": 0,
+      "allRetained": 0,
+      "violations": {
+        "nodeOverlaps": 0,
+        "obstacleOverlaps": 0,
+        "portErrors": 0,
+        "bodyHits": 0,
+        "ownBodyHits": 0,
+        "inkHits": 0,
+        "labelBoxHits": 0,
+        "labelLineHits": 0,
+        "labelLabelHits": 0
+      },
+      "safeCounts": {
+        "nodes": 7272,
+        "edges": 9588,
+        "labels": 0,
+        "crossings": 1330,
+        "incidentCrossings": 147,
+        "bends": 2005,
+        "bentRoutes": 1048,
+        "retainedNodes": 72,
+        "movedNodes": 7200
+      },
+      "safeMeans": {
+        "crossings": 18.47222222222222,
+        "incidentCrossings": 2.0416666666666665,
+        "contacts": 0.05555555555555555,
+        "sharedLength": 28.623763236790882,
+        "closeTraces": 0,
+        "wire": 18528.94916731627,
+        "meanLength": 137.09863435878702,
+        "weightedMean": 132.76130206360807,
+        "bends": 27.84722222222222,
+        "bentRoutes": 14.555555555555555,
+        "straightPct": 89.92917181911255,
+        "retainedNodes": 1,
+        "retainedPct": 1.0924122303534702,
+        "areaFactor": 11.027789870443748,
+        "cohesionPct": 65.67883205978382,
+        "nearestMedian": 36.0896025097614,
+        "crampedPct": 64.76825756624578
+      }
+    },
+    "paired": {
+      "pairs": 72,
+      "safePairs": 72,
+      "actualOnlySafe": 0,
+      "baselineOnlySafe": 0,
+      "neitherSafe": 0,
+      "deltaActualMinusBaseline": {
+        "crossings": {
+          "pairs": 72,
+          "lower": 70,
+          "higher": 0,
+          "equal": 2,
+          "actualMean": 1.5694444444444444,
+          "baselineMean": 18.47222222222222,
+          "meanChange": -16.90277777777778
+        },
+        "incidentCrossings": {
+          "pairs": 72,
+          "lower": 46,
+          "higher": 0,
+          "equal": 26,
+          "actualMean": 0,
+          "baselineMean": 2.0416666666666665,
+          "meanChange": -2.0416666666666665
+        },
+        "contacts": {
+          "pairs": 72,
+          "lower": 4,
+          "higher": 0,
+          "equal": 68,
+          "actualMean": 0,
+          "baselineMean": 0.05555555555555555,
+          "meanChange": -0.05555555555555555
+        },
+        "sharedLength": {
+          "pairs": 72,
+          "lower": 13,
+          "higher": 0,
+          "equal": 59,
+          "actualMean": 0,
+          "baselineMean": 28.623763236790882,
+          "meanChange": -28.623763236790882
+        },
+        "closeTraces": {
+          "pairs": 72,
+          "lower": 0,
+          "higher": 0,
+          "equal": 72,
+          "actualMean": 0,
+          "baselineMean": 0,
+          "meanChange": 0
+        },
+        "wire": {
+          "pairs": 72,
+          "lower": 62,
+          "higher": 10,
+          "equal": 0,
+          "actualMean": 14828.831624712147,
+          "baselineMean": 18528.94916731627,
+          "meanChange": -3700.1175426041236
+        },
+        "meanLength": {
+          "pairs": 72,
+          "lower": 62,
+          "higher": 10,
+          "equal": 0,
+          "actualMean": 110.41039985331736,
+          "baselineMean": 137.09863435878702,
+          "meanChange": -26.688234505469698
+        },
+        "weightedMean": {
+          "pairs": 72,
+          "lower": 64,
+          "higher": 8,
+          "equal": 0,
+          "actualMean": 105.96508881654542,
+          "baselineMean": 132.76130206360807,
+          "meanChange": -26.79621324706257
+        },
+        "bends": {
+          "pairs": 72,
+          "lower": 72,
+          "higher": 0,
+          "equal": 0,
+          "actualMean": 0,
+          "baselineMean": 27.84722222222222,
+          "meanChange": -27.84722222222222
+        },
+        "bentRoutes": {
+          "pairs": 72,
+          "lower": 72,
+          "higher": 0,
+          "equal": 0,
+          "actualMean": 0,
+          "baselineMean": 14.555555555555555,
+          "meanChange": -14.555555555555555
+        },
+        "straightPct": {
+          "pairs": 72,
+          "lower": 0,
+          "higher": 72,
+          "equal": 0,
+          "actualMean": 100,
+          "baselineMean": 89.92917181911255,
+          "meanChange": 10.070828180887386
+        },
+        "retainedNodes": {
+          "pairs": 72,
+          "lower": 0,
+          "higher": 0,
+          "equal": 72,
+          "actualMean": 1,
+          "baselineMean": 1,
+          "meanChange": 0
+        },
+        "retainedPct": {
+          "pairs": 72,
+          "lower": 0,
+          "higher": 0,
+          "equal": 72,
+          "actualMean": 1.0924122303534702,
+          "baselineMean": 1.0924122303534702,
+          "meanChange": 0
+        },
+        "areaFactor": {
+          "pairs": 72,
+          "lower": 46,
+          "higher": 26,
+          "equal": 0,
+          "actualMean": 8.941190805031614,
+          "baselineMean": 11.027789870443748,
+          "meanChange": -2.086599065412133
+        },
+        "cohesionPct": {
+          "pairs": 72,
+          "lower": 10,
+          "higher": 62,
+          "equal": 0,
+          "actualMean": 74.73616484056993,
+          "baselineMean": 65.67883205978382,
+          "meanChange": 9.057332780786094
+        },
+        "nearestMedian": {
+          "pairs": 72,
+          "lower": 2,
+          "higher": 70,
+          "equal": 0,
+          "actualMean": 58.306071300684124,
+          "baselineMean": 36.0896025097614,
+          "meanChange": 22.216468790922754
+        },
+        "crampedPct": {
+          "pairs": 72,
+          "lower": 69,
+          "higher": 3,
+          "equal": 0,
+          "actualMean": 27.008170982406213,
+          "baselineMean": 64.76825756624578,
+          "meanChange": -37.760086583839545
+        }
+      }
+    },
+    "baselineFailures": []
+  }
+}

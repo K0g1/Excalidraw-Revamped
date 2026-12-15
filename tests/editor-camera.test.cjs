@@ -89,3 +89,87 @@ test("legacy and linked loads publish a new keyboard-view generation without a d
   assert.deepEqual(sent.map(([t,v])=>[t,v.sceneGeneration,v.cameraToken]),
     [["view",1,null],["view",2,null],["view",3,"one"]]);
 });
+
+test("first-open scattered arrows fit before a full-size native bitmap can be allocated; saved poses still win",async()=>{
+  const f=fixture(),s=scene("first");
+  for(let i=0;i<200;i++)s.elements.push({id:"line"+i,type:"arrow",x:4000,y:3000,width:8000,height:6000,
+    points:[[0,0],[-8000,-6000]],version:1});
+  s.elements.push({...rect("gone"),x:1e9,isDeleted:true});
+  s.appState.zoom={value:3};s.appState.scrollY=2e9;
+  const cold=await f.ed.load({scene:s,cameraToken:"cold",camera:null});
+  assert.equal(f.fits(),0);assert.equal(f.calls.length,1);
+  const first=f.calls[0].appState;
+  assert.equal(first.zoom.value,.1);
+  assert.deepEqual([first.scrollX,first.scrollY],[5000,3500]);
+  assert.equal(f.calls[0].captureUpdate,"NEVER");
+  assert.equal(cold.current.zoom,.1);
+  assert.deepEqual(f.ed.elements(),s.elements);
+  const saved=await f.ed.load({scene:s,cameraToken:"saved",camera:[140,350,2]});
+  assert.deepEqual([saved.current.zoom,saved.current.scrollX,saved.current.scrollY],[2,110,-175]);
+  assert.equal(f.fits(),0);
+  for(const e of s.elements)if(e.type==="arrow")e.isDeleted=true;
+  await f.ed.load({scene:s,cameraToken:"deleted",camera:null});
+  assert.equal(f.fits(),1);
+});
+
+test("first-open framing ignores a dragged caption's stale storage coordinates",async()=>{
+  const f=fixture(),s=scene("first");
+  for(let i=0;i<100;i++){
+    const id="edge"+i,label=id+"-label";
+    s.elements.push({id,type:"arrow",x:146,y:45+2*i,width:3352,height:2000,
+      points:[[0,0],[1750,2000],[3352,0]],version:1,boundElements:[{id:label,type:"text"}]},
+      {id:label,type:"text",containerId:id,x:35000,y:-48000,width:72,height:40,version:1});
+  }
+  const first=await f.ed.load({scene:s,cameraToken:"first",camera:null});
+  const {width,height,zoom,scrollX,scrollY}=first.current;
+  const x=width/(2*zoom)-scrollX,y=height/(2*zoom)-scrollY;
+  assert.ok(x>1600&&x<2000&&y>900&&y<1300);
+  assert.deepEqual(f.ed.elements(),s.elements);
+});
+
+function signalPane(){
+  let change,increment,elements=[],allowed=true;const files={},state={width:900,height:700,zoom:{value:1}},edits=[];
+  const notify=(items,type="durable")=>increment({type,delta:{elements:{added:{},removed:{},updated:{},...items}}});
+  const api={getAppState:()=>state,getSceneElements:()=>elements,getFiles:()=>files,addFiles(){},
+    onChange(f){change=f;return()=>{};},onIncrement(f){increment=f;return()=>{};},
+    updateScene(p){
+      if(p.elements){elements=p.elements;notify({added:{loaded:{}}});}
+      Object.assign(state,p.appState);change(elements,state,files);
+    }};
+  const ed=RevEditorCore.adapter(api,{querySelector:()=>null},name=>{
+    if(name==="change")edits.push(structuredClone(elements));
+  },()=>allowed);
+  return {ed,edits,notify,api,state,render:()=>change(elements,state,files),
+    replace:e=>{elements=e;change(elements,state,files);},block:()=>{allowed=false;}};
+}
+const paint=()=>new Promise(requestAnimationFrame);
+
+test("an autosaved preview gets one final signal for in-place native bindings, not hover or selection",async()=>{
+  const p=signalPane(),box=rect("box"),wire={id:"wire",type:"arrow",version:1};
+  p.replace([box,wire]);await paint();
+  assert.equal(p.edits.length,1);
+  for(let i=0;i<60;i++){wire.version++;p.notify({updated:{wire:{}}},"ephemeral");p.render();}
+  p.state.scrollX=40;p.state.selectedElementIds={box:true};p.notify({});p.render();await paint();
+  assert.equal(p.edits.length,1,"no durable element delta");
+  box.boundElements=[{id:"wire",type:"arrow"}];box.version++;wire.version++;
+  p.notify({added:{wire:{}},updated:{box:{}}});p.render();await paint();
+  assert.equal(p.edits.length,2);assert.deepEqual(p.edits[1][0].boundElements,box.boundElements);
+  // A new array and a durable signal for the same frame are not two edits.
+  p.replace([box]);p.notify({removed:{wire:{}}});await paint();
+  assert.equal(p.edits.length,3);
+  box.x++;p.notify({updated:{box:{}}});await paint();
+  assert.equal(p.edits.length,4);
+  p.ed.close();
+});
+
+test("durable change notifications cannot cross a load, blocked editor, closed adapter or pane",async()=>{
+  const left=signalPane(),right=signalPane();
+  left.notify({added:{old:{}}});right.notify({updated:{keep:{}}});
+  await left.ed.load({scene:scene("incoming"),cameraToken:"new",camera:[0,0,1]});await paint();
+  assert.equal(left.edits.length,0,"neither the prior edit nor the load belongs to the incoming file");
+  assert.equal(right.edits.length,1,"the other pane retains its pending save");
+  left.notify({updated:{incoming:{}}});left.block();
+  right.notify({removed:{keep:{}}});right.ed.close();await paint();
+  assert.equal(left.edits.length,0);assert.equal(right.edits.length,1);
+  left.ed.close();
+});

@@ -17,6 +17,9 @@ for path in sorted(p for p in (root/'extension').iterdir() if p.is_file() and p.
     run('node', '--check', path.relative_to(root))
 tests=[]
 for p in sorted((root/'tests').rglob('*')):
+    if p == root/'tests'/'fixtures'/'organize-corpus.test.cjs':
+        tests.append(p.relative_to(root))
+        continue
     if p.suffix not in ('.js','.cjs','.mjs') or any(part in ('acceptance','live','fixtures','node_modules') for part in p.relative_to(root/'tests').parts):
         continue
     if '.test.' in p.name or p.name.endswith(('-test.js','-test.cjs','-test.mjs')):

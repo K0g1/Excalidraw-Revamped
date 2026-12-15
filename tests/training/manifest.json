@@ -1,0 +1,363 @@
+{
+  "format": "revamped-organize-synthetic-v1",
+  "artifact": "dataset.jsonl.gz",
+  "bytes": 18115000,
+  "sha256": "ab677d2a9b3337ac40ca38aef204fc363668a05e0fbb919a5b537509ff58f4cb",
+  "jsonlBytes": 42858414,
+  "jsonlSha256": "9de548ce581d3611200f5afefc1f5d0252ed06174413b0043b2e6fba1f0ba8cc",
+  "total": {
+    "templates": 4797,
+    "nodes": 524707,
+    "links": 590350,
+    "captions": 22303,
+    "loops": 1242,
+    "disconnected": 76
+  },
+  "groups": {
+    "rank": {
+      "templates": 320,
+      "nodes": 25760,
+      "links": 28336,
+      "captions": 0,
+      "loops": 0,
+      "disconnected": 0
+    },
+    "comparison": {
+      "templates": 120,
+      "nodes": 11640,
+      "links": 12846,
+      "captions": 0,
+      "loops": 0,
+      "disconnected": 0
+    },
+    "smoke": {
+      "templates": 40,
+      "nodes": 3000,
+      "links": 3296,
+      "captions": 0,
+      "loops": 0,
+      "disconnected": 0
+    },
+    "core": {
+      "templates": 3120,
+      "nodes": 349920,
+      "links": 386388,
+      "captions": 11856,
+      "loops": 0,
+      "disconnected": 0
+    },
+    "walkthrough": {
+      "templates": 300,
+      "nodes": 20800,
+      "links": 22840,
+      "captions": 720,
+      "loops": 0,
+      "disconnected": 0
+    },
+    "stress": {
+      "templates": 224,
+      "nodes": 20288,
+      "links": 22710,
+      "captions": 5704,
+      "loops": 0,
+      "disconnected": 0
+    },
+    "varied": {
+      "templates": 320,
+      "nodes": 18976,
+      "links": 24819,
+      "captions": 1350,
+      "loops": 529,
+      "disconnected": 64
+    },
+    "tiny": {
+      "templates": 210,
+      "nodes": 700,
+      "links": 522,
+      "captions": 0,
+      "loops": 0,
+      "disconnected": 0
+    },
+    "scale": {
+      "templates": 143,
+      "nodes": 73623,
+      "links": 88593,
+      "captions": 2673,
+      "loops": 713,
+      "disconnected": 12
+    }
+  },
+  "tiers": {
+    "medium": {
+      "templates": 1312,
+      "nodes": 58910,
+      "links": 65048,
+      "captions": 2294,
+      "loops": 140,
+      "disconnected": 26
+    },
+    "standard": {
+      "templates": 2221,
+      "nodes": 253372,
+      "links": 281775,
+      "captions": 10341,
+      "loops": 230,
+      "disconnected": 17
+    },
+    "tiny": {
+      "templates": 632,
+      "nodes": 2985,
+      "links": 2654,
+      "captions": 435,
+      "loops": 44,
+      "disconnected": 17
+    },
+    "expanded": {
+      "templates": 588,
+      "nodes": 155892,
+      "links": 176341,
+      "captions": 7299,
+      "loops": 305,
+      "disconnected": 12
+    },
+    "large": {
+      "templates": 11,
+      "nodes": 10032,
+      "links": 11942,
+      "captions": 357,
+      "loops": 97,
+      "disconnected": 1
+    },
+    "xl": {
+      "templates": 33,
+      "nodes": 43516,
+      "links": 52590,
+      "captions": 1577,
+      "loops": 426,
+      "disconnected": 3
+    }
+  },
+  "topologyLowerBound": 4170,
+  "startsPerTemplate": 7,
+  "replayableStarts": 33579,
+  "series": [
+    {
+      "group": "rank",
+      "families": [
+        "canopy",
+        "spine",
+        "plume",
+        "neighborhoods",
+        "archipelago"
+      ],
+      "sizes": [
+        29,
+        66,
+        105,
+        122
+      ],
+      "first": 21,
+      "last": 36,
+      "labels": false
+    },
+    {
+      "group": "comparison",
+      "families": [
+        "canopy",
+        "spine",
+        "plume",
+        "neighborhoods",
+        "archipelago"
+      ],
+      "sizes": [
+        35,
+        100,
+        118,
+        135
+      ],
+      "first": 13,
+      "last": 18,
+      "labels": false
+    },
+    {
+      "group": "smoke",
+      "families": [
+        "canopy",
+        "spine",
+        "plume",
+        "neighborhoods",
+        "archipelago"
+      ],
+      "sizes": [
+        36,
+        114
+      ],
+      "first": 1,
+      "last": 4,
+      "labels": false
+    },
+    {
+      "group": "core",
+      "families": [
+        "canopy",
+        "spine",
+        "plume",
+        "neighborhoods",
+        "archipelago"
+      ],
+      "sizes": [
+        6,
+        20,
+        46,
+        72,
+        96,
+        100,
+        108,
+        114,
+        120,
+        126,
+        130,
+        220,
+        300
+      ],
+      "first": 101,
+      "last": 148,
+      "labels": 0.03
+    },
+    {
+      "group": "walkthrough",
+      "families": [
+        "canopy",
+        "spine",
+        "plume",
+        "neighborhoods",
+        "archipelago"
+      ],
+      "sizes": [
+        24,
+        64,
+        120
+      ],
+      "first": 1,
+      "last": 20,
+      "labels": 0.03
+    },
+    {
+      "group": "stress",
+      "families": [
+        "switchyard",
+        "whorl"
+      ],
+      "sizes": [
+        6,
+        20,
+        46,
+        96,
+        118,
+        128,
+        220
+      ],
+      "first": 201,
+      "last": 216,
+      "labels": true
+    },
+    {
+      "group": "varied",
+      "families": [
+        "truss",
+        "feedback",
+        "ribbon",
+        "islets"
+      ],
+      "sizes": [
+        2,
+        3,
+        5,
+        8,
+        18,
+        41,
+        76,
+        107,
+        130,
+        203
+      ],
+      "first": 1,
+      "last": 8,
+      "labels": 0.05
+    },
+    {
+      "group": "tiny",
+      "families": [
+        "canopy",
+        "spine",
+        "plume",
+        "neighborhoods",
+        "archipelago",
+        "switchyard",
+        "whorl"
+      ],
+      "sizes": [
+        2,
+        3,
+        5
+      ],
+      "first": 1,
+      "last": 10,
+      "labels": false
+    },
+    {
+      "group": "scale",
+      "families": [
+        "canopy",
+        "spine",
+        "plume",
+        "neighborhoods",
+        "archipelago",
+        "switchyard",
+        "whorl",
+        "truss",
+        "feedback",
+        "ribbon",
+        "islets"
+      ],
+      "sizes": [
+        2,
+        5,
+        36,
+        72,
+        114,
+        228,
+        342,
+        456,
+        570,
+        912,
+        1140,
+        1280,
+        1536
+      ],
+      "first": 17,
+      "last": 17,
+      "labels": 0.03
+    }
+  ],
+  "starts": [
+    "scatter",
+    "permute",
+    "pile",
+    "perturb",
+    "clean",
+    "squash",
+    "branches"
+  ],
+  "rankStartBySeedModulo3": [
+    "scatter",
+    "permute",
+    "pile"
+  ],
+  "comparisonStarts": [
+    "scatter",
+    "permute",
+    "pile",
+    "perturb"
+  ]
+}

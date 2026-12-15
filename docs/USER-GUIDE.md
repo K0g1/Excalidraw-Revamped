@@ -1,5 +1,7 @@
 # Using Revamped
 
+[Install](#install-or-update) · [Folders](#sort-and-pin-folders) · [Split view](#work-side-by-side) · [Select and move](#select-with-a-box-or-lasso) · [Mind maps](#organize-and-resize-a-mind-map) · [PDFs](#pdfs-and-other-local-files) · [Save issues](#if-a-save-doesnt-finish)
+
 ## Install or update
 
 Download the extension ZIP from the [release page](https://github.com/K0g1/Excalidraw-Revamped/releases), then extract it. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and select the directory containing `manifest.json`. Reload your Excalidraw tab. Chrome's [installation walkthrough](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked) shows the same buttons.
@@ -33,13 +35,66 @@ To download PNG, SVG or PDF, click **Export drawing** in the toolbar. See [Drawi
 
 ## Choose interface colors
 
-In **Settings → Appearance**, select a palette or enter a [custom accent](APPEARANCE.md). The drawing and its exports keep their own colors.
+In **Settings → Appearance**, select a palette or enter a [custom accent](APPEARANCE.md). For graph lines or dots behind your drawing, choose [**Canvas paper**](APPEARANCE.md#canvas-paper). Adjust the spacing, strength and ink for both drawing panes. Paper stays out of exports and doesn't snap objects. If Excalidraw’s grid is on, turn it off to see the paper.
 
 ## Find your way around
 
 The sidebar is the file explorer for the current local folder. If it is collapsed, use **Workspace** to bring it back. Opening a board shows it in a tab. Open another board for a split rather than trying to edit the same file on both sides: keeping two write targets for one file would invite conflicts.
 
 Use the [Windows shortcuts](SHORTCUTS-WINDOWS.md) or [Mac shortcuts](SHORTCUTS-MAC.md) for Revamped’s actual defaults. The location of keyboard focus matters. If you are typing into an element, a search field, or a rename dialog, ordinary typing belongs there, not to a board command. Exit text entry before trying a spatial command.
+
+### Sort and pin folders
+
+In **Files**, click the sort button beside **Search files**. Choose a setting for each row, then select **Apply**.
+
+| Row | Options |
+| :--- | :--- |
+| **Folders** | Name (A to Z or Z to A), **Custom order**, **Color** or **Icon**. Color uses the icon color first, then the row highlight if the icon has no custom color. |
+| **Files** | Name in either direction, file type, recently opened, modified date (newest or oldest first) or size (largest or smallest first). Missing sizes or dates sort last. |
+| **Group** | **Folders first** or **Files first**. Pinned folders always appear above both groups. |
+
+Right-click one folder or press **Shift + F10** with it selected. **Pin folder** keeps it at the top of its parent. After your first pin, open **Pinned folders** in the sidebar to see all your pins, even inside collapsed folders. Open a pin to reveal it in **Files**. Use **Unpin folder** to remove the pin. Favorites and pinned board tabs are separate.
+
+### Name and style a folder
+
+1. Select the parent in **Files**, then choose **New… → New folder**. For an existing folder, open its menu and choose **Customize folder…** or **Rename** (**F2**).
+2. Edit the name in the preview. The parent path appears below it. Use a unique name without a leading period, trailing space or period, path separators or reserved characters. The dialog flags names it can't use.
+3. Pick one of 16 icons. Choose **Icon color** and **Highlight** separately. Use a swatch, the color picker or a six-digit hex code such as `#3879D9`. Tab between controls and use the arrow keys, Home or End within a set of choices. **Reset style** restores the default folder icon and clears both colors in the preview. It leaves the name and pin alone.
+4. Choose **Create**, **Save**, **Rename** or **Rename and save**. **Esc** or **Cancel** discards the preview. Changing the name changes it on disk. A style change affects only the explorer. A low-contrast color may look lighter or darker on screen than its saved value.
+
+Sort settings, pins, folder styles and custom order belong to this workspace in this Chrome profile. Revamped updates folder preferences when you rename, move, trash or restore folders here. It can't follow changes made outside the extension. Use **Workspace folders → Refresh files** after changes in another tab or app.
+
+### Reorder folders
+
+In **Files**, clear the filename search. Drag a folder to the **top or bottom edge of another folder under the same parent**. Look for an insertion line and the word **Reorder** before releasing. Or focus the folder and press **Option + ↑/↓** on Mac or **Alt + ↑/↓** on Windows or Linux. Pinned folders can only trade places with other pins.
+
+This saves a **Custom order** for that parent without moving anything on disk. Try a different sort and switch back to **Custom order** to restore it. To forget one order, focus a row inside that parent, click the sort button, check **Clear custom order in …** for the displayed path and choose **Apply**. **Reset** restores the default sort controls without erasing your saved order.
+
+### Move a folder on disk
+
+Save your work, make a backup and close other editors before moving a folder. Check the drop hint before you release it.
+
+- Drop on the **middle** of the destination folder when its row is outlined, or on the workspace name to move to the root. You can also choose **Move to…** in the folder menu and pick a destination.
+- To move and place one folder in a single step, drop it at the **top or bottom edge of a folder under a different parent**. Look for **Move to** rather than **Reorder**.
+- Review **From**, **Into** and, if shown, **Order**. **Cancel** has focus by default. Choose **Move** to continue.
+
+**What can move:** visible subfolders, `.excalidraw` boards and PDFs with a valid header. Each folder move allows up to 192 MiB per board, 64 MiB per PDF and 512 MiB total. The limit is 25,000 entries including the selected folder and 100 levels below it.
+
+Hidden entries, other file types, name collisions, unresolved drafts, paths that can't be verified or a destination inside the source folder can stop the move. **Duplicate** and **Move to trash** have stricter rules. They work on boards and folders containing only boards and visible subfolders.
+
+**On a Mac:** Even a folder that looks empty can contain a hidden Finder file named `.DS_Store`. If Revamped finds it during the initial scan, it stops before copying anything. To nest that folder, save and close its open boards, move the folder in Finder, then choose **Workspace folders → Refresh files** and reopen the boards at their new location. Reapply pins or styles if the path changed. To change only how the folder looks or where it sits among its siblings, pin it, reorder it between rows or change its color. None of those actions move files on disk.
+
+Dragging a PDF from the explorer to a canvas edge opens a reference pane. It doesn't move the PDF. To import files from the desktop, use the separate [**Drop files here** area](PDF-WORKSPACE.md#drop-a-file-into-a-folder).
+
+### If a move or rename stops
+
+Revamped copies the contents, verifies the source and destination, then removes source entries one by one. Leave both locations untouched while it runs. A move or rename can stop partway through, especially if another app edits a file or Chrome loses permission.
+
+Check both locations and any recovery copies before retrying or deleting anything. Revamped tries to restore removed items without overwriting changes, but recovery can be incomplete. In a batch, earlier moves may already have finished. A warning about folder preferences or PDF source links alone can mean the move succeeded but those settings didn't update.
+
+If the original path couldn't be restored safely, open **Workspace folders → Recover a previous canvas → Interrupted move**. Save the board or PDF as a separate file in the workspace root. Canceling leaves the recovery copy in place and blocks another folder move in that workspace until you recover it.
+
+A pending draft can block moving, renaming or trashing a board, including when you select its parent folder. Save the edits in the other tab first. If that session ended, open **Workspace folders → Recover a previous canvas**. Check the original path and time, then recover the draft as a separate board. This also works if the original file has moved.
 
 ### Find text in a folder of drawings
 
@@ -49,13 +104,11 @@ Right-click a folder and choose **[Search inside boards](BOARD-SEARCH.md)**. Typ
 
 Reload a tab to reopen its whiteboard and save subsequent edits back to the same file. Switch board tabs to see the explorer follow the active board. Each whiteboard remembers its zoom and the point at the center of the canvas when you return to it. The view is a local workspace preference and is not written to the drawing. Split panes keep their own file targets. A new browser tab opens the last active workspace board. If Chrome asks for permission again, click **Reconnect folder**. Once Chrome grants access, the extension resumes the pending file.
 
-If the site's last canvas or an unsaved draft differs from the workspace file, the extension keeps a private snapshot before reopening the disk version. Choose **Workspace options → Recover a previous canvas** to save a snapshot as a separate whiteboard. If a snapshot cannot be verified, the original drawing stays on screen. If the file has been moved outside the extension, pick its new location in the explorer. A missing file is never recreated automatically.
+If the site's last canvas or an unsaved draft differs from the workspace file, the extension keeps a private snapshot before reopening the disk version. Choose **Workspace folders → Recover a previous canvas** to save a snapshot as a separate whiteboard. If a snapshot cannot be verified, the original drawing stays on screen. If the file has been moved outside the extension, pick its new location in the explorer. A missing file is never recreated automatically.
 
 ### Rename files and folders
 
-Right-click the item in **Files** and choose **Rename** at the top of the menu. The editable name initially excludes the suffix. Leaving the suffix off keeps it. Folder renames preserve nested whiteboards, PDFs, other files, and hidden files. When you rename an open whiteboard or its parent folder, subsequent edits in that tab save to the new path. Other open browser tabs protect their old revision and may need to reopen the renamed board.
-
-Chrome does not guarantee an atomic rename on every picked folder. Revamped copies and verifies file contents before removing the source. Leave both names alone while a rename is running. A collision or detected external edit stops the operation; if it stopped partway through, inspect the retained copies before retrying. A pending draft can block moving, renaming or trashing a board, including when you select a folder that contains the board. Save the edits in the other tab first. If that session ended, open **Workspace options → Recover a previous canvas**. Check the original path and time, then recover the draft as a separate board in the workspace root. This also works if the original file has moved.
+Right-click the item in **Files** and choose **Rename**. The editable file name initially excludes the suffix. Leaving the suffix off keeps it. Renaming a folder in place also copies and verifies its contents. It can preserve other files and hidden entries that a move to another parent would refuse. When you rename or move an open board or its parent folder, subsequent edits in that tab save to the new path. Other tabs may need to reopen the board. [If a move or rename stops](#if-a-move-or-rename-stops)
 
 ### Organize boards without a mouse
 
@@ -63,11 +116,11 @@ Chrome does not guarantee an atomic rename on every picked folder. Revamped copi
 | :--- | :--- |
 | Create a board or nested folder | In **Files**, select the destination folder. Open **New…** and choose **New whiteboard** or **New folder**. The name dialog handles the `.excalidraw` suffix for boards. |
 | Navigate the tree | With **Files** focused, use ↑/↓ to move and ←/→ to collapse or expand. Enter opens the selected board or folder. Home and End jump to the first or last item. |
-| Act on several files | Shift+↑/↓ extends a range; Space toggles a row. Open the context menu with Shift+F10 (or right-click). Choose **Duplicate**, **Move to folder**, or the trash action. You can also drag selected rows onto a folder. |
-| Rename or find an item | Right-click a file, folder or board tab and choose **Rename**. F2 opens Rename for the focused tree item. Enter part of a name in **Search files** or use **Refresh files** after reorganizing files outside Chrome. |
-| Keep something handy | Use the row’s context menu to **Add to favorites** or **Use as template**. Open **Templates** to make a new board from a marked file rather than editing the template. **Recent** lists boards you have opened. |
+| Act on several files | Shift+↑/↓ extends a range. Space toggles a row. Press Shift+F10 and choose **Duplicate**, **Move to…** or **Move to trash**. For boards alone, choosing a destination in **Move to…** starts the move. For folders, [review the confirmation](#move-a-folder-on-disk). |
+| Rename or find an item | Press Shift+F10 on a file, folder or board tab and choose **Rename**. F2 opens Rename for the focused tree item. Enter part of a name in **Search files** or use **Refresh files** after reorganizing files outside Chrome. |
+| Keep something handy | Use the row’s context menu to **Add to favorites** or **Use as template**. Open **Templates** to make a new board from a marked file rather than editing the template. **Recent** lists boards and PDFs you have opened. |
 | Change workspaces | In **Workspace folders**, choose **Add workspace folder** or a previously connected folder. Each folder remembers its own tabs and layout. |
-| Restore a removed board | Go to **Workspace folders → Workspace trash**. Recovery copies also live inside the selected directory’s hidden `.excalidraw-revamped-trash` folder. This is not your OS Trash. Moves/deletes of folders with unrelated or hidden files are refused rather than touching those files. |
+| Restore a removed board | Go to **Workspace folders → Workspace trash**. Recovery copies also live inside the selected directory’s hidden `.excalidraw-revamped-trash` folder. This is separate from your OS Trash. Close an open board before trashing it or its parent folder. |
 
 ### Work side by side
 
@@ -75,9 +128,15 @@ Open one board, then use **Split view** to pick a different board for the second
 
 Drag a tab or an explorer file to a canvas edge and release over the left or right target. That side opens the dragged drawing or PDF; a whiteboard stays available on the other side. To reorder a tab instead, drop it on the tab strip.
 
+### Select with a box or lasso
+
+Right-click the drawing toolbar’s pointer and choose **Box select** or **Lasso select**. Start a loop on empty canvas. Hold **Shift** to add to the selection or press **Esc** to cancel the loop. **V** returns to the preferred tool. Both drawing panes remember your choice in this Chrome profile, but their selections stay independent. [Keyboard access and older editors](CANVAS-TOOLS.md#box-and-lasso-selection)
+
 ### Move through a diagram and customize the keys
 
 On an open board, **Alt + Enter** on Windows/Linux or **Option + Return** on Mac focuses the first visible element. Hold **Alt** (Windows/Linux) or **Option** (Mac) with an arrow to navigate. Hold **Ctrl** (Windows/Linux) or **Command** (Mac) with an arrow to create a connected shape. Hold two perpendicular move arrows together for a diagonal. These are canvas commands, not text-editing commands; click or focus the drawing first. Some browser or OS shortcuts cannot be intercepted. Native clipboard and file-picker commands that require a trusted browser gesture are labeled read-only: use their native keys or the native menu instead of trying to reassign them. [Command-by-command coverage](keyboard-coverage.csv) distinguishes documented mappings from host and browser limitations.
+
+To move a selected or focused shape, use the arrow keys alone. Hold **Shift** for larger steps. [Attached arrows](CANVAS-TOOLS.md#move-connected-shapes) can switch sides at both ends as you move a shape past its neighbor. A pinned elbow can still cross a shape if you move past the pin. Adjust the bend by hand in that case.
 
 Go to **Settings → Customize shortcuts** and search for a command. Activate its current binding, press the replacement combination, then read the conflict message if another command uses it. Escape cancels recording. You can also type a chord or clear the assigned shortcut in the binding editor. Reset an individual binding or use **Restore all defaults** for shortcuts and movement settings together. In **Settings**, tune move/resize increments, fine/coarse modifiers, hold delay, speed, acceleration, and transition duration. Turn off **Animate navigation** if you prefer immediate jumps.
 
@@ -109,13 +168,24 @@ For example, leave an explicit line break between a title and its subtitle, then
 
 Fit works on rectangles, diamonds, and ellipses with a bound label. You can select the container, the bound label, or several labeled shapes at once. It keeps the center, angle, font size, and explicit line breaks. Padding is a layout target: left-, right-, top-, or bottom-aligned labels keep Excalidraw's own inset on the anchored edge. It does not convert a loose text object, an image, a sticky note, or a locked shape. A complex or locked connector can also keep its attached shape from being resized. If a label anchored in a rounded corner would touch the outline, Fit may leave that shape unchanged rather than move the label against its alignment. To fit it, center the text on one axis or switch that shape to sharp corners, then try again. Skipping a shape leaves it and its label alone.
 
+### Change a shape’s fill
+
+Select one or more shapes. Each shape advances from its own current fill, and locked items stay put. One Undo reverses the whole selection.
+
+- **Option/Alt + I** skips between five fills. Clear → red → yellow → green → blue → clear.
+- **Option/Alt + Shift + I** visits all ten. Clear → pink → red → purple → blue → turquoise → green → lime → yellow → orange → clear.
+
+Try the two shortcuts together. From red, use Shift for purple. Either shortcut now goes to blue. Use Shift again for turquoise, then green. A fill outside these palettes returns to clear first. Clear means transparent, which looks white on a white canvas. Sticky notes use solid white instead.
+
 ### Turn an outline into a map
 
-Press **Option/Alt + Shift + V**, paste an indented list, then press **Command+Return** on Mac or **Ctrl+Enter** on Windows or Linux. To add a step between two connected shapes, select their arrow, press **Option/Alt + Shift + I**, enter a label and press **Enter**. Each action takes one Undo. [Examples and supported arrows](CANVAS-TOOLS.md)
+Press **Option/Alt + Shift + V**, paste an indented list, then press **Command+Return** on Mac or **Ctrl+Enter** on Windows or Linux. To add a step between two connected shapes, select their arrow, press **Option/Alt + Shift + J**, enter a label and press **Enter**. With both shortcuts at their defaults, **Option/Alt + Shift + I** also inserts a step on one selected arrow. Each action takes one Undo. [Examples and supported arrows](CANVAS-TOOLS.md#paste-outline-as-mind-map)
 
 ### Organize and resize a mind map
 
-Click **Organize** or press **Option/Alt + Shift + O** to rearrange the selected shapes and arrows. Clear the selection to organize the connected maps on the active board. If the shapes are where you want them and the arrows attach at odd angles, use **Optimize connections** (**Option/Alt + Shift + K**). Select an arrow or shape to work locally, or clear the selection to optimize the whole board. Both commands have a single Undo step. [Scope and limits](ORGANIZE.md)
+Click **Organize** or press **Option/Alt + Shift + O** to rearrange the selected shapes and arrows. Clear the selection to organize the connected maps on the active board. If the shapes are where you want them, use **Optimize connections** (**Option/Alt + Shift + K**) to shorten eligible arrows. Select an arrow or one of its endpoints to work locally, or clear the selection to optimize the whole board.
+
+Both commands keep bound arrow labels editable and check that the words fit. To include a picture or [PDF crop](CROP-SOURCE.md), finish cropping and snap an arrow to it. Organize can move the picture without changing its size, orientation or crop. You can also connect two images directly. Loose pictures stay put, even with Select All. Optimize moves only the connectors and their labels. One Undo reverses either action. [Scope and limits](ORGANIZE.md)
 
 Use **Option/Alt+E** to enlarge a shape and its label together and **Option/Alt+C** to shrink both. Use **Option/Alt+]** or **Option/Alt+[** to resize the shape without changing the font, or use **Fit shape to text** to fit its existing words. Old custom bindings retain their original action. See the [Mac](SHORTCUTS-MAC.md) or [Windows](SHORTCUTS-WINDOWS.md) shortcut reference.
 

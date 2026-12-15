@@ -2,13 +2,14 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),p=require('node:path'),vm=require('node:vm');
 const code=fs.readFileSync(p.join(__dirname,'../extension/keyboard.js'),'utf8');
 const tick=()=>new Promise(r=>setImmediate(r)),KEY='exr.keyboard.v1';
-async function session({mac=false,pane='primary',overrides={},delay=false,profile=null,scene=null,selected=null}={}){
+async function session({mac=false,pane='primary',overrides={},delay=false,profile=null,scene=null,selected=null,optimizeResult=null}={}){
  let ready;const gate=delay?new Promise(r=>{ready=r;}):null;
  const log=[],events=new Map(),writes=[],notices=[],native={matches:()=>false},saved=profile||{overrides,settings:{resizeStep:30}};
  const box={id:'a',type:'rectangle',x:5,y:5,width:110,height:60,groupIds:[],boundElements:[]};
  const board={selectedElementIds:Object.fromEntries((selected||['a','aL']).map(id=>[id,true])),zoom:1},
    editor={getView:async()=>({...board}),getElements:async()=>scene||[box],
    async command(p,c){log.push([p,structuredClone(c)]);
+     if(c.type==='optimizeConnections'&&optimizeResult)return optimizeResult;
      if(c.type==='prepareOrganize')return {token:'native',graph:{nodes:[],edges:[]}};
      if(c.type==='commitOrganize')return {changed:1,moved:1,fit:0,rerouted:0};
      return c.type==='legacyScale'?true:{changed:1,unchanged:0,skipped:0,reasons:{}};}};
@@ -100,6 +101,7 @@ test('map shortcuts dispatch on both platforms and panes; Organize scopes native
   await f.K.flush();
   assert.deepEqual(f.log.map(([p,k])=>[p,k.type]),[[pane,'prepareOrganize'],['worker','exr.organize.geometry.v1'],[pane,'commitOrganize']]);
   assert.deepEqual(f.log[0][1].ids,['b','w']);
+  assert.equal(f.log[0][1].requireCurrentSelection,true);
   assert.match(f.notices.at(-1),/^Organized:/);
   f.log.length=0;
   assert.equal(f.press('KeyK',mac?'':'K',{shiftKey:true}).stopped,true);
@@ -123,7 +125,7 @@ test('new map defaults neither displace stored shortcuts nor consume keys before
 });
 
 test("outline and step shortcuts protect existing bindings, typing and IME on both platform profiles",async()=>{
- for(const mac of [true,false])for(const pane of ['primary','secondary'])for(const [cmd,code,key] of [['pasteOutline','KeyV','V'],['insertStep','KeyI','I']]){
+ for(const mac of [true,false])for(const pane of ['primary','secondary'])for(const [cmd,code,key] of [['pasteOutline','KeyV','V'],['insertStep','KeyJ','J']]){
    const chord='Alt+Shift+'+key;
    let t=await session({mac,pane,overrides:{'app.example':chord},delay:true});
    const stroke=()=>t.press(code,key,{shiftKey:true});
@@ -138,4 +140,81 @@ test("outline and step shortcuts protect existing bindings, typing and IME on bo
    assert.ok(t.press(code,mac?'Dead':key,{shiftKey:true}).stopped);await t.K.flush();
    assert.deepEqual(t.log[0],[pane,{type:'prepareCanvasTool',tool:cmd}]);
  }
+});
+
+test('fill shortcuts use physical I on Mac and Windows in each pane, and never consume text, IME or AltGr',async()=>{
+ for(const mac of [true,false])for(const pane of ['primary','secondary']){
+  const f=await session({mac,pane,selected:['a']});
+  for(const extended of [false,true]){
+   const stroke=(extra={})=>f.press('KeyI',mac?(extended?'ˆ':'Dead'):(extended?'I':'i'),{shiftKey:extended,...extra});
+   for(const d of [{isComposing:true},{keyCode:229},{isTrusted:false},{defaultPrevented:true},
+     {getModifierState:key=>key==='AltGraph'},{composedPath:()=>[{matches:()=>true}]}])assert.equal(stroke(d).stopped,undefined);
+   assert.ok(stroke().stopped);
+   stroke({repeat:true});await f.K.flush();
+   assert.deepEqual(f.log.splice(0),[[pane,{type:'cycleFill',selected:['a'],targets:null,extended,insertOnArrow:extended}]]);
+  }
+  assert.equal(f.press('KeyI','i',{altKey:false}).stopped,undefined,'native eyedropper');
+  assert.equal(f.press('KeyJ','J',{shiftKey:true}).stopped,true);
+  await f.K.flush();assert.deepEqual(f.log[0],[pane,{type:'prepareCanvasTool',tool:'insertStep'}]);
+ }
+});
+
+test('upgrade protects old I/J owners and cleared bindings, including later workspace registrations',async()=>{
+ const ext='style.backgroundColorExtended',main='style.backgroundColor';
+ for(const [overrides,disabled,shiftIOwner,arrowAlias=false] of [
+   [{insertStep:'Alt+Shift+I'},[ext],'insertStep'],
+   [{'app.example':'Alt+Shift+I'},[ext],'app.example'],
+   [{'app.example':'Alt+Shift+J'},['insertStep'],ext],
+   [{'app.example':'Alt+I'},[main],ext,true],
+   [{[main]:'Alt+Shift+I',insertStep:'F7'},[ext],main],
+   [{[main]:'',[ext]:'',insertStep:''},[main,ext,'insertStep'],null]
+ ]){
+   const f=await session({overrides,delay:true});
+   for(const [code,key,shiftKey] of [['KeyI','i',false],['KeyI','I',true],['KeyJ','J',true]])
+    assert.equal(f.press(code,key,{shiftKey}).stopped,undefined);
+   for(const id of [main,ext,'insertStep']){
+     assert.equal(f.K.bind(id,'F9').ok,false);
+     assert.equal(f.K.reset(id).ok,false);
+     assert.equal(await f.K.run(id),false);
+   }
+   assert.deepEqual(f.log,[]);f.finish();await tick();
+   for(const [id,chord] of Object.entries(overrides))assert.equal(f.row(id).binding,chord,id);
+   for(const id of disabled)assert.equal(f.row(id).binding,'',id);
+   const active=f.K.commands().map(r=>r.binding).filter(Boolean);
+   assert.equal(active.length,new Set(active).size);
+   f.press('KeyI','I',{shiftKey:true});await f.K.flush();
+   if(shiftIOwner==='insertStep'){
+     assert.equal(f.K.reset(ext).conflict,'insertStep');
+     assert.deepEqual(f.log[0],['primary',{type:'prepareCanvasTool',tool:'insertStep'}]);
+   }else if(shiftIOwner==='app.example')assert.deepEqual(f.log,[['app','app.example']]);
+   else if(!shiftIOwner)assert.deepEqual(f.log,[]);
+   else {
+     const event=f.log[0][1];
+     assert.equal(event.type,'cycleFill');assert.equal(event.extended,shiftIOwner===ext);assert.equal(event.insertOnArrow,arrowAlias);
+   }
+   assert.deepEqual(f.writes,[],'loading and using an older profile never migrates it');
+ }
+});
+
+test('the single-arrow compatibility gesture belongs only to untouched shortcut defaults, not the palette',async()=>{
+ const ext='style.backgroundColorExtended',f=await session();
+ const gesture=async(code='KeyI')=>{
+   f.press(code,'I',{shiftKey:true});await f.K.flush();
+   const last=f.log.at(-1)[1];assert.equal(last.type,'cycleFill');assert.equal(last.extended,true);
+   return last.insertOnArrow;
+ };
+ assert.ok(await gesture());assert.equal(await f.K.run(ext),true);assert.equal(f.log.at(-1)[1].insertOnArrow,false);
+ assert.equal(f.K.bind(ext,'Alt+Shift+J').conflict,'insertStep');
+ assert.equal(f.K.bind(ext,'Option+Shift+U').ok,true);assert.equal(await gesture('KeyU'),false);
+ assert.equal(f.K.reset(ext).ok,true);assert.ok(await gesture());
+ for(const key of ['F7','','Alt+Shift+J']){
+   assert.equal(f.K.bind('insertStep',key).ok,true);assert.equal(await gesture(),false);
+ }
+ assert.equal(f.K.reset('insertStep').ok,true);assert.ok(await gesture());
+});
+
+test('a blocked caption gets an actionable hint, even when another connection is optimal',async()=>{
+ const f=await session({optimizeResult:{changed:0,unchanged:1,skipped:1,reasons:{obstructed:1}}});
+ assert.equal(await f.K.run('optimizeConnections'),false);
+ assert.match(f.notices.at(-1),/more space for the arrows and labels/);
 });
