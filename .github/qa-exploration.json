@@ -1,6 +1,10 @@
 {
   "schema": 1,
-  "candidate": null,
+  "candidate": {
+    "run_id": 50424240712,
+    "revision": "18b7f7506c5cf880cc25554bfa6e546943e6a2ca",
+    "sha256": "17fec4f6079d7bec66713b01ccecb9f326644bae93d08bb441cd67b86d5b92c1"
+  },
   "profiles": {
     "fresh": [],
     "upgraded": []
