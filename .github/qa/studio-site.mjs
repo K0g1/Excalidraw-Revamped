@@ -49,6 +49,24 @@ for(const row of branchArrows) {
 assert.equal([...pages.keyboard.matchAll(/data-branch-arrows/g)].length,1);
 assert(pages.keyboard.includes("Command + Option + ←/→")&&pages.keyboard.includes("switch browser tabs"));
 assert(pages.releases.includes("Command + Control + arrow")&&pages.releases.includes("Ctrl + Alt + arrow"));
+const previewRoute="#/docs/keyboard/preview-branches-on-mac";
+assert(headings.get("keyboard").has("preview-branches-on-mac"));
+assert(pages.appearance.includes('href="'+previewRoute+'">preview branches before adding them</a>'));
+assert(pages.releases.includes('href="'+previewRoute+'">Preview branches on Mac</a>'));
+for(const expected of [
+  "→ → ↑","one above the same starting shape","Holding down an arrow key does not add repeats.",
+  "select the last new shape","One Undo removes the whole batch.","Even a single branch waits for you to release Command.",
+  "before releasing Command","nothing from the batch is saved.","up to 32 branches per hold",
+  "still adds one branch immediately and selects its connecting arrow.","still adds a branch immediately.",
+  "still add a separate shape."
+]) assert(pages.keyboard.includes(expected),expected);
+for(const [side,arrow] of [["above","↑"],["on the right","→"],["below","↓"],["on the left","←"]]){
+  const row=chords.get("Add a connected shape "+side);
+  assert.equal(row.mac,"Command + "+arrow);
+  assert.equal(row.win,"Ctrl + "+arrow);
+}
+assert.equal(chords.get("Add a separate shape on the right").mac,"Command + Return");
+assert.equal(chords.get("Add a separate shape on the right").win,"Ctrl + Enter");
 assert(pages.fit.includes("<strong>Fit shapes manually</strong> is the default"));
 assert(pages.fit.includes("With after-edit selected instead of live fitting, the box fits automatically when you finish changing its label."));
 assert(pages.fit.includes("the arrow tip and existing caption move with the box. No Fit shortcut or nudge is needed."));

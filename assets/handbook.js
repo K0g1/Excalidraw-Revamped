@@ -247,7 +247,7 @@ Revamped ignores AltGr input and input-method composition rather than treating t
 ## Start here
 
 1. Focus a board and press \`Ctrl + Enter\` to create a shape. Press \`Enter\` to edit its label. Finish editing with \`Esc\` or \`Ctrl + Enter\`.
-2. Press \`Ctrl + →\` to add a **connected** shape on the right. Use \`Ctrl + Enter\` for a separate shape without an arrow.
+2. Use the branch shortcut to add a **connected** shape on the right. On Windows and Linux, press **Ctrl + →**. On Mac, hold **Command**, tap **→**, then release Command. Use \`Ctrl + Enter\` for a separate shape without an arrow.
 3. Press \`Alt + Enter\` to focus the first visible element. \`Alt + N\` and \`Alt + P\` move through the drawing. \`Tab\` follows an outgoing connection through the arrow to its destination; \`Shift + Tab\` follows it back. The old Option/Alt + F and Option/Alt + A defaults remain alternates.
 4. To connect two existing shapes, focus the first and press \`Alt + M\`. Focus and mark the second the same way, then press \`Alt + K\`. The arrow points from the first mark to the second.
 5. To connect a chain with the mouse, use the Selection tool. Click the first shape, then Shift-click each next shape in order and press \`Alt + K\`. Selecting A, C, B makes **A → C → B**.
@@ -287,6 +287,18 @@ Tap Tab or Shift + Tab several times to move through a chain, one step per press
 | Insert shape into arrow | \`Alt + Shift + J\` |
 
 On Mac, use **Command + Control + arrow** to select the new arrow. Chrome can use **Command + Option + ←/→** to switch browser tabs. On Windows and Linux, use **Ctrl + Alt + arrow**. [Find each direction in the shortcut map](#/docs/shortcuts/all-bindings?q=select%20its%20arrow).
+
+## Preview branches on Mac
+
+Use the default **Command + arrow** shortcut with a shape selected or focused on the canvas.
+
+1. Hold **Command** and tap **→ → ↑**. The previews show two branches to the right and one above the same starting shape. Keep Command held between taps. Holding down an arrow key does not add repeats.
+2. Release **Command** to add the branches and select the last new shape. One Undo removes the whole batch. Even a single branch waits for you to release Command.
+3. To cancel instead, press **Esc** before releasing Command. The previews disappear and nothing from the batch is saved.
+
+Preview up to 32 branches per hold, space permitting. If there is no clear spot for another branch, the earlier previews stay.
+
+**Command + Control + arrow** still adds one branch immediately and selects its connecting arrow. On Windows and Linux, **Ctrl + arrow** still adds a branch immediately. **Command + Return** on Mac and **Ctrl + Enter** on Windows and Linux still add a separate shape.
 
 ### Connect shapes in a chosen order
 
@@ -575,6 +587,8 @@ Use **Edit theme colors** to adjust light and dark panel surfaces, text, accents
 
 Under **Default shape**, try another outline, fill, stroke width, font, shape size or outgoing arrow width. Watch the preview, then create a new shape with Command/Ctrl + Enter. Under **Connected shapes**, choose which properties the branch copies from its parent. Leaving source stroke on but source fill off keeps the parent’s outline color and uses your default fill.
 
+On Mac, [preview branches before adding them](#/docs/keyboard/preview-branches-on-mac) by holding Command and tapping directions from a shape. Release Command to add them together.
+
 Choose [Fit shapes after editing their labels](#/docs/fit/fit-after-editing-a-label) to resize a box only when you finish changing its label. An ordinary attached arrow and its existing caption follow the box. Manual Fit is the default.
 
 ## Selection and focus
@@ -757,8 +771,9 @@ For the install ZIP and checksum, use [GitHub Releases](https://github.com/K0g1/
 
 ## Workspace Studio
 
-**v0.8.1.** Select the new arrow with **Command + Control + arrow** on Mac or **Ctrl + Alt + arrow** on Windows/Linux. Use any of the four directions. **Command/Ctrl + arrow** still selects the new shape. Press Enter to write the relationship, Esc to finish and Tab to follow the arrow to its new shape. Shift + Tab walks back. Backtick cycles rectangle → text → oval → diamond. [All four directions and the Chrome shortcut conflict](#/docs/keyboard/create-and-connect).
+**v0.8.1.** Add a branch immediately and select its arrow with **Command + Control + arrow** on Mac or **Ctrl + Alt + arrow** on Windows/Linux. Use any of the four directions. Press Enter to write the relationship, Esc to finish and Tab to follow the arrow to its new shape. Shift + Tab walks back. Backtick cycles rectangle → text → oval → diamond. [All four directions and the Chrome shortcut conflict](#/docs/keyboard/create-and-connect).
 
+- On Mac, hold **Command** and tap **→ → ↑** to preview three branches from the same shape. Release Command to add them together and select the last new shape. Esc before release cancels the preview; one Undo removes the batch after release. [Preview branches on Mac](#/docs/keyboard/preview-branches-on-mac)
 - Connect existing shapes: click the first node without Shift, Shift-click the next nodes, then press Option/Alt + K. Starting with Shift and explicit Option/Alt + M marks still work.
 - Read and edit the selected label without zooming in. [Selection magnifier](#/docs/appearance/read-small-objects-without-zooming)
 - Choose from 25 interface themes, tune individual colors, or transfer your choices. [Workspace Studio](#/docs/appearance)

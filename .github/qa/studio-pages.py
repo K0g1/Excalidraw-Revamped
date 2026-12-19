@@ -135,6 +135,33 @@ def viewport(p,base,name,motion,row,out):
     expect(book.locator('p').filter(has_text='A locked arrow or caption')).to_contain_text('unsafe route can leave the box unchanged')
     row['afterEditFit']={'fitArticle':True,'studioLink':True,'releasesLinkAndScope':True}
     no_overflow()
+    row['stage']='Mac branch preview discovery, deep link, and visible instructions'
+    ghost_path='#/docs/keyboard/preview-branches-on-mac'
+    section('releases','workspace-studio','Workspace Studio')
+    ghost_release=book.locator('li').filter(has_text='preview three branches from the same shape')
+    expect(ghost_release.get_by_role('link',name='Preview branches on Mac',exact=True)).to_have_attribute('href',ghost_path)
+    expect(ghost_release).to_contain_text('one Undo removes the batch after release')
+    section('appearance','shape-defaults-and-branches','Shape defaults and branches')
+    ghost_link=book.get_by_role('link',name='preview branches before adding them',exact=True)
+    expect(ghost_link).to_have_attribute('href',ghost_path)
+    ghost_link.click();expect(p).to_have_url(base+ghost_path)
+    ghost_heading=book.locator('h2#preview-branches-on-mac')
+    expect(ghost_heading).to_be_in_viewport()
+    expect(ghost_heading.get_by_role('link',name='Link to Preview branches on Mac',exact=True)).to_have_attribute('href',ghost_path)
+    for part,phrase in [
+        ('one above the same starting shape','→ → ↑'),
+        ('Holding down an arrow key','does not add repeats'),
+        ('select the last new shape','One Undo removes the whole batch'),
+        ('before releasing Command','nothing from the batch is saved'),
+    ]:
+        key_step=book.locator('ol > li').filter(has_text=part)
+        expect(key_step).to_contain_text(phrase)
+        key_step.scroll_into_view_if_needed();expect(key_step).to_be_in_viewport()
+    other_keys=book.locator('p').filter(has_text='still adds one branch immediately')
+    expect(other_keys).to_contain_text('still adds a branch immediately')
+    expect(other_keys).to_contain_text('still add a separate shape')
+    row['macBranchPreview']={'studioLinkFollowed':True,'releaseLink':True,'visibleStepsAndKeyDifferences':True}
+    no_overflow()
     section('keyboard','customize-every-key','Customize shortcuts')
     row['stage']='platform-specific handbook keys'
     go('#/docs/keyboard/create-and-connect')
