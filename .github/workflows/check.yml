@@ -324,7 +324,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        journey: [pinned-editor, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison, magnifier-resources, settings-retention, magnifier-typing-balance]
+        journey: [pinned-editor, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison, magnifier-resources, settings-retention, magnifier-typing-balance, magnifier-detached-attribution]
     env:
       EXR_VERSION: ${{ needs.build.outputs.version }}
       EXR_DIGEST: ${{ needs.build.outputs.digest }}
@@ -479,6 +479,7 @@ jobs:
               "$PY" tests/acceptance/v081-retention.py "${args[@]}" --controls --expect-bounded-settings --out "$out/retention-candidate"
               ;;
             magnifier-resources) "$PY" tests/acceptance/v081-lens-perf.py --installed "${args[@]}" --out "$out/lens-resource" ;;
+            magnifier-detached-attribution) "$PY" tests/acceptance/v081-lens-detached-attribution.py "${args[@]}" --out "$out/lens-attribution" ;;
             magnifier-typing-balance)
               fixture=tests/acceptance/v081-lens-typing-balance.py
               current_status=0 previous_status=null comparison=current-only
@@ -573,14 +574,27 @@ jobs:
           py="$RUNNER_TEMP/studio-mac/bin/python"
           browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
           "$py" tests/acceptance/v081-macos-hid.py --browser-preflight-only --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio/browser-preflight"
-      - name: Check real browser accelerators on the runner's GUI only
+      - name: Verify each fresh default with real keyboard events on the runner's GUI
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           zip="dist/excalidraw-revamped-v$EXR_VERSION.zip"
           py="$RUNNER_TEMP/studio-mac/bin/python"
           browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
-          "$py" tests/acceptance/v081-macos-hid.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio/hid"
+          "$py" tests/acceptance/v081-macos-hid.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio/hid/fresh"
+      - name: Verify the four new default shortcuts and saved custom keys after an actual v0.8.0 update
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          zip="dist/excalidraw-revamped-v$EXR_VERSION.zip"
+          old="$RUNNER_TEMP/excalidraw-revamped-v0.8.0.zip"
+          gh release download v0.8.0 --repo K0g1/Excalidraw-Revamped --pattern 'excalidraw-revamped-v0.8.0.zip' --dir "$RUNNER_TEMP"
+          printf '%s  %s\n' 74db9cc42b1ead6b0116d5e82b8dad9c47863cafde8e65fc8670282e1dead4f5 "$old" | shasum -a 256 -c -
+          py="$RUNNER_TEMP/studio-mac/bin/python"
+          browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          "$py" tests/acceptance/v081-macos-hid.py --upgrade-from-080 "$old" --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio/hid/upgraded"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() }}
         with:
@@ -592,7 +606,7 @@ jobs:
             ${{ runner.temp }}/mac-studio/label-resize/*.png
             ${{ runner.temp }}/mac-studio/browser-preflight/*.json
             ${{ runner.temp }}/mac-studio/browser-preflight/*.png
-            ${{ runner.temp }}/mac-studio/hid/*.json
-            ${{ runner.temp }}/mac-studio/hid/*.png
+            ${{ runner.temp }}/mac-studio/hid/**/*.json
+            ${{ runner.temp }}/mac-studio/hid/**/*.png
           if-no-files-found: error
           retention-days: 7

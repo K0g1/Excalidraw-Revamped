@@ -55,6 +55,7 @@ editor-deps/selection-lens-native.mjs
 tests/acceptance/v081-lens.py
 tests/acceptance/v081-lens-perf.py
 tests/acceptance/v081-lens-typing-balance.py
+tests/acceptance/v081-lens-detached-attribution.py
 tests/acceptance/v081-retention.py
 tests/acceptance/v081-studio-retainers.cjs
 tests/acceptance/installed_worker.py

@@ -20,6 +20,8 @@ LENS,IMAGE,FILE=perf.LENS,perf.IMAGE,perf.FILE
 FREE,BOX,CAPTION='balance-free','balance-box','balance-bound'
 TEXTAREA='textarea.excalidraw-wysiwyg'
 ORIGINAL='Field sample 123'
+BOUND={'primary':'Field sample 123','secondary':'Field sample 321'}
+OWNER_RGB={'primary':[255,238,198],'secondary':[210,239,243]}
 TRANSIENT='Longer label 98765'
 ORDER=(False,True,True,False,True,False,False,True)
 # Two primary-first and two secondary-first in each mode; both orders occur
@@ -35,10 +37,50 @@ CAPS={'objectsPerPane':perf.OBJECTS,'sourceImagePixels':2_000_000,'maxLensBackin
       'maxPrimaryLensWorkerFrames':1,'blocks':8,'textTargetsPerPane':2,'paneVisitsPerBlock':2,
       'inputTransactionsPerTarget':2,'interactionDeadlineSeconds':195}
 CAMERA='()=>{const s='+N+'.getAppState();return [s.zoom.value,s.scrollX,s.scrollY]}'
+# A native double-click may select a word or the whole label. Show a genuine
+# mirrored DOM selection in that state; a collapsed native selection (after
+# the trusted ArrowLeft) must show a caret instead. The animation may be in its
+# blink-off frame, so check the displayed caret's shape, not its opacity.
+PAINTED_WITNESS="""([requireCaret,pigment])=>{
+  const a=document.querySelector('aside.exr-selection-magnifier'),
+    t=document.querySelector('textarea.excalidraw-wysiwyg'),ink=a?.querySelector('.exr-magnifier-text'),
+    node=ink?.firstChild,caret=a?.querySelector('.exr-magnifier-caret:not([hidden])');
+  const start=t?.selectionStart??null,end=t?.selectionEnd??null;
+  const live=!!t&&document.activeElement===t;
+  const panel=!!a&&!a.hidden;
+  const glyphs=panel&&!!t&&!!ink&&!ink.closest('[hidden]')&&typeof node?.data==='string'&&node.data===t.value&&node.data.length>0;
+  let glyphVisible=false,ownerPaint=!pigment;
+  if(glyphs){
+    const r=document.createRange();r.selectNodeContents(node);
+    const g=r.getBoundingClientRect(),b=a.querySelector('.exr-lens-stage').getBoundingClientRect();
+    const color=getComputedStyle(ink).color;
+    glyphVisible=!!g.width&&!!g.height&&g.right>b.left&&g.left<b.right&&g.top<b.bottom&&g.bottom>b.top&&
+      color!=='transparent'&&color!=='rgba(0, 0, 0, 0)';
+  }
+  if(pigment&&panel){
+    const c=a.querySelector('canvas.exr-lens-bitmap');
+    if(c.width>=9&&c.height>=9){
+      const p=c.getContext('2d').getImageData(Math.floor(c.width/2)-4,Math.floor(c.height/2)-4,9,9).data;
+      let hits=0;
+      for(let i=0;i<p.length;i+=4)if(p[i+3]>=235&&pigment.every((v,j)=>Math.abs(v-p[i+j])<=12))++hits;
+      ownerPaint=hits>=30;
+    }
+  }
+  const mirrored=live&&glyphVisible&&ownerPaint;
+  const collapsed=start!==null&&start===end;
+  const cursor=!!caret&&caret.getBoundingClientRect().height>0;
+  const selected=!collapsed&&mirrored&&[...CSS.highlights??[]].some(([name,highlight])=>
+    name.startsWith('exr-lens-label-selection-')&&[...highlight].some(r=>
+      r.startContainer===node&&r.endContainer===node&&r.startOffset===start&&r.endOffset===end));
+  return {ready:mirrored&&(collapsed?cursor:!requireCaret&&selected&&!cursor),
+    mirrored,glyphVisible,ownerPaint,collapsed,cursor,selected,start,end,panelVisible:panel,nativeActive:live};
+}"""
 
 
-def seeded_board(url,offset=0):
-    s=blank()
+
+def seeded_board(url,side):
+    s=blank();offset=11 if side=='secondary' else 0
+    owner_fill='#%02x%02x%02x'%tuple(OWNER_RGB[side])
     for i in range(perf.OBJECTS-4):
         el=rectangle(i)
         el.update(x=2400+(i%70)*38,y=1200+(i//70)*35,width=29,height=26,
@@ -52,23 +94,23 @@ def seeded_board(url,offset=0):
     opts={'text':ORIGINAL,'originalText':ORIGINAL,'fontFamily':2,'fontSize':23,'lineHeight':1.15,
           'textAlign':'left','verticalAlign':'top','autoResize':True,'strokeColor':'#243553','backgroundColor':'transparent'}
     item(1,FREE,'text',265,265,183,29,containerId=None,**opts)
-    item(2,BOX,'rectangle',264,356,219,88,strokeColor='#60456c',backgroundColor='#ffeec6',
+    item(2,BOX,'rectangle',264,356,219,88,strokeColor='#60456c',backgroundColor=owner_fill,
          fillStyle='solid',boundElements=[{'type':'text','id':CAPTION}])
     item(3,CAPTION,'text',283,384,181,29,containerId=BOX,
-         **{**opts,'textAlign':'center','verticalAlign':'middle','autoResize':False})
+         **{**opts,'text':BOUND[side],'originalText':BOUND[side],'textAlign':'center','verticalAlign':'middle','autoResize':False})
     s['files']={FILE:{'id':FILE,'dataURL':url,'mimeType':'image/png','created':1,'lastRetrieved':1}}
     return s
 
 
 def seed(store):
     url=perf.image_data()
-    for i,path in enumerate((w.BOARD,'Mirror.excalidraw')):
+    for side,path in (('primary',w.BOARD),('secondary','Mirror.excalidraw')):
         store.evaluate("""async ([path,s])=>{
           const db=await RevWorkspaceCore.Database.open();
           try {const m=await RevWorkspaceCore.Manager.open(db),p=await m.read(path);
                await m.save(path,s,p.revision);}
           finally {db.db.close();}
-        }""",[path,seeded_board(url,i*11)])
+        }""",[path,seeded_board(url,side)])
 
 
 def mode(ax,page,enabled):
@@ -164,21 +206,26 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
         page.mouse.click(*coords)
         if enabled is not None:return frame.evaluate('()=>__qaLensPerf.tap(0)')
         frame.wait_for_function(f'__qaLensPerf.active().includes({IMAGE!r})')
-    def open_text(frame,key,target):
+    def open_text(frame,key,target,expected):
         page.mouse.dblclick(*points[key](target))
         edit=frame.locator(TEXTAREA);edit.wait_for(state='visible',timeout=6000)
-        assert edit.count()==1 and edit.input_value()==ORIGINAL
+        assert edit.count()==1 and edit.input_value()==expected
         return edit
-    def committed(frame,id):
+    def committed(frame,id,expected):
         e=frame.evaluate("id=>"+N+".getSceneElements().find(e=>e.id===id)?.originalText",id)
-        assert e==ORIGINAL,(id,e)
-    def painted(frame,enabled):
-        if enabled:
-            hit=frame.wait_for_function("""()=>{const a=document.querySelector('aside.exr-selection-magnifier'),
-                t=document.querySelector('textarea.excalidraw-wysiwyg'), ink=a?.querySelector('.exr-magnifier-text');
-              return !!t&&!!a&&!a.hidden&&ink?.firstChild?.data===t.value&&!!a.querySelector('.exr-magnifier-caret:not([hidden])');}
-            """,timeout=5000)
-        else:assert not frame.evaluate('()=>__qaLensPerf.visible()')
+        assert e==expected,(id,e)
+    def painted(frame,enabled,stage,key,id,require_caret=False):
+        if not enabled:
+            assert not frame.evaluate('()=>__qaLensPerf.visible()')
+            return {'disabled':True}
+        args=[require_caret,OWNER_RGB[key] if id==CAPTION else None]
+        try:
+            frame.wait_for_function('(args)=>('+PAINTED_WITNESS+')(args).ready',
+                arg=args,timeout=5000)
+            return frame.evaluate(PAINTED_WITNESS,args)
+        except Exception:
+            data['failedPaintWitness']={'stage':stage,'pane':key,'label':id,**frame.evaluate(PAINTED_WITNESS,args)}
+            raise
     def clear(frame):
         page.keyboard.press('Escape')
         frame.wait_for_function('!__qaLensPerf.visible() && __qaLensPerf.active().length===0',timeout=5000)
@@ -200,11 +247,12 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
         for key,frame in panes.items():
             consume(frame,key,False)
             for target,id in ((FREE,FREE),(BOX,CAPTION)):
-                edit=open_text(frame,key,target)
+                expected=BOUND[key] if id==CAPTION else ORIGINAL
+                edit=open_text(frame,key,target,expected)
                 style=edit.evaluate('(t,fields)=>fields.map(k=>getComputedStyle(t)[k])',PHASE_FIELDS)
                 styles[key+'/'+id]=style
                 page.keyboard.press('Escape');edit.wait_for(state='detached',timeout=6000)
-                committed(frame,id);clear(frame)
+                committed(frame,id,expected);clear(frame)
         baseline={k:picked_scene(f) for k,f in panes.items()}
         camera={k:f.evaluate(CAMERA) for k,f in panes.items()}
         data['baselineStyle']=styles;data['baselineMemory']=snap()
@@ -223,28 +271,30 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
                 eventually(lambda:not peer.evaluate('()=>__qaLensPerf.visible()'),5)
                 visit={'thumbnail':thumb,'edits':[]};entry['panes'][key]=visit
                 for target,id in ((FREE,FREE),(BOX,CAPTION)):
-                    edit,opened=measurement(key,lambda:open_text(frame,key,target))
+                    expected=BOUND[key] if id==CAPTION else ORIGINAL
+                    edit,opened=measurement(key,lambda:open_text(frame,key,target,expected))
                     style=edit.evaluate('(t,fields)=>fields.map(k=>getComputedStyle(t)[k])',PHASE_FIELDS)
                     assert style==styles[key+'/'+id],(key,id,style)
-                    painted(frame,enabled)
+                    first_witness=painted(frame,enabled,"edit-open",key,id)
                     start=frame.evaluate('qaBalanceInput')
                     def type_both():
-                        for value in (TRANSIENT,ORIGINAL):
+                        for value in (TRANSIENT,expected):
                             page.keyboard.press('Control+a')
                             page.keyboard.type(value,delay=15)
                             assert edit.input_value()==value
                         page.keyboard.press('ArrowLeft')
                     _,typed=measurement(key,type_both)
                     delivered=frame.evaluate('qaBalanceInput')-start
-                    assert delivered==len(TRANSIENT)+len(ORIGINAL),(key,id,delivered)
-                    assert edit.evaluate('e=>[e.selectionStart,e.selectionEnd]')==[len(ORIGINAL)-1]*2
-                    painted(frame,enabled)
+                    assert delivered==len(TRANSIENT)+len(expected),(key,id,delivered)
+                    assert edit.evaluate('e=>[e.selectionStart,e.selectionEnd]')==[len(expected)-1]*2
+                    typed_witness=painted(frame,enabled,"after-trusted-arrow-left",key,id,require_caret=True)
                     def close_text():
                         page.keyboard.press('Escape')
                         edit.wait_for(state='detached',timeout=6000)
                     _,closed=measurement(key,close_text)
-                    committed(frame,id);clear(frame)
-                    visit['edits'].append({'label':id,'trustedInputs':delivered,'opened':opened,'typed':typed,'committed':closed})
+                    committed(frame,id,expected);clear(frame)
+                    visit['edits'].append({'label':id,'trustedInputs':delivered,'opened':opened,'typed':typed,
+                        'committed':closed,'witnesses':{'editOpen':first_witness,'afterTyping':typed_witness}})
                 assert frame.evaluate(CAMERA)==camera[key],(frame.evaluate(CAMERA),camera[key])
                 assert picked_scene(frame)==baseline[key],(key,picked_scene(frame),baseline[key])
             if i in (1,3,5,7):
@@ -266,10 +316,11 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
                 data['summary'][key][m]={id:{stage:summarize([v[stage] for v in e if v['label']==id])
                     for stage in ['opened','typed','committed']} for id in (FREE,CAPTION)}
         images=[]
-        for path in (w.BOARD,'Mirror.excalidraw'):
+        for key,path in (('primary',w.BOARD),('secondary','Mirror.excalidraw')):
             saved=disk(path)
             assert len(saved['elements'])==CAPS['objectsPerPane'] and set(saved['files'])=={FILE}
-            assert sum(e.get('originalText')==ORIGINAL for e in saved['elements'])==2
+            texts={e['id']:e.get('originalText') for e in saved['elements'] if e['id'] in (FREE,CAPTION)}
+            assert texts=={FREE:ORIGINAL,CAPTION:BOUND[key]},texts
             images.append(hashlib.sha256(saved['files'][FILE]['dataURL'].encode()).hexdigest())
         assert images[0]==images[1]
         data['onDiskImageSha256']=images[0]

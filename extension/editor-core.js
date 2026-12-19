@@ -540,29 +540,57 @@
     const nativeEditing=a=>!!(a.editingTextElement||a.editingElement||a.editingLinearElement?.isEditing||
       a.selectedLinearElement?.isEditing||a.openDialog||a.activeEmbeddable?.state==="active"||
       root.querySelector("textarea.excalidraw-wysiwyg"));
-    // Browser focus can only be canceled while the original trusted Tab is
-    // dispatching, not after a port/RAF round trip. Answer a synchronous,
-    // read-only one-bit query on this editor's DOM root. The holder of the
-    // key still revalidates selection and geometry before doing anything.
-    watch(root,"exr-keyboard-tab-route-v1",e=>{
-      if(!e.cancelable||typeof e.detail!=='string'||e.detail.length>3500||
-        e.target!==root&&!root.contains?.(e.target)||closed||!canEdit())return;
-      let request;try{request=JSON.parse(e.detail);}catch{return;}
-      if(!Array.isArray(request)||request.length!==3)return;
-      const [dir,focused,generation]=request,a=api.getAppState();
-      if(!['in','out'].includes(dir)||focused!==null&&!validId(focused)||
-        generation!==null&&generation!==sceneGeneration||resizeBusy(a)||a.selectedLinearElement?.isEditing||
-        !['selection','lasso'].includes(a.activeTool?.type||'selection'))return;
-      const id=focused||trueKeys(a.selectedElementIds)[0];if(!id)return;
-      const by=api.getSceneElementsMapIncludingDeleted?.()||new Map(elementsNow().map(n=>[n.id,n]));
-      const get=id=>{const el=by.get(id);return el&&!el.isDeleted&&!el.containerId?el:null;};
-      const node=get(id);if(!node)return;
-      if(node.type==='arrow'){
-        if(get(node[dir==='out'?'endBinding':'startBinding']?.elementId))e.preventDefault();
-      }else if(node.boundElements?.some(ref=>{
+    // Only a synchronous decision can leave normal Tab traversal to the
+    // browser. Preview a bounded chain here so fast presses can look beyond
+    // the last acknowledged hop. Tokens convey permission to recheck, never
+    // element data or authority to change native selection.
+    const tabPlans=new Map();
+    const tabSafe=a=>!closed&&!suppress&&canEdit()&&!nativeEditing(a)&&!resizeBusy(a);
+    function tabTarget(by,id,dir,previous){
+      const get=id=>{const el=by.get(id);return el&&!el.isDeleted&&!el.containerId?el:null;},node=get(id);
+      if(!node)return null;
+      if(node.type==='arrow')return get(node[dir==='out'?'endBinding':'startBinding']?.elementId)?.id??null;
+      const field=dir==='out'?'startBinding':'endBinding',arrows=new Map();
+      for(const ref of node.boundElements||[]){
         const wire=ref.type==='arrow'&&get(ref.id);
-        return wire?.type==='arrow'&&wire[dir==='out'?'startBinding':'endBinding']?.elementId===id;
-      }))e.preventDefault();
+        if(wire?.type==='arrow'&&wire[field]?.elementId===id)arrows.set(wire.id,wire);
+      }
+      if(arrows.size>1)arrows.delete(previous);
+      if(arrows.size<2)return arrows.keys().next().value??null;
+      // Match the live scene's ordering (not boundElements array order), with
+      // a bounded local fast path for real fractional scene indexes.
+      const options=[...arrows.values()];
+      if(options.every(wire=>typeof wire.index==='string'&&wire.index)&&new Set(options.map(wire=>wire.index)).size===options.length)
+        return options.reduce((first,wire)=>wire.index<first.index?wire:first).id;
+      for(const id of by.keys())if(arrows.has(id))return id;
+      return null;
+    }
+    watch(root,"exr-keyboard-tab-route-v1",e=>{
+      if(!e.cancelable||typeof e.detail!=='string'||e.detail.length>8500||
+        e.target!==root&&!root.contains?.(e.target))return;
+      let request;try{request=JSON.parse(e.detail);}catch{return;}
+      if(!Array.isArray(request)||request.length!==7)return;
+      const [dir,focused,generation,previous,token,prior,confirm]=request,a=api.getAppState();
+      if(!['in','out','ready'].includes(dir)||![focused,previous,token,prior,confirm].every(x=>x===null||validId(x))||!tabSafe(a))return;
+      if(dir==='ready'){e.preventDefault();return;}
+      if(generation!==null&&generation!==sceneGeneration||!['selection','lasso'].includes(a.activeTool?.type||'selection'))return;
+      const by=api.getSceneElementsMapIncludingDeleted?.()||new Map(elementsNow().map(n=>[n.id,n]));
+      const selected=focused||trueKeys(a.selectedElementIds)[0];
+      const valid=key=>{const p=tabPlans.get(key);return p?.generation===sceneGeneration&&p.input===inputGeneration?p:null;};
+      if(confirm!==null){
+        const plan=valid(token);
+        if(plan&&plan.from===selected&&plan.dir===dir&&plan.to===confirm&&tabTarget(by,selected,dir,previous)===confirm)e.preventDefault();
+        return;
+      }
+      const base=valid(prior);
+      if(prior!==null&&!base)return;
+      const from=base?base.to:selected,to=tabTarget(by,from,dir,base?base.from:previous);
+      if(!to)return;
+      if(token!==null){
+        if(tabPlans.size>=48)tabPlans.delete(tabPlans.keys().next().value);
+        tabPlans.set(token,{from,to,dir,generation:sceneGeneration,input:inputGeneration});
+      }
+      e.preventDefault();
     });
     // Attach the configured font to a new native label only on the actual
     // edit gesture. Empty nodes stay empty and export without phantom labels;

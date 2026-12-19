@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Observe real Chrome's handling of CGEvent-posted Cmd+Option+Arrow on a GitHub-hosted Mac.
+"""Verify four physical-path Command+Control branch keys on GitHub-hosted macOS.
 
-Only the exact checksummed, unpacked ZIP and a disposable headed Chrome profile
-are used. CDP is for fixture setup/readback, not posting any of the five keys.
-Exit 0: all four commands verified; 1: an observed browser intercept or product
-failure; 77: native input/foreground cannot be verified; 2: runner/setup error.
-Read macos-hid.json for per-direction outcomes. No permission prompts or changes.
+By default the exact new ZIP is installed fresh with no shortcut settings writes.
+--upgrade-from-080 verifies an actual same-ID Chrome Developer Reload from the
+published v0.8.0 with user-entered custom bindings. The separate historical
+--reference-command-option requires the archived R8 ZIP and verifies Chrome's
+reserved horizontal keys. --probe-command-control is a diagnostic Settings-only
+alternate on older packages, not proof of release defaults. Measured arrow keys
+and H are posted by fixed Quartz operations; no global permissions are requested.
 """
 
 import argparse
+import errno
 import hashlib
 import importlib.util
 import json
@@ -16,6 +19,8 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -23,6 +28,14 @@ import time
 
 HERE = Path(__file__).resolve().parent
 DIRECTIONS = ("left", "up", "down", "right")
+CONTROL_ALTERNATES = {f"branchArrow.{d}": f"Mod+Ctrl+Arrow{d.title()}" for d in DIRECTIONS}
+OLD080_SHA = "74db9cc42b1ead6b0116d5e82b8dad9c47863cafde8e65fc8670282e1dead4f5"
+REFERENCE_R8_SHA = "430cbcfa240815a42ba4f53e5e384b00c115df6b4ff5af7f0a2e45e6a3c0580b"
+OLD_CUSTOM = {
+    "focus.first": ("Focus the first visible element", "Alt+Shift+U"),
+    "create.right": ("Add a shape right", "Alt+Shift+W"),
+}
+VIRTUAL_ARROW = {"left": 0x7B, "right": 0x7C, "down": 0x7D, "up": 0x7E}
 fit_native_window = True
 diagnose_native_boot = True
 CHROME_EXECUTABLES = (
@@ -64,7 +77,10 @@ class ProbeError(Exception):
 
 
 def emit(payload):
-    name = "macos-browser-preflight.json" if PARAM.browser_preflight_only else "macos-hid.json"
+    name = ("macos-browser-preflight.json" if PARAM.browser_preflight_only else
+            "macos-command-control-alternate.json" if PARAM.probe_command_control else
+            "macos-published-option-reference.json" if PARAM.reference_command_option else
+            "macos-command-control-upgrade.json" if PARAM.upgrade_from_080 else "macos-hid.json")
     path = PARAM.out / name
     temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -177,11 +193,8 @@ def seed(store):
       try{const m=await RevWorkspaceCore.Manager.open(db),old=await m.read(path);await m.save(path,data,old.revision);}
       finally{db.db.close();}
     }""", [G.w.BOARD,scene])
-    # Only non-keyboard rendering preferences. All accelerator assignments
-    # and movement modifiers are the release defaults.
-    store.evaluate("""() => chrome.storage.local.set({
-      'exr.keyboard.v1': {overrides:{},secondaryOverrides:{},settings:{animations:false,lensEnabled:false}}
-    })""")
+    # Do not seed a keyboard preference, even an empty override map. Fresh
+    # release input must exercise the shipped defaults with untouched settings.
 
 
 def layout(direction, anchor, child):
@@ -192,26 +205,166 @@ def layout(direction, anchor, child):
             and abs(dy if direction in ("left", "right") else dx) < 2)
 
 
-def result_for(direction, row):
+def result_for(direction, row, *, command_control=False):
     trace = row["rendererKeyDown"]
     code = "Arrow" + direction.title()
     delivered = any(
-        e == {"code": code, "trusted": True, "meta": True, "alt": True,
-              "shift": False, "ctrl": False, "repeat": False} for e in trace
+        e == {"code": code, "trusted": True, "meta": True, "alt": not command_control,
+              "shift": False, "ctrl": command_control, "repeat": False} for e in trace
     )
     if row["ownsChromeAfter"] is not True:
         return "FOREGROUND_LOST_DURING_POST"
     if row["activeTargetAfter"] == "sentinel":
-        # Check the browser's own selected tab plus the documents' visibility,
-        # not merely DOM focus loss (a chrome toolbar could have focus).
-        if row["sentinelVisible"] and not row["editorVisible"] and not row["boardChanged"]:
+        # chrome.tabs.query(active) is the browser's own selection witness.
+        # DOM visibility can report both tabs visible under CDP. No direction
+        # event at all plus a real adjacent-tab switch and unchanged drawing
+        # is an accelerator interception, not an editor failure.
+        if not row["boardChanged"] and not any(e.get("trusted") and e.get("code")==code for e in trace):
             return "RESERVED_BROWSER_SHORTCUT"
         return "COMMAND_NOT_HANDLED"
-    if delivered and row["activeTargetAfter"] == "editor" and row["editorVisible"] and row["correctBranch"]:
+    if delivered and row["activeTargetAfter"] == "editor" and row["correctBranch"]:
         return "PASS"
     if delivered or row["boardChanged"]:
         return "COMMAND_NOT_HANDLED"
     return "CHORD_DELIVERY_UNOBSERVED"
+
+
+def install_control_alternates(q, sentinel):
+    from live import eventually
+    # Assign real user-editable Alternate slots through the installed Settings
+    # UI. The checked package, published primary assignments and stored default
+    # seed are left intact. Physical chord evaluation starts after this closes.
+    q.store = sentinel
+    before = q.read_stored(G.PROFILE)
+    if (before or {}).get("overrides") or (before or {}).get("secondaryOverrides"):
+        raise ProbeError("FIXTURE_FAILED", "Alternate lane must begin with the unmodified shipped keyboard profile.")
+    q.settings()
+    q.ui("Keyboard shortcuts")
+    q.ui("Find a command", "searchbox")
+    q.p.keyboard.insert_text("and select its arrow")
+    expected_primary = {"left":"←", "right":"→", "up":"↑", "down":"↓"}
+    effective = {}
+    for direction in DIRECTIONS:
+        command = f"branchArrow.{direction}"
+        label = f"Add a connected shape {direction} and select its arrow"
+        q.ui("Remap alternate " + label)
+        q.ui("Type a shortcut", "textbox")
+        q.p.keyboard.insert_text(CONTROL_ALTERNATES[command])
+        q.ui("Assign")
+        eventually(lambda: (q.read_stored(G.PROFILE) or {}).get("secondaryOverrides", {}).get(command) == CONTROL_ALTERNATES[command], 5)
+        primary = G.node_value(q, "Remap " + label, "button", "return this.textContent.trim()")
+        alternate = G.node_value(q, "Remap alternate " + label, "button", "return this.textContent.trim()")
+        if not all(token in primary for token in ("⌘", "⌥", expected_primary[direction])) or not all(
+            token in alternate for token in ("⌘", "Ctrl", expected_primary[direction])
+        ):
+            raise ProbeError("FIXTURE_FAILED", f"Settings did not visibly retain both {direction} bindings.")
+        effective[command] = {"primaryDisplayed": primary, "alternateDisplayed": alternate}
+    stored = q.read_stored(G.PROFILE)
+    if stored.get("overrides") != {} or stored.get("secondaryOverrides") != CONTROL_ALTERNATES:
+        raise ProbeError("FIXTURE_FAILED", "The four test alternates displaced a shipped primary or changed another binding.")
+    q.shot("command-control-alternates-settings")
+    q.ui("Done")
+    q.paint()
+    return {"viaInstalledSettingsTypedAlternate": True, "shippedPrimaryBindingsUnchanged": True,
+            "durableAlternateOverrides": stored["secondaryOverrides"], "effectiveRows": effective}
+
+def migrate_old_profile(q, reference, disk, report, navigation_idle):
+    from live import eventually
+    from installed_worker import IDENTITY, warm_owned_posix_worker, verify_launch_profile
+    p=q.p;context=p.context;owner=reference.removeprefix("chrome-extension://").removesuffix("/")
+    old_version="0.8.0";old=[owner,old_version,3,"workspace-worker.js"]
+    if q.store.evaluate(IDENTITY)!=old or report["installedVersion"]!=old_version:
+        raise ProbeError("FIXTURE_FAILED","The released v0.8.0 runtime is not active before the actual upgrade.")
+    legacy=report["sameProfileUpgrade"]={"from":old_version,"oldZipSha256":OLD080_SHA,"originalExtensionId":owner}
+    old_scene=disk()
+    expected={ident:raw for ident,(_,raw) in OLD_CUSTOM.items()}
+    # v0.8.0 has its own, single-slot Settings dialog. Make each real
+    # user-configurable change there, not by seeding a future profile format.
+    q.ui("Settings");q.ui("Customize shortcuts")
+    for ident,(label,raw) in OLD_CUSTOM.items():
+        q.ui("Find a command","searchbox");q.key("Mod+a");p.keyboard.insert_text(label)
+        q.ui("Remap "+label);q.ui("Type a shortcut","textbox");q.key("Mod+a");p.keyboard.insert_text(raw);q.ui("Assign")
+        eventually(lambda:(q.read_stored(G.PROFILE) or {}).get("overrides",{}).get(ident)==raw,6)
+    q.shot("old-080-custom-shortcuts")
+    q.ui("Done");q.paint()
+    old_profile=q.read_stored(G.PROFILE)
+    if old_profile.get("overrides")!=expected or "secondaryOverrides" in old_profile:
+        raise ProbeError("FIXTURE_FAILED","The pre-upgrade persisted profile is not the expected old explicit key format.")
+    legacy.update(authoredInOldRealSettings=True,legacyOverrides=expected)
+    # Chrome can close extension pages at unload. Open a fresh *page on the
+    # same extension origin* after Reload, not a fresh browser or profile.
+    q.store.close()
+    manager=context.new_page()
+    try:
+        # Only local Chrome's built-in management UI. A precise per-page
+        # handler keeps these internal resources out of the board fixture.
+        manager.route(re.compile(r"^chrome://(?:extensions|resources|theme)/"),lambda r:r.continue_())
+        manager.goto("chrome://extensions/",wait_until="domcontentloaded",timeout=16000)
+        manager.bring_to_front()
+        dev=manager.locator("#devMode");dev.wait_for(state="visible",timeout=12000)
+        if not (dev.get_attribute("aria-pressed")=="true" or dev.get_attribute("aria-checked")=="true" or dev.evaluate("e=>!!e.checked")):
+            dev.click()
+        card=manager.locator("extensions-item#"+owner)
+        version=card.locator("#version");version.wait_for(state="visible",timeout=12000)
+        button=card.locator("#dev-reload-button");button.wait_for(state="visible",timeout=10000)
+        if version.inner_text().strip()!=old_version or card.get_attribute("id")!=owner or card.locator("#name").inner_text().strip()!="Excalidraw Revamped":
+            raise ProbeError("FIXTURE_FAILED","Chrome Developer Reload did not identify the exact old installed card.")
+        ext=EXTENSION;staged=ext.parent/"candidate"
+        if (ext.name!="extension" or staged.parent!=ext.parent or ext.parent!=OWNED_ROOT or
+            not ext.is_dir() or ext.is_symlink() or not staged.is_dir() or staged.is_symlink()):
+            raise ProbeError("FIXTURE_FAILED","Refused to replace anything outside the two owned temporary code directories.")
+        ext.rename(ext.parent/"legacy");staged.rename(ext)
+        button.click()
+        eventually(lambda:version.inner_text(timeout=1200).strip()==PARAM.version and card.get_attribute("id")==owner,18)
+        legacy.update(managementCardVersionAfter=PARAM.version,sameCardId=True,mechanism="Chrome Developer Reload")
+    finally:
+        manager.close()
+    report["oldInstalledWorkerStartup"]=report["installedWorkerStartup"]
+    if warm_owned_posix_worker(context,EXTENSION,NEW_MANIFEST,report)!=reference:
+        raise ProbeError("FIXTURE_FAILED","The verified new worker did not keep the exact installed extension origin.")
+    verify_launch_profile(context,PROFILE,EXTENSION)
+    prove_process(context.browser,PROC,PROFILE,EXTENSION)
+    q.store=context.new_page()
+    q.store.goto(reference+"workspace-picker.html#companion",wait_until="domcontentloaded",timeout=15000)
+    def reopened_disk(path=G.w.BOARD):
+        return q.store.evaluate("""async path=>{
+          const db=await RevWorkspaceCore.Database.open();
+          try{return (await (await RevWorkspaceCore.Manager.open(db)).read(path)).scene;}
+          finally{db.db.close();}
+        }""",path)
+    q.disk=reopened_disk
+    if q.store.evaluate(IDENTITY)!=[owner,PARAM.version,3,"workspace-worker.js"] or q.disk()!=old_scene:
+        raise ProbeError("FIXTURE_FAILED","The exact upgraded runtime or saved old board did not survive Reload.")
+    report["installedVersion"]=PARAM.version
+    p.bring_to_front();p.reload(wait_until="domcontentloaded",timeout=35000);G.w.native.await_native(p)
+    bridge=p.evaluate("""async()=>Promise.race([fixtureAsk('ready'),new Promise((_,bad)=>setTimeout(()=>bad(Error('Upgrade fixture did not open')),9000))])""")
+    if not bridge.get("available"):raise ProbeError("FIXTURE_FAILED","The upgraded board fixture never became available.")
+    q.ax=G.Ax(p);q.field("Plan","tab");q.field("Save status: Saved locally","button");navigation_idle(q.ax)
+    eventually(lambda:set(q.els())=={ANCHOR},10)
+    current=q.read_stored(G.PROFILE)
+    if current.get("overrides")!=expected or current.get("secondaryOverrides"):
+        raise ProbeError("FIXTURE_FAILED","The upgrade lost explicit old bindings or wrote an alternate into the profile.")
+    # Observe the visible, effective old keys and new defaults. Read only:
+    # do not assign a branch binding in the upgrade or fresh release lanes.
+    q.settings();q.ui("Keyboard shortcuts");q.ui("Find a command","searchbox");p.keyboard.insert_text("and select its arrow")
+    effective={}
+    for direction in DIRECTIONS:
+        label="Add a connected shape "+direction+" and select its arrow"
+        actual=G.node_value(q,"Remap "+label,"button","return this.textContent.trim()")
+        glyph={"left":"←","right":"→","up":"↑","down":"↓"}[direction]
+        if "⌘" not in actual or glyph not in actual or not ("Ctrl" in actual or "⌃" in actual) or "⌥" in actual:
+            raise ProbeError("FIXTURE_FAILED",f"The upgraded {direction} command did not expose the new default.")
+        effective[direction]=actual
+    for ident,(label,raw) in OLD_CUSTOM.items():
+        q.ui("Find a command","searchbox");q.key("Mod+a");p.keyboard.insert_text(label)
+        actual=G.node_value(q,"Remap "+label,"button","return this.textContent.trim()")
+        if not all(c in actual for c in ["⌥","⇧",raw[-1]]):
+            raise ProbeError("FIXTURE_FAILED","The previous custom shortcut is missing from the new effective settings.")
+    q.shot("upgraded-defaults-and-retained-custom")
+    q.ui("Done");q.paint()
+    legacy.update(upgradedExtensionId=owner,sameOwnedBrowserAndProfile=True,persistedOriginalBoardUnchanged=True,
+                  explicitlyRetainedBindings=expected,readOnlyObservedNewDefaults=effective)
+    emit(report)
 
 
 def run(page, ax, disk, out, report, passed, reference, navigation_idle):
@@ -223,6 +376,16 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
         raise ProbeError("FIXTURE_FAILED", "Need native Mac platform and an installed extension.")
     report["navigatorPlatform"] = mode
     store = next(p for p in page.context.pages if p.url.startswith(reference + "workspace-picker.html"))
+    q = G.Session(page, ax, disk, out, report, store)
+    if PARAM.upgrade_from_080:
+        CURRENT = "upgrade-old-profile"
+        migrate_old_profile(q, reference, disk, report, navigation_idle)
+        store=q.store
+    else:
+        untouched=q.read_stored(G.PROFILE)
+        if untouched and (untouched.get("overrides") or untouched.get("secondaryOverrides")):
+            raise ProbeError("FIXTURE_FAILED","Fresh release test did not begin with untouched shipped shortcuts.")
+        report["freshDefaultsUntouched"]=True
     owner = reference.removeprefix("chrome-extension://").removesuffix("/")
     expected_runtime = [owner,report["installedVersion"],3,"workspace-worker.js"]
     sentinel_url = reference+"workspace-picker.html#companion"
@@ -232,12 +395,11 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
         if tab.url!=sentinel_url or tab.evaluate(IDENTITY)!=expected_runtime:
             raise ProbeError("FIXTURE_FAILED","The adjacent browser sentinel was not the exact installed extension page.")
 
-    q = G.Session(page, ax, disk, out, report, store)
     anchor_id = ANCHOR
     report["fixtureSteps"] = []
     # v07's disk() is backed by the live companion page. Read it while that
     # page is still open, before enforcing the two-tab browser input barrier.
-    persisted={e['id'] for e in disk()['elements'] if not e.get('isDeleted')}
+    persisted={e['id'] for e in q.disk()['elements'] if not e.get('isDeleted')}
     if persisted!={anchor_id}:
         raise ProbeError("FIXTURE_FAILED", "The deliberately persisted HID anchor is missing or mixed with other shapes.")
     report["savedFixture"]={"verifiedBeforeClosingCompanion":True,"elementCount":len(persisted)}
@@ -416,6 +578,11 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
         passed("Trusted browser controls H, Command+Enter and Option+E/C changed the expected native tools and drawing on the real unmagnified Mac viewport. No Quartz keystrokes in this preflight.")
         return
 
+    if PARAM.probe_command_control:
+        CURRENT = "configure-test-alternates"
+        report["testOnlyAlternates"] = install_control_alternates(q, sentinel)
+        emit(report)
+
     for i, direction in enumerate(DIRECTIONS, 1):
         CURRENT = direction
         if direction == "right":
@@ -428,10 +595,16 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
         before = setup_anchor(i)
         editor_id, sentinel_id = identify_adjacent(0 if direction == "right" else 1)
         row = report["cases"][direction] = {
-            "tabOrder": ["editor", "sentinel"] if direction == "right" else ["sentinel", "editor"]
+            "tabOrder": ["editor", "sentinel"] if direction == "right" else ["sentinel", "editor"],
+            "activeTargetBefore": "editor", "authoritativeTabsBefore": tabs(),
         }
         arm()
-        row["backend"] = probe(direction, "POSTED", proc=PROC)
+        command_control=not PARAM.reference_command_option
+        operation = "command-control-" + direction if command_control else direction
+        expected_mods = ["Command", "Control" if command_control else "Option"]
+        row["backend"] = posting = probe(operation, "POSTED", proc=PROC)
+        if posting.get("modifiers") != expected_mods or posting.get("virtualKey") != VIRTUAL_ARROW[direction]:
+            raise ProbeError("PROBE_LAUNCH_FAILED", "Quartz did not attest the one allowlisted chord selected for this arm.")
         until = time.monotonic() + 4.2
         while time.monotonic() < until:
             if active_id() != editor_id or set(q.els()) != set(before):
@@ -440,7 +613,8 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
         # Let the native model, selected IDs and tab visibility settle once.
         # No focus changes or browser commands occur between posting and reading.
         page.wait_for_timeout(125)
-        latest = active_id()
+        observed_tabs = tabs()
+        latest = next(r["id"] for r in observed_tabs if r["active"])
         after = q.els()
         selection = q.state()["selected"]
         trace = read_trace()
@@ -452,53 +626,210 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
             raise
         added = {i: e for i, e in after.items() if i not in before}
         links = [e for e in added.values() if e["type"] == "arrow"]
-        child = added.get((links[0].get("endBinding") or {}).get("elementId")) if len(links) == 1 else None
+        link = links[0] if len(links)==1 else {}
+        child = added.get((link.get("endBinding") or {}).get("elementId"))
+        def reciprocal(node):
+            return sum(r.get("type")=="arrow" and r.get("id")==link.get("id") for r in (node.get("boundElements") or []))==1
+        bound = (
+            bool(link) and child is not None and anchor_id in after
+            and (link.get("startBinding") or {}).get("elementId") == anchor_id
+            and (link.get("endBinding") or {}).get("elementId") == child["id"]
+            and reciprocal(after[anchor_id]) and reciprocal(child)
+            and link.get("endArrowhead")=="arrow"
+        )
         correct = (
-            len(added) == 2 and len(links) == 1 and child is not None and child["type"] == "rectangle"
-            and (links[0].get("startBinding") or {}).get("elementId") == anchor_id
-            and links[0].get("customData", {}).get("revampedCreatedEdgeV1", {}).get("child") == child["id"]
-            and selection == [links[0]["id"]] and layout(direction, before[anchor_id], child)
+            len(added)==2 and bound and child["type"]=="rectangle"
+            and (link.get("customData") or {}).get("revampedCreatedEdgeV1", {}).get("child")==child["id"]
+            and selection==[link["id"]] and layout(direction, before[anchor_id], child)
+            and all(k in after and after[k]==e for k,e in before.items() if k!=anchor_id)
         )
         row.update({
             "rendererKeyDown": trace, "ownsChromeAfter": foreground["exactExecutableAndPID"],
+            "authoritativeTabsAfter": observed_tabs,
             "activeTargetAfter": "editor" if latest == editor_id else "sentinel" if latest == sentinel_id else "unknown",
             "editorVisible": visible(page), "sentinelVisible": visible(sentinel),
             "boardChanged": after != before, "newElementTypes": sorted(x["type"] for x in added.values()),
             "selectedNewArrow": len(links) == 1 and selection == [links[0]["id"]],
-            "correctBranch": correct,
+            "correctBranch": correct, "reciprocalNativeArrowBindings": bound,
         })
-        row["status"] = result_for(direction, row)
+        row["status"] = result_for(direction, row, command_control=command_control)
         print(direction, row["status"], flush=True)
         emit(report)
         if row["status"] == "PASS":
-            page.screenshot(path=str(out / ("hid-" + direction + ".png")), animations="disabled")
+            suffix = "command-control-" if PARAM.probe_command_control else ""
+            page.screenshot(path=str(out / ("hid-" + suffix + direction + ".png")), animations="disabled")
+    if PARAM.upgrade_from_080:
+        CURRENT="verify-retained-custom-action"
+        old=setup_anchor(5);editor_id,_=identify_adjacent(0)
+        arm()
+        q.key("Alt+Shift+w")  # browser-observed legacy binding, separate from Quartz directions
+        try:
+            changed=eventually(lambda:q.els() if len(q.els())>len(old) else None,6)
+            born=[v for k,v in changed.items() if k not in old]
+            observed=read_trace()
+            if len(born)!=1 or born[0]["type"]!="rectangle" or active_id()!=editor_id or not any(
+                e=={"code":"KeyW","trusted":True,"meta":False,"alt":True,"shift":True,"ctrl":False,"repeat":False} for e in observed
+            ):
+                raise ProbeError("COMMAND_NOT_HANDLED","The preserved custom Add a shape right binding did not create exactly one native node.")
+            report["sameProfileUpgrade"]["retainedBindingActualAction"]={"chord":"Alt+Shift+W","transport":"headed Chromium trusted CDP, not Quartz","newShape":True,"sameActiveTab":True}
+            emit(report)
+        finally:
+            disarm()
     CURRENT = "finish"
     passed("Installed fixture remained in two disposable Chrome tabs with no external fixture requests; per-direction HID results are reported separately")
 
 
 def summary(report):
-    states = {row["status"] for row in report["cases"].values() if "status" in row}
+    rows=report["cases"]
+    results={name:row.get("status") for name,row in rows.items()}
+    positive=report.get("positiveControl",{}).get("status")=="PASS"
+    if PARAM.reference_command_option:
+        expected={"left":"RESERVED_BROWSER_SHORTCUT","up":"PASS","down":"PASS","right":"RESERVED_BROWSER_SHORTCUT"}
+        return ("OBSERVED_BROWSER_RESERVATIONS",0) if results==expected and positive else ("HISTORICAL_REFERENCE_CHANGED",1)
+    states=set(results.values())
     if "RESERVED_BROWSER_SHORTCUT" in states:
         return "RESERVED_BROWSER_SHORTCUT", 1
     if states & STEPS_FAILED:
         return "COMMAND_NOT_HANDLED", 1
-    if set(report["cases"]) == set(DIRECTIONS) and states == {"PASS"} and report.get("positiveControl", {}).get("status") == "PASS":
+    if set(rows)==set(DIRECTIONS) and states=={"PASS"} and positive:
+        if PARAM.upgrade_from_080 and not report.get("sameProfileUpgrade",{}).get("retainedBindingActualAction"):
+            return "FIXTURE_FAILED",2
         return "PASS", 0
     if states & STEPS_INCONCLUSIVE:
         return "CHORD_DELIVERY_UNOBSERVED", 77
     return "FIXTURE_FAILED", 2
 
 
+def process_metadata():
+    # Only numeric process-tree/session metadata, not system command lines or
+    # inputs. Never signal a helper, other window or discovered process.
+    r=subprocess.run(["/bin/ps","-axo","pid=,pgid=,ppid=,uid=,stat="],capture_output=True,text=True,timeout=4,check=True)
+    rows={}
+    for record in r.stdout.splitlines():
+        p,g,parent,uid,state=record.split()
+        rows[int(p)]=(int(g),int(parent),int(uid),state)
+    if not rows:raise RuntimeError("No process metadata available")
+    return rows
+
+
+def scope_processes(leader, watched):
+    rows=process_metadata()
+    owned={leader}
+    # Children launched by the owned Chrome and helpers that inherit its
+    # unique session, including orphans still running after the parent quits.
+    owned.update(pid for pid,row in rows.items() if row[0]==leader)
+    n=-1
+    while n!=len(owned):
+        n=len(owned)
+        owned.update(pid for pid,row in rows.items() if row[1] in owned)
+    if any(rows[p][2]!=os.getuid() for p in owned if p in rows):
+        raise RuntimeError("An unverified UID appeared in the disposable Chrome process scope")
+    watched.update(p for p in owned if p in rows)
+    return [pid for pid in sorted(watched) if pid in rows and not rows[pid][3].startswith("Z")]
+
+
+def request_owned_close(browser,proc,watched):
+    row={"requestedByBrowserCDP":False}
+    try:
+        c=browser.new_browser_cdp_session()
+        try:
+            li=c.send("SystemInfo.getProcessInfo")["processInfo"]
+            if [x["id"] for x in li if x["type"]=="browser"]!=[proc.pid]:
+                raise RuntimeError("The attached browser identity changed before close")
+            owned={int(x["id"]) for x in li if int(x["id"])>1}
+            table=process_metadata()
+            if any(table[i][2]!=os.getuid() for i in owned if i in table):
+                raise RuntimeError("Unsafe helper UID in owned CDP process table")
+            watched.update(owned)
+            scope_processes(proc.pid,watched)
+            row["observedBrowserAndHelperPids"]=len(watched)
+            row["requestedByBrowserCDP"]=True
+            c.send("Browser.close")
+            row["browserCloseAcknowledged"]=True
+        finally:
+            try:c.detach()
+            except Exception:pass
+    except Exception as e:
+        # A successful Browser.close can disconnect CDP before acknowledging.
+        # The reaped Popen child and helper check below are authoritative.
+        row["closeReply"]=type(e).__name__
+    # The Playwright scope will drop its connection. Only the proven
+    # Browser.close above may ask the browser process to exit.
+    return row
+
+
+def clean_owned_temp(root,token,proc,session_verified,watched,close):
+    info={"status":"PENDING","shutdown":close or {},"removedExactTemporaryDirectory":False,"browserReaped":proc is None}
+    try:
+        if proc is not None:
+            if not session_verified:
+                try:proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:pass
+                raise RuntimeError("Cannot verify the test browser's isolated process session")
+            try:proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                if proc.poll() is None and os.getpgid(proc.pid)!=proc.pid:
+                    raise RuntimeError("Owned Chrome group changed; no signal was sent")
+                # Popen sends only to the exact child still awaited by us.
+                # Never signal a sampled PID or process group.
+                if proc.poll() is None:
+                    proc.terminate();info["directChildTerminationRequested"]=True
+                try:proc.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    if proc.poll() is None and os.getpgid(proc.pid)==proc.pid:
+                        proc.kill();info["directChildKillRequested"]=True
+                    proc.wait(timeout=4)
+            info["browserReaped"]=True
+            info["browserExitCode"]=proc.returncode
+            until=time.monotonic()+12
+            while True:
+                live=scope_processes(proc.pid,watched)
+                info["remainingObservedHelpers"]=len(live)
+                if not live:break
+                if time.monotonic()>=until:
+                    raise RuntimeError("One or more owned Chrome helpers are still live; no files were removed")
+                time.sleep(.15)
+        parent,dev,ino=token
+        if not shutil.rmtree.avoids_symlink_attacks:
+            raise RuntimeError("Refused cleanup without descriptor-safe directory removal")
+        for delay in (0,.15,.35,.75,1.25):
+            if delay:time.sleep(delay)
+            st=root.lstat()
+            if (root.parent!=parent or not root.name.startswith("exr-macos-hid-") or
+                not stat.S_ISDIR(st.st_mode) or (st.st_dev,st.st_ino)!=(dev,ino) or st.st_uid!=os.getuid()):
+                raise RuntimeError("Refused to delete an unverified or replaced temporary directory")
+            if proc is not None and scope_processes(proc.pid,watched):
+                raise RuntimeError("A browser helper is still running; refusing the temporary removal")
+            info["deletionAttempts"]=info.get("deletionAttempts",0)+1
+            try:
+                shutil.rmtree(root)
+                info.update(status="PASS",removedExactTemporaryDirectory=True)
+                return info
+            except OSError as e:
+                if e.errno not in (errno.ENOTEMPTY,errno.EBUSY,errno.EEXIST):raise
+        raise RuntimeError("The verified temporary directory was not removable after bounded retries")
+    except Exception as e:
+        info.update(status="TEARDOWN_FAILED",errorType=type(e).__name__,
+                    reason=(str(e) if isinstance(e,RuntimeError) else "Owned cleanup command did not complete.")[:260])
+        return info
+
 def main():
-    global PARAM, PROBE, PROC, G, CURRENT
+    global PARAM, PROBE, PROC, G, CURRENT, OWNED_ROOT, EXTENSION, PROFILE, NEW_MANIFEST
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--zip", type=Path, required=True)
     p.add_argument("--digest", required=True)
     p.add_argument("--version", default="0.8.1")
     p.add_argument("--browser", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--browser-preflight-only",action="store_true",
-                   help="Actual headed Mac viewport and trusted Playwright/CDP controls only; never posts Quartz input or verifies OS accelerators.")
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument("--browser-preflight-only", action="store_true",
+                       help="Actual headed Mac viewport and trusted Playwright/CDP controls only; no Quartz.")
+    modes.add_argument("--probe-command-control", action="store_true",
+                       help="Evaluate Settings-assigned Command+Control alternates on an older ZIP, not release defaults.")
+    modes.add_argument("--upgrade-from-080", type=Path,
+                       help="Physically reload the new release from the exact public v0.8.0 ZIP in the same profile.")
+    modes.add_argument("--reference-command-option", action="store_true",
+                       help="Use the exact archived R8 ZIP to match its published Option+Command directional outcomes.")
     PARAM = p.parse_args()
     if not runner_ok():
         print("REFUSED_RUNNER: test is restricted to official non-root GitHub-hosted macOS runners; no browser or helper was started.", flush=True)
@@ -512,90 +843,109 @@ def main():
         "macOS": platform.mac_ver()[0], "arch": platform.machine(), "headed": True,
         "input": "Quartz CGEvent at cghidEventTap, not manual hardware and not CDP keyboard events",
         "contract": INPUT_LIMITS, "cases": {}, "passed": [],
-        "manualFollowup": "With the exact candidate in a new Chrome test profile, open two tabs, select one shape, and press each Command+Option+arrow. Record whether a bound arrow was created and selected, the active browser tab changed, or no input was observed. Do not change runner Accessibility settings.",
+        "chordLane": ("candidate-command-control-alternate" if PARAM.probe_command_control else
+                      "browser-preflight" if PARAM.browser_preflight_only else
+                      "published-command-option-reference" if PARAM.reference_command_option else
+                      "command-control-default-upgraded" if PARAM.upgrade_from_080 else "command-control-default-fresh"),
     }
+    if PARAM.probe_command_control:
+        report["manualFollowup"] = ("Candidate test only; no shortcut default should change without user approval. "
+            "Positive H and each directional key use Quartz in a disposable, exact checked browser. "
+            "The available alternate is assigned through Settings; existing Command+Option remains unchanged.")
     if PARAM.browser_preflight_only:
         report["input"]="Playwright/CDP on real headed native-sized Chrome; no Quartz posting or hardware assertion"
         report["contract"]={"controls":["H","Meta+Enter","Alt+E","Alt+C"],"OSAccelClaim":False}
-        report.pop("manualFollowup")
-    CURRENT = "artifact"
+        report.pop("manualFollowup",None)
+    CURRENT="artifact"
+    OWNED_ROOT=None; PROC=None; process_session_verified=False; watched=set();close_note=None;root_token=None
+    rc=2
     emit(report)
     try:
         if (not PARAM.zip.is_file() or not re.fullmatch(r"[0-9a-f]{64}", PARAM.digest)
-                or hashlib.sha256(PARAM.zip.read_bytes()).hexdigest() != PARAM.digest):
-            raise ProbeError("ARTIFACT_MISMATCH", "The candidate ZIP digest did not match the supplied build digest.")
-        runner_temp = Path(os.environ.get("RUNNER_TEMP", ""))
+                or hashlib.sha256(PARAM.zip.read_bytes()).hexdigest()!=PARAM.digest):
+            raise ProbeError("ARTIFACT_MISMATCH","The candidate ZIP digest did not match the supplied build digest.")
+        if PARAM.upgrade_from_080 and (not PARAM.upgrade_from_080.is_file()
+                or hashlib.sha256(PARAM.upgrade_from_080.read_bytes()).hexdigest()!=OLD080_SHA):
+            raise ProbeError("ARTIFACT_MISMATCH","Upgrade requires the exact checked public v0.8.0 ZIP.")
+        if PARAM.reference_command_option and PARAM.digest!=REFERENCE_R8_SHA:
+            raise ProbeError("ARTIFACT_MISMATCH","Historical Option reference is scoped to the archived R8 ZIP.")
+        runner_temp=Path(os.environ.get("RUNNER_TEMP",""))
         if not runner_temp.is_absolute() or not runner_temp.is_dir():
-            raise ProbeError("RUNNER_SETUP_FAILED", "The official runner did not provide a valid temporary directory.")
-        if not PARAM.browser.is_file() or not os.access(PARAM.browser, os.X_OK):
-            raise ProbeError("LAUNCHER_FAILED", "The specified Chrome executable is unavailable.")
-        PARAM.browser = PARAM.browser.resolve(strict=True)
+            raise ProbeError("RUNNER_SETUP_FAILED","The official runner did not provide a valid temporary directory.")
+        runner_temp=runner_temp.resolve(strict=True)
+        if not PARAM.browser.is_file() or not os.access(PARAM.browser,os.X_OK):
+            raise ProbeError("LAUNCHER_FAILED","The specified Chrome executable is unavailable.")
+        PARAM.browser=PARAM.browser.resolve(strict=True)
         if not str(PARAM.browser).endswith(CHROME_EXECUTABLES):
-            raise ProbeError("LAUNCHER_FAILED", "Use a full Chrome or Chromium macOS app executable, not a wrapper or headless shell.")
-        with tempfile.TemporaryDirectory(prefix="exr-macos-hid-", dir=runner_temp) as d:
-            root = Path(d)
-            CURRENT = "preflight"
-            PROBE = compile_probe(root / "mac-key-probe")
-            report["preflight"] = probe("browser-preflight" if PARAM.browser_preflight_only else "preflight", "READY")
-            emit(report)
-            G = load_module("hid_gestures", HERE / "v081-gestures.py")
-            ext = root / "extension"
-            CURRENT = "package"
-            manifest = G.w.native.unpack(PARAM.zip, ext, PARAM.version)
-            profile = root / "chrome-profile"
-            profile.mkdir()
-            flags = chrome_flags(profile, ext)
-            CURRENT = "launch"
-            from playwright.sync_api import sync_playwright
-            with (root / "chrome-startup.log").open("wb") as log:
-                try:
-                    PROC = subprocess.Popen([str(PARAM.browser), *flags], stdout=log, stderr=log,
-                                            stdin=subprocess.DEVNULL)
-                except OSError as e:
-                    raise ProbeError("LAUNCHER_FAILED", type(e).__name__) from e
-                try:
-                    endpoint = wait_for_debugging(profile, PROC)
-                    with sync_playwright() as pw:
-                        try:
-                            browser = pw.chromium.connect_over_cdp(endpoint, timeout=18_000)
-                        except Exception as e:
-                            raise ProbeError("LAUNCHER_FAILED", "Couldn't attach to the owned local Chrome endpoint: " + type(e).__name__) from e
-                        try:
-                            report["chromeProduct"] = prove_process(browser, PROC, profile, ext)
-                            if len(browser.contexts) != 1:
-                                raise ProbeError("LAUNCHER_FAILED", "Expected only the disposable browser context.")
-                            context = browser.contexts[0]
-                            CURRENT = "installed-worker"
-                            from installed_worker import verify_launch_profile, warm_owned_posix_worker
-                            if not context.pages:context.new_page()
-                            report["installIsolation"]=verify_launch_profile(context,profile,ext)
-                            ref=warm_owned_posix_worker(context,ext,manifest,report)
-                            CURRENT = "fixture"
-                            start = context.pages[0] if context.pages else context.new_page()
-                            start.goto("about:blank")
-                            for extra in context.pages[1:]:
-                                if extra is not start:
-                                    extra.close()
-                            control_log=CONTROL_SCRIPT.replace("['KeyH',", "['KeyH', 'Enter', 'KeyE', 'KeyC',") if PARAM.browser_preflight_only else CONTROL_SCRIPT
-                            context.add_init_script(script=control_log)
-                            G.w.exercise(context, ext, manifest, report, PARAM.out, True, sys.modules[__name__],
-                                         verified_installed_ref=ref)
-                        finally:
-                            browser.close()
-                finally:
-                    if PROC.poll() is None:
-                        PROC.terminate()
-                        try:
-                            PROC.wait(timeout=8)
-                        except subprocess.TimeoutExpired:
-                            PROC.kill()
-                            PROC.wait(timeout=8)
-        if PARAM.browser_preflight_only:
-            required={"browser-new-node","browser-proportional-resize"}
-            ok=set(report["cases"])==required and all(x["status"]=="PASS" for x in report["cases"].values()) and report.get("positiveControl",{}).get("status")=="PASS"
-            report["status"], rc=("BROWSER_PREFLIGHT_PASS",0) if ok else ("FIXTURE_FAILED",2)
+            raise ProbeError("LAUNCHER_FAILED","Use a full Chrome or Chromium macOS app executable, not a wrapper or headless shell.")
+
+        OWNED_ROOT=Path(tempfile.mkdtemp(prefix="exr-macos-hid-",dir=runner_temp))
+        root_st=OWNED_ROOT.lstat();root_token=(runner_temp,root_st.st_dev,root_st.st_ino)
+        CURRENT="preflight"
+        PROBE=compile_probe(OWNED_ROOT/"mac-key-probe")
+        report["preflight"]=probe("browser-preflight" if PARAM.browser_preflight_only else "preflight","READY")
+        emit(report)
+        G=load_module("hid_gestures",HERE/"v081-gestures.py")
+        EXTENSION=OWNED_ROOT/"extension";PROFILE=OWNED_ROOT/"chrome-profile"
+        CURRENT="package"
+        if PARAM.upgrade_from_080:
+            manifest=G.w.native.unpack(PARAM.upgrade_from_080,EXTENSION,"0.8.0")
+            NEW_MANIFEST=G.w.native.unpack(PARAM.zip,OWNED_ROOT/"candidate",PARAM.version)
         else:
-            report["status"], rc = summary(report)
+            manifest=NEW_MANIFEST=G.w.native.unpack(PARAM.zip,EXTENSION,PARAM.version)
+        PROFILE.mkdir()
+        flags=chrome_flags(PROFILE,EXTENSION)
+        CURRENT="launch"
+        from playwright.sync_api import sync_playwright
+        with (OWNED_ROOT/"chrome-startup.log").open("wb") as log:
+            try:
+                PROC=subprocess.Popen([str(PARAM.browser),*flags],stdout=log,stderr=log,
+                    stdin=subprocess.DEVNULL,start_new_session=True)
+                process_session_verified=(os.getpgid(PROC.pid)==PROC.pid)
+            except OSError as e:
+                raise ProbeError("LAUNCHER_FAILED",type(e).__name__) from e
+            if not process_session_verified:
+                raise ProbeError("LAUNCHER_FAILED","Expected a unique owned Chrome process session.")
+            endpoint=wait_for_debugging(PROFILE,PROC)
+            with sync_playwright() as pw:
+                try:
+                    browser=pw.chromium.connect_over_cdp(endpoint,timeout=18_000)
+                except Exception as e:
+                    raise ProbeError("LAUNCHER_FAILED","Couldn't attach to the owned local Chrome endpoint: "+type(e).__name__) from e
+                verified=False
+                try:
+                    report["chromeProduct"]=prove_process(browser,PROC,PROFILE,EXTENSION)
+                    verified=True
+                    if len(browser.contexts)!=1:
+                        raise ProbeError("LAUNCHER_FAILED","Expected only the disposable browser context.")
+                    context=browser.contexts[0]
+                    CURRENT="installed-worker"
+                    from installed_worker import verify_launch_profile,warm_owned_posix_worker
+                    if not context.pages:context.new_page()
+                    report["installIsolation"]=verify_launch_profile(context,PROFILE,EXTENSION)
+                    ref=warm_owned_posix_worker(context,EXTENSION,manifest,report)
+                    CURRENT="fixture"
+                    start=context.pages[0] if context.pages else context.new_page()
+                    start.goto("about:blank")
+                    for extra in context.pages[1:]:
+                        if extra is not start:extra.close()
+                    control_log=CONTROL_SCRIPT
+                    if PARAM.browser_preflight_only:
+                        control_log=control_log.replace("['KeyH',","['KeyH', 'Enter', 'KeyE', 'KeyC',")
+                    elif PARAM.upgrade_from_080:
+                        control_log=control_log.replace("['KeyH',","['KeyH', 'KeyW',")
+                    context.add_init_script(script=control_log)
+                    G.w.exercise(context,EXTENSION,manifest,report,PARAM.out,True,sys.modules[__name__],
+                                 verified_installed_ref=ref)
+                    if PARAM.browser_preflight_only:
+                        required={"browser-new-node","browser-proportional-resize"}
+                        ok=set(report["cases"])==required and all(x["status"]=="PASS" for x in report["cases"].values()) and report.get("positiveControl",{}).get("status")=="PASS"
+                        report["status"],rc=("BROWSER_PREFLIGHT_PASS",0) if ok else ("FIXTURE_FAILED",2)
+                    else:
+                        report["status"],rc=summary(report)
+                    report["interactionStatus"]=report["status"];emit(report)
+                finally:
+                    if verified:close_note=request_owned_close(browser,PROC,watched)
     except ProbeError as e:
         report["status"], report["reason"], report["stage"] = e.status, str(e), CURRENT
         if CURRENT in DIRECTIONS:
@@ -606,8 +956,17 @@ def main():
         report["stage"] = CURRENT
         report["reason"] = (type(e).__name__ + ": " + str(e).split("Call log:")[0])[:650]
         rc = 2
+    report.setdefault("interactionStatus",report["status"])
+    if OWNED_ROOT is not None:
+        teardown=clean_owned_temp(OWNED_ROOT,root_token,PROC,process_session_verified,watched,close_note)
+        report["teardown"]=teardown
+        if teardown["status"]!="PASS":
+            if rc==0:
+                report["status"]="TEARDOWN_FAILED"
+                report["reason"]=teardown["reason"]
+            rc=2  # failed cleanup stays nonzero; an observed direction verdict stays intact
     emit(report)
-    print(report["status"], report.get("reason", ""), flush=True)
+    print(report["status"],report.get("reason",""),"interactions="+report["interactionStatus"],flush=True)
     return rc
 
 

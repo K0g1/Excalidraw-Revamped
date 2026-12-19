@@ -512,7 +512,7 @@ test('consume only the matching canvas move release, not navigation, lost focus 
     }
     f.press('ArrowLeft',{altKey:true});
     assert.notEqual(f.up('ArrowLeft').stopped,true);await f.K.flush();
-    assert.equal(f.press('ArrowRight',{altKey:true,[mac?'metaKey':'ctrlKey']:true}).stopped,true);await f.K.flush();
+    assert.equal(f.press('ArrowRight',mac?{metaKey:true,ctrlKey:true}:{ctrlKey:true,altKey:true}).stopped,true);await f.K.flush();
     assert.equal(f.up('ArrowRight').stopped,true,'native keyup must not rebind the selected new arrow');
     assert.notEqual(f.up('ArrowRight').stopped,true);
     f.press('ArrowDown');f.input('blur');
@@ -539,6 +539,76 @@ function textMetrics(t){
   },configurable:true});t.after(()=>Object.defineProperty(globalThis,'RevFitMetrics',{value:original,configurable:true}));
 }
 const settled=()=>new Promise(resolve=>setImmediate(resolve)),profileKey='exr.keyboard.v1';
+const branchKeys=[['up','ArrowUp','y',-1,'↑'],['right','ArrowRight','x',1,'→'],
+  ['down','ArrowDown','y',1,'↓'],['left','ArrowLeft','x',-1,'←']];
+test('platform branch keys: four default arrow-first chords select the native connector and protect its physical keyup',async()=>{
+  for(const mac of [true,false])for(const pane of ['primary','secondary'])for(const [dir,key,axis,delta,glyph] of branchKeys){
+    const f=fixture([box('source',380,270)],['source'],{mac,pane,tabHost:true});await settled();f.camera();
+    const r=f.K.commands().find(row=>row.id==='branchArrow.'+dir);
+    const expected=(mac?'Mod+Ctrl+':'Mod+Alt+')+key;
+    assert.equal(r.defaultBinding,expected);assert.equal(r.binding,expected);
+    assert.equal(f.K.display(r.binding),(mac?'⌘ ⌃ ':'Ctrl + Alt + ')+glyph);
+    const wrong=mac?{metaKey:true,altKey:true}:{ctrlKey:true,metaKey:true};
+    const inEditor={matches:selector=>selector.includes('textarea')};
+    assert.notEqual(f.press(key,wrong).stopped,true,'unassigned other platform chord');
+    assert.notEqual(f.up(key).stopped,true,'unhandled keydown did not reserve arrow keyup');
+    const mods=mac?{metaKey:true,ctrlKey:true}:{ctrlKey:true,altKey:true};
+    assert.notEqual(f.press(key,{...mods,target:inEditor,composedPath:()=>[inEditor]}).stopped,true,'native label editor owns the key');
+    assert.equal(f.K.chord({key,code:key,...mods}),expected);
+    const down=f.press(key,mods);assert.equal(down.stopped,true);assert.equal(down.defaultPrevented,true);
+    // Modifier keys may already be up when the physical direction is released.
+    const up=f.up(key);assert.equal(up.stopped,true);assert.equal(up.defaultPrevented,true);
+    assert.notEqual(f.up(key).stopped,true,'release guard is one shot');
+    await f.K.flush();
+    const add=f.log.find(c=>c.type==='createBranch');
+    assert.equal(f.log.filter(c=>c.type==='createBranch').length,1);
+    const link=f.data.get(add.arrow.id),child=f.data.get(add.shape.id),source=f.data.get('source');
+    assert.equal(add.selectArrow,true);assert.deepEqual(f.v.selectedElementIds,{[link.id]:true});
+    assert.equal(link.type,'arrow');assert.equal(child.type,'rectangle');assert.equal(Math.sign(child[axis]-source[axis]),delta);
+    assert.equal(link.startBinding.elementId,source.id);assert.equal(link.endBinding.elementId,child.id);
+    assert.ok(source.boundElements.some(x=>x.id===link.id)&&child.boundElements.some(x=>x.id===link.id));
+  }
+});
+
+test('platform branch keys: plain platform Mod still makes and selects the child in all directions',async()=>{
+  for(const mac of [true,false])for(const [dir,key,axis,delta] of branchKeys){
+    const f=fixture([box('source',380,270)],['source'],{mac,tabHost:true});await settled();f.camera();
+    assert.equal(f.K.commands().find(r=>r.id==='branch.'+dir).binding,'Mod+'+key);
+    const down=f.press(key,mac?{metaKey:true}:{ctrlKey:true});assert.equal(down.stopped,true);
+    assert.notEqual(f.up(key).stopped,true,'regular shape-first native keyup is unchanged');
+    await f.K.flush();
+    const add=f.log.find(c=>c.type==='createBranch');
+    assert.equal(add.selectArrow,false);assert.deepEqual(f.v.selectedElementIds,{[add.shape.id]:true});
+    assert.equal(Math.sign(add.shape[axis]-f.data.get('source')[axis]),delta);
+    assert.equal(f.data.get(add.arrow.id).endBinding.elementId,add.shape.id);
+  }
+});
+
+test('platform branch keys: Mac resets reach the new default while explicit pre-upgrade bindings, clears and imported alternates stay intact',async()=>{
+  const up='branchArrow.up',down='branchArrow.down',left='branchArrow.left',right='branchArrow.right',appId='app.myShortcut';
+  const original={settings:{},overrides:{[up]:'Mod+Alt+ArrowUp',[down]:'',[appId]:'Mod+Ctrl+ArrowLeft'}};
+  const app=[{id:appId,label:'My shortcut',defaultBinding:''}];
+  const f=fixture([box('source',380,270)],['source'],{mac:true,app,database:{[profileKey]:original},tabHost:true});await settled();f.camera();
+  const row=(k,id)=>k.commands().find(r=>r.id===id);
+  assert.equal(f.database[profileKey],original,'no automatic migration writes or materialized defaults');
+  assert.equal(row(f.K,up).defaultBinding,'Mod+Ctrl+ArrowUp');assert.equal(row(f.K,up).binding,'Mod+Alt+ArrowUp');
+  assert.equal(row(f.K,down).binding,'');assert.equal(row(f.K,left).binding,'','preserve the explicit owner of the replacement default');
+  assert.equal(row(f.K,right).binding,'Mod+Ctrl+ArrowRight');
+  assert.notEqual(f.press('ArrowDown',{metaKey:true,ctrlKey:true}).stopped,true,'explicitly cleared shortcut stays clear');
+  assert.notEqual(f.press('ArrowUp',{metaKey:true,ctrlKey:true}).stopped,true,'old override is not remapped automatically');
+  assert.equal(f.press('ArrowUp',{metaKey:true,altKey:true}).stopped,true);assert.equal(f.up('ArrowUp').stopped,true);
+  await f.K.flush();assert.equal(f.log.filter(c=>c.type==='createBranch').length,1);
+  assert.equal(f.press('ArrowLeft',{metaKey:true,ctrlKey:true}).stopped,true);await f.K.flush();assert.deepEqual(f.appLog,[appId]);
+  const backup=f.K.validateProfile({...original,secondaryOverrides:{[right]:'Alt+Shift+F8'}});
+  const restored=fixture([],[],{mac:true,app,database:{[profileKey]:backup}});await settled();
+  assert.deepEqual(Array.from(row(restored.K,right).bindings),['Mod+Ctrl+ArrowRight','Alt+Shift+F8']);
+  assert.equal(row(restored.K,up).binding,'Mod+Alt+ArrowUp');assert.equal(row(restored.K,down).binding,'');
+  assert.equal(row(restored.K,left).binding,'');assert.equal(row(restored.K,appId).binding,'Mod+Ctrl+ArrowLeft');
+  assert.equal(restored.K.reset(left,0).ok,false,'cannot reset over a previous explicit owner');
+  assert.equal(restored.K.reset(up,0).ok,true);assert.equal(row(restored.K,up).binding,'Mod+Ctrl+ArrowUp');
+  await restored.K.flushProfile();assert.equal(Object.hasOwn(restored.K.exportProfile().overrides,up),false);
+});
+
 test('two shortcut slots dispatch, conflict, reset independently, survive reopen and never override a managed browser key',async()=>{
   for(const mac of [true,false]){
     const f=fixture([],[],{mac,app:[{id:'app.peek',label:'Peek',defaultBinding:'F7'}]});await settled();
@@ -698,6 +768,160 @@ test('canvas Tab and Shift+Tab yield to browser focus at isolated and terminal n
     f.data.delete('edge');freeTab(f.press('Tab'));assert.deepEqual(f.v.selectedElementIds,{a:true});
   }
 });
+const hopKey=(f,key,extra={})=>key==='back'?f.press('Tab',{shiftKey:true,...extra}):
+  key==='a'||key==='f'?f.press(key,{altKey:true,...extra}):f.press('Tab',extra);
+test('rapid graph key: accepts reverse after native selection commits but before the prior Tab acknowledgement',async()=>{
+  for(const pane of ['primary','secondary']){
+    const f=fixture(tabBoard(),['edge'],{pane,tabHost:true});f.camera();await settled();
+    let entered,released;
+    const didSelect=new Promise(r=>entered=r),gate=new Promise(r=>released=r);
+    const command=f.ctx.RevEditor.command;
+    f.ctx.RevEditor.command=async(p,c)=>{
+      const result=await command(p,c);
+      if(c.type==='select'&&c.ids[0]==='b'){entered();await gate;}
+      return result;
+    };
+    try{
+      graphTab(hopKey(f,'tab'));
+      await didSelect;
+      assert.deepEqual(f.v.selectedElementIds,{b:true});
+      graphTab(hopKey(f,'back'));
+    }finally{released();}
+    await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{edge:true});
+  }
+});
+
+test('rapid graph key: same and opposite directions plus aliases project from the prior queued hop',async()=>{
+  for(const pane of ['primary','secondary'])
+    for(const [keys,expected] of [[['tab','tab'],'b'],[['tab','back'],'a'],[['back','back'],'a'],
+      [['tab','a'],'a'],[['f','back'],'a'],[['f','f'],'b'],[['a','a'],'a']]){
+      const start=['back','a'].includes(keys[0])?'b':'a',f=fixture(tabBoard(),[start],{pane,tabHost:true});
+      f.camera();await settled();
+      // Neither hop is committed at dispatch time.
+      for(const key of keys)graphTab(hopKey(f,key));
+      await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{[expected]:true},keys);
+    }
+});
+
+test('rapid graph key: held repeats do not add hops; a dangling endpoint immediately releases real browser Tab',async()=>{
+  const held=fixture(tabBoard(),['a'],{tabHost:true});held.camera();await settled();
+  graphTab(hopKey(held,'tab'));
+  for(let n=0;n<5;n++)graphTab(hopKey(held,'tab',{repeat:true}));
+  await held.K.flush();assert.deepEqual(held.v.selectedElementIds,{edge:true});
+  assert.equal(held.log.filter(c=>c.type==='select').length,1);
+  const es=tabBoard();es.find(e=>e.id==='edge').endBinding=null;
+  const dangling=fixture(es,['a'],{tabHost:true});dangling.camera();await settled();
+  graphTab(hopKey(dangling,'tab'));
+  freeTab(hopKey(dangling,'tab')); // the projected arrow has no outgoing endpoint
+  await dangling.K.flush();assert.deepEqual(dangling.v.selectedElementIds,{edge:true});
+  freeTab(hopKey(dangling,'tab',{repeat:true}));
+});
+
+test('rapid graph key: four queued hops close a directed cycle in exactly the requested order',async()=>{
+  const es=tabBoard(),a=es[0],b=es[2];
+  const back=box('return-edge',125,90,{type:'arrow',points:[[0,0],[105,0]],startBinding:{elementId:'b'},endBinding:{elementId:'a'}});
+  a.boundElements.push({type:'arrow',id:back.id});b.boundElements.push({type:'arrow',id:back.id});es.push(back);
+  const f=fixture(es,['a'],{tabHost:true});f.camera();await settled();
+  for(let n=0;n<4;n++)graphTab(hopKey(f,'tab'));
+  await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{a:true});
+  assert.deepEqual(f.log.filter(c=>c.type==='select').map(c=>c.ids[0]),['edge','b','return-edge','a']);
+});
+
+test('rapid graph key: preserves branch order and skips the most recently visited edge when an alternative exists',async()=>{
+  const [a,wire,b,solo]=tabBoard(),c=box('c',280,200,{boundElements:[{type:'arrow',id:'alternate'}]});
+  wire.index='a1';const other={...wire,id:'alternate',index:'a2',endBinding:{elementId:'c'}};
+  a.boundElements.unshift({type:'arrow',id:other.id}); // inverse of native scene order
+  const f=fixture([a,wire,b,c,other,solo],['a'],{tabHost:true});f.camera();await settled();
+  for(const key of ['tab','back','tab','tab'])graphTab(hopKey(f,key));
+  await f.K.flush();assert.deepEqual(f.log.filter(c=>c.type==='select').map(c=>c.ids[0]),['edge','a','alternate','c']);
+});
+
+test('rapid graph key: literal Tab and Shift+Tab use the actual post-Escape canvas, not stale editing state',async()=>{
+  for(const pane of ['primary','secondary'])for(const [key,start] of [['tab','a'],['back','b']]){
+    const f=fixture(tabBoard(),[start],{pane,tabHost:true});await settled();
+    f.v.editing=true;f.v.editingTextElement={type:'text',id:'qa-caption'};f.camera();
+    const textarea={matches:s=>s.includes('textarea'),closest:()=>f.root};
+    assert.notEqual(hopKey(f,key,{target:textarea,composedPath:()=>[textarea,f.root]}).stopped,true);
+    assert.notEqual(hopKey(f,key).stopped,true,'an open native editor is not a canvas route');
+    assert.notEqual(f.press('Escape',{target:textarea,composedPath:()=>[textarea,f.root]}).stopped,true);
+    f.v.editing=false;f.v.editingTextElement=null; // no delivery of the new coalesced view yet
+    f.v.selectedElementIds={solo:true};freeTab(hopKey(f,key));
+    f.v.selectedElementIds={[start]:true};graphTab(hopKey(f,key));
+    await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{edge:true});
+  }
+});
+
+test('rapid graph key: native text, point and modal editors own the keys even before the cached view reports the edit',async()=>{
+  for(const props of [{editingTextElement:{id:'caption'}},{selectedLinearElement:{isEditing:true}},{openDialog:'test'}]){
+    const f=fixture(tabBoard(),['a'],{tabHost:true});f.camera();await settled();
+    Object.assign(f.v,props); // native edit started, without an updated view
+    for(const key of ['tab','back','a','f']){
+      const event=hopKey(f,key);
+      assert.notEqual(event.stopped,true,key);assert.notEqual(event.defaultPrevented,true,key);
+    }
+    await f.K.flush();assert.equal(f.log.length,0);
+  }
+});
+
+test('rapid graph key: an explicit arrow focus ring is the source, independent of the native selection',async()=>{
+  for(const pane of ['primary','secondary']){
+    const [a,edge,b,solo]=tabBoard();
+    const f=fixture([edge,a,b,solo],['solo'],{tabHost:true,pane});f.camera();await settled();
+    await f.K.run('focus.first');assert.deepEqual(f.v.selectedElementIds,{solo:true});assert.equal(f.ring().hidden,false);
+    graphTab(hopKey(f,'tab'));graphTab(hopKey(f,'back'));
+    await f.K.flush();assert.deepEqual(f.log.filter(c=>c.type==='select').map(c=>c.ids[0]),['b','edge']);
+    graphTab(hopKey(f,'back'));await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{a:true});
+  }
+});
+
+test('rapid graph key: a native topology change cannot redirect a queued shortcut to a different edge',async()=>{
+  const f=fixture(tabBoard(),['a'],{tabHost:true});f.camera();await settled();
+  let entered,release;
+  const arriving=new Promise(r=>entered=r),ready=new Promise(r=>release=r);
+  const getView=f.ctx.RevEditor.getView;
+  f.ctx.RevEditor.getView=async(...args)=>{entered();await ready;return getView(...args);};
+  graphTab(hopKey(f,'tab'));await arriving;
+  const edge=f.data.get('edge'),a=f.data.get('a');
+  f.data.delete(edge.id);f.data.set('replacement',{...edge,id:'replacement'});a.boundElements[0].id='replacement';
+  release();await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{a:true});
+  assert.equal(f.log.filter(c=>c.type==='select').length,0);
+  graphTab(hopKey(f,'tab'));await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{replacement:true});
+});
+
+test('rapid graph key: native Escape cancels projected hops and immediately returns real browser Tab to normal traversal',async()=>{
+  const f=fixture(tabBoard(),['a'],{tabHost:true,pane:'secondary'});f.camera();await settled();
+  let entered,release;
+  const arriving=new Promise(r=>entered=r),ready=new Promise(r=>release=r);
+  const getView=f.ctx.RevEditor.getView;
+  f.ctx.RevEditor.getView=async(...args)=>{entered();await ready;return getView(...args);};
+  graphTab(hopKey(f,'tab'));await arriving;graphTab(hopKey(f,'tab'));
+  const esc=f.press('Escape');assert.notEqual(esc.stopped,true);
+  f.v.selectedElementIds={};freeTab(hopKey(f,'back'));
+  release();await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{});
+  assert.equal(f.log.filter(c=>c.type==='select').length,0);
+});
+
+test('rapid graph key: Escape while a committed hop still awaits acknowledgement cancels later hops and erases its ring',async()=>{
+  const f=fixture(tabBoard(),['a'],{tabHost:true});f.camera();await settled();
+  let entered,release;
+  const committed=new Promise(r=>entered=r),ready=new Promise(r=>release=r);
+  const command=f.ctx.RevEditor.command;
+  f.ctx.RevEditor.command=async(p,c)=>{
+    const result=await command(p,c);
+    if(c.type==='select'){entered();await ready;}
+    return result;
+  };
+  try{
+    graphTab(hopKey(f,'tab'));await committed;
+    assert.deepEqual(f.v.selectedElementIds,{edge:true});graphTab(hopKey(f,'tab'));
+    f.v.editing=true;f.camera(); // deliberately stale: actual editor is not editing
+    const esc=f.press('Escape');assert.notEqual(esc.stopped,true);
+    f.v.selectedElementIds={};freeTab(hopKey(f,'back'));
+  }finally{release();}
+  await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{});
+  assert.equal(f.log.filter(c=>c.type==='select').length,1);assert.ok(!f.ring()||f.ring().hidden);
+});
+
 test('Escape clears badge/ring and never steals native deselection or the next immediate Tab; native controls keep their own keys',async t=>{
   textMetrics(t);
   for(const pane of ['primary','secondary']){
@@ -713,8 +937,9 @@ test('Escape clears badge/ring and never steals native deselection or the next i
       const ev=f.press(key,extra);assert.notEqual(ev.stopped,true);assert.notEqual(ev.defaultPrevented,true);
       assert.equal(f.ring().hidden,false);
     }
-    f.v.editing=true;f.camera();assert.notEqual(f.press('Escape').stopped,true);assert.equal(f.ring().hidden,false);
-    f.v.editing=false;f.camera();
+    f.v.editing=true;f.v.editingTextElement={id:'typing'};f.camera();
+    assert.notEqual(f.press('Escape').stopped,true);assert.equal(f.ring().hidden,false);
+    f.v.editing=false;f.v.editingTextElement=null;f.camera();
     assert.equal(f.K.bind('native.escape','F9').ok,true);
     assert.equal(f.K.bind('focus.clear','Escape').ok,true);graphTab(f.press('Escape'));await f.K.flush();
     assert.equal(f.ring().hidden,true);assert.deepEqual(f.v.selectedElementIds,{edge:true},'custom Escape does not deselect native elements');

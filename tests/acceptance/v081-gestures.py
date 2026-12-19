@@ -86,10 +86,19 @@ def seed(store):
     }''',[w.BOARD,scene(board(True,True)),keyboard_fixtures(cases)])
 
 class Session:
-    def __init__(self,p,ax,disk,out,report,prefs):self.p=p;self.ax=ax;self.disk=disk;self.out=out;self.report=report;self.store=prefs;self.mod='Meta' if p.evaluate("/Mac/.test(navigator.platform)") else 'Control'
+    def __init__(self,p,ax,disk,out,report,prefs,desktop_cdp=None):
+        self.p=p;self.ax=ax;self.disk=disk;self.out=out;self.report=report;self.store=prefs
+        self.desktop_cdp=desktop_cdp;self.mod='Meta' if p.evaluate("/Mac/.test(navigator.platform)") else 'Control'
     def state(self):return self.p.evaluate('()=>{const a='+N+', s=a.getAppState();return {selected:Object.keys(s.selectedElementIds).filter(i=>s.selectedElementIds[i]),zoom:s.zoom.value,x:s.scrollX,y:s.scrollY,ox:s.offsetLeft,oy:s.offsetTop,width:s.width,height:s.height,zen:s.zenModeEnabled,tool:s.activeTool.type}}')
     def els(self):return {e['id']:e for e in w.native.native_elements(self.p)}
     def key(self,ch):self.p.keyboard.press(ch.replace('Mod',self.mod))
+    def arrow_first_key(self,direction):
+        # Product defaults have different physical modifiers. Never emulate a
+        # literal Control on macOS by treating it as the platform's Mod.
+        assert direction in ('Left','Up','Down','Right')
+        key=('Meta+Control+' if self.mod=='Meta' else 'Control+Alt+')+'Arrow'+direction
+        self.report.setdefault('arrowFirstRendererStrokes',[]).append(key)
+        self.key(key)
     def paint(self):self.p.evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
     def shot(self,id):self.p.screenshot(path=self.out/(id+'.png'),animations='disabled')
     def prefs(self,settings=None,secondary=None,overrides=None):
@@ -164,16 +173,34 @@ def control(q):
 
 @register('directed-label-and-follow')
 def directed(q):
-    q.prefs();q.load(board());q.pick('map-root');q.key('Mod+Alt+ArrowRight')
+    q.prefs();q.load(board());q.pick('map-root');q.arrow_first_key('Right')
     edges=eventually(lambda:[e for e in q.els().values() if e['type']=='arrow'],5);assert len(edges)==1
     e=edges[0];id=e['id'];target=e['endBinding']['elementId'];assert e['startBinding']['elementId']=='map-root'
     eventually(lambda:q.selected(id),4)
     q.key('Enter');area=q.p.locator('textarea.excalidraw-wysiwyg');area.wait_for(timeout=4500)
     q.p.keyboard.insert_text('enables Ω');q.key('Escape');area.wait_for(state='detached',timeout=4500)
     assert eventually(lambda:any(v.get('originalText')=='enables Ω' and v.get('containerId')==id for v in q.els().values()),6)
-    q.key('Tab');eventually(lambda:q.selected(target),4);q.key('Shift+Tab');eventually(lambda:q.selected(id),4)
-    q.key('Shift+Tab');eventually(lambda:q.selected('map-root'),4);q.key('Tab');eventually(lambda:q.selected(id),4)
-    q.shot('arrow-label-route');return {'trustedKeys':['Mod+Alt+Right','Enter','Escape','Tab','Shift+Tab','Shift+Tab','Tab'],'savedArrowLabel':'enables Ω','linksStayedBound':True}
+    trace=q.report['directedFollowEvidence']=[]
+    def traverse(stage,keys,expected):
+        row={'stage':stage,'keys':list(keys),'expected':expected};trace.append(row)
+        for key in keys:q.key(key)
+        def observed():
+            row['selected']=q.state()['selected']
+            return row['selected']==[expected]
+        assert eventually(observed,4),row
+    traverse('first literal Tab immediately after label Escape',('Tab',),target)
+    traverse('reverse as soon as the native child is selected',('Shift+Tab',),id)
+    traverse('continue to original source',('Shift+Tab',),'map-root')
+    traverse('two rapid literal outgoing hops',('Tab','Tab'),target)
+    traverse('two rapid literal incoming hops',('Shift+Tab','Shift+Tab'),'map-root')
+    traverse('legacy outgoing alias and literal key',('Alt+f','Tab'),target)
+    traverse('legacy incoming alias and literal key',('Alt+a','Shift+Tab'),'map-root')
+    traverse('select labeled connector',('Tab',),id)
+    live=q.els();arrow=live[id]
+    assert arrow['startBinding']['elementId']=='map-root' and arrow['endBinding']['elementId']==target
+    assert any(v.get('originalText')=='enables Ω' and v.get('containerId')==id for v in live.values())
+    q.shot('arrow-label-route')
+    return {'followStages':trace,'savedArrowLabel':'enables Ω','linksStayedBound':True}
 
 @register('cycle-content-bindings-and-history')
 def cycle(q):
@@ -239,29 +266,126 @@ def box(q):
             q.prefs({'boxSelectionMode':mode});q.load(es);q.drag(a,b);eventually(lambda:set(q.state()['selected'])==want,4);results[mode+'-'+direction]=sorted(q.state()['selected'])
     return results
 
-def node_value(q,name,role,body):
-    n=q.field(name,role);c=q.ax.c;o=c.send('DOM.resolveNode',{'backendNodeId':n['backendDOMNodeId']})['object']['objectId']
+def backend_value(q,backend_id,body):
+    c=q.ax.c;o=c.send('DOM.resolveNode',{'backendNodeId':backend_id})['object']['objectId']
     try:return c.send('Runtime.callFunctionOn',{'objectId':o,'functionDeclaration':'function(){'+body+'}','returnByValue':True})['result'].get('value')
     finally:c.send('Runtime.releaseObject',{'objectId':o})
 
-def choose(q,name,label):
-    values=node_value(q,name,'combobox','return [...this.options].map(v=>v.textContent)');i=values.index(label)
-    node=q.field(name,'combobox');q.ax.c.send('DOM.focus',{'backendNodeId':node['backendDOMNodeId']})
-    q.key('Home')
-    for _ in range(i):q.key('ArrowDown')
-    q.key('Tab');q.paint()
-    assert node_value(q,name,'combobox','return this.selectedOptions[0].textContent')==label
+def node_value(q,name,role,body):
+    return backend_value(q,q.field(name,role)['backendDOMNodeId'],body)
+
+def set_cdp_viewport(cdp,size):
+    width,height=size['width'],size['height']
+    cdp.send('Emulation.setDeviceMetricsOverride',{'width':width,'height':height,
+        'screenWidth':width,'screenHeight':height,'deviceScaleFactor':1,'mobile':False,
+        'screenOrientation':{'type':'landscapePrimary' if width>height else 'portraitPrimary',
+                             'angle':0 if width>height else 90}})
+
+@contextmanager
+def settings_viewport(q):
+    if q.desktop_cdp is None:
+        yield None;return
+    boot=q.report['nativeBoot']
+    # Fixed world coordinates in the other cases need the large CDP layout.
+    # Studio must instead reflow and be operable in the actual Mac window.
+    native=boot['nativeViewport']
+    assert q.p.viewport_size is None and native['unemulated'],native
+    receipt=q.report['nativeSettingsViewport']={'stage':'enter','controls':[]}
+    try:
+        q.desktop_cdp.send('Emulation.clearDeviceMetricsOverride')
+        want={'content':native['contentSize'],'visual':native['contentSize'],
+              'window':native['windowSize']}
+        def recovered():
+            receipt['observed']=q.p.evaluate("""()=>({content:[innerWidth,innerHeight],
+              visual:[visualViewport.width,visualViewport.height],window:[outerWidth,outerHeight]})""")
+            return receipt['observed']==want
+        eventually(recovered,5)
+        receipt['stage']='ready'
+        yield receipt
+    finally:
+        set_cdp_viewport(q.desktop_cdp,DESKTOP_VIEWPORT);q.paint()
+        receipt['restoredCDPViewport']=q.p.evaluate('[innerWidth,innerHeight]')
+        assert receipt['restoredCDPViewport']==[DESKTOP_VIEWPORT['width'],DESKTOP_VIEWPORT['height']],receipt
+
+def choose(q,name,label,native=None):
+    if native is None:
+        values=node_value(q,name,'combobox','return [...this.options].map(v=>v.textContent)');i=values.index(label)
+        node=q.field(name,'combobox');q.ax.c.send('DOM.focus',{'backendNodeId':node['backendDOMNodeId']})
+        q.key('Home')
+        for _ in range(i):q.key('ArrowDown')
+        q.key('Tab');q.paint()
+        assert node_value(q,name,'combobox','return this.selectedOptions[0].textContent')==label
+        return
+
+    backend_id=q.field(name,'combobox')['backendDOMNodeId']
+    read=lambda js:backend_value(q,backend_id,js)
+    row={'control':name,'requestedLabel':label}
+    native['controls'].append(row)
+    read("this.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});return true")
+    q.paint()
+    row['before']=read("""const b=this.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2,
+      root=this.getRootNode(),scroller=this.closest('.studio-body')?.getBoundingClientRect(),
+      preview=this.closest('.studio-section')?.querySelector('.shape-stage')?.getBoundingClientRect();
+      const covers=p=>p&&p.width>0&&p.height>0&&x>=p.left&&x<p.right&&y>=p.top&&y<p.bottom;
+      return {box:[b.x,b.y,b.width,b.height],center:[x,y],viewport:[innerWidth,innerHeight],
+        visible:this instanceof HTMLSelectElement&&!this.disabled&&this.isConnected&&
+          this.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&b.width>0&&b.height>0&&
+          x>=0&&x<innerWidth&&y>=0&&y<innerHeight&&!!covers(scroller)&&!covers(preview)&&
+          root.elementFromPoint(x,y)===this&&
+          (root===document||document.elementFromPoint(x,y)===root.host),
+        selected:this.selectedOptions[0]?.textContent,labels:[...this.options].map(o=>o.textContent)};""")
+    before=row['before'];key=label[0].lower()
+    assert before and before['visible'] and before['viewport']==native['observed']['content'],row
+    assert before['selected']!=label and [n for n in before['labels'] if n.lower().startswith(key)]==[label],row
+    # A Mac select uses arrows to open the system popup; CDP cannot reliably
+    # drive that popup. Use the browser's closed-select keyboard type-ahead.
+    # Focus alone never mutates a value. Observe, but never dispatch, events.
+    q.ax.c.send('DOM.focus',{'backendNodeId':backend_id})
+    assert read('return document.hasFocus()&&this.getRootNode().activeElement===this'),row
+    read("""const ctl=new AbortController(), keys=[],changes=[];
+      this.__exrQaSelect={ctl,keys,changes};
+      this.addEventListener('keydown',e=>keys.push({key:e.key,trusted:e.isTrusted}),{signal:ctl.signal});
+      this.addEventListener('change',e=>changes.push({label:this.selectedOptions[0]?.textContent,
+        value:this.value,trusted:e.isTrusted}),{signal:ctl.signal});
+      return true;""")
+    try:
+        q.key(key);q.paint()
+        row['after']=read("""const p=this.__exrQaSelect;return {keys:p.keys,changes:p.changes,
+          selected:this.selectedOptions[0]?.textContent,value:this.value};""")
+        after=row['after']
+        assert after and after['selected']==label and after['keys']==[{'key':key,'trusted':True}],row
+        assert after['changes']==[{'label':label,'value':after['value'],'trusted':True}],row
+    finally:
+        read("this.__exrQaSelect?.ctl.abort();delete this.__exrQaSelect;return true")
 
 def eq_button(q,name,state):return any(v.get('name')=='pressed' and v['value'].get('value') in (state,str(state).lower()) for v in q.field(name,'button').get('properties',[]))
 
 @register('settings-search-preview-real-shape')
 def preview(q):
-    q.prefs();q.load(board());q.settings();q.ui('Search settings','searchbox');q.p.keyboard.insert_text('no matches for blueprint 721');q.field('No matching settings.','StaticText')
-    q.key('Escape');q.ui('Search settings','searchbox');q.p.keyboard.insert_text('protect connections');q.field('Protect connections when moving shapes','checkbox');q.key('Escape')
-    q.ui('Default shape');choose(q,'Shape type','Diamond');q.set_text('Width (px)',218,'spinbutton');q.set_text('Height (px)',96,'spinbutton');q.set_text('Default fill hex','#f3da92');choose(q,'Fill pattern','Solid')
-    q.set_text('Default stroke hex','#3f4572');q.set_text('Connector width (px)',5,'spinbutton')
-    # Re-anchor the visible preview after scrolling across fields.
-    q.ui('Default shape');q.field('Default shape preview','image');q.shot('shape-preview');q.ui('Done');q.pick('map-root');q.key('Mod+Enter')
+    q.prefs();q.load(board())
+    with settings_viewport(q) as native:
+        q.settings();q.ui('Search settings','searchbox');q.p.keyboard.insert_text('no matches for blueprint 721');q.field('No matching settings.','StaticText')
+        q.key('Escape');q.ui('Search settings','searchbox');q.p.keyboard.insert_text('protect connections');q.field('Protect connections when moving shapes','checkbox');q.key('Escape')
+        q.ui('Default shape')
+        if native is not None:
+            bounds=node_value(q,'Done','button',"""const d=this.closest('.studio').getBoundingClientRect(),
+              b=this.getBoundingClientRect();return [d.left,d.top,d.right,d.bottom,b.left,b.top,b.right,b.bottom];""")
+            width,height=native['observed']['content']
+            native['dialogAndDoneBounds']=bounds
+            assert bounds and all(0<=l<r<=width and 0<=t<b<=height
+                for l,t,r,b in (bounds[:4],bounds[4:])),native
+        choose(q,'Shape type','Diamond',native);q.set_text('Width (px)',218,'spinbutton');q.set_text('Height (px)',96,'spinbutton');q.set_text('Default fill hex','#f3da92');choose(q,'Fill pattern','Solid',native)
+        q.set_text('Default stroke hex','#3f4572');q.set_text('Connector width (px)',5,'spinbutton')
+        # Re-anchor the visible preview after scrolling across fields.
+        q.ui('Default shape');q.field('Default shape preview','image');q.shot('shape-preview');q.ui('Done')
+        if native is not None:
+            expected={'defaultShapeType':'diamond','defaultFillStyle':'solid'}
+            def stored_selects():
+                saved=(q.read_stored(PROFILE) or {}).get('settings',{})
+                return {key:saved.get(key) for key in expected}
+            eventually(lambda:stored_selects()==expected,5)
+            native['storedSettings']=stored_selects();native['stage']='complete'
+    q.pick('map-root');q.key('Mod+Enter')
     els=eventually(lambda:q.els() if len(q.els())>2 else None,6);kid=next(e for id,e in els.items() if id not in ('map-root','manual-peer'))
     assert (kid['type'],kid['width'],kid['height'],kid['backgroundColor'],kid['strokeColor'],kid['fillStyle'])==('diamond',218,96,'#f3da92','#3f4572','solid'),kid
     q.key('Mod+ArrowRight');edge=eventually(lambda:next((v for v in q.els().values() if v['type']=='arrow'),None),5);assert edge['strokeWidth']==5
@@ -295,12 +419,13 @@ def themes(q):
     label='Theme native editor controls';measure=node_value(q,label,'checkbox',"const r=this.getBoundingClientRect(),p=getComputedStyle(this,'::before');return [this.checked,r.width,r.height,parseFloat(getComputedStyle(this).borderRadius),p.content,parseFloat(p.width)]")
     assert measure[0] and measure[1]>measure[2]>0 and measure[3]>=measure[2]/2 and measure[4] not in ('none','normal') and 0<measure[5]<measure[2],measure
     checkbox=q.field(label,'checkbox');q.ax.c.send('DOM.focus',{'backendNodeId':checkbox['backendDOMNodeId']});q.key('Space');eventually(lambda:q.read_stored(themeKey).get('nativeControls') is False,4);q.key('Space');eventually(lambda:q.read_stored(themeKey).get('nativeControls') is not False,4)
-    original=q.p.viewport_size
+    original=q.p.viewport_size or DESKTOP_VIEWPORT
+    resize=(lambda size:set_cdp_viewport(q.desktop_cdp,size)) if q.desktop_cdp else q.p.set_viewport_size
     try:
-        q.p.set_viewport_size({'width':420,'height':735});q.paint();q.ui('Appearance');q.shot('settings-narrow')
+        resize({'width':420,'height':735});q.paint();q.ui('Appearance');q.shot('settings-narrow')
         r=node_value(q,'Done','button',"const a=this.closest('.studio').getBoundingClientRect(),b=this.getBoundingClientRect();return [a.left,a.right,a.top,a.bottom,b.right,b.bottom,innerWidth,innerHeight]")
         assert r[0]>=-1 and r[1]<=r[6]+1 and r[2]>=-1 and r[3]<=r[7]+1 and r[4]<=r[6]+1 and r[5]<=r[7]+1,r
-    finally:q.p.set_viewport_size(original);q.paint()
+    finally:resize(original);q.paint()
     q.ui('Done');assert before=={k:(v['backgroundColor'],v['strokeColor']) for k,v in q.els().items()}
     return {'presets':len(labels),'distinctObservedLightDarkPairs':len(vis),'labels':labels,'darkOnlyOverride':'#272331','drawingColorsUnchanged':True,'toggleKeyboardAccessible':True,'pillAndThumbPx':measure[1:4]+measure[5:],'narrowViewport':[420,735]}
 
@@ -480,7 +605,7 @@ def tab_fallback(q):
         q.click(node['x']+node['width']/2,node['y']);eventually(lambda:q.selected(isolated),4)
         ordinary(ch);assert q.els()[isolated]['type']=='rectangle'
     # Keep the native rectangle (and its ID) when adding the synthetic route.
-    fixture([q.els()[isolated],*board()]);q.pick('map-root');q.key('Mod+Alt+ArrowRight');edge=eventually(lambda:next((v for v in q.els().values() if v['type']=='arrow'),None),5);kid=edge['endBinding']['elementId'];eventually(lambda:q.selected(edge['id']),4)
+    fixture([q.els()[isolated],*board()]);q.pick('map-root');q.arrow_first_key('Right');edge=eventually(lambda:next((v for v in q.els().values() if v['type']=='arrow'),None),5);kid=edge['endBinding']['elementId'];eventually(lambda:q.selected(edge['id']),4)
     q.key('Tab');eventually(lambda:q.selected(kid),4);ordinary('Tab');assert q.selected(kid)
     # Use a real route first to set a keyboard ring, then deselect immediately
     # before testing either direction. Stale ring must not select another item.
@@ -628,9 +753,9 @@ def baseline(q):
 def write(report):
     (PARAM.out/'observations.json').write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n')
 
-def run(page,ax,disk,out,report,passed,reference,navigation_idle):
+def run(page,ax,disk,out,report,passed,reference,navigation_idle,desktop_cdp=None):
     store=next(p for p in page.context.pages if p.url.startswith(reference+'workspace-picker.html'))
-    q=Session(page,ax,disk,out,report,store);q.p.set_default_timeout(6000)
+    q=Session(page,ax,disk,out,report,store,desktop_cdp);q.p.set_default_timeout(6000)
     report['platform']=q.p.evaluate('navigator.platform');report['cases']={}
     for name in PARAM.cases:
         start=time.monotonic()
@@ -669,17 +794,26 @@ def hosted(ctx,ext,manifest,report):
 class MacLongFixture:
     fit_native_window=True
     diagnose_native_boot=True
-    def __init__(self, seed_fixture, run_fixture):
+    def __init__(self, seed_fixture, run_fixture, *, native_settings=False):
         # The labeled resize driver overrides these two callbacks.
-        self.seed,self.run=seed_fixture,run_fixture
+        self.seed,self.run_fixture=seed_fixture,run_fixture
+        self.native_settings=native_settings;self.desktop_cdp=None
 
-    @staticmethod
-    def configure_fixture_viewport(page, receipt):
+    def run(self,*args,**options):
+        if self.native_settings:options['desktop_cdp']=self.desktop_cdp
+        return self.run_fixture(*args,**options)
+
+    def configure_fixture_viewport(self,page,receipt):
         # Physical desktop metrics measured before any emulation. Keep the
         # raw world-space fixture coordinates and pixel oracles unchanged.
         # This lane tests CDP events, NOT physical desktop coordinates or HID.
         receipt['desktopFixture']={'stage':'configure','nativeCanvasReady':True}
-        page.set_viewport_size(DESKTOP_VIEWPORT)
+        if self.native_settings:
+            # Keep both override and clear on one CDP owner. Don't allow
+            # Playwright to cache a fictitious viewport for native screenshots.
+            if self.desktop_cdp is None:self.desktop_cdp=page.context.new_cdp_session(page)
+            set_cdp_viewport(self.desktop_cdp,DESKTOP_VIEWPORT)
+        else:page.set_viewport_size(DESKTOP_VIEWPORT)
         seen=eventually(lambda:page.evaluate("""(v)=>{
           const c=document.querySelector('.excalidraw canvas');
           if(innerWidth!==v.width||innerHeight!==v.height||!c||!c.getBoundingClientRect().height)
@@ -734,7 +868,7 @@ def persistent_context(pw,profile,opts):
     finally:ctx.close()
 
 
-def main():
+def main(*,native_settings=False):
     global PARAM
     a=argparse.ArgumentParser(description=__doc__)
     a.add_argument('--zip',type=Path,required=True);a.add_argument('--digest',required=True);a.add_argument('--browser',required=True);a.add_argument('--version',default='0.8.1');a.add_argument('--out',type=Path,required=True)
@@ -766,7 +900,7 @@ def main():
                 report['browser']=ctx.pages[0].evaluate('navigator.userAgent');write(report)
                 if PARAM.hosted:hosted(ctx,ext,m,report)
                 elif PARAM.mac_native_boot:
-                    w.exercise(ctx,ext,m,report,PARAM.out,True,MacLongFixture(seed,run),
+                    w.exercise(ctx,ext,m,report,PARAM.out,True,MacLongFixture(seed,run,native_settings=native_settings),
                                verified_installed_ref=ref)
                 else:w.exercise(ctx,ext,m,report,PARAM.out,True,sys.modules[__name__])
     except Exception as ex:
@@ -774,4 +908,4 @@ def main():
         info=str(ex); relevant=[ln.strip() for ln in info.splitlines() if ('FATAL:' in ln or 'socket() failed' in ln)];report['runnerObservation']=(info.splitlines()[0]+'; '+'; '.join(dict.fromkeys(relevant)))[:790] if relevant else info.split('Call log:')[0][:790];write(report);print(report['result'],report['runnerObservation'],flush=True);return 1
     write(report);return 0 if report['result']=='PASS' else 1
 
-if __name__=='__main__':sys.exit(main())
+if __name__=='__main__':sys.exit(main(native_settings=True))

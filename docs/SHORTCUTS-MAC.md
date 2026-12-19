@@ -36,7 +36,7 @@ The dashed outline is keyboard focus. Marks are a separate, ordered selection. I
 | Add a connected shape on the right | `Command + →` |
 | Add a connected shape below | `Command + ↓` |
 | Add a connected shape on the left | `Command + ←` |
-| Add a connected shape and select its arrow | `Command + Option + ↑/→/↓/←` |
+| Add a connected shape and select its arrow | `Command + Control + ↑/→/↓/←` |
 | Mark or unmark the focused element | `Option + M` |
 | Add elements to the selection while navigating | `Option + Shift + M` |
 | Connect marks or Shift-clicked shapes | `Option + K` |
@@ -54,6 +54,8 @@ The dashed outline is keyboard focus. Marks are a separate, ordered selection. I
 | Open Mermaid diagram insertion | `Command + Option + Shift + T` |
 | Convert selected ink to a shape | `Command + Option + Shift + O` |
 | Toggle pen mode | `Command + Option + Shift + Y` |
+
+Use **Control**, not Option, to select the new arrow. Chrome can use **Command + Option + ←/→** to switch browser tabs.
 
 Press the **backtick** key to open the type switcher and again to cycle. Shapes cycle through rectangle, standalone text, oval and diamond; connectors keep their own choices. Press `Esc` to close it. Tab keeps its usual focus behavior in text fields, dialogs and workspace controls. Mermaid and pen mode depend on the editor build or device. Ink conversion handles closed freehand loops; it does not replace open strokes.
 

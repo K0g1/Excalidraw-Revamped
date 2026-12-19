@@ -43,7 +43,9 @@
     const arrow='Arrow'+names[dir], label=dir;
     def('create.'+dir,'Add a shape '+label,'Drawing',dir==='right'?'Mod+Enter':'');
     def('branch.'+dir,'Add a connected shape '+label,'Drawing','Mod+'+arrow);
-    def('branchArrow.'+dir,'Add a connected shape '+label+' and select its arrow','Drawing','Mod+Alt+'+arrow);
+    // Command+Option+arrows overlap macOS/browser accelerators. This is a
+    // platform default only; an explicitly saved shortcut still wins.
+    def('branchArrow.'+dir,'Add a connected shape '+label+' and select its arrow','Drawing',(isMac()?'Mod+Ctrl+':'Mod+Alt+')+arrow);
     def('walk.'+dir,'Follow the diagram '+label,'Navigation','Alt+'+arrow);
     for (const [prefix,text,mod] of [['move','Move',''],['coarse','Move by a larger step','Shift+'],['fine','Move by a fine step','Mod+Alt+Shift+']]) {
       const id=prefix+'.'+dir;def(id,text+' '+dir,'Movement',mod+arrow);directionIds.set(id,{dir,mode:prefix==='move'?'normal':prefix});
@@ -156,7 +158,7 @@
     const mods=new Set(parts.map(p=>p===(isMac()?'Meta':'Ctrl')?'Mod':p));
     return [...modList.filter(m=>mods.has(m)),canonical].join('+');
   }
-  const display=k=>(k||'Unassigned').split('+').map(x=>({Mod:isMac()?'⌘':'Ctrl',Alt:isMac()?'⌥':'Alt',Shift:'Shift',ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',Enter:'Enter'}[x]||x)).join(isMac()?' ':' + ');
+  const display=k=>(k||'Unassigned').split('+').map(x=>({Mod:isMac()?'⌘':'Ctrl',Ctrl:isMac()?'⌃':'Ctrl',Alt:isMac()?'⌥':'Alt',Shift:'Shift',ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',Enter:'Enter'}[x]||x)).join(isMac()?' ':' + ');
   const slots=['binding','secondaryBinding'],defaultSlots=['defaultBinding','defaultSecondaryBinding'];
   const reserved=k=>/^(Mod\+(?:T|W|N|L|R|Shift\+T)|Alt\+F4|F5|F11|F12)$/.test(k);
   const keyOwner=(key)=>key&&keyMap.get(key);
@@ -397,16 +399,22 @@
     if(modal&&modal.getClientRects().length&&!modal.closest('[hidden],[inert],[aria-hidden="true"]'))return false;
     return true;
   }
+  function probeRoute(surface,dir,focusId,generation,previous=null,token=null,prior=null,confirm=null){
+    const detail=JSON.stringify([dir,focusId,generation,previous,token,prior,confirm]);
+    return !surface.dispatchEvent(new CustomEvent(TAB_ROUTE,{bubbles:true,cancelable:true,detail}));
+  }
   function keyDown(e){
     if(!canHandle(e))return;
     const k=chord(e);if(!k)return;
     const r=keyMap.get(k),p=pane(),s=state(p),editing=!!(s.view?.editing||s.view?.editingElementId);
-    const tab=k==='Tab'||k==='Shift+Tab',route=tabRouteCommands.has(r?.id);
-    const surface=(tab?!editing:editing&&route)?e.target?.closest?.('.excalidraw,[data-exr-editor]'):null;
-    // On the canvas the host's old Tab handler opens type conversion and
-    // calls preventDefault even with no selection. Do not deliver the Tab key
-    // to that handler when leaving focus traversal to the browser.
-    const browserTab=()=>{if(surface)e.stopImmediatePropagation();};
+    const tab=k==='Tab'||k==='Shift+Tab',route=tabRouteCommands.has(r?.id),escape=r?.id==='native.escape'&&k==='Escape';
+    const surface=(tab||route||escape)?e.target?.closest?.('.excalidraw,[data-exr-editor]'):null;
+    const generation=s.loadedScene??null;
+    // Do not hand unclaimed canvas Tab to upstream's old type converter.
+    // Let the live editor distinguish a real edit from a canvas that has just
+    // regained focus, even before its coalesced editing flag catches up.
+    const canvasReady=()=>surface&&probeRoute(surface,'ready',null,generation);
+    const browserTab=()=>{if(canvasReady())e.stopImmediatePropagation();};
     if(typeBadge&&r?.id!=='convert')closeType();
     if(!r){
       if(tab){browserTab();return;}
@@ -418,29 +426,28 @@
     // No viewer (including two-board splits), no claim on the shortcut.
     if(pdfCommands.has(r.id)&&(!options.canStepPdf?.()||!e.target?.closest?.('.excalidraw')))return;
     const editFocused=r.id==='native.label'&&s.focus&&!s.marks.length&&s.view&&!s.view.selectedElementIds?.[s.focus]&&(!s.view.activeTool||['selection','lasso'].includes(s.view.activeTool));
-    if(r.id==='native.escape'&&k==='Escape'&&!editing)clearNavigation(p,s);
+    if(escape&&(surface?canvasReady():!editing))clearNavigation(p,s);
     if(r.remappable===false||(r.native&&k===norm(r.native)&&!editFocused))return;
-    // The host may have closed its textarea and restored canvas focus before
-    // the coalesced view clears its editing flag. A non-Tab follow chord may
-    // ask the live editor whether that exact canvas has a route. A real edit,
-    // other chords and ordinary Tab traversal keep their existing ownership.
-    if(editing&&(tab||!route||!surface))return;
+    // A real editor still owns its keys; only graph follow on the actual
+    // canvas can recheck the coalesced editing flag after native submission.
+    if(editing&&(!route||!surface)){if(tab)browserTab();return;}
     // The cached view can trail a native selection by one frame. Never use
     // its empty selection to hand a movement key to the native fallback,
     // which nudges even locked elements when selected programmatically.
     // startMove reads the current selection; no selection is a no-op.
     if(r.id==='convert'&&!s.focus&&!selection(s.view).length){if(tab)browserTab();return;}
     let tabContext=null;
-    if((tab||editing)&&route){
-      if(!surface)return; // workspace controls and browser focus are not canvas navigation
-      const focusId=editing||s.focusTracksSelection?null:s.focus;
-      // Check the synchronous *native* scene rather than a coalesced view
-      // event. One bit of availability, no draw data, action or synthetic Tab
-      // crosses this DOM check. The serialized navigation rechecks its target.
-      const detail=JSON.stringify([r.id==='focus.forward'?'out':'in',focusId,s.loadedScene??null]);
-      const available=!surface.dispatchEvent(new CustomEvent(TAB_ROUTE,{bubbles:true,cancelable:true,detail}));
-      if(!available||s.tabPending){if(tab)browserTab();return;}
-      tabContext={focusId,nav:s.nav||0};
+    if(route){
+      if(tab&&!surface)return; // workspace controls and browser focus are not canvas navigation
+      if(surface){
+        const pending=s.tabPending,dir=r.id==='focus.forward'?'out':'in';
+        const nativeStart=editing&&!pending,focusId=nativeStart||s.focusTracksSelection?null:s.focus;
+        const depth=(pending?.depth||0)+1,token=e.repeat?null:uid();
+        const available=depth<=16&&probeRoute(surface,dir,focusId,generation,s.previous,token,pending?.token??null);
+        if(available){if(token)tabContext={token,dir,depth,nav:s.nav||0,nativeStart,surface};}
+        else if(tab){browserTab();return;}
+        else if(editing||pending||!canvasReady())return; // preserve the unqueued alias fallback on the live canvas
+      }
     }
     e.preventDefault();e.stopImmediatePropagation();
     if(directionIds.has(r.id)){
@@ -907,7 +914,8 @@
     const els=await sceneEls(p,id.startsWith('focus.')||id.startsWith('walk.')),by=new Map(els.map(x=>[x.id,x]));
     s.marks=s.marks.filter(x=>by.has(x));if(!by.has(s.focus)){s.focus=null;s.box=null;}
     if(tabContext&&tabContext.nav!==(s.nav||0))return false;
-    const current=by.get(tabContext?tabContext.focusId:s.focus)||by.get(selection(v)[0]), targets=selectedTargets(els,s,v),all=drawingOrder(els);
+    const focusId=tabContext&&(tabContext.nativeStart||s.focusTracksSelection)?null:s.focus;
+    const current=by.get(focusId)||by.get(selection(v)[0]), targets=selectedTargets(els,s,v),all=drawingOrder(els);
     const [kind,arg]=id.split('.');
     if(kind==='create'||kind==='branch'||kind==='branchArrow'){
       if(profileState!=='ready'){notice(profileNotice());return false;}
@@ -969,7 +977,9 @@
     }
     if(id==='focus.forward'||id==='focus.back'){
       if(!current)return tabContext?false:focus(p,all[0]);const adj=adjacency(els),candidates=(adj.get(current.id)||[]).filter(x=>x.act===(id==='focus.forward'?'out':'in'));
-      const n=candidates.find(x=>x.id!==s.previous)||candidates[0];return focus(p,by.get(n?.id),{select:!s.marks.length&&!v.viewModeEnabled});
+      const n=candidates.find(x=>x.id!==s.previous)||candidates[0];
+      if(tabContext&&(!n||!probeRoute(tabContext.surface,tabContext.dir,focusId,s.loadedScene??null,s.previous,tabContext.token,null,n.id)))return false;
+      return focus(p,by.get(n?.id),{select:!s.marks.length&&!v.viewModeEnabled});
     }
     if(kind==='walk'){if(!current)return focus(p,all.find(e=>visible(e,v))||all[0],{select:true});const n=directional(els,current,arg);return focus(p,n,{select:!s.marks.length});}
     if(id==='mark.toggle'){

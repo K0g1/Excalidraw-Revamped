@@ -5,7 +5,7 @@ Choose the guide for your keyboard:
 - [Windows keyboard shortcuts](SHORTCUTS-WINDOWS.md)
 - [Mac keyboard shortcuts](SHORTCUTS-MAC.md)
 
-**Canvas:** Tab follows a connection, Shift + Tab goes back, and the backtick key opens/cycles shape type. Command/Ctrl + Option/Alt + arrow creates a branch and selects the new arrow for labeling. [Worked example and alternate bindings](WORKSPACE-STUDIO.md#build-a-labeled-chain)
+**Canvas:** Tab follows a connection, Shift + Tab goes back, and the backtick key opens/cycles shape type. **Command + Control + arrow** on Mac or **Ctrl + Alt + arrow** on Windows/Linux creates a branch and selects the new arrow for labeling. Use any of the four arrow keys. On Mac, Chrome can use **Command + Option + ←/→** to switch browser tabs. [Worked example and alternate bindings](WORKSPACE-STUDIO.md#build-a-labeled-chain)
 
 **Where you press the keys matters.** On a drawing, **Option/Alt + ↓** moves focus down. On the toolbar pointer it opens [Box or Lasso select](CANVAS-TOOLS.md#box-and-lasso-selection). On a folder in the unfiltered **Files** tree, it [moves that row down](USER-GUIDE.md#reorder-folders) without changing its location on disk.
 

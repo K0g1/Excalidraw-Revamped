@@ -128,7 +128,7 @@ Source-only and offline runs can execute the deterministic unit and packaging ch
 
 ## Workspace Studio acceptance
 
-The v0.8.1 release gate includes the v0.8 feature matrix, not only the new settings UI. The exact-package **Workspace studio** jobs cover a fresh install, same-ID update from the stock v0.8.0 ZIP, scope-limited settings backups, two shortcut slots, real shape/arrow labeling, graph traversal, identity preservation, undo, native marquee selection and Zen. The machine-readable receipts distinguish a failed test from a blocked browser launch.
+The v0.8.1 release gate includes the v0.8 feature matrix, not only the new settings UI. The exact-package **Workspace studio** jobs cover a fresh install, same-ID update from the stock v0.8.0 ZIP, scope-limited settings backups, two shortcut slots, real shape/arrow labeling, graph traversal, identity preservation, undo, native marquee selection and Zen. The machine-readable receipts distinguish a failed test from a blocked browser launch. The headed Playwright lane exercises the editor on macOS; the separate Quartz input lane checks whether each Command + Control arrow reaches Chrome’s editor in an actual runner window. Results apply to the tested browser and OS, not a personal keyboard or every system shortcut.
 
 The resource comparison repeats the same 2,400-shape fixture with the stock release and candidate on the same runner. A JavaScript callback microbenchmark only measures that callback; it is not an app FPS number. Hardware GPU/battery use, trackpad behavior and screen refresh should be checked on a physical device.
 

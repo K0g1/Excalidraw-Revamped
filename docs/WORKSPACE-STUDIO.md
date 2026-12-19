@@ -5,10 +5,12 @@ Open **Settings** on the workspace bar. Search by what you want to change, or ch
 ## Build a labeled chain
 
 1. Press **Command + Enter** on Mac or **Ctrl + Enter** on Windows/Linux to make a separate shape.
-2. With the shape selected, press **Command + Option + arrow** or **Ctrl + Alt + arrow**. A new shape appears in that direction and the **arrow** is selected. Without Option/Alt, the **shape** is selected instead.
+2. With the shape selected, hold **Command + Control** on Mac or **Ctrl + Alt** on Windows/Linux and press **↑, →, ↓ or ←**. A new shape appears in that direction and the **arrow** is selected. Use **Command/Ctrl + arrow** to select the new **shape** instead.
 3. Press **Enter** to write on the arrow, then **Esc** to finish. **Tab** follows the arrow to its destination. Press **Enter** again to label the destination.
 4. Press **Shift + Tab** to walk back. The shortcut follows one element at a time: shape → connecting arrow → next shape. The old **Option/Alt + F** and **Option/Alt + A** remain alternate defaults unless you reassigned them.
 5. To remove the newly created branch, select the child and use **Delete** or **Backspace**. Revamped removes the arrow it created for that child. Drawing an arrow yourself doesn't make it a disposable branch connector; deleting the child does not also delete that manually created arrow.
+
+On Mac, Chrome can use **Command + Option + ←/→** to switch browser tabs. Use **Control** instead of Option for this shortcut.
 
 To link existing nodes, **click the first node without Shift**, Shift-click each additional node in order, then press **Option/Alt + K**. Selecting A, C, B connects A → C → B. Shift-click a selected node twice to remove it and add it back at the end. Box and lasso selections have no click order; click a starting node to begin a new chain. Explicit Option/Alt + M marks still take precedence.
 

@@ -34,7 +34,7 @@ To try [Night sky](docs/media/night-sky.excalidraw) or [Field notes](docs/exampl
 
 ## Label a connection without reaching for the mouse
 
-Start on a shape. Press **Command + Option + →** (Windows: **Ctrl + Alt + →**) to add a branch with the **connecting arrow selected**. Press **Enter**, type the relationship, then **Esc**. Press **Tab** to reach the new shape and **Enter** to name it. The usual **Command/Ctrl + arrow** shortcut still selects the new **shape**. **Shift + Tab** follows a connection backward. To connect existing nodes, click the first, Shift-click the rest in order, then press **Option/Alt + K**.
+Start on a shape. Press **Command + Control + →** (Windows/Linux: **Ctrl + Alt + →**) to add a branch with the **connecting arrow selected**. Press **Enter**, type the relationship, then **Esc**. Press **Tab** to reach the new shape and **Enter** to name it. The usual **Command/Ctrl + arrow** shortcut still selects the new **shape**. **Shift + Tab** follows a connection backward. To connect existing nodes, click the first, Shift-click the rest in order, then press **Option/Alt + K**.
 
 Open **Workspace settings** and search for **Default shape** to choose what **Command/Ctrl + Enter** draws. The preview shows your starting shape, text and outgoing line. **Connected shapes** lets a branch copy individual properties from its parent. A branch can keep its parent’s stroke but start with a clean fill and smaller type. To change how much **Option/Alt + E** enlarges a shape and its label, look under **Movement → Scale up (%)**. **Option/Alt + C** shrinks by the inverse factor.
 
@@ -71,7 +71,7 @@ Start with one rectangle. Use <kbd>Alt + Enter</kbd> to focus it and <kbd>Ctrl +
 | Action | Windows | Mac |
 | :--- | :--- | :--- |
 | Add a branch and select the new shape | Ctrl + arrow | Cmd + arrow |
-| Add a branch and select its arrow | Ctrl + Alt + arrow | Cmd + Option + arrow |
+| Add a branch and select its arrow | Ctrl + Alt + ↑/→/↓/← | Cmd + Control + ↑/→/↓/← |
 | Follow outgoing / incoming connection | Tab / Shift + Tab | Tab / Shift + Tab |
 | Cycle rectangle → text → oval → diamond | Backtick | Backtick |
 | Move focus | Alt + arrow | Option + arrow |
@@ -83,6 +83,8 @@ Start with one rectangle. Use <kbd>Alt + Enter</kbd> to focus it and <kbd>Ctrl +
 | Fit to label | Alt + Shift + E | Option + Shift + E |
 | Resize shape and text | Alt + E or Alt + C | Option + E or Option + C |
 | Find a command | Ctrl + K | Cmd + K |
+
+On Mac, use **Control**, not Option, for arrow-first branches. Chrome can use **Command + Option + ←/→** to switch browser tabs.
 
 [Move a connected shape](docs/CANVAS-TOOLS.md#move-connected-shapes) past its neighbor with the arrow keys. Both ends of an attached arrow can switch sides, just as when you drag. Manually pinned bends stay pinned.
 
