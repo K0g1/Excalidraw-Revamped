@@ -752,7 +752,7 @@ def main():
     report={'version':PARAM.version,'sha256':PARAM.digest,'surface':('Live hosted excalidraw.com; actual MV3 package and OPFS' if PARAM.hosted else 'Offline synthetic host; real pinned official Excalidraw renderer, installed MV3 package, service worker, isolated content scripts and OPFS'),'mode':'installed','passed':[],'cases':{},'result':'BLOCKED'};write(report)
     try:
         with tempfile.TemporaryDirectory(prefix='exr081-review-') as td,sync_playwright() as pw:
-            ext=Path(td)/'extension';m=w.native.unpack(PARAM.zip,ext,PARAM.version)
+            ext=Path(td).resolve()/'extension';m=w.native.unpack(PARAM.zip,ext,PARAM.version)
             opts={'viewport':DESKTOP_VIEWPORT,'screen':{'width':1920,'height':1250},'executable_path':PARAM.browser,'headless':not PARAM.headed,'accept_downloads':True,'ignore_default_args':['--disable-extensions'],
                   'args':['--disable-dev-shm-usage','--force-renderer-accessibility','--site-per-process','--disable-extensions-except='+str(ext),'--load-extension='+str(ext)]}
             profile=Path(td).resolve()/'profile'
@@ -762,11 +762,12 @@ def main():
                 report['installIsolation']=w.verify_launch_profile(ctx,profile,ext)
                 if PARAM.mac_native_boot:
                     from installed_worker import warm_owned_posix_worker
-                    warm_owned_posix_worker(ctx,ext,m,report)
+                    ref=warm_owned_posix_worker(ctx,ext,m,report)
                 report['browser']=ctx.pages[0].evaluate('navigator.userAgent');write(report)
                 if PARAM.hosted:hosted(ctx,ext,m,report)
                 elif PARAM.mac_native_boot:
-                    w.exercise(ctx,ext,m,report,PARAM.out,True,MacLongFixture(seed,run))
+                    w.exercise(ctx,ext,m,report,PARAM.out,True,MacLongFixture(seed,run),
+                               verified_installed_ref=ref)
                 else:w.exercise(ctx,ext,m,report,PARAM.out,True,sys.modules[__name__])
     except Exception as ex:
         if report['result']!='FAIL':report['result']='BLOCKED'

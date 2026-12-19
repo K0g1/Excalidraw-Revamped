@@ -222,7 +222,24 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot):
     assert exact("Resize increment (px)","spinbutton","return this.valueAsNumber")==px
     ax.click("Done","button")
     passed("Scaling has a searchable fractional multiplier and readable reciprocal separate from fixed-pixel resizing")
-    open_settings();page.set_viewport_size({"width":360,"height":660});ax.click("Default shape","button")
+    divider=ax.find("Resize explorer","separator")["backendDOMNodeId"]
+    open_settings();page.set_viewport_size({"width":360,"height":660})
+    ax.click("Default shape","button")
+    # The real sidebar divider used to cross this button at 360px. A click
+    # captured by the divider looked normal to AX, but never selected the
+    # section and took keyboard focus out of the Settings dialog.
+    compact_hit=exact("Default shape","button","""
+        const sh=this.getRootNode(),g=sh.querySelector('.side-grip'),
+              d=sh.querySelector('.split-grip'),r=this.getBoundingClientRect(),
+              box=g.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+        return {hitButton:this.contains(sh.elementFromPoint(x,y)),focus:sh.activeElement?.id||'',
+                gripInert:g.inert,splitGripInert:d.inert,buttonCenter:[x,y],
+                explorerGrip:[box.left,box.top,box.right,box.bottom]};
+    """)
+    report["compactModalHitTest"]=compact_hit
+    assert compact_hit["hitButton"] and compact_hit["focus"]=="exr-studio-shape",compact_hit
+    assert compact_hit["gripInert"] and compact_hit["splitGripInert"],compact_hit
+    assert "Resize explorer" not in ax.names(["separator"])
     compact=exact("Workspace settings","dialog","const b=this.querySelector('.studio-body'),c=this.getBoundingClientRect();return [b.clientWidth,b.scrollWidth,c.left,c.right]")
     assert compact[1]<=compact[0]+1 and 0<=compact[2]<compact[3]<=360,compact
     shot("04-default-shape-compact")
@@ -232,6 +249,9 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot):
     page.keyboard.press("Control+f");assert exact("Search settings","searchbox","return this.getRootNode().activeElement===this") is True
     page.keyboard.insert_text("movement speed");ax.find("Movement speed (px/s)","spinbutton");shot("05-search-compact")
     page.keyboard.press("Escape");ax.click("Done","button")
+    assert ax.find("Resize explorer","separator")["backendDOMNodeId"]==divider
+    assert exact("Resize explorer","separator","return !this.inert") is True
+    passed("The modal and its compact category controls stay above both workspace dividers, which return to the normal pointer and focus order when it closes")
     # The exact same browser dialog is reused, but it must behave like a
     # fresh opening and return focus to the toolbar after either close path.
     open_settings();live_card=ax.find("Workspace settings","dialog")["backendDOMNodeId"]

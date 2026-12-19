@@ -89,47 +89,65 @@ def verify_launch_profile(context, profile, extension):
 
 
 def warm_owned_posix_worker(context, extension, manifest, report):
-    """Refresh the exact installed worker in a separately owned Chrome profile.
+    """Prove the installed MV3 service worker on its own real extension page.
 
-    Only call after verifying the launch profile and requested unpacked install.
-    Calculate the canonical unpacked path's Chromium ID to reach a packaged
-    extension page, then independently verify both the page and worker runtimes.
-    No package changes, no browser policy changes, no identity-by-URL fallback.
+    Mac CDP sometimes misses Playwright's worker-target event. The production
+    worker's authenticated, read-only local-status reply remains a hard gate.
+    Record Chrome's browser-level Target observation separately.
     """
-    if os.name!='posix' or 'key' in manifest:
-        raise ValueError('Worker launch bootstrap requires the existing keyless POSIX test package')
-    # Chromium UnpackedInstaller::LoadFromCommandLine canonicalizes the path;
-    # crx_file::id_util::GenerateIdForPath uses the first 16 SHA-256 bytes.
-    number=hashlib.sha256(os.fsencode(Path(extension).resolve(strict=True))).hexdigest()[:32]
-    owner=number.translate(str.maketrans('0123456789abcdef','abcdefghijklmnop'))
-    expected=[owner,manifest['version'],3,manifest['background']['service_worker']]
-    url=f'chrome-extension://{owner}/workspace-picker.html#companion'
-    status=report['installedWorkerStartup']={'stage':'extension-page','packagedPageVerified':False,
-                                            'backgroundRuntimeVerified':False,'attempts':0}
-    page=context.new_page()
+    if os.name != 'posix' or 'key' in manifest:
+        raise ValueError('Expected the existing keyless POSIX unpacked package')
+    number = hashlib.sha256(os.fsencode(Path(extension).resolve(strict=True))).hexdigest()[:32]
+    owner = number.translate(str.maketrans('0123456789abcdef', 'abcdefghijklmnop'))
+    worker_path = manifest['background']['service_worker']
+    expected = [owner, manifest['version'], 3, worker_path]
+    base = f'chrome-extension://{owner}/'
+    url = base + 'updates.html'
+    status = report['installedWorkerStartup'] = {
+        'stage':'extension-page', 'packagedPageVerified':False,
+        'backgroundRuntimeVerified':False, 'attempts':0,
+    }
+    page = context.new_page()
     try:
-        until=time.monotonic()+12
+        until = time.monotonic() + 14
         while True:
-            status['attempts']+=1
+            status['attempts'] += 1
             try:
-                page.goto(url,wait_until='domcontentloaded',timeout=2500)
-                if page.url==url and page.evaluate(IDENTITY)==expected:break
-                status['lastPageError']='UnexpectedExtensionRuntime'
+                if page.url != url or not status['packagedPageVerified']:
+                    page.goto(url, wait_until='domcontentloaded', timeout=2500)
+                if page.url != url or page.evaluate(IDENTITY) != expected:
+                    status['lastProbeError'] = 'UnexpectedExtensionRuntime'
+                else:
+                    status.update(stage='background-rpc', packagedPageVerified=True)
+                    reply = page.evaluate("""async()=>Promise.race([
+                      chrome.runtime.sendMessage({type:'exr-updates-v1',op:'status'}).catch(()=>null),
+                      new Promise(resolve=>setTimeout(()=>resolve(null),1500))
+                    ])""")
+                    version = (reply.get('data') or {}).get('installed') if isinstance(reply,dict) and reply.get('ok') is True else None
+                    if version == manifest['version']:
+                        status.update(stage='verified', backgroundRuntimeVerified=True)
+                        status.pop('lastProbeError', None)
+                        break
+                    status['lastProbeError'] = 'NoMatchingAuthenticatedWorkerResponse'
             except Exception as e:
-                status['lastPageError']=type(e).__name__
-                if page.is_closed():raise
-            if time.monotonic()>=until:
-                raise RuntimeError('The exact packaged extension page did not become available in the owned browser')
+                status['lastProbeError'] = type(e).__name__
+                if page.is_closed(): raise
+            if time.monotonic() >= until:
+                raise RuntimeError('The exact installed MV3 worker did not answer authenticated local status')
             page.wait_for_timeout(180)
-        status.update(stage='wake-background',packagedPageVerified=True)
-        # A harmless unmatched message wakes a dormant extension worker.
-        # The response is not evidence: all installed handlers ignore this
-        # synthetic QA message; the independently checked worker is evidence.
-        page.evaluate("""async()=>Promise.race([
-          chrome.runtime.sendMessage({type:'exr-mac-qa-wake-v1'}).catch(()=>null),
-          new Promise(resolve=>setTimeout(resolve,1500))])""")
-        _,base=installed_worker(context,manifest,owner=owner,timeout=12000)
-        if base!=f'chrome-extension://{owner}/':raise RuntimeError('Workload extension identity changed')
-        status.update(stage='verified',backgroundRuntimeVerified=True)
+        return base
     finally:
-        if not page.is_closed():page.close()
+        cdp = None
+        try:
+            cdp = context.browser.new_browser_cdp_session()
+            targets = cdp.send('Target.getTargets',{'filter':[{'type':'service_worker','exclude':False},{'exclude':True}]})
+            status['directWorkerTargetObserved'] = any(
+                t.get('type') == 'service_worker' and t.get('url') == base+worker_path
+                for t in targets['targetInfos'])
+        except Exception as exc:
+            status['directWorkerTargetError'] = type(exc).__name__
+        finally:
+            if cdp is not None:
+                try: cdp.detach()
+                except Exception: pass
+        if not page.is_closed(): page.close()

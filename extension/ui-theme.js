@@ -24,7 +24,6 @@ kbd{background:var(--canvas);border:1px solid var(--line);border-bottom-width:2p
 :host([data-zen]) .bar::before{content:"";position:absolute;inset:0 0 auto;height:5px;pointer-events:auto}
 :host([data-zen]) .bar:is(:hover,:has(:focus-visible)){opacity:1;pointer-events:auto}
 :host([data-zen]) .bar:is(:hover,:has(:focus-visible))::before{pointer-events:none}
-:host([data-zen]) .cover{z-index:6}
 @media(prefers-reduced-motion:no-preference){
   :host([data-zen]:not([data-no-motion])) .bar{transition:opacity min(var(--ease),180ms) var(--settle)}
 }
@@ -164,7 +163,8 @@ kbd{background:var(--canvas);border:1px solid var(--line);border-bottom-width:2p
 .split-drop-overlay[hidden]{display:none}.split-drop-target{flex:1;display:grid;place-items:center;min-width:0;border:2px dashed transparent}
 .split-drop-target span{border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:6px 12px;box-shadow:var(--shadow);pointer-events:none}
 .split-drop-target.over{background:color-mix(in srgb,var(--brand) 10%,transparent);border-color:var(--brand)}
-.cover{position:fixed;inset:0;pointer-events:auto;display:grid;place-items:center;padding:18px;background:#15132055}.cover.full{background:var(--canvas)}
+/* Keep every modal above workspace resize dividers and drag targets. */
+.cover{position:fixed;inset:0;z-index:6;pointer-events:auto;display:grid;place-items:center;padding:18px;background:#15132055}.cover.full{background:var(--canvas)}
 .dialog{max-height:min(86dvh,720px);overflow:auto;width:min(100%,460px);padding:20px;border-radius:15px;background:var(--bg);border:1px solid var(--line);box-shadow:var(--shadow)}.dialog.wide{width:min(100%,660px)}.dialog.welcome{width:min(100%,480px);border:0;background:transparent;box-shadow:none;overflow:auto}
 h1,h2,h3,p{margin:0}h1{font-size:clamp(27px,5vw,36px);line-height:1.08;letter-spacing:-.04em;font-weight:650}h2{font-size:20px;line-height:1.25;letter-spacing:-.02em}h3{font-size:13px;font-weight:650}.dialog p{color:var(--sub);margin:12px 0;line-height:1.55}.dialog .heading{margin-bottom:13px}.dialog .namebox{width:100%}.welcome .badge{display:grid;place-items:center;width:46px;height:46px;border:1px solid var(--line);border-radius:11px;background:var(--bg);color:var(--brandfg);margin-bottom:17px}.badge svg{width:27px;height:27px}.welcome .buttons{justify-content:flex-start}.welcome .primary{min-height:38px;padding:6px 13px}.welcome-extra{margin-top:18px;display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:13px}.welcome-extra button{padding:4px 7px;color:var(--sub)}
 .menu{position:fixed;min-width:190px;max-width:min(340px,90vw);max-height:min(460px,72vh);overflow:auto;pointer-events:auto;background:var(--bg);box-shadow:var(--shadow);border:1px solid var(--line);border-radius:11px;padding:5px;z-index:7}.menu button{width:100%;justify-content:flex-start;text-align:start}.menu button[aria-checked=true]{background:var(--lav);color:var(--brandfg)}.menu hr{border:0;border-top:1px solid var(--line);margin:3px}

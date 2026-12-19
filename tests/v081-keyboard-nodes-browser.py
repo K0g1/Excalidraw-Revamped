@@ -12,7 +12,15 @@ spec=importlib.util.spec_from_file_location('fitqa',T/'acceptance'/'fit-upgrade.
 p=argparse.ArgumentParser();p.add_argument('--extension',type=pathlib.Path,default=T.parent/'extension');p.add_argument('--out',type=pathlib.Path,required=True);p.add_argument('--browser',default=os.environ.get('CHROMIUM_PATH'));args=p.parse_args();ext=args.extension.resolve();args.out.mkdir(exist_ok=True,parents=True)
 site='https://excalidraw.com/'; origin='https://local-editor.test'; records={}
 with sync_playwright() as pw:
-    b=pw.chromium.launch(headless=True,executable_path=args.browser,args=['--disable-dev-shm-usage']);c=b.new_context(viewport={'width':1240,'height':850});tab=c.new_page()
+    b=pw.chromium.launch(headless=True,executable_path=args.browser,args=['--disable-dev-shm-usage']);c=b.new_context(viewport={'width':1240,'height':850})
+    # Observe this one real key before the bundled editor installs its capture
+    # handlers. The timer reads the final defaultPrevented value after dispatch.
+    c.add_init_script('''(()=>{window.__qaGraveKeys=[];addEventListener('keydown',e=>{
+      if(!e.isTrusted||e.code!=='Backquote')return;
+      const a={key:e.key,tag:e.target?.tagName,canvas:!!e.target?.closest?.('.excalidraw')};
+      window.__qaGraveKeys.push(a);setTimeout(()=>{a.prevented=e.defaultPrevented;},0);
+    },true);})()''')
+    tab=c.new_page()
     def route(r):
         u=r.request.url
         if u==site: return r.fulfill(content_type='text/html',body=f'<style>*{{margin:0}}iframe{{width:100vw;height:100vh;border:0;display:block}}</style><iframe src="{origin}/editor-pane.html"></iframe>')
@@ -63,7 +71,42 @@ with sync_playwright() as pw:
         eventually(lambda:f.evaluate("document.activeElement!==document.querySelector('.excalidraw')"),3)
         assert not f.locator('.convert-element-type-popup:visible').count(),'the old Excalidraw Tab converter must stay closed'
     def snap(k):
-        tab.screenshot(path=str(args.out/(k+'.png')))
+        tab.screenshot(path=str(args.out/(k+'.png')),timeout=4000)
+    cycle_trace=[]
+    def report(status,failure=None):
+        data={'browser':b.version,'status':status,'checks':records,'cycleTrace':cycle_trace}
+        if failure:data['failure']=failure
+        (args.out/'results.json').write_text(json.dumps(data,indent=2)+'\n')
+    def cycle_state(id):
+        view=ask('view');element=ident(native()).get(id)
+        details=f.evaluate('''()=>({focused:document.hasFocus(),canvas:!!document.activeElement?.matches('.excalidraw,canvas.interactive'),
+          target:document.activeElement?.tagName,key:window.__qaGraveKeys.at(-1)||null})''')
+        return {'node':id,'type':(element or {}).get('type'),'selected':list(view['selectedElementIds']),
+                'editing':view.get('editing'),'tool':view.get('activeTool'),'notice':status(),**details}
+    def pick_shape(id):
+        # Do not reset the extension's board cache before writing an identical
+        # selection: no view event is emitted for deduplicated native state.
+        # Use a real click on the filled body, away from its label and handles.
+        e=ident(native())[id];pos=[e['x']+e['width']*.32,e['y']+e['height']*.24]
+        point=f.evaluate('''([x,y])=>{const a='''+qa.NATIVE+'''.getAppState(),z=a.zoom.value;
+          const cx=a.offsetLeft+(x+a.scrollX)*z,cy=a.offsetTop+(y+a.scrollY)*z;
+          const target=document.elementFromPoint(cx,cy);return {x:cx,y:cy,hit:!!target?.matches('canvas.interactive'),tag:target?.tagName};}''',pos)
+        assert point['hit'],{'node':id,'unreachableNativeCanvas':point}
+        frame=f.frame_element().bounding_box();assert frame
+        tab.mouse.click(frame['x']+point['x'],frame['y']+point['y'])
+        eventually(lambda:selected()==[id],4)
+        f.evaluate('()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)))')
+    def cycle_step(id,start,want):
+        before=cycle_state(id);step={'before':before,'expectedType':want};cycle_trace.append(step)
+        assert before['type']==start and before['selected']==[id] and before['focused'] and before['canvas'] and not before['editing'],step
+        key('Backquote')
+        try:eventually(lambda:ident(native()).get(id,{}).get('type')==want,4)
+        except AssertionError as exc:
+            step['after']=cycle_state(id)
+            raise AssertionError(step) from exc
+        step['after']=cycle_state(id)
+        assert step['after']['key'] and step['after']['key'].get('prevented') is True,step
+        return ident(native())[id]
     errors=[];tab.on('pageerror',lambda e:errors.append(str(e)))
     cfg({'defaultShapeType':'ellipse','defaultStrokeColor':'#a03261','defaultFillColor':'#eae4ce','defaultStrokeWidth':3.5,
          'defaultArrowWidth':6,'defaultWidth':210,'defaultHeight':116,'defaultFontFamily':2,'defaultFontSize':32,
@@ -127,28 +170,39 @@ with sync_playwright() as pw:
     clicked=ident(native());assert set(clicked)==set(after) and clicked[manual].get('endBinding') is None
     key('Control+z');assert set(ident(native()))==set(before)
     key('Control+Shift+z');assert set(ident(native()))==set(after)
-    key('Control+z');records['nativeInspectorTrashSingleUndoAndManualWireProtection']=True
-    # Use a branch rect to exercise every step, keeping the existing wire and caption.
-    reset_selection([child]);key('Backquote');assert ident(native())[child]['type']=='diamond',status()
-    key('Backquote');assert ident(native())[child]['type']=='rectangle',status()
-    key('Backquote');plain=ident(native())[child]
-    assert plain['type']=='text' and not plain.get('containerId') and plain['originalText']=='Seed words',(plain,status())
-    assert child_label['id'] not in ident(native()) and ident(native())[edge]['endBinding']['elementId']==child
-    snap('standalone-text-node')
-    key('Control+z');assert ident(native())[child]['type']=='rectangle' and child_label['id'] in ident(native()),status()
-    key('Control+Shift+z');assert ident(native())[child]['type']=='text' and child_label['id'] not in ident(native()),status()
-    # Test serialization between cycle steps, not only in-memory tombstones.
-    scene=ask('scene');load(scene);reset_selection([child])
-    text_edit('Edited plain text');reset_selection([child]);key('Backquote')
-    again=ident(native());assert again[child]['type']=='ellipse' and again[child_label['id']]['originalText']=='Edited plain text',(again[child],status())
-    assert again[child_label['id']]['containerId']==child and again[edge]['endBinding']['elementId']==child
-    assert again[child]['strokeColor']=='#a03261' and again[edge]['strokeWidth']==6,again[child]
-    assert again[arrow_label['id']]['originalText']=='Parent to child'
-    records['realCyclePreservesContentStylesGraphUndoRedoAndReload']=True
-    reset_selection([standalone['id']]);key('Backquote');assert ident(native())[standalone['id']]['type']=='text'
-    key('Backquote');assert ident(native())[standalone['id']]['type']=='ellipse'
-    assert not any(e.get('containerId')==standalone['id'] for e in native())
-    records['unlabelledNodeCyclesWithoutInventingBoundLabel']=True
-    assert not errors,errors
-    (args.out/'results.json').write_text(json.dumps({'browser':b.version,'checks':records},indent=2))
-    print(json.dumps(records,indent=2))
+    key('Control+z')
+    try:
+        restored=ident(native());cycle_trace.append({'inspectorUndo':cycle_state(child)})
+        assert set(restored)==set(before) and restored[child]['type']=='ellipse',cycle_trace[-1]
+        assert restored[edge]['endBinding']['elementId']==restored[manual]['endBinding']['elementId']==child
+        records['nativeInspectorTrashSingleUndoAndManualWireProtection']=True
+        # Keep the restored arrow, manually bound second arrow and caption in
+        # the same drawing while exercising the complete native type cycle.
+        pick_shape(child);cycle_step(child,'ellipse','diamond');cycle_step(child,'diamond','rectangle')
+        plain=cycle_step(child,'rectangle','text')
+        assert not plain.get('containerId') and plain['originalText']=='Seed words',(plain,status())
+        assert child_label['id'] not in ident(native()) and ident(native())[edge]['endBinding']['elementId']==child
+        snap('standalone-text-node')
+        key('Control+z');assert ident(native())[child]['type']=='rectangle' and child_label['id'] in ident(native()),cycle_state(child)
+        key('Control+Shift+z');assert ident(native())[child]['type']=='text' and child_label['id'] not in ident(native()),cycle_state(child)
+        # Test serialization between cycle steps, not only in-memory tombstones.
+        scene=ask('scene');load(scene);reset_selection([child])
+        text_edit('Edited plain text')
+        # Native Escape commits the textarea and leaves its object selected.
+        # Do not clear the pane's history/view cache before going back to a box.
+        cycle_step(child,'text','ellipse')
+        again=ident(native());assert again[child_label['id']]['originalText']=='Edited plain text',cycle_state(child)
+        assert again[child_label['id']]['containerId']==child and again[edge]['endBinding']['elementId']==child
+        assert again[manual]['endBinding']['elementId']==child and again[arrow_label['id']]['originalText']=='Parent to child'
+        assert again[child]['strokeColor']=='#a03261' and again[edge]['strokeWidth']==6,again[child]
+        records['realCyclePreservesContentStylesGraphUndoRedoAndReload']=True
+        pick_shape(standalone['id']);cycle_step(standalone['id'],'rectangle','text');cycle_step(standalone['id'],'text','ellipse')
+        assert not any(e.get('containerId')==standalone['id'] for e in native())
+        records['unlabelledNodeCyclesWithoutInventingBoundLabel']=True
+        assert not errors,errors
+    except Exception as exc:
+        report('FAIL',str(exc) or type(exc).__name__)
+        try:snap('failed-native-cycle')
+        except Exception:pass
+        raise
+    report('PASS');print(json.dumps(records,indent=2))

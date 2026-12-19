@@ -749,7 +749,9 @@
     }
     if(reuse){cover.hidden=false;cover.inert=false;}
     const inerted=[];
-    for(const n of [bar,side,split,launch,document.body.querySelector(":scope > #root")])if(n){
+    // The resize handles are siblings of their panes, not descendants.
+    // They must leave the modal focus and pointer order along with the panes.
+    for(const n of [bar,side,sideGrip,split,splitGrip,launch,document.body.querySelector(":scope > #root")])if(n){
       reserve(n);inerted.push(n);
     }
     let ended=false;

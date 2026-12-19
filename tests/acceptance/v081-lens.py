@@ -289,10 +289,86 @@ def resize(q):
     b3=pull((.983,.022),250,-150);assert abs(b3['width']-352)<2,b3
     b4=pull((.983,.022),-320,195);assert abs(b4['width']-160)<2,b4;eventually(lambda:setting(q,'lensWidth',260)==160,4);assert_cam(cam,camera(q.p))
     q.settings();q.ui('Selection magnifier');q.ui('Show selection magnifier','checkbox');q.ui('Done');choose_without_lens(q,ROOT);eventually(lambda:not visible(q.p),4)
-    q.p.reload(wait_until='domcontentloaded');w.native.await_native(q.p);q.ax=h.Ax(q.p);q.field('Plan','tab');eventually(lambda:ROOT in elements(q.p),8);choose_without_lens(q,ROOT);assert not visible(q.p)
+    eventually(lambda:setting(q,'lensEnabled',True) is False,6)
+    q.p.reload(wait_until='domcontentloaded');w.native.await_native(q.p);q.ax=h.Ax(q.p)
+    assert setting(q,'lensEnabled',True) is False, 'The disabled magnifier setting did not survive the real reload'
     assert setting(q,'lensOpacity',92)==64 and setting(q,'lensMaxWidth',420)==352 and setting(q,'lensWidth',260)==160
+    verified=observe_reopened_disabled_lens(q,ROOT)
     q.settings();q.ui('Selection magnifier');q.ui('Show selection magnifier','checkbox');q.set_text('Magnifier width (px)',260,'spinbutton');q.set_text('Magnifier maximum width (px)',420,'spinbutton');q.set_text('Magnifier opacity (%)',92,'spinbutton');q.ui('Done')
-    return {'sidebarOpen':before,'sidebarClosed':closed,'actualAlpha':alpha,'sideWidths':[b1['width'],b2['width']],'clamps':[b3['width'],b4['width']],'disabledAndDimensionsSurviveReload':True}
+    return {'sidebarOpen':before,'sidebarClosed':closed,'actualAlpha':alpha,'sideWidths':[b1['width'],b2['width']],'clamps':[b3['width'],b4['width']],'disabledAndDimensionsSurviveReload':True,'verifiedNativePickAfterResume':verified}
+
+# Resume may expose persisted tab names and upstream native elements before
+# the installed workspace completes a recovery/replace and lifts #root.inert.
+# Prove the intended shape is painted under an interactive hit *before* input.
+NATIVE_RESUME_WITNESS="""([id,color])=>{
+  const api="""+N+""", a=api.getAppState(), root=document.querySelector('.excalidraw'),
+    e=api.getSceneElements().find(e=>e.id===id&&!e.isDeleted),
+    canvas=root?.querySelector('canvas.excalidraw__canvas.static');
+  const interactive=root?.querySelector('canvas.excalidraw__canvas.interactive');
+  if(!e||!canvas||!interactive)return {ready:false,hasShape:!!e,hasPaint:!!canvas,hasInteractive:!!interactive};
+  // Known synthetic unrotated gold rectangle; stay outside the native label.
+  const z=a.zoom.value, x=a.offsetLeft+(e.x+a.scrollX+Math.min(12,e.width*.14))*z,
+    y=a.offsetTop+(e.y+a.scrollY+Math.min(13,e.height*.14))*z;
+  const hit=document.elementFromPoint(x,y),b=canvas.getBoundingClientRect(), ib=interactive.getBoundingClientRect();
+  const trace={xy:[x,y],bounds:[ib.x,ib.y,ib.width,ib.height],target:hit&&[hit.tagName,String(hit.className).slice(0,155)],
+     nativeTarget:hit===interactive,inert:!!root.closest('[inert]'),activeDoc:document.hasFocus(),
+     loading:!!a.isLoading,readonly:!!a.viewModeEnabled,dialog:!!a.openDialog,
+     selected:Object.keys(a.selectedElementIds||{}).filter(k=>a.selectedElementIds[k]), paint:[], shape:[e.x,e.y,e.width,e.height,e.angle]};
+  if(b.width&&b.height&&(x>b.left+3&&x<b.right-3&&y>b.top+3&&y<b.bottom-3)){
+    try{const c=canvas.getContext('2d'),vx=(x-b.left)*canvas.width/b.width,vy=(y-b.top)*canvas.height/b.height;
+      trace.paint=[[0,0],[-2,0],[2,0],[0,-2],[0,2]].map(([u,v])=>Array.from(c.getImageData(Math.floor(vx+u),Math.floor(vy+v),1,1).data));
+    }catch(error){trace.paintError=error.name;}
+  }
+  trace.ready=trace.nativeTarget&&!trace.inert&&trace.activeDoc&&!trace.loading&&!trace.readonly&&!trace.dialog&&
+    trace.selected.length===0&&a.activeTool.type==='selection'&&trace.paint.length===5&&
+    trace.paint.every(p=>p[3]>=240&&p.slice(0,3).every((n,i)=>Math.abs(n-color[i])<28));
+  return trace;
+}"""
+
+def observe_reopened_disabled_lens(q,id):
+    p=q.p;probe=q.report.setdefault('lensReloadSelection',{});last=None
+    get=lambda a,k:next((v.get('value',{}).get('value') for v in a.get('properties',[]) if v.get('name')==k),None)
+    def ready():
+        nonlocal last
+        # One AX snapshot avoids treating an already visible but not yet
+        # selected tab, or a mounted native renderer, as a resumed workspace.
+        rows={(a.get('role',{}).get('value'),a.get('name',{}).get('value')):a for a in q.ax.nodes()}
+        tab=rows.get(('tab','Plan'),{});tabs=rows.get(('tablist','Open whiteboards'),{})
+        native=p.evaluate(NATIVE_RESUME_WITNESS,[id,color(ROOT_FILL)])
+        pending={'planSelected':get(tab,'selected') in (True,'true'),'tablistMounted':bool(tabs),
+                 'navigationBusy':get(tabs,'busy') in (True,'true'),'savedLocallyReported':('button','Save status: Saved locally') in rows,**native}
+        probe['lastPreflight']=pending
+        if not (pending['planSelected'] and pending['tablistMounted'] and not pending['navigationBusy'] and pending['savedLocallyReported'] and pending['ready']):
+            last=None;return None
+        signature=(native['xy'],native['bounds'],native['shape'])
+        stable=last==signature;last=signature
+        return pending if stable else None
+    try:witness=eventually(ready,9)
+    except AssertionError as ex:raise AssertionError('No stable painted native click target after workspace reload: '+str(probe.get('lastPreflight'))) from ex
+    p.evaluate("""()=>{
+      const canvas=document.querySelector('.excalidraw canvas.excalidraw__canvas.interactive'),events=[];
+      const watch=e=>{if(e.isTrusted && events.length<8)events.push({kind:e.type,native:e.composedPath()[0]===canvas,xy:[e.clientX,e.clientY]});};
+      const names=['pointerdown','pointerup','click'];
+      names.forEach(n=>window.addEventListener(n,watch,{capture:true,passive:true}));
+      window.__qaLensResumePick=()=>{names.forEach(n=>window.removeEventListener(n,watch,true));delete window.__qaLensResumePick;return events;};
+    }""")
+    # Single physical-path click, never retry a consumed or misdirected one.
+    p.mouse.click(*witness['xy']);events=p.evaluate('()=>window.__qaLensResumePick()');probe['actualTrustedInput']=events
+    assert all(any(e['kind']==name and e['native'] and max(abs(x-y) for x,y in zip(e['xy'],witness['xy']))<1 for e in events)
+               for name in ('pointerdown','pointerup')),('Measured click did not reach actual native canvas',witness,events)
+    try:eventually(lambda:app_state(p)['sel']==[id],4)
+    except AssertionError as ex:raise AssertionError('A proven trusted native canvas click failed to select the painted item after completed resume: '+str(events)) from ex
+    display=p.evaluate("""selector=>new Promise(resolve=>{
+      const start=performance.now();let visibleFrames=0,totalFrames=0;
+      function frame(n){totalFrames++;const el=document.querySelector(selector);
+        if(el&&el.getClientRects().length){const style=getComputedStyle(el);if(style.display!=='none'&&style.visibility==='visible'&&Number(style.opacity)>0)visibleFrames++;}
+        if(n-start<420)requestAnimationFrame(frame);else resolve({visibleFrames,totalFrames});}
+      requestAnimationFrame(frame);
+    })""",LENS)
+    probe['paintAfterSelection']=display
+    assert display['visibleFrames']==0 and not visible(p) and app_state(p)['sel']==[id],probe
+    pix_snapshot(q,'lens-disabled-after-native-reopen')
+    return probe
 
 def choose_without_lens(q,id):
     e=elements(q.p)[id];q.p.mouse.click(*world(q.p,*selection_point(e)));eventually(lambda:app_state(q.p)['sel']==[id],4)

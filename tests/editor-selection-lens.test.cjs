@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const moduleText=fs.readFileSync(new URL('../extension/editor-selection-lens.js',`file://${__filename}`),'utf8');
 function fixture(render){
-  const frames=new Map,events=[],constructed=[],mutations=[];
+  const frames=new Map,events=[],constructed=[],mutations=[],caretUpdates=[];
   let id=0,app={theme:'light',selectedElementIds:{}},readOnly=false;
   class Element {
     constructor(tag){this.tagName=tag;this.style={setProperty(){}};this.children=[];this.attrs={};this.parent=null;this.hidden=false;
@@ -16,7 +16,7 @@ function fixture(render){
     getBoundingClientRect(){const [left,top,width,height]=this.rect||[0,0,this.clientWidth,this.clientHeight];return {left,top,width,height,right:left+width,bottom:top+height};}
     addEventListener(k,cb){this.handlers[k]=cb;}
     focus(){}setPointerCapture(){}
-    getContext(){return {drawImage:()=>events.push('paint')};}
+    getContext(){return {drawImage:()=>events.push('paint'),clearRect:()=>events.push('clear-raster')};}
   }
   const timers=new Map;
   const win={requestAnimationFrame:f=>{frames.set(++id,f);return id;},cancelAnimationFrame:i=>frames.delete(i),
@@ -32,7 +32,7 @@ function fixture(render){
   const elems=[a,arrow,l,img],assets={a1:{dataURL:'data:image/png;base64,cw=='},unselected:{dataURL:'data:image/png;base64,Zm9v'}};
   const api={getAppState:()=>app,getFiles:()=>assets,getSceneElements:()=>elems,getSceneElementsMapIncludingDeleted:()=>new Map(elems.map(e=>[e.id,e]))};
   const calls=[];let caret=null;
-  const context=vm.createContext({RevMagnifierCaret:{install:()=>({update:()=>{},destroy(){events.push('destroy');},getEditingId:()=>caret})}});
+  const context=vm.createContext({RevMagnifierCaret:{install:()=>({update:value=>caretUpdates.push(value),destroy(){events.push('destroy');},getEditingId:()=>caret})}});
   vm.runInContext(moduleText,context);
   const lens=context.RevSelectionMagnifier.install({root:surface,api,isAllowed:()=>!readOnly,notify:n=>events.push(n),
     nativeRender:async r=>{calls.push(structuredClone(r));return render?await render(r):{x:0,y:0,scale:1,bitmap:{width:r.width,height:r.height,close(){events.push('bitmap-close');}}};}});
@@ -41,7 +41,7 @@ function fixture(render){
     frames.delete(frames.keys().next().value);return await f();};
   const flush=async()=>{for(let i=0;frames.size&&i<6;i++)await step();assert.equal(frames.size,0,'Dock should not leave queued idle frames');};
   const control=(selector,rect)=>{const x=doc.createElement('div');x.selector=selector;x.rect=rect;surface.append(x);return x;};
-  return {lens,calls,frames,events,set,step,flush,control,surface,a,l,assets,constructed,mutations,setCaret:id=>{caret=id;},
+  return {lens,calls,frames,events,set,step,flush,control,surface,a,l,arrow,assets,constructed,mutations,caretUpdates,setCaret:id=>{caret=id;},
     block:()=>{readOnly=true;lens.changed(elems,app,assets);}};
 }
 const prefs={active:true,lensEnabled:true,lensWidth:260,lensMaxWidth:420,lensOpacity:92};
@@ -148,4 +148,46 @@ test('cold render never exposes stale pixels or an unexplained blank panel, and 
   commits.shift()({x:0,y:0,scale:1,bitmap:null});await next;
   assert.equal(status().hidden,false);assert.match(status().textContent,/unavailable/);
   assert.equal(f.events.filter(x=>x==='paint').length,1);assert.equal(f.frames.size,0);
+});
+
+test('live isolated text updates exact rotated fit and native caret without exporting invisible glyphs',async()=>{
+  const f=fixture(); const label=f.l;
+  Object.assign(label,{containerId:null,x:14,y:35,width:84,height:23,angle:Math.PI/6,strokeWidth:2});
+  f.lens.configure(prefs);f.set({label:true});await f.flush();
+  assert.equal(f.calls.length,1);assert.equal(f.calls[0].editingId,null);
+  f.setCaret('label');f.set({},{editingTextElement:label});await f.flush();
+  const panel=box(f),bitmap=panel.querySelector('.exr-lens-bitmap');
+  assert.equal(bitmap.width,1);assert.equal(f.calls.length,1);
+  const open=f.caretUpdates.at(-1);assert.equal(open.elements[0],label);
+  const corner=(px,py)=>{
+    const c=Math.cos(label.angle),s=Math.sin(label.angle);
+    return [px*c-py*s+56,px*s+py*c+46.5];
+  };
+  const xs=[corner(-42,-11.5),corner(42,-11.5),corner(-42,11.5),corner(42,11.5)];
+  const wr=Math.max(...xs.map(x=>x[0]))-Math.min(...xs.map(x=>x[0]));
+  const hr=Math.max(...xs.map(x=>x[1]))-Math.min(...xs.map(x=>x[1]));
+  assert.ok(Math.abs(open.renderScale-Math.min(228/(wr+6),141/(hr+6)))<1e-10);
+  assert.deepEqual(Array.from(open.sceneToLens(56,46.5),Math.round),[129,86]);
+  for(let i=0;i<25;i++){
+    label.text=i%2?'same width':'same size';label.version++;label.versionNonce++;
+    f.set({},{editingTextElement:label});
+  }
+  assert.equal(f.frames.size,0,'glyph-only edits are owned by the native DOM overlay');
+  label.width+=62;label.version++;f.set({},{editingTextElement:label});await f.flush();
+  assert.notEqual(open.renderScale,f.caretUpdates.at(-1).renderScale);
+  assert.equal(f.calls.length,1,'new genuine bounds still need no transparent raster');
+  f.setCaret(null);f.set({label:true},{editingTextElement:null});await f.flush();
+  assert.equal(f.calls.length,2);assert.equal(f.calls[1].elements[0].text,label.text);
+  label.version++;f.set({label:true});await f.flush();
+  assert.equal(f.calls.length,3);assert.equal(f.events.filter(e=>e==='clear-raster').length,1);
+  assert.equal(f.events.filter(e=>e==='bitmap-close').length,3);
+});
+test('caption owner raster and native arrow notch still repaint when live label bounds change',async()=>{
+  const f=fixture();Object.assign(f.l,{containerId:'arrow'});
+  Object.assign(f.arrow,{boundElements:[{id:'label',type:'text'}]});
+  f.lens.configure(prefs);f.setCaret('label');f.set({},{editingTextElement:f.l});await f.flush();
+  assert.equal(f.calls.length,1);assert.equal(f.calls[0].editingId,'label');
+  assert.deepEqual(f.calls[0].elements.map(e=>e.id),['arrow','label']);
+  f.l.width++;f.l.version++;f.set({},{editingTextElement:f.l});await f.flush();
+  assert.equal(f.calls.length,2);assert.equal(f.calls[1].elements[1].width,f.l.width);
 });

@@ -401,7 +401,8 @@
     if(!canHandle(e))return;
     const k=chord(e);if(!k)return;
     const r=keyMap.get(k),p=pane(),s=state(p),editing=!!(s.view?.editing||s.view?.editingElementId);
-    const tab=k==='Tab'||k==='Shift+Tab',surface=tab&&!editing?e.target?.closest?.('.excalidraw,[data-exr-editor]'):null;
+    const tab=k==='Tab'||k==='Shift+Tab',route=tabRouteCommands.has(r?.id);
+    const surface=(tab?!editing:editing&&route)?e.target?.closest?.('.excalidraw,[data-exr-editor]'):null;
     // On the canvas the host's old Tab handler opens type conversion and
     // calls preventDefault even with no selection. Do not deliver the Tab key
     // to that handler when leaving focus traversal to the browser.
@@ -419,22 +420,26 @@
     const editFocused=r.id==='native.label'&&s.focus&&!s.marks.length&&s.view&&!s.view.selectedElementIds?.[s.focus]&&(!s.view.activeTool||['selection','lasso'].includes(s.view.activeTool));
     if(r.id==='native.escape'&&k==='Escape'&&!editing)clearNavigation(p,s);
     if(r.remappable===false||(r.native&&k===norm(r.native)&&!editFocused))return;
-    if(editing)return;
+    // The host may have closed its textarea and restored canvas focus before
+    // the coalesced view clears its editing flag. A non-Tab follow chord may
+    // ask the live editor whether that exact canvas has a route. A real edit,
+    // other chords and ordinary Tab traversal keep their existing ownership.
+    if(editing&&(tab||!route||!surface))return;
     // The cached view can trail a native selection by one frame. Never use
     // its empty selection to hand a movement key to the native fallback,
     // which nudges even locked elements when selected programmatically.
     // startMove reads the current selection; no selection is a no-op.
     if(r.id==='convert'&&!s.focus&&!selection(s.view).length){if(tab)browserTab();return;}
     let tabContext=null;
-    if(tab&&tabRouteCommands.has(r.id)){
+    if((tab||editing)&&route){
       if(!surface)return; // workspace controls and browser focus are not canvas navigation
-      const focusId=s.focusTracksSelection?null:s.focus;
+      const focusId=editing||s.focusTracksSelection?null:s.focus;
       // Check the synchronous *native* scene rather than a coalesced view
       // event. One bit of availability, no draw data, action or synthetic Tab
       // crosses this DOM check. The serialized navigation rechecks its target.
       const detail=JSON.stringify([r.id==='focus.forward'?'out':'in',focusId,s.loadedScene??null]);
       const available=!surface.dispatchEvent(new CustomEvent(TAB_ROUTE,{bubbles:true,cancelable:true,detail}));
-      if(!available||s.tabPending){browserTab();return;}
+      if(!available||s.tabPending){if(tab)browserTab();return;}
       tabContext={focusId,nav:s.nav||0};
     }
     e.preventDefault();e.stopImmediatePropagation();

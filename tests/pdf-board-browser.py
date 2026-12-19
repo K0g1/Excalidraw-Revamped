@@ -262,7 +262,13 @@ def main():
         for name,chord in [('Next PDF page','Alt+Shift+9'),('Previous PDF page','Alt+Shift+0')]:
             shell_click('Remap '+name);pg.keyboard.press(chord)
         pg.keyboard.press('Escape')
-        until(lambda:ev('!qaShadow.querySelector("[role=dialog]")'))
+        # The Studio is now a single dormant surface, not a discarded DOM
+        # subtree. Check actual inertness, visible pixels and restored control;
+        # a visible, focus-stealing dialog must still fail this workflow.
+        until(lambda:ev('''(()=>{const dialogs=[...qaShadow.querySelectorAll('[role=dialog]')];
+          return dialogs.every(d=>d.closest('.cover[hidden][inert]')&&!d.getClientRects().length)
+            &&!document.querySelector('body > #root')?.inert
+            &&qaShadow.activeElement?.getAttribute('aria-label')==='Keyboard shortcuts';})()'''))
         # Escape restores the toolbar. Return by keyboard without racing the
         # cross-process hit-test update as the dialog uncovers the PDF.
         pg.keyboard.press('Alt+Shift+p')

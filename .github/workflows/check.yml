@@ -317,11 +317,14 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
-        journey: [pinned-editor, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison, magnifier-resources, settings-retention]
+        journey: [pinned-editor, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison, magnifier-resources, settings-retention, magnifier-typing-balance]
     env:
       EXR_VERSION: ${{ needs.build.outputs.version }}
       EXR_DIGEST: ${{ needs.build.outputs.digest }}
@@ -330,6 +333,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: ${{ matrix.journey == 'magnifier-typing-balance' && 2 || 1 }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: checked-beta-${{ github.sha }}
@@ -362,7 +366,82 @@ jobs:
           printf '%s  %s\n' "$sha" "$old" | sha256sum -c -
           echo "EXR_V08_ZIP=$old" >> "$GITHUB_ENV"
           echo "OLD_DIGEST=$sha" >> "$GITHUB_ENV"
+      - name: Resolve an optional same-branch typing comparison
+        id: typing-previous
+        if: matrix.journey == 'magnifier-typing-balance' && github.repository == 'K0g1/Excalidraw-Revamped' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/candidate/')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          parent="HEAD^:.github/qa-exploration.json"
+          if ! size=$(git cat-file -s "$parent" 2>/dev/null); then
+            echo "reason=no-parent-plan" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$size" =~ ^[0-9]+$ && "$size" -le 131072 ]]
+          git show "$parent" > "$RUNNER_TEMP/lens-typing-previous-plan.json"
+          python3 - <<'PYTHON'
+          import json, os, pathlib, runpy, subprocess
+          env = os.environ
+          def output(**fields):
+              with open(env["GITHUB_OUTPUT"], "a") as f:
+                  for key, value in fields.items():
+                      f.write(f"{key}={value}\n")
+          def skip(reason):
+              output(reason=reason)
+              print("Current ZIP only: " + reason)
+              raise SystemExit(0)
+          visual = runpy.run_path("tests/acceptance/v081-visual-session.py")
+          plan = visual["load_plan"](pathlib.Path(env["RUNNER_TEMP"]) / "lens-typing-previous-plan.json")
+          bind = plan["candidate"]  # already checked for bounded integer, revision and digest
+          if not bind:
+              skip("neutral-parent-plan")
+          if visual["VERSION"] != env["EXR_VERSION"] or str(bind["run_id"]) == env["GITHUB_RUN_ID"]:
+              skip("not-a-prior-same-version-build")
+          repo = env["GITHUB_REPOSITORY"]
+          branch = env["GITHUB_REF_NAME"]
+          run_id, revision = bind["run_id"], bind["revision"]
+          base = f"repos/{repo}/actions/runs/{run_id}"
+          def api(endpoint, *options):
+              return json.loads(subprocess.check_output(
+                  ["gh", "api", "--method", "GET", *options, endpoint], timeout=25, stderr=subprocess.DEVNULL))
+          try:
+              run = api(base)
+              if not (run.get("id") == run_id and run.get("head_sha") == revision
+                      and run.get("event") == "push" and run.get("head_branch") == branch
+                      and run.get("path", "").split("@")[0] == ".github/workflows/check.yml"
+                      and run.get("repository", {}).get("full_name") == repo
+                      and (run.get("head_repository") or {}).get("full_name") == repo):
+                  skip("not-this-candidate-branch-build")
+              pages = api(base + "/jobs?filter=latest&per_page=100", "--paginate", "--slurp")
+              builds = [j for page in pages for j in page["jobs"] if j["name"] == "Build one exact installation ZIP"]
+              if [(j["run_id"], j["head_sha"], j["status"], j["conclusion"]) for j in builds] != [(run_id, revision, "completed", "success")]:
+                  skip("prior-exact-build-not-ready")
+              name = "checked-beta-" + revision
+              items = api(base + "/artifacts?per_page=100&name=" + name)["artifacts"]
+              if len(items) != 1 or items[0]["name"] != name or items[0]["expired"] is not False:
+                  skip("prior-artifact-missing-or-expired")
+          except (subprocess.SubprocessError, ValueError, KeyError, TypeError):
+              skip("prior-build-metadata-unavailable")
+          output(ready="true", run_id=run_id, revision=revision, sha256=bind["sha256"])
+          PYTHON
+      - name: Download the verified previous typing build
+        id: typing-download
+        if: steps.typing-previous.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.typing-previous.outputs.run_id }}
+          name: checked-beta-${{ steps.typing-previous.outputs.revision }}
+          path: ${{ runner.temp }}/lens-typing-previous
       - name: Drive the installed extension
+        env:
+          PREVIOUS_TYPING_DIGEST: ${{ steps.typing-previous.outputs.sha256 }}
+          PREVIOUS_TYPING_REASON: ${{ steps.typing-previous.outputs.reason || steps.typing-previous.outcome }}
+          PREVIOUS_TYPING_DOWNLOAD: ${{ steps.typing-download.outcome }}
         run: |
           set -euo pipefail
           args=(--zip "$EXR_ZIP" --version "$EXR_VERSION" --digest "$EXR_DIGEST" --browser "$EXR_BROWSER")
@@ -400,6 +479,27 @@ jobs:
               "$PY" tests/acceptance/v081-retention.py "${args[@]}" --controls --expect-bounded-settings --out "$out/retention-candidate"
               ;;
             magnifier-resources) "$PY" tests/acceptance/v081-lens-perf.py --installed "${args[@]}" --out "$out/lens-resource" ;;
+            magnifier-typing-balance)
+              fixture=tests/acceptance/v081-lens-typing-balance.py
+              current_status=0 previous_status=null comparison=current-only
+              # Even a missing, invalid or failing reference must not hide the current run.
+              "$PY" "$fixture" --installed "${args[@]}" --out "$out/typing-balance-current" || current_status=$?
+              if [[ -n "$PREVIOUS_TYPING_DIGEST" ]]; then
+                comparison=reference-unavailable
+                previous_status=1
+                prior="$RUNNER_TEMP/lens-typing-previous/excalidraw-revamped-v$EXR_VERSION.zip"
+                if [[ "$PREVIOUS_TYPING_DOWNLOAD" == success && "$PREVIOUS_TYPING_DIGEST" =~ ^[0-9a-f]{64}$ ]] &&
+                   printf '%s  %s\n' "$PREVIOUS_TYPING_DIGEST" "$prior" | sha256sum -c -; then
+                  comparison=paired
+                  previous_status=0
+                  "$PY" "$fixture" --installed --zip "$prior" --digest "$PREVIOUS_TYPING_DIGEST" --version "$EXR_VERSION" \
+                    --browser "$EXR_BROWSER" --out "$out/typing-balance-previous" || previous_status=$?
+                fi
+              fi
+              printf '{"comparison":"%s","priorLookup":"%s","currentExit":%s,"previousExit":%s}\n' \
+                "$comparison" "$PREVIOUS_TYPING_REASON" "$current_status" "$previous_status" > "$out/typing-balance.json"
+              [[ "$current_status" == 0 && ( "$previous_status" == null || "$previous_status" == 0 ) ]]
+              ;;
             resource-comparison)
               old=(--installed --zip "$EXR_V08_ZIP" --version 0.8.0 --digest "$OLD_DIGEST" --browser "$EXR_BROWSER")
               # Alternate order within ONE machine to reduce cold-start/caching bias.

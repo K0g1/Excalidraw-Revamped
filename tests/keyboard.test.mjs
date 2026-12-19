@@ -724,6 +724,32 @@ test('Escape clears badge/ring and never steals native deselection or the next i
     const alternate=f.press('a',{altKey:true});assert.equal(alternate.defaultPrevented,true);await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{edge:true});
   }
 });
+test('alternate graph follow can act after native text submit before the editing view updates',async()=>{
+  for(const pane of ['primary','secondary'])for(const [key,anchor,id] of [['a','b','focus.back'],['f','a','focus.forward']]){
+    for(const remap of [false,true]){
+      const f=fixture(tabBoard(),[anchor],{tabHost:true,pane});await settled();
+      if(remap)assert.equal(f.K.bind(id,'F10',1).ok,true);
+      const opts=remap?{}:{altKey:true},press=(extra={})=>f.press(remap?'F10':key,{...opts,...extra});
+      f.v.editing=true;f.v.editingTextElement={id:'label',type:'text'};f.camera();
+      const textarea={matches:s=>s.includes('textarea'),closest:()=>f.root};
+      assert.notEqual(press({target:textarea,composedPath:()=>[textarea,f.root]}).defaultPrevented,true);
+      assert.notEqual(press().defaultPrevented,true,'an actual edit is not a live route even with canvas focus');
+      f.v.editing=false;f.v.editingTextElement=null; // Escape committed; no camera() notification yet
+      const toolbar={matches:s=>s.includes('button'),closest:()=>f.root};
+      assert.notEqual(press({target:toolbar,composedPath:()=>[toolbar,f.root]}).defaultPrevented,true);
+      assert.notEqual(press({target:{closest:()=>null}}).defaultPrevented,true);
+      assert.notEqual(f.press('Enter',{ctrlKey:true}).defaultPrevented,true,'do not relax editing guards for other chords');
+      f.v.selectedLinearElement={isEditing:true};
+      assert.notEqual(press().defaultPrevented,true,'the live point editor retains its keys');
+      f.v.selectedLinearElement=null;
+      f.v.selectedElementIds={solo:true};
+      assert.notEqual(press().defaultPrevented,true,'no live route must not be swallowed');
+      f.v.selectedElementIds={[anchor]:true};
+      assert.equal(press().defaultPrevented,true,'consume a rechecked non-Tab route');
+      await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{edge:true});
+    }
+  }
+});
 test('native deselection dismisses a stale tracked ring, while an explicit ring and intentional keyboard marks remain navigable',async()=>{
   const f=fixture(tabBoard(),[],{tabHost:true});f.camera();await settled();
   await f.K.run('focus.first');assert.equal(f.ring().hidden,false);graphTab(f.press('Tab'));

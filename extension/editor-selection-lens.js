@@ -142,6 +142,23 @@
     }
     return {elements};
   }
+  function liveStandalone(elements,id){
+    const e=elements.length===1?elements[0]:null;
+    return id && e?.id===id && e.type==="text" && !e.containerId && !e.frameId &&
+      [e.x,e.y,e.width,e.height,e.angle??0].every(Number.isFinite) && e.width>=0 && e.height>=0?e:null;
+  }
+  function fitLiveText(e,width,height){
+    // Native getCommonBounds for unbound text is the AABB of its rectangle
+    // rotated around its center. Match the pinned rasterizer's padding, fit
+    // range and origin even though the live DOM supplies the entire image.
+    const angle=e.angle??0,cos=Math.abs(Math.cos(angle)),sin=Math.abs(Math.sin(angle));
+    const ink=Math.max(1,Number(e.strokeWidth)||0);
+    const w=Math.max(2,e.width*cos+e.height*sin)+ink*3;
+    const h=Math.max(2,e.width*sin+e.height*cos)+ink*3;
+    const margin=Math.min(15,height*.13,width*.13);
+    const scale=Math.min((width-margin*2)/w,(height-margin*2)/h,24);
+    return {x:e.x+e.width/2-width/(2*scale),y:e.y+e.height/2-height/(2*scale),scale};
+  }
   function install({root,api,isAllowed,notify,nativeRender}) {
     const doc=root.ownerDocument,win=doc.defaultView;
     const project=projector();
@@ -324,7 +341,9 @@
       if(status.textContent!==(message||""))status.textContent=message||"";
     }
     function keyFor(list,edit,theme,dpr,w,h){
-      return `${edit}|${theme}|${dpr}|${w}|${h}|`+list.map(e=>`${e.id}/${e.version}/${e.versionNonce}/${e.x}/${e.y}/${e.width}/${e.height}/${e.angle}`).join("|");
+      const live=liveStandalone(list,edit),viewport=`${edit}|${theme}|${dpr}|${w}|${h}|`;
+      if(live)return viewport+JSON.stringify([live.id,live.x,live.y,live.width,live.height,live.angle,live.strokeWidth]);
+      return viewport+list.map(e=>`${e.id}/${e.version}/${e.versionNonce}/${e.x}/${e.y}/${e.width}/${e.height}/${e.angle}`).join("|");
     }
     let inCheck=false,rerender=false;
     function requestCaretRender(){
@@ -372,15 +391,28 @@
       dirty=false;busy=true;
       const req=data,key=previous,asset=lastAsset,epoch=renderEpoch;
       try{
-        const safe=project(req);
+        const safe=project(req),live=liveStandalone(safe.elements,safe.editingId);
+        if(live){
+          if(caret?.getEditingId?.()!==safe.editingId){check();return;}
+          // No glyph or owner ink belongs in this bitmap. Preserve the exact
+          // fit and the real native DOM text/caret without exporting an empty
+          // canvas, preparing fonts, or moving an ImageBitmap across processes.
+          clearBitmap();
+          paint={...fitLiveText(live,req.width,req.height),width:req.width,ids:live.id};
+          display(null);updateOverlay();return;
+        }
         const renderer=nativeRender||((p)=>{remote??=remoteRenderer(root,base);return remote.render(p);});
         const r=await renderer(safe);const bitmap=r?.bitmap;
         try{
           if(!available()||!canvas||aside.hidden||previous!==key||epoch!==renderEpoch||lastAsset!==asset&&Object.keys(asset).some(id=>asset[id]!==lastAsset?.[id]))return;
           if(!bitmap||!Number.isFinite(bitmap.width)||bitmap.width<1||!Number.isFinite(bitmap.height)||bitmap.height<1||
             ![r.x,r.y,r.scale].every(Number.isFinite)||r.scale<=0)throw Error("Invalid preview");
-          canvas.width=bitmap.width;canvas.height=bitmap.height;
-          canvas.getContext("2d").drawImage(bitmap,0,0);display(null);
+          const sameSize=canvas.width===bitmap.width&&canvas.height===bitmap.height;
+          if(canvas.width!==bitmap.width)canvas.width=bitmap.width;
+          if(canvas.height!==bitmap.height)canvas.height=bitmap.height;
+          const ctx=canvas.getContext("2d");
+          if(sameSize)ctx.clearRect(0,0,canvas.width,canvas.height);
+          ctx.drawImage(bitmap,0,0);display(null);
           paint={x:r.x,y:r.y,scale:r.scale,width:req.width,ids:req.elements.map(e=>e.id).join("\0")};
           updateOverlay();
         }finally{bitmap?.close?.();}

@@ -12,6 +12,7 @@ import hashlib
 import importlib.util
 import json
 import mimetypes
+import re
 from pathlib import Path
 import tempfile
 from urllib.parse import unquote, urlsplit
@@ -177,7 +178,13 @@ def slides():
     return bytes(data) + f'trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n'.encode()
 
 
-def exercise(ctx, ext, manifest, report, out, installed, scenario=None):
+def exercise(ctx, ext, manifest, report, out, installed, scenario=None, *, verified_installed_ref=None):
+    ext=ext.resolve(strict=True)  # Compare canonical roots, including macOS /var aliases.
+    if verified_installed_ref is not None and (
+        not installed or not re.fullmatch(r'chrome-extension://[a-p]{32}/', verified_installed_ref)
+        or report.get('installedWorkerStartup', {}).get('backgroundRuntimeVerified') is not True
+    ):
+        raise ValueError('Expected an already verified installed extension origin')
     errors, outside = [], []
     main = next(g['js'] for g in manifest['content_scripts'] if g['world']=='MAIN')
     shell = resume.HTML.replace('<script src="/editor-core.js"></script>',
@@ -186,7 +193,10 @@ def exercise(ctx, ext, manifest, report, out, installed, scenario=None):
     reference = REFERENCE
     if installed:
         shell = resume.HTML.replace('<script src="/editor-core.js"></script>','')
-        _, reference = installed_worker(ctx, manifest)
+        if verified_installed_ref is None:
+            _, reference = installed_worker(ctx, manifest)
+        else:
+            reference = verified_installed_ref
         report['installedVersion'] = manifest['version']
 
     preferences = {}

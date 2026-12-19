@@ -216,7 +216,7 @@ def result_for(direction, row):
 
 def run(page, ax, disk, out, report, passed, reference, navigation_idle):
     from live import eventually
-    from installed_worker import installed_worker
+    from installed_worker import IDENTITY
     global CURRENT
     mode = page.evaluate("navigator.platform")
     if "Mac" not in mode or not reference.startswith("chrome-extension://"):
@@ -224,8 +224,14 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
     report["navigatorPlatform"] = mode
     store = next(p for p in page.context.pages if p.url.startswith(reference + "workspace-picker.html"))
     owner = reference.removeprefix("chrome-extension://").removesuffix("/")
-    installed_manifest = {"manifest_version":3,"version":report["installedVersion"],
-                          "background":{"service_worker":"workspace-worker.js"}}
+    expected_runtime = [owner,report["installedVersion"],3,"workspace-worker.js"]
+    sentinel_url = reference+"workspace-picker.html#companion"
+
+    def open_exact_sentinel(tab):
+        tab.goto(sentinel_url,wait_until="domcontentloaded")
+        if tab.url!=sentinel_url or tab.evaluate(IDENTITY)!=expected_runtime:
+            raise ProbeError("FIXTURE_FAILED","The adjacent browser sentinel was not the exact installed extension page.")
+
     q = G.Session(page, ax, disk, out, report, store)
     anchor_id = ANCHOR
     report["fixtureSteps"] = []
@@ -239,17 +245,18 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
     sentinel = next((p for p in context.pages if p.url == "about:blank"), None)
     if sentinel is None:
         raise ProbeError("FIXTURE_FAILED", "Chrome did not open the expected first disposable tab.")
+    open_exact_sentinel(sentinel)
     for p in list(context.pages):
         if p is not page and p is not sentinel:
             p.close()
-    marker = "<!doctype html><title>EXR Mac HID sentinel</title><p>Disposable adjacent Chrome tab</p>"
-    sentinel.set_content(marker)
+    report["tabObservation"]="Read-only Chrome tabs.query from the verified installed companion tab"
     page.bring_to_front()
     report["activation"] = probe("browser-activate" if PARAM.browser_preflight_only else "activate", "FOREGROUND_VERIFIED", proc=PROC)
 
     def tabs():
-        worker,_ = installed_worker(page.context,installed_manifest,owner=owner)
-        rows = worker.evaluate("""async () => (await chrome.tabs.query({windowType:'normal'}))
+        if sentinel.is_closed() or sentinel.url != sentinel_url:
+            raise ProbeError("FIXTURE_FAILED","The verified adjacent sentinel disappeared.")
+        rows = sentinel.evaluate("""async () => (await chrome.tabs.query({windowType:'normal'}))
           .map(({id,index,windowId,active})=>({id,index,windowId,active}))
           .sort((a,b)=>a.index-b.index)""")
         if len(rows) != 2 or len({r["windowId"] for r in rows}) != 1 or sum(r["active"] for r in rows) != 1:
@@ -415,7 +422,7 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
             # Place the sibling to the right without relying on tab wrapping.
             old = sentinel
             sentinel = context.new_page()
-            sentinel.set_content(marker)
+            open_exact_sentinel(sentinel)
             old.close()
             sentinel_id=choose_sentinel()
         before = setup_anchor(i)
@@ -562,7 +569,7 @@ def main():
                             from installed_worker import verify_launch_profile, warm_owned_posix_worker
                             if not context.pages:context.new_page()
                             report["installIsolation"]=verify_launch_profile(context,profile,ext)
-                            warm_owned_posix_worker(context,ext,manifest,report)
+                            ref=warm_owned_posix_worker(context,ext,manifest,report)
                             CURRENT = "fixture"
                             start = context.pages[0] if context.pages else context.new_page()
                             start.goto("about:blank")
@@ -571,7 +578,8 @@ def main():
                                     extra.close()
                             control_log=CONTROL_SCRIPT.replace("['KeyH',", "['KeyH', 'Enter', 'KeyE', 'KeyC',") if PARAM.browser_preflight_only else CONTROL_SCRIPT
                             context.add_init_script(script=control_log)
-                            G.w.exercise(context, ext, manifest, report, PARAM.out, True, sys.modules[__name__])
+                            G.w.exercise(context, ext, manifest, report, PARAM.out, True, sys.modules[__name__],
+                                         verified_installed_ref=ref)
                         finally:
                             browser.close()
                 finally:
