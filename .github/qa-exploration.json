@@ -79,6 +79,70 @@
             "op": "screenshot"
           }
         ]
+      },
+      {
+        "id": "r6-caret-and-reopen",
+        "after": "green-note-live",
+        "actions": [
+          {
+            "op": "click",
+            "x": 601,
+            "y": 761
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "r"
+          },
+          {
+            "op": "key",
+            "key": "i"
+          },
+          {
+            "op": "key",
+            "key": "g"
+          },
+          {
+            "op": "key",
+            "key": "h"
+          },
+          {
+            "op": "key",
+            "key": "t"
+          },
+          {
+            "op": "key",
+            "key": "Space"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Escape"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 196,
+            "y": 21
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 95,
+            "y": 21
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
       }
     ],
     "upgraded": [
@@ -112,6 +176,67 @@
           {
             "op": "key",
             "key": "Alt+k"
+          }
+        ]
+      },
+      {
+        "id": "upgrade-native-history-route",
+        "after": "upgrade-ordered-link",
+        "actions": [
+          {
+            "op": "click",
+            "x": 406,
+            "y": 896
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 440,
+            "y": 896
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 730,
+            "y": 389
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 1478,
+            "y": 21
           }
         ]
       }
