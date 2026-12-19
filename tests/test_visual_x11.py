@@ -1,5 +1,6 @@
 """Low-level QA transport tests; intentionally never open a display or a user browser."""
 import importlib.util
+from io import BytesIO
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -93,6 +94,31 @@ class TransportTests(unittest.TestCase):
         with self.assertRaisesRegex(X11.NativeInputBlocked, "geometry"):
             desk.execute(object(), {"op":"drag", "x": 4, "y": 5, "to_x": 20, "to_y": 20}, V.key_chord)
         self.assertEqual(desk.input.call_args_list, [mock.call("mousedown", "1"), mock.call("mouseup", "1")])
+
+    def test_capture_can_reobserve_pdf_edge_race_without_replaying_input(self):
+        desk = X11.Desktop("/dev/null", "/usr/bin/false", "/dev/null")
+        desk.size, desk.origin, desk.certified = (150, 93), (0, 0), (0, 0, 150, 93)
+        desk.guard, desk.paint, desk.input = mock.Mock(), mock.Mock(), mock.Mock()
+        visible = Image.new("RGB", (150,93), (247,246,251))
+        late = visible.copy()
+        late.paste((12,14,20), (130,0,150,93))
+        desk.view_frame = mock.Mock(return_value=visible)
+        desk.root_frame = mock.Mock(side_effect=[late, visible])
+        target = BytesIO()
+        receipt = desk.capture(object(), target)
+        self.assertEqual(receipt["captureAttempts"], 2)
+        self.assertEqual(receipt["captureComparisonRetries"], ["native-viewport-edge-strip-mismatch"])
+        self.assertEqual(Image.open(target).tobytes(), visible.tobytes())
+        desk.paint.assert_called_once()
+        desk.input.assert_not_called()
+
+        desk.root_frame = mock.Mock(return_value=late)
+        target = BytesIO()
+        with self.assertRaisesRegex(X11.NativeInputBlocked, "edge-strip-mismatch"):
+            desk.capture(object(), target)
+        self.assertEqual(target.getvalue(), b"")
+        self.assertEqual(desk.root_frame.call_count,3)
+        desk.input.assert_not_called()
 
     def test_dense_edge_bands_find_and_remove_thin_browser_chrome(self):
         view = Image.new("RGB", (150, 93), (248, 249, 252))

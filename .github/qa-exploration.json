@@ -8,7 +8,7 @@
   "profiles": {
     "fresh": [
       {
-        "id": "r10-right-pane-discovery",
+        "id": "r10-one-first-right-click",
         "after": "initial",
         "actions": [
           {
@@ -28,6 +28,48 @@
             "y": 290
           },
           {
+            "op": "click",
+            "x": 1037,
+            "y": 397
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      },
+      {
+        "id": "r10-pdf-stock-visible",
+        "after": "r10-one-first-right-click",
+        "actions": [
+          {
+            "op": "click",
+            "x": 1444,
+            "y": 21
+          },
+          {
+            "op": "click",
+            "x": 93,
+            "y": 240,
+            "count": 2
+          },
+          {
+            "op": "screenshot"
+          },
+          {
             "op": "screenshot"
           },
           {
@@ -41,7 +83,7 @@
     ],
     "upgraded": [
       {
-        "id": "r10-rendered-lens-discovery",
+        "id": "r10-live-lens-caret",
         "after": "initial",
         "actions": [
           {
@@ -70,29 +112,47 @@
           },
           {
             "op": "screenshot"
-          }
-        ]
-      },
-      {
-        "id": "r10-native-zen-toggle",
-        "after": "r10-rendered-lens-discovery",
-        "actions": [
+          },
           {
-            "op": "key",
-            "key": "Alt+z"
+            "op": "click",
+            "x": 622,
+            "y": 773
           },
           {
             "op": "screenshot"
           },
           {
             "op": "key",
-            "key": "Alt+z"
+            "key": "f"
+          },
+          {
+            "op": "key",
+            "key": "r"
+          },
+          {
+            "op": "key",
+            "key": "o"
+          },
+          {
+            "op": "key",
+            "key": "m"
+          },
+          {
+            "op": "key",
+            "key": "Space"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Escape"
           }
         ]
       },
       {
-        "id": "r10-real-theme-gallery",
-        "after": "r10-native-zen-toggle",
+        "id": "r10-apply-blueprint",
+        "after": "r10-live-lens-caret",
         "actions": [
           {
             "op": "click",
@@ -105,18 +165,24 @@
             "y": 462
           },
           {
+            "op": "click",
+            "x": 697,
+            "y": 575
+          },
+          {
             "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 1163,
+            "y": 810
           }
         ]
       },
       {
-        "id": "r10-rendered-pdf-discovery",
-        "after": "r10-real-theme-gallery",
+        "id": "r10-pdf-upgraded-visible",
+        "after": "r10-apply-blueprint",
         "actions": [
-          {
-            "op": "key",
-            "key": "Escape"
-          },
           {
             "op": "click",
             "x": 93,

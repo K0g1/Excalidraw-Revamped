@@ -530,17 +530,34 @@ for(const t of ['pointermove','pointerdown','pointerup','keydown','keyup'])
                 "shiftAndReleaseVerified": True, "harmlessLettersEnteredOnceEach": True}
 
     def capture(self, page, target):
-        self.guard(page)
-        view, root = self.view_frame(page), self.root_frame()
-        x, y = self.origin
-        w, h = self.size
-        physical = root.crop((x, y, x+w, y+h))
-        rect = self.certified
-        edges = checked_edges(view, physical, rect)
-        shot = physical.crop(rect)
-        score = agreement(shot, view.crop(rect))
-        self.guard(page)
-        required(score >= .95, "native-viewport-disagrees-with-page-screenshot")
-        shot.save(target, format="PNG")
-        return {"captureTransport": "X11 root crop", "sampleAgreement": round(score, 5),
-                "viewportCrop": describe_crop(rect), "edgeBandAgreement": edges}
+        # Page and X11 screenshots are sequential. A document can visually
+        # commit an OOPIF frame between them, particularly the first PDF paint.
+        # Re-observe the SAME capture only, before writing either image. No
+        # keyboard or mouse, no widened tolerance/crop, and never a retry of
+        # the action that preceded this receipt.
+        retries = []
+        for attempt in range(1, 4):
+            self.guard(page)
+            view, root = self.view_frame(page), self.root_frame()
+            x, y = self.origin
+            w, h = self.size
+            physical = root.crop((x, y, x+w, y+h))
+            rect = self.certified
+            try:
+                edges = checked_edges(view, physical, rect)
+                shot = physical.crop(rect)
+                score = agreement(shot, view.crop(rect))
+                required(score >= .95, "native-viewport-disagrees-with-page-screenshot")
+            except NativeInputBlocked as e:
+                if attempt == 3 or str(e) not in ("native-viewport-edge-strip-mismatch",
+                                                "native-viewport-disagrees-with-page-screenshot"):
+                    raise
+                self.guard(page)
+                retries.append(str(e))
+                self.paint(page)
+                continue
+            self.guard(page)
+            shot.save(target, format="PNG")
+            return {"captureTransport": "X11 root crop", "sampleAgreement": round(score, 5),
+                    "viewportCrop": describe_crop(rect), "edgeBandAgreement": edges,
+                    "captureAttempts": attempt, "captureComparisonRetries": retries}
