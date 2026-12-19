@@ -6,7 +6,147 @@
     "sha256": "4a77fbf1a0718c1c879532ce9bdead2ae4013f3ae694102214e29961d76972fe"
   },
   "profiles": {
-    "fresh": [],
-    "upgraded": []
+    "fresh": [
+      {
+        "id": "r7-zen-edge",
+        "after": "initial",
+        "actions": [
+          {
+            "op": "click",
+            "x": 900,
+            "y": 220
+          },
+          {
+            "op": "key",
+            "key": "Alt+z"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "move",
+            "x": 900,
+            "y": 1
+          },
+          {
+            "op": "move",
+            "x": 900,
+            "y": 22
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "move",
+            "x": 900,
+            "y": 220
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Alt+z"
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      },
+      {
+        "id": "r7-note-live",
+        "after": "r7-zen-edge",
+        "actions": [
+          {
+            "op": "click",
+            "x": 725,
+            "y": 392
+          },
+          {
+            "op": "move",
+            "x": 925,
+            "y": 240,
+            "steps": 12
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Enter"
+          },
+          {
+            "op": "key",
+            "key": "End"
+          },
+          {
+            "op": "key",
+            "key": "Space"
+          },
+          {
+            "op": "key",
+            "key": "i"
+          },
+          {
+            "op": "key",
+            "key": "n"
+          },
+          {
+            "op": "key",
+            "key": "Space"
+          },
+          {
+            "op": "key",
+            "key": "s"
+          },
+          {
+            "op": "key",
+            "key": "p"
+          },
+          {
+            "op": "key",
+            "key": "r"
+          },
+          {
+            "op": "key",
+            "key": "i"
+          },
+          {
+            "op": "key",
+            "key": "n"
+          },
+          {
+            "op": "key",
+            "key": "g"
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      }
+    ],
+    "upgraded": [
+      {
+        "id": "r7-verify-green-anchor",
+        "after": "initial",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Alt+Shift+u"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 719,
+            "y": 393
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      }
+    ]
   }
 }
