@@ -1,6 +1,6 @@
 import { Marked } from "./vendor/marked.js";
 import { articles } from "./handbook.js";
-import { bindings } from "./bindings.js";
+import { bindings, branchArrows } from "./bindings.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -25,7 +25,7 @@ const sectionID = (page, title) => {
   // Preserve old shared links after renaming the heading.
   return page === "keyboard" && id === "customize-shortcuts" ? "customize-every-key" : id;
 };
-const keyNames = {Ctrl:"⌘",Command:"⌘",Alt:"⌥",Option:"⌥",Shift:"⇧",Enter:"↩",Return:"↩",Backspace:"⌫",Delete:"⌦","Forward Delete":"⌦"};
+const keyNames = {Ctrl:"⌘",Command:"⌘",Control:"⌃",Alt:"⌥",Option:"⌥",Shift:"⇧",Enter:"↩",Return:"↩",Backspace:"⌫",Delete:"⌦","Forward Delete":"⌦"};
 const glyph = k => k === "Backtick" ? "`" : platform() === "mac" ? keyNames[k] || k : k;
 const bothPlatforms = `<div class="seg platforms" role="group" aria-label="Keyboard platform"><button data-os="win">Windows</button><button data-os="mac">Mac</button></div>`;
 const searchPrompt = `<button class="book-search">${icon("search")} Search <kbd>Ctrl K</kbd></button>`;
@@ -33,6 +33,9 @@ const searchPrompt = `<button class="book-search">${icon("search")} Search <kbd>
 function showKeys() {
   $$("[data-os]",book).forEach(el => el.setAttribute("aria-pressed",String(platform() === el.dataset.os)));
   $$("[data-key]",book).forEach(el => { el.textContent = glyph(el.dataset.key); });
+  $$("[data-branch-arrows]",book).forEach(el => {
+    el.innerHTML = branchArrows.map(row => formatChord(row[platform()])).join(" / ");
+  });
   const prompt = $(".book-search kbd",book);
   if (prompt) prompt.textContent = platform() === "mac" ? "⌘ K" : "Ctrl K";
 }
@@ -154,6 +157,7 @@ book.addEventListener("click",e=>{
 window.addEventListener("keyboard-change",()=>{
   showKeys();
   if (!book.hidden && $("#key-search")) updateKeyboard();
+  if (finder.open) showResults();
 });
 
 // Shortcut map: a modifier layer and an independent, searchable reference.
@@ -165,8 +169,9 @@ const rows = [
   ["F2","F8","Page Up","Page Down","Delete","←","↓","→"]
 ];
 let mods, keyPick;
-const variants = ["Ctrl","Alt","Shift"];
-const modFor = name => platform() === "mac" ? ({Ctrl:"Command",Alt:"Option",Shift:"Shift"})[name] : name;
+const variants = ["Ctrl","Control","Alt","Shift"];
+// Ctrl represents the app's primary modifier, while Control is the extra Mac key.
+const modFor = name => platform() === "mac" ? ({Ctrl:"Command",Control:"Control",Alt:"Option",Shift:"Shift"})[name] : name;
 const mapKey = k => platform() === "mac" ? ({Backspace:"Delete",Delete:"Forward Delete",Enter:"Return"})[k] || k : k;
 const macLabel = k => k === "Delete" ? "⌫" : glyph(k);
 function keyPage() {
@@ -199,16 +204,35 @@ function keyPage() {
     <div id="commands-list"></div>
     <h2 id="customize">Customize keys</h2>
     <p>In the extension, open <strong>Settings → Keyboard shortcuts</strong>. Choose a primary or alternate slot to record, type or clear its binding. Press <kbd>Esc</kbd> to cancel. Native-only commands stay with the browser or editor.</p>
-    <p>Some system shortcuts never reach the canvas. Check the <a href="#/docs/keyboard/customize-every-key">shortcut guide</a> if a command doesn’t run.</p>`;
+    <p>On Mac, Chrome can use <strong>Command + Option + ←/→</strong> to switch browser tabs. To create a branch and select the arrow, use <strong>Command + Control + arrow</strong> instead. See the <a href="#/docs/keyboard/create-and-connect">shortcut guide</a>.</p>`;
 }
 function formatChord(keys) {
-  return keys ? `<span class="chord">${keys.split(" + ").map(k=>`<kbd>${platform()==="mac" ? macLabel(k) : k}</kbd>`).join("")}</span>` : '<span class="chord">Unassigned</span>';
+  if (!keys) return '<span class="chord">Unassigned</span>';
+  return `<span class="chord">${keys.split(" + ").map(k => {
+    const display=platform()==="mac" ? macLabel(k) : k;
+    const value=display===k ? k : `<span aria-hidden="true">${display}</span><span class="sr">${k}</span>`;
+    return `<kbd title="${k}">${value}</kbd>`;
+  }).join("")}</span>`;
+}
+function chordSignature(text) {
+  const mac=platform()==="mac";
+  const arrow={up:"↑",right:"→",down:"↓",left:"←"};
+  const parts=normalize(text)
+    .replace(/\bcmd\b/g,"command")
+    .replace(/\b(ctrl|control)\b/g,mac ? "control" : "ctrl")
+    .replace(/\b(alt|opt|option)\b/g,mac ? "option" : "alt")
+    .replace(/\b(?:arrow\s*(up|right|down|left)|(up|right|down|left)\s+arrow)\b/g,(_,a,b)=>arrow[a||b])
+    .split(/\s+/);
+  const modifiers=[];
+  while (/^(ctrl|control|alt|shift|command|option)$/.test(parts[0])) {
+    modifiers.push(parts.shift());
+  }
+  return modifiers.length && parts.length ? [...modifiers.sort(), ...parts].join(" ") : null;
 }
 function exactChord(query) {
-  const clean = text => normalize(text).replace(/\bcmd\b/g,"command").replace(/\bopt\b/g,"option").replace(/\s+/g," ");
-  const chord=clean(query);
-  if (!/^(ctrl|alt|shift|command|option) /.test(chord)) return null;
-  const exact=bindings.filter(row=>row[platform()] && clean(row[platform()])===chord);
+  const chord=chordSignature(query);
+  if (!chord) return null;
+  const exact=bindings.filter(row=>row[platform()] && chordSignature(row[platform()])===chord);
   return exact.length ? exact : null;
 }
 function printBindings() {
@@ -223,12 +247,14 @@ function printBindings() {
   ).join("") : "<p>No matches. Try a different key or group.</p>";
 }
 function updateKeyboard() {
+  if (platform()!=="mac") mods.delete("Control");
   const active = variants.filter(k=>mods.has(k)).map(modFor);
   const layer = bindings.filter(record=>{
     const chord=record[platform()]?.split(" + ");
     return chord && chord.length===active.length+1 && active.every(m=>chord.includes(m));
   });
   $$(".mod-row [data-mod]").forEach(b=>{
+    b.hidden=b.dataset.mod==="Control"&&platform()!=="mac";
     b.textContent=modFor(b.dataset.mod);
     b.setAttribute("aria-pressed",String(mods.has(b.dataset.mod)));
   });
@@ -277,7 +303,7 @@ for (const page of pages) {
   }
 }
 function normalize(s) {
-  return s.toLowerCase().replace(/[+⌘⌥⇧]/g,c=>({"+":" ", "⌘":" command ","⌥":" option ","⇧":" shift "})[c]).trim();
+  return s.toLowerCase().replace(/[+⌘⌃⌥⇧]/g,c=>({"+":" ", "⌘":" command ","⌃":" control ","⌥":" option ","⇧":" shift "})[c]).trim();
 }
 function matches(text,query) {
   const haystack=normalize(text);

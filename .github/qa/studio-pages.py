@@ -120,20 +120,81 @@ def viewport(p,base,name,motion,row,out):
     section('appearance','read-small-objects-without-zooming','Read small objects without zooming')
     section('releases','workspace-studio','Workspace Studio')
     section('keyboard','customize-every-key','Customize shortcuts')
-    row['stage']='shortcut map'
+    row['stage']='platform-specific handbook keys'
+    go('#/docs/keyboard/create-and-connect')
+    row['branchShortcuts']={}
+    methods=(('↑','above'),('→','on the right'),('↓','below'),('←','on the left'))
+    key_labels=book.locator('[data-branch-arrows] .chord')
+    def os_switch(os):
+        page_switch=p.locator('#handbook').get_by_role('button',name=os,exact=True)
+        page_switch.click();expect(page_switch).to_have_attribute('aria-pressed','true')
+    for os,mods in [('Mac',['Command','Control']),('Windows',['Ctrl','Alt'])]:
+        os_switch(os)
+        expect(key_labels).to_have_count(4)
+        assert key_labels.evaluate_all("rows=>rows.map(r=>[...r.querySelectorAll('kbd')].map(k=>k.title))")==[
+            mods+[arrow] for arrow,_ in methods]
+        row['branchShortcuts'][os]={'handbook':True,'directions':[arrow for arrow,_ in methods]}
+        no_overflow()
+    expect(book.get_by_text('Chrome can use',exact=False)).to_contain_text('switch browser tabs')
+    row['stage']='shortcut map; literal Mac Control and unchanged Windows'
     go('#/docs/shortcuts');search=book.get_by_role('searchbox',name='Filter shortcuts',exact=True)
-    search.fill('select its arrow');expect(book.get_by_text('Add a connected shape above and select its arrow',exact=True)).to_be_visible()
-    for plat,modifier in [('Windows','Alt'),('Mac','Option')]:
-        control=p.locator('#handbook').get_by_role('button',name=plat,exact=True)
-        control.click();expect(control).to_have_attribute('aria-pressed','true')
-        search.fill(modifier+' + Shift + I')
-        commands=p.locator('#commands-list')
+    commands=p.locator('#commands-list')
+    layers=book.get_by_role('group',name='Modifiers',exact=True)
+    result=p.locator('#key-result')
+    search.fill('select its arrow')
+    expect(commands.get_by_text('and select its arrow',exact=False)).to_have_count(4)
+    for os,first,second,queries in [
+        ('Mac','Command','Control',['Ctrl+Cmd+↑','Command + Control + ArrowRight','Control + Command + Down arrow','⌘⌃←']),
+        ('Windows','Ctrl','Alt',['Ctrl + Alt + ↑','Ctrl + Alt + ArrowRight','Control + Alt + Down arrow','Ctrl + Alt + ←']),
+    ]:
+        os_switch(os)
+        if os=='Windows':expect(layers.locator('[data-mod=Control]')).to_be_hidden()
+        layers.get_by_role('button',name='Clear',exact=True).click()
+        primary=layers.get_by_role('button',name=first,exact=True)
+        secondary=layers.get_by_role('button',name=second,exact=True)
+        primary.press('Enter');secondary.press('Enter')
+        expect(primary).to_have_attribute('aria-pressed','true');expect(secondary).to_have_attribute('aria-pressed','true')
+        for (arrow,direction),query in zip(methods,queries,strict=True):
+            action='Add a connected shape '+direction+' and select its arrow'
+            search.fill(query)
+            expect(commands.locator(':scope > div')).to_have_count(1)
+            expect(commands.get_by_text(action,exact=True)).to_be_visible()
+            cap=book.get_by_role('button',name=arrow+': '+action,exact=True)
+            expect(cap).to_be_enabled();cap.press('Enter');expect(result).to_contain_text(action)
+            assert result.locator('kbd').evaluate_all('ks=>ks.map(k=>k.title)')==[first,second,arrow]
+        if os=='Mac':
+            palette=book.locator('.console')
+            assert palette.evaluate('''e=>{const b=e.getBoundingClientRect();return b.left>=0&&
+              b.right<=innerWidth&&[...e.querySelectorAll('.mod-row button:not([hidden])')].every(a=>{
+                const r=a.getBoundingClientRect();return r.width>0&&r.left>=b.left&&r.right<=b.right;
+              });}''')
+            palette.screenshot(path=out/(name+'-mac-shortcut-map.png'),animations='disabled')
+            search.fill('⌘⌥←')
+            expect(commands.get_by_text('and select its arrow',exact=False)).to_have_count(0)
+            layers.get_by_role('button',name='Clear',exact=True).click()
+            primary.press('Enter');layers.get_by_role('button',name='Option',exact=True).press('Enter')
+            for arrow,_ in methods:expect(book.locator('[data-cap="'+arrow+'"]')).to_be_disabled()
+        row['branchShortcuts'][os].update(exactSearchAndLayer=True)
+        no_overflow()
+    for os,modifier in [('Windows','Alt'),('Mac','Option')]:
+        os_switch(os);search.fill(modifier+' + Shift + I')
         fill=commands.get_by_text('Cycle fill colour (10 colours)',exact=True)
         insert=commands.get_by_text('Insert shape into arrow',exact=True)
         expect(fill).to_be_visible();expect(insert).to_have_count(0)
         search.fill(modifier+' + Shift + J');expect(insert).to_be_visible();expect(fill).to_have_count(0)
-    search.fill('');p.locator('[data-cap="Backtick"]').click()
-    expect(p.locator('#key-result')).to_contain_text('Open or cycle the shape/connector type switcher');no_overflow()
+    layers.get_by_role('button',name='Clear',exact=True).click()
+    search.fill('');book.locator('[data-cap="Backtick"]').click()
+    expect(result).to_contain_text('Open or cycle the shape/connector type switcher');no_overflow()
+    row['stage']='global Mac chord search and deep link'
+    global_button=p.get_by_role('button',name='Search docs and shortcuts',exact=True)
+    global_button.click();global_finder=p.get_by_role('dialog',name='Search the handbook',exact=True)
+    global_finder.get_by_role('searchbox',name='Search docs and shortcuts',exact=True).fill('⌘⌃←')
+    hit=global_finder.get_by_role('link',name=re.compile(r'^Add a connected shape on the left and select its arrow'))
+    expect(hit).to_be_visible();expect(global_finder.locator('#hits a')).to_have_count(1)
+    expect(hit).to_have_attribute('href',re.compile(r'^#/docs/shortcuts/all-bindings\?q='))
+    hit.click();expect(global_finder).to_be_hidden()
+    expect(commands.get_by_text('Add a connected shape on the left and select its arrow',exact=True)).to_be_visible()
+    row['branchShortcuts']['Mac']['globalExactSearchLink']=True;no_overflow()
     row['stage']='site search'
     go('#/');p.get_by_role('button',name='Search docs and shortcuts',exact=True).click()
     finder=p.get_by_role('dialog',name='Search the handbook',exact=True)

@@ -240,7 +240,7 @@ Revamped uses the folder you select. The Excalidraw website still loads from the
 
   keyboard: `# Keyboard-first drawing
 
-Press \`Ctrl + K\` for the command palette and \`Ctrl + /\` for keyboard settings. The defaults use **Ctrl** and **Alt** on Windows/Linux, and **Command (⌘)** and **Option (⌥)** on Mac — they never substitute Control for Command. Use the platform switch at the top of this page to flip every key on the site.
+Press \`Ctrl + K\` for the command palette and \`Ctrl + /\` for keyboard settings. Most commands use **Ctrl** and **Alt** on Windows/Linux, and **Command (⌘)** and **Option (⌥)** on Mac. **Control (⌃)** on Mac is a separate key. Use the platform switch at the top of this page to flip every key on the site.
 
 Revamped ignores AltGr input and input-method composition rather than treating text-entry keystrokes as commands.
 
@@ -275,7 +275,7 @@ Navigation is animated by default; turn off **Animate navigation** in Settings f
 | :--- | :--- |
 | Add a separate shape on the right | \`Ctrl + Enter\` |
 | Add a connected shape up / right / down / left | \`Ctrl + ↑\` / \`Ctrl + →\` / \`Ctrl + ↓\` / \`Ctrl + ←\` |
-| Add a connected shape and select its arrow | \`Ctrl + Alt + ↑\` / \`Ctrl + Alt + →\` / \`Ctrl + Alt + ↓\` / \`Ctrl + Alt + ←\` |
+| Add a connected shape and select its arrow | <span data-branch-arrows></span> |
 | Mark or unmark the focused element | \`Alt + M\` |
 | Add elements to the selection while navigating | \`Alt + Shift + M\` |
 | Connect marks or Shift-clicked shapes | \`Alt + K\` |
@@ -285,6 +285,8 @@ Navigation is animated by default; turn off **Animate navigation** in Settings f
 | Optimize connections | \`Alt + Shift + K\` |
 | Paste outline as mind map | \`Alt + Shift + V\` |
 | Insert shape into arrow | \`Alt + Shift + J\` |
+
+On Mac, use **Command + Control + arrow** to select the new arrow. Chrome can use **Command + Option + ←/→** to switch browser tabs. On Windows and Linux, use **Ctrl + Alt + arrow**. [Find each direction in the shortcut map](#/docs/shortcuts/all-bindings?q=select%20its%20arrow).
 
 ### Connect shapes in a chosen order
 
@@ -749,7 +751,7 @@ For the install ZIP and checksum, use [GitHub Releases](https://github.com/K0g1/
 
 ## Workspace Studio
 
-**v0.8.1.** Choose which part of a new branch to write first. Command/Ctrl + arrow selects the new shape; hold Option/Alt as well to select the new arrow. Press Enter to write the relationship, Esc to finish and Tab to follow the arrow to its new shape. Shift + Tab walks back. Backtick cycles rectangle → text → oval → diamond.
+**v0.8.1.** Select the new arrow with **Command + Control + arrow** on Mac or **Ctrl + Alt + arrow** on Windows/Linux. Use any of the four directions. **Command/Ctrl + arrow** still selects the new shape. Press Enter to write the relationship, Esc to finish and Tab to follow the arrow to its new shape. Shift + Tab walks back. Backtick cycles rectangle → text → oval → diamond. [All four directions and the Chrome shortcut conflict](#/docs/keyboard/create-and-connect).
 
 - Connect existing shapes: click the first node without Shift, Shift-click the next nodes, then press Option/Alt + K. Starting with Shift and explicit Option/Alt + M marks still work.
 - Read and edit the selected label without zooming in. [Selection magnifier](#/docs/appearance/read-small-objects-without-zooming)

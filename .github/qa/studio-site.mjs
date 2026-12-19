@@ -6,7 +6,7 @@ import {fileURLToPath} from "node:url";
 import {Marked} from "../../assets/vendor/marked.js";
 import {articles} from "../../assets/handbook.js";
 import {exhibits} from "../../assets/exhibits.js";
-import {bindings} from "../../assets/bindings.js";
+import {bindings,branchArrows} from "../../assets/bindings.js";
 const root=fileURLToPath(new URL("../..",import.meta.url));
 const html=fs.readFileSync(path.join(root,"index.html"),"utf8");
 const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));
@@ -34,6 +34,21 @@ assert.equal(chords.get("Follow the outgoing connection").mac,"Tab");
 assert.equal(chords.get("Follow the incoming connection").win,"Shift + Tab");
 assert.equal(chords.get("Open or cycle the shape/connector type switcher").mac,"Backtick");
 assert.equal(bindings.filter(b=>b.action.endsWith("and select its arrow")).length,4);
+const directions={up:"↑",right:"→",down:"↓",left:"←"};
+assert.equal(branchArrows.length,4);
+assert.equal(new Set(branchArrows.map(row=>row.id)).size,4);
+for(const row of branchArrows) {
+  const arrow=directions[row.id.split(".")[1]];
+  assert(arrow,row.id);
+  assert.equal(row.mac,"Command + Control + "+arrow,row.id);
+  assert.equal(row.win,"Ctrl + Alt + "+arrow,row.id);
+  assert.equal(row.nat,false,row.id);
+  assert.equal(bindings.filter(b=>b.mac===row.mac).length,1,row.id);
+  assert.equal(bindings.filter(b=>b.win===row.win).length,1,row.id);
+}
+assert.equal([...pages.keyboard.matchAll(/data-branch-arrows/g)].length,1);
+assert(pages.keyboard.includes("Command + Option + ←/→")&&pages.keyboard.includes("switch browser tabs"));
+assert(pages.releases.includes("Command + Control + arrow")&&pages.releases.includes("Ctrl + Alt + arrow"));
 for(const [os,mod] of [["win","Alt"],["mac","Option"]]){
   assert.equal(chords.get("Insert shape into arrow")[os],mod+" + Shift + J");
   assert.equal(chords.get("Cycle fill colour (10 colours)")[os],mod+" + Shift + I");

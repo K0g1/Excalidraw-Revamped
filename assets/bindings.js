@@ -5,13 +5,13 @@ export const bindings = [
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a separate shape below","win":null,"mac":null,"nat":false},
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a separate shape on the left","win":null,"mac":null,"nat":false},
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a connected shape above","win":"Ctrl + ↑","mac":"Command + ↑","nat":false},
-  {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a connected shape above and select its arrow","win":"Ctrl + Alt + ↑","mac":"Command + Option + ↑","nat":false},
+  {"id":"branchArrow.up","sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a connected shape above and select its arrow","win":"Ctrl + Alt + ↑","mac":"Command + Control + ↑","nat":false},
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a connected shape on the right","win":"Ctrl + →","mac":"Command + →","nat":false},
-  {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a connected shape on the right and select its arrow","win":"Ctrl + Alt + →","mac":"Command + Option + →","nat":false},
+  {"id":"branchArrow.right","sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a connected shape on the right and select its arrow","win":"Ctrl + Alt + →","mac":"Command + Control + →","nat":false},
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a connected shape below","win":"Ctrl + ↓","mac":"Command + ↓","nat":false},
-  {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a connected shape below and select its arrow","win":"Ctrl + Alt + ↓","mac":"Command + Option + ↓","nat":false},
+  {"id":"branchArrow.down","sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a connected shape below and select its arrow","win":"Ctrl + Alt + ↓","mac":"Command + Control + ↓","nat":false},
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a connected shape on the left","win":"Ctrl + ←","mac":"Command + ←","nat":false},
-  {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a connected shape on the left and select its arrow","win":"Ctrl + Alt + ←","mac":"Command + Option + ←","nat":false},
+  {"id":"branchArrow.left","sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add a connected shape on the left and select its arrow","win":"Ctrl + Alt + ←","mac":"Command + Control + ←","nat":false},
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Mark or unmark the focused element","win":"Alt + M","mac":"Option + M","nat":false},
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Add elements to the selection while navigating","win":"Alt + Shift + M","mac":"Option + Shift + M","nat":false},
   {"sec":"Canvas shortcuts","sub":"Drawing and selection","action":"Connect marks or Shift-clicked shapes","win":"Alt + K","mac":"Option + K","nat":false},
@@ -195,3 +195,5 @@ export const bindings = [
   {"sec":"Native Excalidraw shortcuts","sub":"Native editor actions","action":"Paste unformatted text","win":"Ctrl + Shift + V","mac":"Command + Shift + V","nat":true},
   {"sec":"Native Excalidraw shortcuts","sub":"Native editor actions","action":"Edit selected line or arrow points","win":null,"mac":null,"nat":false}
 ];
+
+export const branchArrows = bindings.filter(row => row.id?.startsWith("branchArrow."));
