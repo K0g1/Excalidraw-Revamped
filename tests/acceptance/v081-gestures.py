@@ -7,7 +7,8 @@ host, actual MV3 worlds, worker, preference storage, workspace transport and OPF
 No user data. The test seeds synthetic drawings/preferences and observes native state;
 all user-visible actions under evaluation are Playwright keyboard/pointer interactions.
 """
-import argparse, base64, hashlib, importlib.util, json, os, re, sys, tempfile, time, traceback
+import argparse, base64, hashlib, importlib.util, json, os, re, subprocess, sys, tempfile, time, traceback
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
@@ -17,6 +18,7 @@ HERE=Path(__file__).resolve().parent
 s=importlib.util.spec_from_file_location('v081_renderer',HERE/'v07-workflow.py')
 w=importlib.util.module_from_spec(s);s.loader.exec_module(w)
 N=w.native.NATIVE
+DESKTOP_VIEWPORT={'width':1550,'height':940}
 PROFILE='exr.keyboard.v1'
 TESTS={}
 
@@ -443,6 +445,7 @@ def tab_fallback(q):
     # Do not set focus or selection with JavaScript/CDP here. Click the actual
     # native canvas/shapes (and build one rectangle with the real drawing tool).
     q.prefs();trace=[]
+    evidence=q.report['tabFallbackEvidence']={'nativeFocusMoves':trace}
     unrelated,recovered=q.start_keyboard_fixture()
     q.open_seeded(TAB_FIXTURE,set())
     def fixture(es=None):
@@ -484,14 +487,29 @@ def tab_fallback(q):
     for ch in ('Tab','Shift+Tab'):
         q.pick('map-root');q.key('Alt+f');eventually(lambda:q.selected(edge['id']),4);ordinary(ch,True)
     # WYSIWYG's genuine handling indents/outdents, rather than traversing a graph.
-    q.pick(kid);q.key('Enter');field=q.p.locator('textarea.excalidraw-wysiwyg');field.wait_for(timeout=4500);q.p.keyboard.insert_text('native label')
-    q.key('Tab');assert field.input_value()=='    native label';q.key('Shift+Tab');assert field.input_value()=='native label'
-    q.key('Escape');field.wait_for(state='detached',timeout=4500);q.pick(kid);q.key('Alt+a');eventually(lambda:q.selected(edge['id']),4)
-    q.require_saved()
+    phrase='native label'
+    q.pick(kid);q.key('Enter');field=q.p.locator('textarea.excalidraw-wysiwyg');field.wait_for(timeout=4500);q.p.keyboard.insert_text(phrase)
+    q.key('Tab');assert field.input_value()=='    '+phrase;q.key('Shift+Tab');assert field.input_value()==phrase
+    evidence['nativeTextareaIndentOutdent']=True
+    q.key('Escape');field.wait_for(state='detached',timeout=4500)
+    # Escape in the real WYSIWYG submits and restores the edited container's
+    # selection and canvas focus. Do not re-click the label and reopen editing
+    # before sending Option+A: that would test label hit behavior, not a key.
+    remember()
+    selection=q.state()['selected']
+    evidence['afterTextEscape']={'selection':selection,'expectedContainer':kid,'nativeCanvasFocused':True}
+    assert selection==[kid],evidence['afterTextEscape']
+    q.key('Alt+a');eventually(lambda:q.selected(edge['id']),4)
+    evidence['legacyIncomingSelection']=edge['id']
+    def saved_label():
+        return next((e for e in q.disk(TAB_FIXTURE+'.excalidraw')['elements']
+                     if not e.get('isDeleted') and e.get('containerId')==kid and e.get('originalText')==phrase),None)
+    eventually(saved_label,12);q.require_saved()
     assert {path:q.disk(path) for path in unrelated}==unrelated,'Tab probe touched other linked boards'
     return {'nativeFocusMoves':trace,'actualNewNativeRectangle':True,'transparentInteriorPassedThrough':True,
             'nativeOutlineSelected':True,'nativeTextareaIndentOutdent':True,'legacyAltFAndA':True,
-            'isolatedLinkedFixture':TAB_FIXTURE,'previousSyntheticReplacementRecovered':recovered,'unrelatedFilesUnchanged':True}
+            'boundLabelSaved':True,'isolatedLinkedFixture':TAB_FIXTURE,
+            'previousSyntheticReplacementRecovered':recovered,'unrelatedFilesUnchanged':True}
 
 
 @register('ordered-click-chain-and-option-k')
@@ -570,9 +588,19 @@ def ordered_connections(q):
     expect([],pfx=right,from_disk=True)
     # Leave an uncommitted pair in the main renderer, then activate the
     # secondary and connect its own independent, different click sequence.
-    pick('D','D');pick('B','DB',True);q.ax.click(CHAIN_RIGHT,'treeitem',button='right');q.ui('Open in other pane','menuitem')
-    f=eventually(lambda:next((f for f in q.p.frames if is_split_frame(f,q.p,urlsplit(q.store.url).hostname)),None),9)
-    w.native.await_native(f);eventually(lambda:right+'A' in native(f),7)
+    pick('D','D');pick('B','DB',True);q.ax.click(CHAIN_RIGHT,'treeitem',button='right')
+    ext_id=urlsplit(q.store.url).hostname
+    # Arm the actual Playwright OOPIF event before the trusted menu click.
+    # Re-reading Page.frames without yielding to Playwright only sees its old
+    # local list, even when Chromium has already opened a visible editor.
+    with q.p.expect_event('framenavigated',predicate=lambda frame:is_split_frame(frame,q.p,ext_id),timeout=20000) as opened:
+        q.ui('Open in other pane','menuitem')
+    f=opened.value
+    trace.append({'splitFrameNavigated':urlsplit(f.url).path})
+    w.native.await_native(f)
+    right_ids={right+k for k in CHAIN_POSITIONS}
+    eventually(lambda:set(native(f))==right_ids,8)
+    trace.append({'rightNativeSceneReady':sorted(right_ids)})
     f.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:.62},scrollX:-192,scrollY:20},captureUpdate:"NEVER"})');q.paint()
     pick('A','A',False,f,right);pick('C','AC',True,f,right);pick('B','ACB',True,f,right);key()
     expect([('A','C'),('C','B')],f,right);expect([('A','C'),('C','B')],f,right,True);expect([('A','B')],from_disk=True)
@@ -638,13 +666,84 @@ def hosted(ctx,ext,manifest,report):
     run(page,ax,disk,PARAM.out,report,lambda s:None,base,lambda ax:None)
 
 
+class MacLongFixture:
+    fit_native_window=True
+    diagnose_native_boot=True
+    def __init__(self, seed_fixture, run_fixture):
+        # The labeled resize driver overrides these two callbacks.
+        self.seed,self.run=seed_fixture,run_fixture
+
+    @staticmethod
+    def configure_fixture_viewport(page, receipt):
+        # Physical desktop metrics measured before any emulation. Keep the
+        # raw world-space fixture coordinates and pixel oracles unchanged.
+        # This lane tests CDP events, NOT physical desktop coordinates or HID.
+        receipt['desktopFixture']={'stage':'configure','nativeCanvasReady':True}
+        page.set_viewport_size(DESKTOP_VIEWPORT)
+        seen=eventually(lambda:page.evaluate("""(v)=>{
+          const c=document.querySelector('.excalidraw canvas');
+          if(innerWidth!==v.width||innerHeight!==v.height||!c||!c.getBoundingClientRect().height)
+            return null;
+          return [innerWidth,innerHeight,outerWidth,outerHeight];
+        }""",DESKTOP_VIEWPORT),7)
+        receipt['desktopFixture'].update(stage='ready',contentSize=seen[:2],
+            windowSize=seen[2:],emulatedForCDP=True)
+
+
+@contextmanager
+def mac_desktop_context(pw, profile, ext, report):
+    # The native/HID lane uses this same exact headful process, but remains
+    # separate. Here we do not compile the Swift helper or post macOS input.
+    launcher=w.module('mac_standalone_launcher',HERE/'v081-macos-hid.py')
+    if not launcher.runner_ok():
+        raise RuntimeError('--mac-native-boot requires an official GitHub-hosted macOS runner')
+    binary=Path(PARAM.browser).resolve(strict=True)
+    if not binary.is_file() or not os.access(binary,os.X_OK) or not str(binary).endswith(launcher.CHROME_EXECUTABLES):
+        raise RuntimeError('Expected a full headed Chrome/Chromium Mac app executable')
+    profile.mkdir()
+    phase=report['macLauncher']={'kind':'owned-standalone-CDP','stage':'start'}
+    with tempfile.TemporaryFile() as log:
+        proc=subprocess.Popen([str(binary),*launcher.chrome_flags(profile,ext)],
+            stdin=subprocess.DEVNULL,stdout=log,stderr=log)
+        try:
+            phase['stage']='local-endpoint'
+            endpoint=launcher.wait_for_debugging(profile,proc)
+            phase['stage']='verify-owned-browser'
+            browser=pw.chromium.connect_over_cdp(endpoint,timeout=18000)
+            try:
+                phase['chromeProduct']=launcher.prove_process(browser,proc,profile,ext)
+                if len(browser.contexts)!=1 or not browser.contexts[0].pages:
+                    raise RuntimeError('Expected one disposable Chrome context with the initial page')
+                phase['stage']='fixture'
+                yield browser.contexts[0]
+                phase['stage']='complete'
+            finally:
+                browser.close()
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:proc.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    proc.kill();proc.wait(timeout=5)
+
+
+@contextmanager
+def persistent_context(pw,profile,opts):
+    ctx=pw.chromium.launch_persistent_context(profile,**opts)
+    try:yield ctx
+    finally:ctx.close()
+
+
 def main():
     global PARAM
     a=argparse.ArgumentParser(description=__doc__)
     a.add_argument('--zip',type=Path,required=True);a.add_argument('--digest',required=True);a.add_argument('--browser',required=True);a.add_argument('--version',default='0.8.1');a.add_argument('--out',type=Path,required=True)
     a.add_argument('--headed',action='store_true',help='Use the real GUI browser for this Playwright input lane.');
+    a.add_argument('--mac-native-boot',action='store_true',help='Official macOS CI: boot the actual headful native window, then calibrate the long-form CDP fixture viewport. Does not send HID input.')
     a.add_argument('--hosted',action='store_true');a.add_argument('--installed',action='store_true',help='Compatibility flag. This suite always installs the supplied ZIP.');a.add_argument('--only','--cases',dest='only',help='Comma-separated case names; unknown or repeated labels fail');a.add_argument('--baseline',action='store_true',help='Run v0.8.0 control assertions instead of v0.8.1 acceptance.')
     PARAM=a.parse_args();PARAM.out=PARAM.out.resolve();PARAM.out.mkdir(parents=True,exist_ok=True)
+    if PARAM.mac_native_boot and (not PARAM.headed or PARAM.hosted):
+        a.error('--mac-native-boot requires --headed with the offline installed fixture')
     PARAM.cases=PARAM.only.split(',') if PARAM.only else ['control-native-pointer-create-save','v080-control-existing-behavior'] if PARAM.baseline else [k for k in TESTS if not k.startswith('v080-')]
     unknown=set(PARAM.cases)-set(TESTS)
     if unknown:a.error('unknown case name(s): '+', '.join(sorted(unknown)))
@@ -654,15 +753,21 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix='exr081-review-') as td,sync_playwright() as pw:
             ext=Path(td)/'extension';m=w.native.unpack(PARAM.zip,ext,PARAM.version)
-            opts={'viewport':{'width':1550,'height':940},'screen':{'width':1920,'height':1250},'executable_path':PARAM.browser,'headless':not PARAM.headed,'accept_downloads':True,'ignore_default_args':['--disable-extensions'],
+            opts={'viewport':DESKTOP_VIEWPORT,'screen':{'width':1920,'height':1250},'executable_path':PARAM.browser,'headless':not PARAM.headed,'accept_downloads':True,'ignore_default_args':['--disable-extensions'],
                   'args':['--disable-dev-shm-usage','--force-renderer-accessibility','--site-per-process','--disable-extensions-except='+str(ext),'--load-extension='+str(ext)]}
-            profile=Path(td)/'profile';ctx=pw.chromium.launch_persistent_context(profile,**opts)
-            try:
+            profile=Path(td).resolve()/'profile'
+            launch=(mac_desktop_context(pw,profile,ext.resolve(),report) if PARAM.mac_native_boot
+                    else persistent_context(pw,profile,opts))
+            with launch as ctx:
                 report['installIsolation']=w.verify_launch_profile(ctx,profile,ext)
+                if PARAM.mac_native_boot:
+                    from installed_worker import warm_owned_posix_worker
+                    warm_owned_posix_worker(ctx,ext,m,report)
                 report['browser']=ctx.pages[0].evaluate('navigator.userAgent');write(report)
                 if PARAM.hosted:hosted(ctx,ext,m,report)
+                elif PARAM.mac_native_boot:
+                    w.exercise(ctx,ext,m,report,PARAM.out,True,MacLongFixture(seed,run))
                 else:w.exercise(ctx,ext,m,report,PARAM.out,True,sys.modules[__name__])
-            finally:ctx.close()
     except Exception as ex:
         if report['result']!='FAIL':report['result']='BLOCKED'
         info=str(ex); relevant=[ln.strip() for ln in info.splitlines() if ('FATAL:' in ln or 'socket() failed' in ln)];report['runnerObservation']=(info.splitlines()[0]+'; '+'; '.join(dict.fromkeys(relevant)))[:790] if relevant else info.split('Call log:')[0][:790];write(report);print(report['result'],report['runnerObservation'],flush=True);return 1

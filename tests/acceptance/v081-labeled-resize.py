@@ -13,12 +13,13 @@ w,N=h.w,h.N; h.TESTS.clear()
 BASE=['resize-manual-source','resize-manual-target']
 CUSTOM=['resize-manual-custom-150-source','resize-manual-custom-150-target']
 FIT=['fit-manual-source','fit-manual-target']
-IDS=BASE+CUSTOM+FIT
+MANAGED=['fit-optimized-source','fit-optimized-target']
+IDS=BASE+CUSTOM+FIT+MANAGED
 FIT_KEY='Alt+Shift+E'
 OLD_SKIP='1 skipped. A connected arrow is locked, bent, rotated or labeled. Its layout was left alone.'
 class ProductFailure(AssertionError):pass
 DARK='#183754'; WIRE='#0b7753'; PIGMENT='#aa176f'; BOX='#f6cf83'; END='#a9dce6'
-def fixture():
+def fixture(case=None):
     es=[]
     for i,(name,cy) in enumerate([('plain',270),('caption',540)]):
         a=h.shape(33+i,name+'-source',320,cy-52,'rectangle',240,104);b=h.shape(43+i,name+'-target',906,cy-48,'ellipse',180,96)
@@ -29,9 +30,14 @@ def fixture():
             t=h.rectangle(51);v='Drifts east';wid=91;hei=27.6;mid=(edge['x']*2+edge['points'][-1][0])/2
             t.update(id='manual-caption',type='text',x=mid-wid/2,y=cy-hei/2,width=wid,height=hei,text=v,originalText=v,fontSize=24,fontFamily=2,lineHeight=1.15,textAlign='center',verticalAlign='middle',autoResize=True,containerId=edge['id'],strokeColor=PIGMENT,backgroundColor='transparent')
             edge['boundElements']=[{'type':'text','id':t['id']}];es.append(t)
-    witness=h.shape(93,'pixel-size-witness',644,676,'rectangle',144,56);witness.update(backgroundColor='#e2e4e9',strokeColor=DARK,strokeWidth=2);es.append(witness)
+    witness=h.shape(93,case+'-witness' if case else 'pixel-size-witness',644,676,'rectangle',144,56);witness.update(backgroundColor='#e2e4e9',strokeColor=DARK,strokeWidth=2);es.append(witness)
     for i,e in enumerate(es): e['index']='a'+'0123456789'[i];e['versionNonce']=800+i
     return h.scene(es)
+
+def fit_board_title(case):
+    return 'QA '+' '.join(case.split('-'))
+def fit_board_path(case):
+    return fit_board_title(case)+'.excalidraw'
 
 def seed(s):
     # Observe only the tested shortcuts in this disposable synthetic tab, before
@@ -39,8 +45,15 @@ def seed(s):
     s.context.add_init_script("""(()=>{if(location.hostname!=='excalidraw.com')return;
       const keys=[],moves={n:0};window.__qaResizeInput={keys,moves,early:true};
       for(const t of ['pointermove','pointerdown','pointerup'])window.addEventListener(t,e=>{if(e.isTrusted)moves.n++},{capture:true,passive:true});
-      window.addEventListener('keydown',e=>{if(e.isTrusted&&['KeyE','KeyC','KeyZ'].includes(e.code)&&(e.altKey||e.ctrlKey||e.metaKey))keys.push([e.code,e.altKey,e.ctrlKey,e.metaKey,e.shiftKey])},{capture:true,passive:true});})()""")
-    s.evaluate('''async ([path,scene])=>{const d=await RevWorkspaceCore.Database.open();try{const m=await RevWorkspaceCore.Manager.open(d),old=await m.read(path);await m.save(path,scene,old.revision)}finally{d.db.close()}}''',[w.BOARD,fixture()])
+      window.addEventListener('keydown',e=>{if(e.isTrusted&&['KeyE','KeyC','KeyZ','KeyK'].includes(e.code)&&(e.altKey||e.ctrlKey||e.metaKey))keys.push([e.code,e.altKey,e.ctrlKey,e.metaKey,e.shiftKey])},{capture:true,passive:true});})()""")
+    # Separate saved boards prevent the manual Fit cases from leaving the
+    # organized cases already fitted. The witness distinguishes their native
+    # scenes even when both have the same synthetic arrow/shape IDs.
+    boards=[[fit_board_title(case),fixture(case)] for case in h.PARAM.cases if case in FIT+MANAGED]
+    s.evaluate('''async ([path,scene,boards])=>{const d=await RevWorkspaceCore.Database.open();try{
+      const m=await RevWorkspaceCore.Manager.open(d),old=await m.read(path);await m.save(path,scene,old.revision);
+      for(const [name,drawing] of boards)await m.createFile(name,drawing);
+    }finally{d.db.close()}}''',[w.BOARD,fixture(),boards])
 h.seed=seed
 
 # A read-only geometry/pixel observer in the native rendering world. Sample the
@@ -56,12 +69,14 @@ MONITOR="""base=>{
  function snap(lane,pixels=true){
   const es=new Map(api.getSceneElements().filter(e=>!e.isDeleted).map(e=>[e.id,e])), a=es.get(lane+'-source'),b=es.get(lane+'-target'),w=es.get(lane+'-wire'),t=es.get('manual-caption'),s=api.getAppState();
   const arr=p=>[w.x+p[0],w.y+p[1]],shape=e=>[e.x,e.y,e.width,e.height],bound=e=>(e.boundElements||[]).some(ref=>ref.id===w.id && ref.type==='arrow');
-  const txt=e=>{const x=[...es.values()].find(v=>v.type==='text'&&v.containerId===e.id);return x?{id:x.id,fontSize:x.fontSize,text:x.originalText}:null};
+  const txt=e=>{const x=[...es.values()].find(v=>v.type==='text'&&v.containerId===e.id);
+    return x?{id:x.id,text:x.originalText,fontSize:x.fontSize,fontFamily:x.fontFamily}:null;};
   const other=lane==='plain'?'caption':'plain',pa=es.get(other+'-source'),pb=es.get(other+'-target'),pw=es.get(other+'-wire');
   const q={t:performance.now(),a:shape(a),b:shape(b),nodeText:{source:txt(a),target:txt(b)},
     other:[shape(pa),shape(pb),pw.points.map(([x,y])=>[x+pw.x,y+pw.y]),txt(pa),txt(pb),other==='caption'?shape(t):null],start:arr(w.points[0]),end:arr(w.points.at(-1)),points:w.points.map(arr),
     bound:[w.startBinding?.elementId,w.endBinding?.elementId,bound(a),bound(b)],
     anchor:[w.startBinding?.fixedPoint,w.endBinding?.fixedPoint],modes:[w.startBinding?.mode,w.endBinding?.mode],
+    managedStamp:w.customData?.revampedMindMapRouteV1??null,
     caption:lane==='caption'?{id:t.id,text:t.originalText,wrapped:t.text,fontSize:t.fontSize,fontFamily:t.fontFamily,position:t.labelPosition??null,box:shape(t),owner:t.containerId,reciprocal:(w.boundElements||[]).some(ref=>ref.type==='text'&&ref.id===t.id)}:null,
     camera:[s.zoom.value,s.scrollX,s.scrollY],pointer:window.__qaResizeInput.moves.n};
   if(!pixels)return q;
@@ -91,8 +106,13 @@ MONITOR="""base=>{
 }"""
 
 def perf(q):return q.p.evaluate('performance.now()')
+def board_tab(q):
+    case=getattr(q,'_qa_fit_case',None)
+    return fit_board_title(case) if case else 'Plan'
 def disk_obj(q):
-    return {e['id']:e for e in q.disk()['elements'] if not e.get('isDeleted')}
+    case=getattr(q,'_qa_fit_case',None)
+    path=fit_board_path(case) if case else w.BOARD
+    return {e['id']:e for e in q.disk(path)['elements'] if not e.get('isDeleted')}
 def close(a,b,tol=2):return abs(a-b)<=tol
 def stage(q,lane,side,key,stem):
     field='a' if side=='source' else 'b'
@@ -173,7 +193,8 @@ def native_caption_setup(q):
     # Normal native editing provides genuine persisted font widths/positions:
     # replacing the provisional seed text avoids guessing a font's text box.
     # All of these setup gestures precede the zero-pointer observation window.
-    if getattr(q,'_qa_caption_ready',False):return
+    tab=board_tab(q)
+    if tab in q._qa_native_caption_boards:return
     edge=q.els()['caption-wire'];a,b=edge['points'][0],edge['points'][-1];x=edge['x']+(a[0]+b[0])/2;y=edge['y']+(a[1]+b[1])/2
     q.p.mouse.dblclick(*q.xy(x,y));area=q.p.locator('textarea.excalidraw-wysiwyg');area.wait_for(timeout=5500)
     assert area.input_value()=='Drifts east',('Failed to open pre-existing native arrow caption',area.input_value())
@@ -181,8 +202,8 @@ def native_caption_setup(q):
     e=q.els()['manual-caption'];assert e['containerId']=='caption-wire' and e['originalText']=='Drifts east'
     def match():
         l=disk_obj(q).get('manual-caption',{});return l.get('originalText')=='Drifts east' and all(l.get(k)==e.get(k) for k in ['x','y','width','height'])
-    h.eventually(match,14);q.ui('Scratch','tab');h.eventually(lambda:'caption-wire' not in q.els(),7);q.ui('Plan','tab');h.eventually(lambda:'caption-wire' in q.els(),8)
-    q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint();q._qa_caption_ready=True
+    h.eventually(match,14);q.ui('Scratch','tab');h.eventually(lambda:'caption-wire' not in q.els(),7);q.ui(tab,'tab');h.eventually(lambda:'caption-wire' in q.els(),8)
+    q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint();q._qa_native_caption_boards.add(tab)
 
 def configure_scale(q):
     ctl='Scale up (%)';px='Resize increment (px)';read=lambda n:h.node_value(q,n,'spinbutton','return Number(this.value)')
@@ -205,8 +226,8 @@ def configure_scale(q):
     q.key('Alt+BracketLeft');h.eventually(lambda:abs(q.els()['pixel-size-witness']['width']-n['width'])<.5,6)
     return {'defaultPercent':125,'newPercent':150,'downAsPresented':actual,'exactDownFactor':1/1.5,'independentPixelIncrement':37,'pixelWitnessWidth':[n['width'],plus['width'],q.els()['pixel-size-witness']['width']],'bothValuesReopened':True}
 
-def ready_scene(els):
-    expected={e['id'] for e in fixture()['elements']};extras=set(els)-expected
+def ready_scene(els,case=None):
+    expected={e['id'] for e in fixture(case)['elements']};extras=set(els)-expected
     return expected<=set(els) and all(els[k].get('type')=='text' and els[k].get('originalText')=='Tide' and els[k].get('containerId') in [p+'-'+t for p in ['plain','caption'] for t in ['source','target']] for k in extras)
 def add_font_controls(q,side):
     for lane in ['plain','caption']:
@@ -221,7 +242,7 @@ def disk_matches(q):
     ds=disk_obj(q);now=q.els()
     if set(ds)!=set(now):return False
     for id in ds:
-        for k in ['x','y','width','height','points','text','originalText','fontSize','fontFamily','containerId','labelPosition','boundElements','startBinding','endBinding']:
+        for k in ['x','y','width','height','points','text','originalText','fontSize','fontFamily','containerId','labelPosition','boundElements','startBinding','endBinding','customData']:
             if ds[id].get(k)!=now[id].get(k):return False
     return True
 
@@ -235,7 +256,8 @@ def fit_lane(q,lane,side):
     assert all(base['ink'][x] for x in ['source','target','wire']),('Synthetic native rail is not visible',lane)
     assert bool(base['ink']['caption'])==(lane=='caption'),('Independent caption ink fixture missing or contaminated',lane)
     label=base['nodeText'][side]
-    assert label and label['text']=='Tide',('Native shape does not have its own label',lane,label)
+    assert label and label['text']=='Tide' and math.isfinite(label.get('fontFamily') or 0) and (label.get('fontFamily') or 0)>0,(
+        'Native shape label telemetry missing text or font family',lane,label)
     stem='fit-'+side+'-'+lane
     q.p.screenshot(path=q.out/(stem+'-before.png'),animations='allow')
     field='a' if side=='source' else 'b'
@@ -299,37 +321,73 @@ def fit_errors(row,lane,side,reference=None):
                 if not close(movement,plain[end][0]-plain_old[end][0],4):
                     bad(name,where+' labelled tip differs from equivalent unlabelled control',[v[end][0],plain[end][0]])
         if name in ['undo','redo']:
-            if any(not close(p[axis],q[axis],.55) for p,q in zip(val['points'],want['points']) for axis in [0,1]):
+            if len(val['points'])!=len(want['points']) or any(not close(p[axis],q[axis],.55) for p,q in zip(val['points'],want['points']) for axis in [0,1]):
                 bad(name,'native replay changed a saved endpoint',[val['points'],want['points']])
             if lane=='caption' and (not val['ink']['caption'] or any(not close(val['ink']['caption'][k],want['ink']['caption'][k],1.5) for k in ['cx','cy'])):
                 bad(name,'native replay did not restore the visible caption',val['ink']['caption'])
     return out
 
-def one_fit(q,name):
-    side=name.rsplit('-',1)[1];q.prefs()
+def optimize_caption_setup(q):
+    key='caption-wire';stored=disk_obj(q);wire=stored[key]
+    assert not (wire.get('customData') or {}).get('revampedMindMapRouteV1'),'A fresh managed test must earn its own Optimize stamp'
+    # A synthetic manual detour for the genuine Optimize command to replace.
+    # No route verifier or resize helper is called by the test. The trusted
+    # Optimize shortcut, not the staging step, earns the persisted stamp.
+    q.p.evaluate('id=>{const a='+N+''';const rows=a.getSceneElementsIncludingDeleted().map(e=>e.id!==id?e:{
+        ...e,points:[e.points[0],[90,-56],[180,-44],e.points.at(-1)],height:56,
+        version:e.version+1,versionNonce:(e.versionNonce+1)%2147483647});
+        a.updateScene({elements:rows,captureUpdate:"NEVER"}); }''',key)
+    h.eventually(lambda:len(q.els()[key]['points'])==4,6);q.pick('caption-source');q.paint();q.key('Alt+Shift+K')
+    def optimized():
+        edge=q.els()[key];d=edge.get('customData') or {}
+        return len(edge['points'])==2 and d.get('revampedMindMapRouteV1','').startswith('r1:') and edge
+    end=h.eventually(optimized,10)
+    h.eventually(lambda:disk_obj(q).get(key,{}).get('customData')==end['customData'],14)
+    q.ui('Scratch','tab');h.eventually(lambda:key not in q.els(),7)
+    q.ui(board_tab(q),'tab');h.eventually(lambda:key in q.els() and optimized(),8)
     q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint()
-    h.eventually(lambda:ready_scene(q.els()),10);assert ready_scene(disk_obj(q))
+
+def one_fit(q,name):
+    side=name.rsplit('-',1)[1];q.prefs();managed=name in MANAGED
+    if managed and h.PARAM.baseline:raise ValueError('The managed Fit acceptance lane belongs only to the new package')
+    q._qa_fit_case=name
+    q.open_seeded(fit_board_title(name),{e['id'] for e in fixture(name)['elements']})
+    q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint()
+    h.eventually(lambda:ready_scene(q.els(),name),10);assert ready_scene(disk_obj(q),name)
     native_caption_setup(q);add_font_controls(q,side)
+    if managed:optimize_caption_setup(q)
     before=disk_obj(q)
-    assert before['manual-caption']['containerId']=='caption-wire' and not before['caption-wire'].get('customData')
+    expected={e['id']:(e['width'],e['height']) for e in fixture(name)['elements'] if e['id'].endswith(('-source','-target'))}
+    assert {k:(before[k]['width'],before[k]['height']) for k in expected}==expected,'Fit must start from its own unfitted OPFS fixture'
+    assert before['manual-caption']['containerId']=='caption-wire'
+    assert bool((before['caption-wire'].get('customData') or {}).get('revampedMindMapRouteV1'))==managed
     q.p.evaluate(MONITOR,None)
-    plain=fit_lane(q,'plain',side);control=fit_errors(plain,'plain',side)
-    labelled=fit_lane(q,'caption',side);fault=fit_errors(labelled,'caption',side,plain if not control else None)
+    plain=fit_lane(q,'plain',side)
+    labelled=fit_lane(q,'caption',side)
+    # Retain the raw native observations even when the interpretation fails.
+    raw={'fixturePath':fit_board_path(name),'plain':plain,'labelled':labelled}
+    (q.out/(name+'-observed.json')).write_text(json.dumps(raw,indent=2,ensure_ascii=False)+'\n')
+    control=fit_errors(plain,'plain',side)
+    fault=fit_errors(labelled,'caption',side,plain if not control else None)
     h.eventually(lambda:disk_matches(q),14)
     old_notice=labelled['notice']==OLD_SKIP
     # A baseline reproduction is specific, not any arbitrary acceptance failure:
     # unlabelled control succeeds; exact old skip warning; the saved owner,
     # label and wire did not change and no history replay was driven.
     state=labelled['states']
-    stable=['a','b','nodeText','points','bound','anchor','modes','caption']
+    if managed and set(state)=={'initial','fit','undo','redo'}:
+        stamps=[state[k]['managedStamp'] for k in ['initial','fit','undo','redo']]
+        if not all(s and s.startswith('r1:') for s in stamps) or stamps[0]!=stamps[2] or stamps[1]!=stamps[3] or stamps[0]==stamps[1]:
+            fault.append({'stage':'history','check':'Optimize provenance was not refreshed and reversibly replayed','actual':stamps})
+    stable=['a','b','nodeText','points','bound','anchor','modes','caption','managedStamp']
     unchanged=all(state['initial'][k]==state['fit'][k] for k in stable) and not labelled['traces']['fit']['firstChangedFrames']
     after=disk_obj(q)
     caption_ids=['caption-source','caption-target','caption-wire','manual-caption',*(k for k,e in before.items() if e.get('containerId') in ['caption-source','caption-target'])]
     disk_unchanged=all(before[k]==after[k] for k in caption_ids)
     reproduced=not control and old_notice and unchanged and disk_unchanged and set(state)=={'initial','fit'}
     result={'verifiedSavedFixture':True,'captionReauthoredWithNativeWYSIWYGAndReopened':True,'verifiedFinalOPFS':True,
-        'side':side,'expectedScaleFactor':None,'actualSettings':{},'plainControlFailures':control,'labelledFailures':fault,
-        'fitChord':FIT_KEY,'exactOldSkipObserved':old_notice,'oldWarningReadFromNativeAX':old_notice,
+        'fixturePath':fit_board_path(name),'side':side,'expectedScaleFactor':None,'actualSettings':{},'plainControlFailures':control,'labelledFailures':fault,
+        'fitChord':FIT_KEY,'exactOldSkipObserved':old_notice,'oldWarningReadFromNativeAX':old_notice,'genuineOptimizeProvenance':managed,
         'baselineCaptionSceneUnchanged':unchanged,'baselineCaptionOPFSUnchanged':disk_unchanged,
         'singleNativeUndoRedo':{'plain':set(plain['states'])=={'initial','fit','undo','redo'},'caption':set(state)=={'initial','fit','undo','redo'}},
         'plain':plain,'labelled':labelled}
@@ -339,6 +397,8 @@ def one_fit(q,name):
     return ('FAIL' if fault else 'PASS'),result
 
 def one(q,name):
+    if getattr(q,'_qa_fit_case',None):
+        q.ui('Plan','tab');h.eventually(lambda:ready_scene(q.els()),8);q._qa_fit_case=None
     side=name.rsplit('-',1)[1];q.prefs();q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint()
     custom=name in CUSTOM;factor=1.5 if custom else 1.25;variant='150pct' if custom else 'default'
     h.eventually(lambda:ready_scene(q.els()),10);stored=disk_obj(q);assert ready_scene(stored) and stored['manual-caption']['containerId']=='caption-wire'
@@ -361,11 +421,12 @@ def one(q,name):
 
 def run(page,ax,disk,out,report,passed,reference,navigation_idle):
     store=next(p for p in page.context.pages if p.url.startswith(reference+'workspace-picker.html'));q=h.Session(page,ax,disk,out,report,store);report['platform']=page.evaluate('navigator.platform');report['cases']={}
+    q._qa_native_caption_boards=set()
     for name in h.PARAM.cases:
         try:
-            status,r=(one_fit if name in FIT else one)(q,name)
+            status,r=(one_fit if name in FIT+MANAGED else one)(q,name)
             report['cases'][name]={'status':status,'factor':r['expectedScaleFactor'],'settings':r['actualSettings'],'plainControlFailures':r['plainControlFailures'],'labelledFailures':r['labelledFailures'],'frameEvidence':name+'-frames.json','beforePointer':True,'nativeCanvasPixelRead':True,'finalOPFS':True}
-            if name in FIT:report['cases'][name].update(chord=r['fitChord'],exactOldSkipObserved=r['exactOldSkipObserved'],
+            if name in FIT+MANAGED:report['cases'][name].update(chord=r['fitChord'],fixturePath=r['fixturePath'],exactOldSkipObserved=r['exactOldSkipObserved'],genuineOptimizeProvenance=r['genuineOptimizeProvenance'],
               singleNativeUndoRedo=r['singleNativeUndoRedo'],baselineCaptionOPFSUnchanged=r['baselineCaptionOPFSUnchanged'])
         except Exception as exc:
             status='FAIL' if isinstance(exc,ProductFailure) else 'BLOCKED';report['cases'][name]={'status':status,'reason':str(exc)[:800],'where':traceback.format_exc().splitlines()[-7:]}
@@ -379,10 +440,12 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
     if report['result'] in ('REPRODUCED','PASS'):passed('Unlabelled controls and saved labelled-arrow Scale/Fit observations completed without uncaught page errors or unexpected fixture requests')
     h.write(report)
 h.run=run
-h.TESTS.update(dict.fromkeys(BASE+CUSTOM,one));h.TESTS.update(dict.fromkeys(FIT,one_fit))
+h.TESTS.update(dict.fromkeys(BASE+CUSTOM,one));h.TESTS.update(dict.fromkeys(FIT+MANAGED,one_fit))
 
 if __name__=='__main__':
-    if '--baseline' in sys.argv and not any(k=='--only' or k.startswith('--only=') or k=='--cases' or k.startswith('--cases=') for k in sys.argv):sys.argv+=['--only',','.join(BASE+FIT)]
+    if not any(k=='--only' or k.startswith('--only=') or k=='--cases' or k.startswith('--cases=') for k in sys.argv):
+        # The managed cases need a clean fixture with real Optimize provenance.
+        sys.argv+=['--only',','.join(BASE+FIT if '--baseline' in sys.argv else IDS)]
     rc=h.main()
     if h.PARAM.baseline:
         report=json.loads((h.PARAM.out/'observations.json').read_text());print('Official baseline classification:',report['result'],flush=True);sys.exit(0 if report['result']=='REPRODUCED' else 1)

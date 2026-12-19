@@ -965,7 +965,7 @@
     const fitStateBusy=a=>suppress||nativeEditing(a)||a.isResizing||a.isRotating||a.draggingElement||a.selectedElementsAreBeingDragged||a.newElement||root.closest?.("[inert]");
     const trueKeys=obj=>Object.keys(obj||{}).filter(id=>obj[id]);
     const keyStamp=obj=>JSON.stringify(trueKeys(obj).sort());
-    const cancelFitMessage="The drawing or selection changed while fonts loaded. Fit was canceled.";
+    const cancelFitMessage="The drawing or selection changed. Fit was canceled.";
     // A connector's label may be dragged or rebound without replacing either
     // object. Snapshot the few native fields used by the router by value, once
     // at prepare and once before the write. The frequent yield guards below
@@ -974,7 +974,7 @@
       return JSON.stringify([e.type,e.locked,e.isDeleted,e.frameId,e.groupIds,e.boundElements,
         e.containerId,e.labelPosition,e.fontSize,e.fontFamily,e.lineHeight,e.text,
         e.strokeWidth,e.roughness,e.roundness,e.strokeStyle,e.seed,e.startArrowhead,e.endArrowhead,
-        e.startBinding,e.endBinding,e.elbowed,e.fixedSegments,e.lastCommittedPoint,
+        e.startBinding,e.endBinding,e.elbowed,e.fixedSegments,e.lastCommittedPoint,e.customData?.revampedMindMapRouteV1,
         // Editing a crop or replacing a bitmap can leave the display box
         // unchanged. Compare native fields locally, never the image bytes.
         e.type==="arrow"?e.points:e.type==="image"?[e.fileId,e.status,e.scale?.[0],e.scale?.[1],
@@ -1174,27 +1174,30 @@
     }
     function fitText(c) {
       const fit=globalThis.RevEditorFit,a=api.getAppState(),revision=fitRevision,board=sequence;
-      const resize=c.type==="scaleText",engine=resize?globalThis.RevEditorScale:fit,busy=resize?resizeBusy:fitStateBusy;
-      if(!fit||!engine)fail(resize?"Scaling is unavailable in this editor build.":"Fit to text is unavailable in this editor build.");
+      const resize=c.type==="scaleText",scale=globalThis.RevEditorScale,busy=resize?resizeBusy:fitStateBusy;
+      if(!fit||resize&&!scale)fail(resize?"Scaling is unavailable in this editor build.":"Fit to text is unavailable in this editor build.");
       if(busy(a))fail(resize?"Use an editable local board and finish editing or dragging before resizing.":"Finish editing or dragging before fitting a shape.");
       const ids=[...safeIds(c.ids===undefined?trueKeys(a.selectedElementIds):c.ids)];
       if(!ids.length)return {changed:0,skipped:0,unchanged:0,reasons:{}};
       if(ids.length>1000)fail(resize?"Resize up to 1,000 selected elements at a time.":"Fit up to 1,000 selected elements at a time.");
-      const opts=resize?engine.options(c):fit.settings(c.settings),doc=root.ownerDocument||globalThis.document;
+      const opts=resize?scale.options(c):fit.settings(c.settings),doc=root.ownerDocument||globalThis.document;
+      const planFit=resize?scale.plan:scale?.fitPlan??fit.plan;
       const old=elementsNow(),measure=fit.makeMeasurer(doc);
-      const plan=engine.plan(old,ids,opts,measure,a.lockedMultiSelections),waiting=measure.waitForFonts();
-      const needs=out=>resize&&engine.requiresVerification(old,out);
+      const plan=planFit(old,ids,opts,measure,a.lockedMultiSelections),waiting=measure.waitForFonts();
+      const needs=out=>resize?scale.requiresVerification(old,out):!!out.managed.size;
       if(!waiting&&!needs(plan))return geometryCommit(old,plan);
-      const guard=guardedGeometry(old,a,revision,board,busy,resize?resizeCanceled:cancelFitMessage);
+      const strictRoute=!resize&&scale?.fitPlan&&(plan.managed.size||old.some(globalThis.RevEditorOrganize?.isManagedRoute??(()=>false)));
+      const guard=guardedGeometry(old,a,revision,board,busy,resize?resizeCanceled:cancelFitMessage,!!strictRoute);
       const finish=(els,ready)=>{
         if(!needs(ready))return geometryCommit(els,ready);
-        return engine.verifyRoutes(els,ready,guard).then(()=>{guard();return geometryCommit(els,ready);});
+        const verify=resize?scale.verifyRoutes:scale.verifyFitRoutes;
+        return verify(els,ready,guard,doc).then(()=>{guard(!!strictRoute);return geometryCommit(els,ready);});
       };
       if(!waiting)return finish(old,plan);
       return waiting.then(()=>{
-        const {els,fresh}=guard();
+        const {els,fresh}=guard(!!strictRoute);
         // Only re-measure once after waiting; no late writes after cancellation.
-        return finish(els,engine.plan(els,ids,opts,fit.makeMeasurer(doc),fresh.lockedMultiSelections));
+        return finish(els,planFit(els,ids,opts,fit.makeMeasurer(doc),fresh.lockedMultiSelections));
       });
     }
     let activeCanvasTool=null;

@@ -378,8 +378,12 @@ jobs:
             hosted-selection-lens) "$PY" tests/acceptance/v081-lens.py "${args[@]}" --hosted --out "$out/hosted-lens" ;;
             hosted-editor) "$PY" tests/acceptance/v081-gestures.py "${args[@]}" --hosted --out "$out/hosted" ;;
             labeled-resize)
-              "$PY" tests/acceptance/v081-labeled-resize.py --baseline --zip "$EXR_V08_ZIP" --version 0.8.0 --digest "$OLD_DIGEST" --browser "$EXR_BROWSER" --out "$out/resize-control"
-              "$PY" tests/acceptance/v081-labeled-resize.py "${args[@]}" --out "$out/resize-candidate"
+              # Produce both receipts even if a fixture/control fails; either failed run fails the lane.
+              old_status=0; candidate_status=0
+              "$PY" tests/acceptance/v081-labeled-resize.py --baseline --zip "$EXR_V08_ZIP" --version 0.8.0 --digest "$OLD_DIGEST" --browser "$EXR_BROWSER" --out "$out/resize-control" || old_status=$?
+              "$PY" tests/acceptance/v081-labeled-resize.py "${args[@]}" --out "$out/resize-candidate" || candidate_status=$?
+              printf 'Control exit %s; candidate exit %s\n' "$old_status" "$candidate_status"
+              test "$old_status" -eq 0 && test "$candidate_status" -eq 0 || exit 1
               ;;
             hosted-labeled-resize) "$PY" tests/acceptance/v081-labeled-resize.py "${args[@]}" --hosted --out "$out/hosted-resize" ;;
             zen) "$PY" tests/acceptance/v081-zen.py --installed "${args[@]}" --out "$out/zen" ;;
@@ -393,7 +397,7 @@ jobs:
             settings-retention)
               node --expose-gc tests/acceptance/v081-studio-retainers.cjs > "$out/closure-gc.json"
               "$PY" tests/acceptance/v081-retention.py --zip "$EXR_V08_ZIP" --version 0.8.0 --digest "$OLD_DIGEST" --browser "$EXR_BROWSER" --out "$out/retention-baseline"
-              "$PY" tests/acceptance/v081-retention.py "${args[@]}" --controls --out "$out/retention-candidate"
+              "$PY" tests/acceptance/v081-retention.py "${args[@]}" --controls --expect-bounded-settings --out "$out/retention-candidate"
               ;;
             magnifier-resources) "$PY" tests/acceptance/v081-lens-perf.py --installed "${args[@]}" --out "$out/lens-resource" ;;
             resource-comparison)
@@ -451,9 +455,16 @@ jobs:
           "$py" -m pip install --disable-pip-version-check 'playwright==1.56.0' 'Pillow==12.0.0'
           "$py" -m playwright install chromium
           browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
-          "$py" tests/acceptance/v081-gestures.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio" --headed \
+          "$py" tests/acceptance/v081-gestures.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio" --headed --mac-native-boot \
             --only directed-label-and-follow,cycle-content-bindings-and-history,both-custom-shortcuts-in-canvas-no-dialog-leak,settings-search-preview-real-shape,tab-fallback-and-escape-focus
-          "$py" tests/acceptance/v081-labeled-resize.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio/label-resize" --headed
+      - name: Validate connected captions and proportional resize in the headed Mac fixture
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          zip="dist/excalidraw-revamped-v$EXR_VERSION.zip"
+          py="$RUNNER_TEMP/studio-mac/bin/python"
+          browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          "$py" tests/acceptance/v081-labeled-resize.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio/label-resize" --headed --mac-native-boot
       - name: Verify real Mac window, native canvas and browser modifier controls
         if: ${{ !cancelled() }}
         run: |

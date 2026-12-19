@@ -177,8 +177,8 @@ test("shell rendering unit: every keyboard preference has a reachable control; d
     out.push(cmd);if(cmd.type==="patch"){elements.push(...cmd.elements);v.selectedElementIds=Object.fromEntries(cmd.selectedIds.map(id=>[id,true]));}return true;
   }};
   const {K}=await keyboard(undefined,editor),root={host:{dataset:{theme:"light"}}},doc={};
-  let indexed=0,swatches=0,keyRecords=0;
-  const uiK={...K,commands(){indexed++;return K.commands();}};
+  let indexed=0,swatches=0,keyRecords=0,flushWait;
+  const uiK={...K,commands(){indexed++;return K.commands();},flushProfile(){return flushWait||K.flushProfile();}};
   const uiA={...A,swatch(...v){swatches++;return A.swatch(...v);}};
   class El{
     constructor(tag){this.tag=tag;this._cls="";this._text="";this.children=[];this.attrs={};this.listeners={};this.dataset={};this.style={setProperty(){}};this.hidden=false;this.value="";this.scrollTop=0;this.ownerDocument=doc;}
@@ -203,14 +203,14 @@ test("shell rendering unit: every keyboard preference has a reachable control; d
   const node=(t,c,s)=>{const e=new El(t);if(c)e.className=c;if(s)e.textContent=s;return e;};
   const btn=(label,f,opts={})=>{const e=node("button",opts.cls,label);e.setAttribute("aria-label",label);e.addEventListener("click",f);return e;};
   const card=node("section"),head=node("div","heading"),close=btn("Close dialog",()=>{});head.append(close);card.append(head);
-  const store=new Set(),storage={local:{get:async k=>({[k]:undefined}),set:async()=>{}},onChanged:{addListener:f=>store.add(f),removeListener:f=>store.delete(f)}};
+  const writes=[],store=new Set(),storage={local:{get:async k=>({[k]:undefined}),set:async updates=>writes.push(updates)},onChanged:{addListener:f=>store.add(f),removeListener:f=>store.delete(f)}};
   const appearance=A.observe(storage,()=>void card.fire("exr-theme-state"));await appearance.ready;
   let frame;
   const env={document:doc,TextEncoder,requestAnimationFrame(f){frame=f;return 1;},cancelAnimationFrame(){},setTimeout,console,structuredClone};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../extension/settings-studio.js"),"utf8"),env);
   root.querySelector=()=>null;
   const paper=UI.connect(storage,root,()=>[],()=>true);
-  env.RevSettingsStudio.render({card,end(){},node,btn,ico:t=>node("svg"),K:uiK,A:uiA,appearance,P,paper,sh:root,fitTiming:p=>p.autoFitTyping?"autoFitTyping":p.autoFitAfterEdit?"autoFitAfterEdit":"manualFit",openUpdates(){},choice(){},storage,again(){}});
+  const view=env.RevSettingsStudio.render({card,end(){},node,btn,ico:t=>node("svg"),K:uiK,A:uiA,appearance,P,paper,sh:root,fitTiming:p=>p.autoFitTyping?"autoFitTyping":p.autoFitAfterEdit?"autoFitAfterEdit":"manualFit",openUpdates(){},choice(){},storage,again(){}});
   const find=(name,visible=true)=>card.all.find(n=>n.getAttribute("aria-label")===name&&(!visible||n.visible));
   const byId=id=>card.all.find(n=>n.id===id);
   for(const k of Object.keys(K.prefs()))assert.ok(byId(k==="holdDelay"?"exr-hold-delay":"exr-pref-"+k),"missing UI for "+k);
@@ -309,5 +309,48 @@ test("shell rendering unit: every keyboard preference has a reachable control; d
   assert.equal(find("Import & export").getAttribute("aria-current"),"location");
   body.scrollTop=1600;await body.fire("scroll");frame();
   assert.equal(find("Movement").getAttribute("aria-current"),"location");
-  paper.close();appearance.close();await card.fire("exr-studio-close");assert.equal(store.size,0);
+  const file=find("Settings file",false),sameTemplate=find("Default stroke hex");
+  const exportTheme=palette=>JSON.stringify(T.make(["themes"],{appearance:{...A.defaults,palette}}));
+  file.click=()=>{};
+  await find("Import settings").fire("click");
+  file.files=[{size:100,text:async()=>exportTheme("blueprint")}];await file.fire("change");
+  const confirm=find("Apply imported settings");
+  assert.ok(confirm,"trusted file can be reviewed in its opening");
+  const before=writes.length;
+  let release;flushWait=new Promise(r=>release=r);
+  const applying=confirm.fire("click");
+  const scopes=find("Include workspace preferences");scopes.checked=false;await scopes.fire("change");
+  assert.equal(store.size,3,"application observers plus the active Pointer tool hook");
+
+  const hide=async()=>{await card.fire("exr-studio-close");card.hidden=true;};
+  const showAgain=(id)=>{card.hidden=false;view.open(id);};
+  await hide();assert.equal(store.size,2,"no Pointer watcher attached while closed");
+  assert.ok(K.configure({defaultWidth:222}).ok);
+  await card.fire("exr-prefs-state");
+  assert.equal(byId("exr-pref-defaultWidth").value,240,"closed form does no hidden preference refresh work");
+
+  showAgain("keys");assert.equal(store.size,3);
+  assert.ok(filter.getAttribute("autofocus")!==null,"direct Keyboard shortcuts reopen uses its own focus target");
+  assert.equal(filter.value,"");
+  await hide();showAgain("appearance");
+  assert.equal(byId("exr-pref-defaultWidth").value,222,"reopening reflects current preferences");
+  assert.equal(find("Default stroke hex"),sameTemplate,"reusing never replaces the mounted form");
+  assert.ok(scopes.checked,"transfer scope UI resets each opening");
+  assert.ok(search.getAttribute("autofocus")!==null&&filter.getAttribute("autofocus")===null);
+  assert.ok(!find("Apply imported settings"),"pending file does not survive a close");
+  file.files=[{size:100,text:async()=>exportTheme("petal")}];await file.fire("change");
+  assert.ok(!find("Apply imported settings"),"discard a change from the previous native chooser");
+  await find("Import settings").fire("click");await file.fire("change");
+  release();await applying;flushWait=null;
+  assert.equal(writes.length,before,"the old confirmation cannot apply the new opening's pending file");
+  assert.ok(find("Apply imported settings"),"an old continuation did not clear the new review");
+  await find("Cancel import").fire("click");
+  const controls=card.all.length;
+  for(let i=0;i<16;i++){
+    await hide();assert.equal(store.size,2);showAgain("appearance");
+    assert.equal(store.size,3);assert.equal(card.all.length,controls);
+  }
+  await hide();view.dispose();view.open();
+  assert.equal(store.size,2,"disposing a cached surface prevents stale reopening");
+  paper.close();appearance.close();assert.equal(store.size,0);
 });

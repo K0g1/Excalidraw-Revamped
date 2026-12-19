@@ -134,3 +134,18 @@ test('reset and re-enable discard captured editing state and resume at the newly
   f.lens.configure(prefs);await f.flush();assert.equal(box(f).style.left,'214px');
   assert.equal(f.calls.at(-1).editingId,null);assert.equal(f.calls.at(-1).elements[0].id,'img');
 });
+
+test('cold render never exposes stale pixels or an unexplained blank panel, and invalid pixels fail visibly',async()=>{
+  const commits=[];
+  const f=fixture(()=>new Promise(resolve=>commits.push(resolve)));f.lens.configure(prefs);
+  const status=()=>box(f).querySelector('.exr-lens-status');
+  f.set({a:true});const first=f.step();
+  assert.equal(status().hidden,false);assert.match(status().textContent,/Preparing preview/);
+  commits.shift()({x:0,y:0,scale:1,bitmap:{width:120,height:100,close(){}}});await first;
+  assert.equal(status().hidden,true);
+  f.set({img:true});const next=f.step();
+  assert.equal(status().hidden,false);assert.match(status().textContent,/Preparing preview/);
+  commits.shift()({x:0,y:0,scale:1,bitmap:null});await next;
+  assert.equal(status().hidden,false);assert.match(status().textContent,/unavailable/);
+  assert.equal(f.events.filter(x=>x==='paint').length,1);assert.equal(f.frames.size,0);
+});

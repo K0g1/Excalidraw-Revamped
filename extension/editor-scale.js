@@ -52,9 +52,9 @@
     }
     return hi>lo;
   }
-  function reproject(a,byId,resized,captionScene=null){
+  function reproject(a,byId,resized,nativeScene=null,keepWaypoints=false){
     if(!isManagedArrow(a)||!Array.isArray(a.points)||a.points.length<2||a.points.length>256||
-       !a.points.every(xy)||a.elbowed||a.locked||a.boundElements?.length&&!captionScene||Math.abs(a.angle||0)>EPS)fail("complexConnector");
+       !a.points.every(xy)||a.elbowed||a.locked||a.boundElements?.length&&!nativeScene||Math.abs(a.angle||0)>EPS)fail("complexConnector");
     const native=!!globalThis.RevFitMetrics?.canonicalRoute;
     const abs=ABS(a),last=abs.length-1,bindings=[a.startBinding,a.endBinding];
     const old=bindings.map(b=>anchor(byId.get(b?.elementId),b));
@@ -77,7 +77,7 @@
     // Optimize can attach on a rounded corner, inside the *rectangular*
     // bounds. The invisible port-to-tip segment is not ink. Keep the
     // centerline test below and verify the actual owner hull for captions.
-    const entersAtPort=(h,p,q)=>!(captionScene&&h.type==="rectangle"&&h.roundness)&&entersHull(h,p,q);
+    const entersAtPort=(h,p,q)=>!(nativeScene&&h.type==="rectangle"&&h.roundness)&&entersHull(h,p,q);
     function goodLead(i,q){
       const [nx,ny]=next[i],d=leads[i],dx=q[0]-nx,dy=q[1]-ny,M=Math.hypot(dx,dy),id=bindings[i].elementId;
       return [dx,dy,M].every(finite)&&M>d.gap+EPS&&d.vx*dx+d.vy*dy>0&&
@@ -93,6 +93,7 @@
       // outward lead with its exact direction/length. Keep deeper bends fixed.
       return [next[i][0]+d.vx,next[i][1]+d.vy];
     });
+    if(keepWaypoints&&repair.some(Boolean))fail("routeCollision");
     if(middle.length===1&&repair[0]&&repair[1]){
       middle=[repair[0],middle[0],repair[1]];
     }else{
@@ -114,14 +115,14 @@
       const [x,y]=pts[0],points=pts.map(p=>[p[0]-x,p[1]-y]);
       return {x,y,width:width(points),height:height(points),points};
     }
-    if(captionScene){
+    if(nativeScene){
       // Native Redo resolves both orbit tips before it rewraps a caption.
       // Check that the source is still attached, then preview that same
       // projection now, before testing the hull, label and actual ink.
       try{
         const canonical=globalThis.RevFitMetrics.canonicalRoute,oldRoute=canonical(a,byId);
         if(!isManagedArrow({...a,...oldRoute})||Math.abs(oldRoute.width-a.width)>EPS||Math.abs(oldRoute.height-a.height)>EPS)fail("routeCollision");
-        const projected=ABS(canonical({...a,...geometry(out)},captionScene));
+        const projected=ABS(canonical({...a,...geometry(out)},nativeScene));
         if(projected.length!==out.length||!projected.every(xy)||projected.slice(1,-1).some(([x,y],i)=>
           Math.hypot(x-out[i+1][0],y-out[i+1][1])>EPS))fail("routeCollision");
         out=projected;
@@ -182,6 +183,32 @@
     return !!plan.patches.size&&(!!plan.managed?.size||!plan.permissiveConnectors&&elements.some(e=>!e.isDeleted&&isManagedArrow(e)));
   }
   const captionState=(a,l)=>[a.customData?.revampedMindMapRouteV1,a.seed,l.labelPosition,l.fontSize,l.fontFamily,l.lineHeight,l.text,l.originalText];
+  async function stageCaptions(captions,patches,guard,drop=null,doc=globalThis.document){
+    if(!captions.size)return;
+    try{
+      const profiles=await org().prepareArrowLabels([...captions.values()].map(p=>p.l),doc,guard);
+      guard();
+      for(const [id,{a,l}] of captions){
+        try{
+          const profile=profiles.get(l.id);
+          if(!profile)throw Error("An arrow label font is not ready. Nothing was changed.");
+          const at=org().projectArrowLabel({...a,...patches.get(id)},l,profile);
+          if(didMove(l,at)||l.text!==at.text)patches.set(l.id,at);
+        }catch(err){if(!drop)throw err;drop(id);}
+      }
+    }catch(err){guard();if(!drop)throw err;for(const id of captions.keys())drop(id);}
+  }
+  async function verifyFitRoutes(elements,plan,guard,doc){
+    if(!org()?.verifyRoutes)throw Error("The editor cannot verify the organized route. Nothing was changed.");
+    if(plan.captions.size)await stageCaptions(plan.captions,plan.patches,guard,null,doc);
+    guard(true);
+    // The edited stroke, both heads, caption mask, and actual owner hulls must
+    // all clear. Unpatched organized wires and their captions are fixed
+    // witnesses too: a growing box may not move into their reserved ink.
+    const fixed=new Set(plan.managed);
+    for(const a of elements)if(!a.isDeleted&&isManagedArrow(a)&&a.boundElements?.length)fixed.add(a.id);
+    await org().verifyRoutes(elements,plan.patches,plan.managed,guard,fixed);
+  }
   async function verifyRoutes(elements,plan,guard){
     if(!plan.permissiveConnectors){
       if(!org()?.verifyRoutes)throw Error("The editor cannot verify the organized route. Nothing was resized.");
@@ -193,20 +220,7 @@
       if(pair){plan.patches.delete(pair.l.id);captions.delete(id);}
       plan.patches.delete(id);plan.managed.delete(id);
     }
-    if(captions.size){
-      try{
-        const profiles=await org().prepareArrowLabels([...captions.values()].map(p=>p.l),globalThis.document,guard);
-        guard();
-        for(const [id,{a,l}] of captions){
-          try{
-            const profile=profiles.get(l.id);
-            if(!profile){drop(id);continue;}
-            const at=org().projectArrowLabel({...a,...plan.patches.get(id)},l,profile);
-            if(didMove(l,at)||l.text!==at.text)plan.patches.set(l.id,at);
-          }catch{drop(id);}
-        }
-      }catch{guard();for(const id of captions.keys())drop(id);}
-    }
+    if(captions.size)await stageCaptions(captions,plan.patches,guard,drop);
     // The explicit resize can go through even if one managed path no longer
     // clears surrounding items. Keep existing geometry for any unverified
     // connector. A scene/selection change remains an atomic cancellation.
@@ -321,25 +335,40 @@
         x:px+cs*dx-sn*dy-actual.width/2,y:py+sn*dx+cs*dy-actual.height/2};
       return {shape:box,text};
     }
-    return Object.assign(resize,{permissiveConnectors:true,isManagedArrow,repositionManualArrow});
+    return Object.assign(resize,{permissiveConnectors:true,repositionManualArrow});
   }
-  function plan(elements,ids,opts,measurer,lockedGroups){
-    const scale=strategy(options(opts)),captions=new Map();
+  function planWithRoutes(elements,ids,opts,measurer,lockedGroups,shapeStrategy=null){
+    const captions=new Map(),strict=!shapeStrategy;
     let index;
-    scale.allowManagedCaption=a=>{
-      const metrics=globalThis.RevFitMetrics;
-      if(!isManagedArrow(a)||!metrics?.canonicalRoute||!metrics.nativeBounds||!metrics.wrap||!metrics.ink)return false;
-      try{
-        const {label:l}=(index??=org().bindingIndex(elements,lockedGroups)).inspect(a);
-        if(!l?.originalText?.trim()||!l.fontSize||!finite(l.lineHeight)||l.lineHeight<=0||l.lineHeight>5)return false;
-        captions.set(a.id,{a,l,state:captionState(a,l)});return true;
-      }catch{return false;}
+    const routes={
+      inspect(a,caption){
+        const metrics=globalThis.RevFitMetrics;
+        if(!isManagedArrow(a))return "managedConnector";
+        if(!strict&&!caption)return null; // The existing lightweight scale path.
+        if(!metrics?.canonicalRoute||!metrics.nativeBounds||!metrics.wrap||!metrics.ink)return "managedConnector";
+        let checked;
+        try{checked=(index??=org().bindingIndex(elements,lockedGroups)).inspect(a);}
+        catch{return "incompleteBinding";}
+        if(checked.reason==="locked")return "lockedConnector";
+        if(checked.reason==="binding")return "incompleteBinding";
+        if(checked.reason||checked.label!==(caption??null))return "managedConnector";
+        if(caption){
+          const l=caption;
+          if(!l.originalText?.trim()||!l.fontSize||!finite(l.lineHeight)||l.lineHeight<=0||l.lineHeight>5)return "managedConnector";
+          captions.set(a.id,{a,l,state:captionState(a,l)});
+        }
+        return null;
+      },
+      reposition(a,byId,resized,projectedMap){
+        return reproject(a,byId,resized,strict||captions.has(a.id)?projectedMap():null,strict);
+      }
     };
-    scale.repositionManagedArrow=(a,byId,resized,projectedMap)=>
-      reproject(a,byId,resized,captions.has(a.id)?projectedMap():null);
-    const out=globalThis.RevEditorFit.plan(elements,ids,null,measurer,lockedGroups,scale);
+    const out=globalThis.RevEditorFit.plan(elements,ids,opts,measurer,lockedGroups,shapeStrategy,null,false,routes);
     for(const id of captions.keys())if(!out.managed.has(id))captions.delete(id);
     return {...out,captions,lockedGroups};
   }
-  Object.defineProperty(globalThis,"RevEditorScale",{value:Object.freeze({options,plan,legacyPlan,requiresVerification,verifyRoutes}),configurable:true});
+  const plan=(elements,ids,opts,measure,locks)=>planWithRoutes(elements,ids,null,measure,locks,strategy(options(opts)));
+  const fitPlan=(elements,ids,opts,measure,locks)=>planWithRoutes(elements,ids,opts,measure,locks);
+  Object.defineProperty(globalThis,"RevEditorScale",{value:Object.freeze({options,plan,fitPlan,legacyPlan,requiresVerification,
+    verifyRoutes,verifyFitRoutes}),configurable:true});
 })();

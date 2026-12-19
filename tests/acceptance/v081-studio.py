@@ -10,6 +10,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from playwright.sync_api import TimeoutError as ScreenshotTimeout
 from live import eventually
 
 spec=importlib.util.spec_from_file_location("studio_paper",Path(__file__).with_name("v08-canvas-paper.py"))
@@ -18,10 +19,28 @@ workflow=paper.workflow
 seed=paper.seed
 with_boot=True
 
+def capture_studio_stage(page,out,report,name):
+    # A viewport capture on the hosted runner can take longer than the
+    # 9-second default for UI lookups even after Playwright loads the fonts.
+    # Retry just the capture, with no intervening user input or scene change.
+    result={"status":"timeout","attempts":0}
+    report.setdefault("studioCaptures",{})[name]=result
+    for timeout in (20000,25000):
+        result["attempts"]+=1
+        try:
+            page.screenshot(path=out/(name+".png"),animations="disabled",timeout=timeout)
+        except ScreenshotTimeout:
+            print(f"Studio screenshot {name}: capture timeout on attempt {result['attempts']}",flush=True)
+        else:
+            result["status"]="captured"
+            return
+    # Keep exercising the controls so their result remains distinguishable
+    # from missing visual evidence. The scenario still fails at the end.
+
 def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot):
     before_disk=disk()
     def shot(name):
-        page.screenshot(path=out/(name+".png"),animations="disabled")
+        capture_studio_stage(page,out,report,name)
     def open_settings():
         ax.click("Settings","button")
         ax.find("Workspace settings","dialog")
@@ -213,8 +232,23 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot):
     page.keyboard.press("Control+f");assert exact("Search settings","searchbox","return this.getRootNode().activeElement===this") is True
     page.keyboard.insert_text("movement speed");ax.find("Movement speed (px/s)","spinbutton");shot("05-search-compact")
     page.keyboard.press("Escape");ax.click("Done","button")
+    # The exact same browser dialog is reused, but it must behave like a
+    # fresh opening and return focus to the toolbar after either close path.
+    open_settings();live_card=ax.find("Workspace settings","dialog")["backendDOMNodeId"]
+    ax.click("Import & export","button");ax.click("Include workspace preferences","checkbox")
+    page.keyboard.press("Escape")
+    eventually(lambda:"Workspace settings" not in ax.names(["dialog"]))
+    assert exact("Settings","button","return this.getRootNode().activeElement===this") is True
+    open_settings();assert ax.find("Workspace settings","dialog")["backendDOMNodeId"]==live_card
+    assert exact("Search settings","searchbox","return [this.value,this.getRootNode().activeElement===this]")==["",True]
+    assert exact("Include workspace preferences","checkbox","return this.checked") is True
+    ax.click("Done","button")
+    assert exact("Settings","button","return this.getRootNode().activeElement===this") is True
+    passed("Settings reuses the same native dialog, resets transient state and restores toolbar focus on Escape and Done")
     report["studio"]={"desktopDialog":desktop,"compactGeometry":compact,"searchCases":len(cases)+2,"themeOnlyKeys":list(doc["sections"]),"nativeAccentBefore":classic,"nativeAccentThemed":themed,"opaqueShapePixelsChecked":len(swatches),"backdropOriginal":list(base),"backdropOverride":list(bg)}
     assert disk()==before_disk
     passed("360-pixel layout has no horizontal form overflow; labeled switches respect reduced motion and Ctrl+F focuses live settings search")
+    missing=[name for name,result in report["studioCaptures"].items() if result["status"]!="captured"]
+    assert not missing,f"Missing Studio screenshots after a bounded retry: {missing}"
 
 if __name__=="__main__":workflow.main(sys.modules[__name__])

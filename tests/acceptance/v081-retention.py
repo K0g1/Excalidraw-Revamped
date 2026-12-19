@@ -227,8 +227,10 @@ def main():
     p.add_argument('--browser',required=True);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--modes',nargs='+',choices=['clean','forced','inspected'],default=['clean','forced','inspected'])
     p.add_argument('--cycles',type=int,default=8);p.add_argument('--controls',action='store_true')
+    p.add_argument('--expect-bounded-settings',action='store_true',help='Fail on detached Settings dialogs or more than incidental node/listener noise on the clean lane.')
     a=p.parse_args()
     assert __debug__ and 2<=a.cycles<=30 and len(a.modes)==len(set(a.modes))
+    assert not a.expect_bounded_settings or 'clean' in a.modes
     digest=hashlib.sha256(a.zip.read_bytes()).hexdigest();assert digest==a.digest
     a.out.mkdir(parents=True,exist_ok=True)
     report={'version':a.version,'sha256':digest,'scope':'Real installed Chromium, blank OPFS and settings only; separate profiles per observer mode',
@@ -243,6 +245,16 @@ def main():
             pt=scout(pw,a.browser,None,None)
             for mode in a.modes:
                 report['browserControl'][mode]=probe(pw,a.browser,None,None,mode,pt,a.cycles);save()
+    if a.expect_bounded_settings:
+        clean=report['product']['clean']
+        growth=clean['closedBatchGrowth']
+        # Tolerate a few unrelated DOM mutations; no detached modal roots
+        # are allowed and no batch can accumulate a full page of controls.
+        bounded=(clean['detachedNodeSummary'].get('dialogRoots')==0 and
+                 all(v['documents']==0 and v['nodes']<=40 and v['jsEventListeners']<=2 for v in growth.values()))
+        report['boundedSettingsRetention']={'pass':bounded,'evidence':growth,'detached':clean['detachedNodeSummary']}
+        save()
+        assert bounded,report['boundedSettingsRetention']
     print(json.dumps(report,indent=2))
 
 if __name__=='__main__':

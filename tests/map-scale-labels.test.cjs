@@ -24,7 +24,7 @@ const basic={
     return {x,y,width,height:0,points:[[0,0],[width,0]]};
   },
   nativeBounds(o,scene){
-    const owner=scene.get(o.containerId);
+    const item=scene.get(o.containerId),owner=item?.type==="arrow"?item:null;
     const x=owner?owner.x+owner.width*o.labelPosition-o.width/2:o.x,y=owner?owner.y-o.height/2:o.y;
     return [x,y,x+o.width,y+o.height];
   }
@@ -46,12 +46,13 @@ function editor(els,ids=['a'],lockedMultiSelections={}){
   const api={getAppState:()=>state,getSceneElements:()=>els.filter(e=>!e.isDeleted),getSceneElementsIncludingDeleted:()=>els,
     getFiles:()=>({}),addFiles(){},updateScene:u=>{writes.push(u);els=u.elements;},onChange:()=>()=>{}};
   const core=RevEditorCore.adapter(api,{ownerDocument:doc,querySelector:()=>null},()=>{});
-  return {state,writes,all:()=>els,run:()=>core.command({type:'scaleText',...opts})};
+  return {state,writes,all:()=>els,run:()=>core.command({type:'scaleText',...opts}),
+    fit:settings=>core.command({type:'fitText',settings})};
 }
 test.beforeEach(()=>{use(basic);globalThis.document=doc;});
 test.afterEach(()=>{use(native);delete globalThis.document;});
 
-test('Scale follows a certified organized caption as one edit; strict Fit and legacy have a separate safety policy',async()=>{
+test('Scale follows a certified organized caption as one edit; legacy and uncertified Fit remain guarded',async()=>{
   const els=drawing(),[a,,e,l]=els,old=structuredClone(els),h=editor(els);
   assert.equal((await h.run()).changed,1);assert.equal(h.writes.length,1);
   assert.equal(h.writes[0].captureUpdate,'IMMEDIATELY');assert.deepEqual(els,old);
@@ -165,5 +166,95 @@ test('pinned native history preserves caption reflow, both projected tips, bends
           await org.verifyRoutes([...current.values()],new Map(),['e'],()=>{},['e']);
         }
       }
+    }finally{E.setCustomTextMetricsProvider(undefined);}
+  });
+
+function titleFor(els,i=0,options={}){
+  const a=els[i];
+  const t={...box(a.id+'-title','text',a.x+a.width/2-18,a.y+a.height/2-10,36,20),
+    containerId:a.id,text:'Tide',originalText:'Tide',fontFamily:2,fontSize:16,lineHeight:1.25,textAlign:'center',
+    verticalAlign:'middle',autoResize:true,...options};
+  a.boundElements.push({type:'text',id:t.id});els.push(t);return t;
+}
+const world=e=>e.points.map(([x,y])=>[x+e.x,y+e.y]);
+const near=(p,q)=>assert.ok(Math.hypot(p[0]-q[0],p[1]-q[1])<=1e-4,[p,q]);
+test('strict Fit uses the certified managed caption plan, skips a locked or damaged link, and commits nothing on actual ink conflicts',async()=>{
+  const els=drawing();titleFor(els);const before=structuredClone(els),h=editor(els);
+  assert.deepEqual(await h.fit(),{changed:1,unchanged:0,skipped:0,reasons:{}});
+  const [a,b,e,l]=h.all();
+  assert.equal(h.writes.length,1);assert.equal(h.writes[0].captureUpdate,'IMMEDIATELY');assert.deepEqual(els,before);
+  assert.ok(a.width<els[0].width-100);assert.equal(b,els[1]);assert.notEqual(e.x,els[2].x);assert.notEqual(l.x,els[3].x);
+  assert.ok(org.isManagedRoute(e));assert.deepEqual([e.startBinding,e.endBinding],[els[2].startBinding,els[2].endBinding]);
+  assert.equal(l.originalText,els[3].originalText);assert.equal((await h.fit()).unchanged,1);assert.equal(h.writes.length,1);
+  for(const [why,damage] of [
+    ['lockedConnector',([,,,l])=>l.locked=true],
+    ['managedConnector',([,,e])=>e.points[1][0]++],
+    ['incompleteBinding',([,b])=>b.boundElements=[]]
+  ]){
+    const src=drawing();titleFor(src);damage(src);const skip=editor(src);
+    assert.deepEqual((await skip.fit()).reasons,{[why]:1});assert.equal(skip.writes.length,0);
+  }
+  const crossed=drawing();titleFor(crossed);crossed.push(box('note','rectangle',411,40,3,3));
+  await org.verifyRoutes(crossed,new Map(),['e']); // before Fit only
+  let conflict;const reject=editor(crossed);
+  await assert.rejects(reject.fit(),err=>{conflict=err;return err.organizeInkConflict===true&&/arrow label needs more room/.test(err.message);});
+  assert.equal(conflict.arrowId,'e');assert.equal(conflict.obstacleId,'note');assert.equal(reject.writes.length,0);
+});
+test('strict Fit checks the unchanged organized lanes and masks and rejects a snapshotted route edit before committing',async()=>{
+  const f=[...drawing(),...drawing('adj-',160)];titleFor(f,0,{fontSize:110});
+  await org.verifyRoutes(f,new Map(),['e','adj-e']);
+  const h=editor(f);
+  await assert.rejects(h.fit({paddingEm:2}),e=>e.organizeInkConflict===true&&e.arrowId==='adj-e');
+  assert.equal(h.writes.length,0);assert.equal(h.all(),f);
+  // Hold the read-only ink pass. A direct caption-placement edit uses the
+  // same native object with no version bump, so a version-only guard fails.
+  const g=drawing();titleFor(g);const open=editor(g);
+  const real=globalThis.RevEditorOrganize;
+  const set=o=>Object.defineProperty(globalThis,'RevEditorOrganize',{value:o,configurable:true});
+  let release,entered;const ready=new Promise(r=>{entered=r;});
+  try{
+    set({...real,async verifyRoutes(...args){entered();await new Promise(r=>{release=r;});return real.verifyRoutes(...args);}});
+    const pending=open.fit();await ready;g[3].labelPosition=.36;release();
+    await assert.rejects(pending,/canceled/i);assert.equal(open.writes.length,0);
+  }finally{set(real);}
+});
+test('pinned native History replays a verified managed Fit with affected tips and caption, preserving manual waypoints',
+  {skip:native&&fs.existsSync(path.join(__dirname,'../editor-deps/node_modules/@excalidraw/history'))?false:'Build editor-deps for native history'},async()=>{
+    const E=require('../editor-deps/node_modules/@excalidraw/element'),H=require('../editor-deps/node_modules/@excalidraw/history');
+    const env={textMetrics:{getLineWidth:s=>s.length*9}},opt={excludedProperties:new Set(['version','versionNonce']),renderEnvironment:env};
+    E.setCustomTextMetricsProvider(env.textMetrics);use(native);
+    try{
+      let reflows=0;
+      for(const [bent,side] of [[false,'a'],[false,'b'],[true,'a'],[true,'b']]){
+        const f=drawing(),[a,b,e,l]=f;
+        f.forEach((o,i)=>o.index='a'+i);
+        const t=titleFor(f,side==='a'?0:1);t.index='a4';
+        const caption='A naturally wrapped arrow caption can recover space with a fitted endpoint';
+        l.originalText=caption;l.labelPosition=bent?.47:.5;
+        if(bent){e.points=[[0,0],[110,0],[140,64],[330,64],[380,0],[439,0]];e.roundness={type:2};}
+        Object.assign(e,native.canonicalRoute(e,map(f)));e.customData=org.stampRoute(e);
+        Object.assign(l,native.wrap(l,E.getBoundTextMaxWidth(e,l)));
+        Object.assign(l,org.arrowLabelPosition(e,l));
+        await org.verifyRoutes(f,new Map(),['e']);
+        const h=editor(f,[side]),before=structuredClone(f),result=await h.fit();
+        assert.deepEqual(result,{changed:1,unchanged:0,skipped:0,reasons:{}},JSON.stringify({bent,side}));
+        assert.deepEqual(f,before);assert.equal(h.writes.length,1);assert.equal(h.writes[0].captureUpdate,'IMMEDIATELY');
+        const after=h.all(),w=after[2],label=after[3];
+        if(label.text!==l.text)reflows++;
+        assert.ok(org.isManagedRoute(w));assert.equal(w.customData.extra,'retained');assert.equal(label.labelPosition,l.labelPosition);
+        assert.equal(label.originalText,caption);assert.deepEqual([w.startBinding,w.endBinding],[e.startBinding,e.endBinding]);
+        for(const [i,p] of world(w).entries())if(i>0&&i<w.points.length-1)near(p,world(e)[i]);
+        const old=map(before),now=map(after),d=H.ElementsDelta.calculate(old,now),[undo]=d.inverse().applyTo(now,now,opt),[redo]=d.applyTo(structuredClone(undo),undo,opt);
+        for(const [current,expected] of [[undo,before],[redo,after]]){
+          const r=current.get('e'),l=current.get('t');
+          assert.ok(org.isManagedRoute(r));assert.deepEqual(r.customData,expected[2].customData);
+          assert.equal(l.text,expected[3].text);assert.equal(l.originalText,caption);
+          assert.deepEqual([l.width,l.height],[expected[3].width,expected[3].height]);
+          const p=org.arrowLabelPosition(r,l);near([p.x,p.y],[expected[3].x,expected[3].y]);
+          for(const [i,q] of world(r).entries())near(q,world(expected[2])[i]);
+          for(const k of ['x','y','width','height'])assert.equal(current.get(side)[k],expected.find(n=>n.id===side)[k]);
+        }
+      }
+      assert.ok(reflows,'fixture must test a real caption wrap transition');
     }finally{E.setCustomTextMetricsProvider(undefined);}
   });

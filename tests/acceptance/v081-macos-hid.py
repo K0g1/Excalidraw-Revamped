@@ -120,6 +120,19 @@ def probe(op, expect, *, proc=None):
     return x
 
 
+def chrome_flags(profile, ext):
+    # Keep both Mac CDP lanes on the same proven native Chrome boot path.
+    return [
+        "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
+        "--user-data-dir=" + str(profile), "--enable-automation", "--no-first-run",
+        "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
+        "--disable-sync", "--disable-default-apps", "--use-mock-keychain",
+        "--disable-search-engine-choice-screen", "--force-renderer-accessibility", "--site-per-process",
+        "--disable-extensions-except=" + str(ext), "--load-extension=" + str(ext),
+        "--window-size=1000,660", "about:blank",
+    ]
+
+
 def wait_for_debugging(profile, proc):
     path = profile / "DevToolsActivePort"
     until = time.monotonic() + 25
@@ -249,10 +262,17 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
     def visible(p):
         return p.evaluate("document.visibilityState === 'visible'")
 
+    def focus_state():
+        return page.evaluate("""()=>{
+          const active=document.activeElement;
+          return {visible:!document.hidden,focused:document.hasFocus(),
+            tag:active?.tagName??null,tool:active?.closest('[data-testid]')?.getAttribute('data-testid')??null,
+            nativeCanvas:!!active?.matches('.excalidraw,canvas.excalidraw__canvas.interactive')};
+        }""")
+
     def canvas_focus():
-        return page.evaluate("""() => !document.hidden && document.hasFocus() &&
-          !!document.activeElement?.closest('.excalidraw') &&
-          !document.activeElement.matches('input,textarea,select,[contenteditable=true]')""")
+        f=focus_state()
+        return f["visible"] and f["focused"] and f["nativeCanvas"]
 
     def choose_sentinel():
         sentinel.bring_to_front()
@@ -301,11 +321,21 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
         if not hit["hit"]:
             raise ProbeError("FIXTURE_FAILED", "The compact synthetic anchor did not land on the visible native canvas.")
         q.pick(anchor_id)
+        step["afterTrustedCanvasClick"]=focus_state()
+        # On macOS the toolbar pointer recovery can retain focus on Selection
+        # even after a real canvas click that correctly selects the shape.
+        # That BUTTON is intentionally excluded by the production key guard.
+        # Establish canvas focus explicitly only in pre-input fixture setup.
+        if not canvas_focus():
+            page.locator('.excalidraw').first.focus(timeout=3500)
         try:
             eventually(canvas_focus, 5)
         except AssertionError as e:
             raise ProbeError("EDITOR_TAB_NOT_FOCUSED", "The actual fixture canvas could not receive focus.") from e
-        q.paint();step["stage"]="ready-for-hid"
+        q.paint();step["armedFocus"]=focus_state()
+        if not canvas_focus() or not q.selected(anchor_id):
+            raise ProbeError("EDITOR_TAB_NOT_FOCUSED", "Real native focus and the pointer-selected anchor did not persist through paint.")
+        step["stage"]="ready-for-hid"
         return q.els()
 
     def arm():
@@ -355,8 +385,14 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
         # used in the Quartz lane. These cannot attest OS accelerator priority.
         CURRENT="browser-shortcut-control"
         before=setup_anchor(1);arm();q.key("Mod+Enter")
-        eventually(lambda:len(q.els())==len(before)+1,5)
-        ar=read_trace();disarm();added=set(q.els())-set(before)
+        try:
+            eventually(lambda:len(q.els())==len(before)+1,5)
+        finally:
+            ar=read_trace()
+            report["browserNewNodeObservation"]={"trustedRendererKeys":ar,"afterFocus":focus_state(),
+                "newNodeCount":len(set(q.els())-set(before))}
+            disarm()
+        added=set(q.els())-set(before)
         assert len(added)==1 and any(r["code"]=="Enter" and r["meta"] and r["trusted"] and not r["alt"] for r in ar)
         report["cases"]["browser-new-node"]={"status":"PASS","trustedRendererKeys":ar,"newNodeCount":len(added)}
         CURRENT="browser-resize-control"
@@ -501,15 +537,7 @@ def main():
             manifest = G.w.native.unpack(PARAM.zip, ext, PARAM.version)
             profile = root / "chrome-profile"
             profile.mkdir()
-            flags = [
-                "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
-                "--user-data-dir=" + str(profile), "--enable-automation", "--no-first-run",
-                "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
-                "--disable-sync", "--disable-default-apps", "--use-mock-keychain",
-                "--disable-search-engine-choice-screen", "--force-renderer-accessibility", "--site-per-process",
-                "--disable-extensions-except=" + str(ext), "--load-extension=" + str(ext),
-                "--window-size=1000,660", "about:blank",
-            ]
+            flags = chrome_flags(profile, ext)
             CURRENT = "launch"
             from playwright.sync_api import sync_playwright
             with (root / "chrome-startup.log").open("wb") as log:
@@ -530,6 +558,11 @@ def main():
                             if len(browser.contexts) != 1:
                                 raise ProbeError("LAUNCHER_FAILED", "Expected only the disposable browser context.")
                             context = browser.contexts[0]
+                            CURRENT = "installed-worker"
+                            from installed_worker import verify_launch_profile, warm_owned_posix_worker
+                            if not context.pages:context.new_page()
+                            report["installIsolation"]=verify_launch_profile(context,profile,ext)
+                            warm_owned_posix_worker(context,ext,manifest,report)
                             CURRENT = "fixture"
                             start = context.pages[0] if context.pages else context.new_page()
                             start.goto("about:blank")

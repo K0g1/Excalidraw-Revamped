@@ -22,7 +22,7 @@
 
 ## Install
 
-Choose **excalidraw-revamped-vX.Y.Z.zip** to install the extension. No Node.js, Excalidraw account or API key needed. The separate **organize-training** ZIP contains [synthetic maps and experiments](tests/training/README.md). Chrome doesn't need that file.
+Choose **excalidraw-revamped-vX.Y.Z.zip** to install the extension. No Node.js, Excalidraw account or API key needed. The [v0.8.0 research archive](https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.8.0/organize-training-v0.8.0.zip) contains the [synthetic Organize maps and experiments](tests/training/README.md). The dataset didn't change in v0.8.1, and you don’t need it to install the extension.
 
 1. Download **excalidraw-revamped-vX.Y.Z.zip** from the [newest release’s assets](https://github.com/K0g1/Excalidraw-Revamped/releases). Skip GitHub’s source archives. Check the ZIP against `SHA256SUMS.txt`, then unzip the extension somewhere permanent.
 2. In desktop Chrome 120 or later, open `chrome://extensions`. Turn on **Developer mode**, click **Load unpacked**, and choose the folder that contains `manifest.json`.
@@ -38,6 +38,13 @@ Start on a shape. Press **Command + Option + →** (Windows: **Ctrl + Alt + →*
 
 Open **Workspace settings** and search for **Default shape** to choose what **Command/Ctrl + Enter** draws. The preview shows your starting shape, text and outgoing line. **Connected shapes** lets a branch copy individual properties from its parent. A branch can keep its parent’s stroke but start with a clean fill and smaller type. To change how much **Option/Alt + E** enlarges a shape and its label, look under **Movement → Scale up (%)**. **Option/Alt + C** shrinks by the inverse factor.
 
+Pick from **25 workspace presets**, or edit individual interface colors without changing colors in your drawings. Both views below are from the installed extension.
+
+<p align="center">
+  <a href="docs/media/studio-default.png"><img width="49%" src="docs/media/studio-default.png" alt="Default shape settings with a rounded yellow diamond, its label, and a preview of the outgoing arrow."></a>
+  <a href="docs/media/studio-appearance.png"><img width="49%" src="docs/media/studio-appearance.png" alt="The workspace theme gallery has 25 named palettes and a live diagram preview."></a>
+</p>
+
 [Workspace Studio guide](docs/WORKSPACE-STUDIO.md) · [Keyboard shortcuts](docs/shortcut-reference.md) · [Release notes](docs/releases/0.8.1.md)
 
 ## Set up your workspace
@@ -49,6 +56,8 @@ Right-click the pointer in the drawing toolbar to switch between [Box and Lasso 
 ## Read a label without zooming in
 
 Select an object on a zoomed-out board. The **selection magnifier** shows it at a readable size in the lower-left corner of the active canvas, without moving your view. While you're editing, click a word in the magnifier to move the text cursor in the drawing. Resize the panel from its top or right edge; **Settings → Selection magnifier** controls its maximum width and opacity. [Magnifier guide](docs/WORKSPACE-STUDIO.md#read-and-edit-at-any-zoom)
+
+[![The drawing stays at 45% zoom while the selection magnifier enlarges the Field notes label, beside the file browser and the native style controls.](docs/media/studio-lens.png)](docs/media/studio-lens.png)
 
 ## Draw with the keyboard
 

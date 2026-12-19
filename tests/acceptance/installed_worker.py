@@ -1,4 +1,6 @@
 """Pin a Playwright target to the actual Chrome MV3 test fixture, not a PWA."""
+import hashlib
+import os
 import re
 import time
 from pathlib import Path
@@ -84,3 +86,50 @@ def verify_launch_profile(context, profile, extension):
             'onlyRequestedExtensionEnabled':exact('--disable-extensions-except',extension)}
     if not all(result.values()):raise RuntimeError('Chromium did not use the exact disposable profile and unpacked extension directories')
     return result
+
+
+def warm_owned_posix_worker(context, extension, manifest, report):
+    """Refresh the exact installed worker in a separately owned Chrome profile.
+
+    Only call after verifying the launch profile and requested unpacked install.
+    Calculate the canonical unpacked path's Chromium ID to reach a packaged
+    extension page, then independently verify both the page and worker runtimes.
+    No package changes, no browser policy changes, no identity-by-URL fallback.
+    """
+    if os.name!='posix' or 'key' in manifest:
+        raise ValueError('Worker launch bootstrap requires the existing keyless POSIX test package')
+    # Chromium UnpackedInstaller::LoadFromCommandLine canonicalizes the path;
+    # crx_file::id_util::GenerateIdForPath uses the first 16 SHA-256 bytes.
+    number=hashlib.sha256(os.fsencode(Path(extension).resolve(strict=True))).hexdigest()[:32]
+    owner=number.translate(str.maketrans('0123456789abcdef','abcdefghijklmnop'))
+    expected=[owner,manifest['version'],3,manifest['background']['service_worker']]
+    url=f'chrome-extension://{owner}/workspace-picker.html#companion'
+    status=report['installedWorkerStartup']={'stage':'extension-page','packagedPageVerified':False,
+                                            'backgroundRuntimeVerified':False,'attempts':0}
+    page=context.new_page()
+    try:
+        until=time.monotonic()+12
+        while True:
+            status['attempts']+=1
+            try:
+                page.goto(url,wait_until='domcontentloaded',timeout=2500)
+                if page.url==url and page.evaluate(IDENTITY)==expected:break
+                status['lastPageError']='UnexpectedExtensionRuntime'
+            except Exception as e:
+                status['lastPageError']=type(e).__name__
+                if page.is_closed():raise
+            if time.monotonic()>=until:
+                raise RuntimeError('The exact packaged extension page did not become available in the owned browser')
+            page.wait_for_timeout(180)
+        status.update(stage='wake-background',packagedPageVerified=True)
+        # A harmless unmatched message wakes a dormant extension worker.
+        # The response is not evidence: all installed handlers ignore this
+        # synthetic QA message; the independently checked worker is evidence.
+        page.evaluate("""async()=>Promise.race([
+          chrome.runtime.sendMessage({type:'exr-mac-qa-wake-v1'}).catch(()=>null),
+          new Promise(resolve=>setTimeout(resolve,1500))])""")
+        _,base=installed_worker(context,manifest,owner=owner,timeout=12000)
+        if base!=f'chrome-extension://{owner}/':raise RuntimeError('Workload extension identity changed')
+        status.update(stage='verified',backgroundRuntimeVerified=True)
+    finally:
+        if not page.is_closed():page.close()

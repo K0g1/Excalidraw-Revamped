@@ -318,7 +318,11 @@
       caret?.update({elements:data.elements,appState:state,renderScale:scale,sceneToLens:(x,y)=>[(x-paint.x)*scale,(y-paint.y)*scale]});
     }
     function applyOpacity(){if(aside){aside.style.setProperty("--exr-lens-opacity",config.opacity+"%");aside.style.setProperty("--exr-lens-alpha",String(config.opacity/100));}}
-    function display(message){if(status){status.hidden=!message;status.textContent=message||"";}}
+    function display(message){
+      if(!status)return;
+      if(status.hidden!==!message)status.hidden=!message;
+      if(status.textContent!==(message||""))status.textContent=message||"";
+    }
     function keyFor(list,edit,theme,dpr,w,h){
       return `${edit}|${theme}|${dpr}|${w}|${h}|`+list.map(e=>`${e.id}/${e.version}/${e.versionNonce}/${e.x}/${e.y}/${e.width}/${e.height}/${e.angle}`).join("|");
     }
@@ -354,7 +358,9 @@
         aside.hidden=false;
         if(previous!==key||!sameAssets){
           if(paint&&paint.ids!==value.elements.map(e=>e.id).join("\0")){clearBitmap();caret?.update(null);}
-          previous=key;dirty=true;display(null);
+          // A cold hosted renderer can take a moment to load. Never show the
+          // previous selection's paint, or a completely empty-looking panel.
+          previous=key;dirty=true;display(paint?null:"Preparing preview…");
           if(!drag)queue();
         }else if(force&&dirty&&!drag)queue();
         if(force||previous!==key||paint)updateOverlay();
@@ -371,9 +377,10 @@
         const r=await renderer(safe);const bitmap=r?.bitmap;
         try{
           if(!available()||!canvas||aside.hidden||previous!==key||epoch!==renderEpoch||lastAsset!==asset&&Object.keys(asset).some(id=>asset[id]!==lastAsset?.[id]))return;
-          if(![r.x,r.y,r.scale].every(Number.isFinite)||r.scale<=0)return;
-          canvas.width=bitmap?.width||1;canvas.height=bitmap?.height||1;
-          if(bitmap)canvas.getContext("2d").drawImage(bitmap,0,0);
+          if(!bitmap||!Number.isFinite(bitmap.width)||bitmap.width<1||!Number.isFinite(bitmap.height)||bitmap.height<1||
+            ![r.x,r.y,r.scale].every(Number.isFinite)||r.scale<=0)throw Error("Invalid preview");
+          canvas.width=bitmap.width;canvas.height=bitmap.height;
+          canvas.getContext("2d").drawImage(bitmap,0,0);display(null);
           paint={x:r.x,y:r.y,scale:r.scale,width:req.width,ids:req.elements.map(e=>e.id).join("\0")};
           updateOverlay();
         }finally{bitmap?.close?.();}

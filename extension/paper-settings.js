@@ -79,7 +79,9 @@
       for (const id of panes()) void apply(id);
     });
     function sync() {
-      const el = shadow.querySelector(".paper");
+      // The hidden Studio surface is reused. Apply only to the open paper
+      // view; Studio refreshes its own fields before it is shown again.
+      const el = shadow.querySelector(".paper:not(.cover[hidden] *)");
       if (el) views.get(el)?.(store.get());
     }
     async function apply(id) {
@@ -129,12 +131,12 @@
       backing.append(lab,tintRow);
       group.append(strip,options,backing,note,status);
       parent.append(group);
-      let problem = "";
+      let problem = "", period=0;
       async function save(patch) {
-        problem = "";
+        const token=period;problem="";
         try { await store.set(patch); }
-        catch { problem = "Couldn’t save this paper setting. Try again."; }
-        show(store.get());
+        catch { if(token===period)problem="Couldn’t save this paper setting. Try again."; }
+        if(token===period)show(store.get());
       }
       const radios = [];
       for (const [value,name] of [["blank","Blank"],["graph","Graph"],["dots","Dots"]]) {
@@ -219,6 +221,10 @@
       views.set(group,show);
       show(store.get());
       if (standalone) radios.find(r=>r.checked).setAttribute("autofocus","");
+      return {
+        reset(){++period;problem="";show(store.get());},
+        pause(){++period;problem="";status.textContent="";},
+      };
     }
     return {render,apply,get:store.get,ready:store.ready,flush:store.flush,close(){closed=true;store.close();}};
   }

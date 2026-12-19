@@ -363,6 +363,9 @@ def exercise(ctx, ext, manifest, report, out, installed, scenario=None):
                     for name in group.get('css',[]):
                         page.add_style_tag(path=str(ext/name))
             c.detach()
+        configure_fixture_viewport=getattr(scenario,'configure_fixture_viewport',None)
+        if mac_probe and configure_fixture_viewport:
+            configure_fixture_viewport(page,boot_report)
         ax = Ax(page)
         ax.find('Plan','tab')
         ax.find('Save status: Saved locally','button')

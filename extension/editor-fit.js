@@ -426,7 +426,8 @@
   }
   // The optional strategy is an internal function from this renderer, never command data.
   // Fit requires safe connected geometry. Proportional Scale treats connector updates as best effort.
-  function plan(elements, ids, rawOpts, measurer, lockedGroups, strategy=null, editStart=null, typing=false) {
+  // Organizer-owned routes must also pass their caller's native ink verification before commit.
+  function plan(elements, ids, rawOpts, measurer, lockedGroups, strategy=null, editStart=null, typing=false, routes=null) {
     const opts=settings(rawOpts),byId=new Map(),labels=new Map(),arrows=new Map();
     function append(map,id,x){if(!id)return;let a=map.get(id);if(!a){a=[];map.set(id,a);}a.push(x);}
     for(const e of elements){
@@ -462,9 +463,9 @@
         if(caption&&groupLocked(caption,byId,lockedGroups))fail("lockedConnector");
         const stamped=globalThis.RevEditorOrganize?.hasManagedRoute?.(a);
         if(stamped){
-          // Organize's ink clearance and route stamp are not certified by a
-          // manual projection. Keep its existing protection on one-shot Fit.
-          if(!permissive||!strategy.isManagedArrow(a)||caption&&!strategy.allowManagedCaption?.(a))fail("managedConnector");
+          if(!routes)fail("managedConnector");
+          const reason=routes.inspect(a,caption);
+          if(reason)fail(reason);
           out={kind:"managed"};
         }else if(properArrow(a)){
           out={kind:"simple"};
@@ -576,7 +577,7 @@
       return projected;
     };
     const queue=[...affectedArrows];
-    function rollback(a){
+    function rollback(a,reason="complexConnector"){
       // Retract both changed owners, if any, rather than leave a stale tip
       // or caption. Reproject other links touching the rolled back nodes;
       // each owner is removed only once and unrelated nodes still fit.
@@ -584,7 +585,7 @@
         if(!resized.delete(id))continue;
         projected?.set(id,byId.get(id));
         patches.delete(id);patches.delete(resizedLabels.get(id));
-        result.changed--;skip("complexConnector");
+        result.changed--;skip(reason);
         for(const other of arrows.get(id)||[])if(other!==a&&!affectedArrows.has(other)&&!inspectWire(other).reason){
           affectedArrows.add(other);queue.push(other);
         }
@@ -594,10 +595,18 @@
       const a=queue[i],{kind,caption}=inspectWire(a);
       affectedArrows.delete(a);
       patches.delete(a.id);if(caption)patches.delete(caption.id);
+      managed.delete(a.id);
       if(!resized.has(a.startBinding?.elementId)&&!resized.has(a.endBinding?.elementId))continue;
       if(kind==="managed"){
-        try{const patch=strategy.repositionManagedArrow(a,byId,resized,projectedMap);if(patch){patches.set(a.id,patch);managed.add(a.id);}}
-        catch(err){if(!err.fitReason)throw err;/* The connector stays put; the requested shape still resizes. */}
+        try{
+          const patch=routes.reposition(a,byId,resized,projectedMap);
+          if(patch)patches.set(a.id,patch);
+          // Even an unchanged tip needs clearance against its resized owner.
+          if(patch||!permissive)managed.add(a.id);
+        }catch(err){
+          if(!err.fitReason)throw err;
+          if(!permissive)rollback(a,"managedConnector");
+        }
         continue;
       }
       if(kind==="native"||kind==="manual"){

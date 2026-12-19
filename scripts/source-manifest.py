@@ -30,6 +30,9 @@ docs/SHORTCUTS-WINDOWS.md
 docs/keyboard-coverage.csv
 docs/examples/field-notes.excalidraw
 docs/media/wordmark.svg
+docs/media/studio-default.png
+docs/media/studio-appearance.png
+docs/media/studio-lens.png
 docs/releases/0.1.0.md
 docs/releases/0.2.0.md
 docs/releases/0.3.0.md

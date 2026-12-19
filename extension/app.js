@@ -694,102 +694,97 @@
   function closeModal(value) {
     if (modal) modal.finish(value);
   }
+  function dialogTargets(card) {
+    return [...card.querySelectorAll(
+      'button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex="0"]',
+    )].filter(el => el.tabIndex>=0 && (el.offsetWidth || el.offsetHeight));
+  }
+  function wireDialog(cover,card,{full,esc}) {
+    // Bind once per DOM surface. Don't capture a particular opening's close
+    // function, previous focus node, promise or inert ownership.
+    cover.addEventListener("keydown", e => {
+      if (!e.isTrusted || modal?.card!==card) return;
+      if (e.key==="Escape" && esc && !e.defaultPrevented) {
+        e.preventDefault();
+        closeModal(null);
+      }
+      if (e.key==="Tab") {
+        const all=dialogTargets(card), i=all.indexOf(sh.activeElement);
+        if (!all.length) {
+          e.preventDefault();
+          card.focus();
+        } else if (e.shiftKey && i<=0) {
+          e.preventDefault();
+          all.at(-1).focus();
+        } else if (!e.shiftKey && (i===all.length-1 || i===-1)) {
+          e.preventDefault();
+          all[0].focus();
+        }
+      }
+    });
+    if (!full) cover.addEventListener("pointerdown", e => {
+      if (e.isTrusted && e.target===cover && modal?.card===card) closeModal(null);
+    });
+  }
   function dialog(
     title,
     build,
-    { wide = false, full = false, welcome = false, esc = true } = {},
+    { wide = false, full = false, welcome = false, esc = true, reuse } = {},
   ) {
     if(resumeNavigation?.fileNavigation){resumeNavigation.next=null;resumeNavigation.blocked=true;}
     closeMenu();
     closeModal(null);
-    const prev = sh.activeElement,
-      cover = node("div", "cover" + (full ? " full" : "")),
-      card = node(
-        "section",
-        "dialog" + (wide ? " wide" : "") + (welcome ? " welcome" : ""),
-      );
-    launch.hidden = true;
-    card.setAttribute("role", "dialog");
-    card.setAttribute("aria-modal", "true");
-    card.setAttribute("aria-label", title);
-    card.tabIndex = -1;
-    cover.append(card);
-    sh.append(cover);
-    const inerted = [];
-    for (const n of [
-      bar,
-      side,
-      split,
-      launch,
-      document.body.querySelector(":scope > #root"),
-    ]) {
-      if (n) {
-        reserve(n);
-        inerted.push(n);
-      }
+    const prev=sh.activeElement, existing=!!reuse?.cover;
+    const cover=reuse?.cover || node("div", "cover"+(full?" full":"")),
+      card=reuse?.card || node("section", "dialog"+(wide?" wide":"")+(welcome?" welcome":""));
+    launch.hidden=true;
+    card.setAttribute("aria-label",title);
+    if(!existing){
+      card.setAttribute("role","dialog");
+      card.setAttribute("aria-modal","true");
+      card.tabIndex=-1;
+      cover.append(card);
+      sh.append(cover);
+      if(reuse){reuse.card=card;reuse.cover=cover;}
     }
-    let ended = false;
-    return new Promise((res) => {
-      const finish = (v) => {
-        if (ended) return;
-        ended = true;
-        if(card.classList.contains("studio"))card.dispatchEvent(new Event("exr-studio-close"));
-        cover.remove();
+    if(reuse){cover.hidden=false;cover.inert=false;}
+    const inerted=[];
+    for(const n of [bar,side,split,launch,document.body.querySelector(":scope > #root")])if(n){
+      reserve(n);inerted.push(n);
+    }
+    let ended=false;
+    return new Promise(res=>{
+      const finish=v=>{
+        if(ended)return;
+        ended=true;
+        if(reuse){
+          card.dispatchEvent(new Event("exr-studio-close"));
+          cover.inert=true;
+          cover.hidden=true;
+        }else cover.remove();
         inerted.forEach(release);
-        modal = null;
-        launch.hidden = panel.open || !clean();
-        if (prev?.isConnected) prev.focus({ preventScroll: true });
+        modal=null;
+        launch.hidden=panel.open||!clean();
+        if(prev?.isConnected)prev.focus({preventScroll:true});
         res(v);
       };
-      modal = { finish, card };
-      const head = node("div", "row heading");
-      head.append(node(welcome ? "h1" : "h2", "grow", title));
-      if (!welcome)
-        head.append(iconBtn("Close dialog", "close", () => finish(null)));
-      card.append(head);
+      modal={finish,card};
+      if(!existing){
+        const head=node("div","row heading");
+        head.append(node(welcome?"h1":"h2","grow",title));
+        if(!welcome)head.append(iconBtn("Close dialog","close",()=>{if(modal?.card===card)closeModal(null);}));
+        card.append(head);
+        wireDialog(cover,card,{full,esc});
+      }
       try {
-        build(card, finish);
-      } catch (e) {
+        build(card,finish);
+      } catch(e) {
         finish(null);
+        if(reuse){cover.remove();delete reuse.cover;delete reuse.card;delete reuse.view;}
         throw e;
       }
-      function targets() {
-        return [
-          ...card.querySelectorAll(
-            'button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex="0"]',
-          ),
-        ].filter((el) => el.tabIndex>=0&&(el.offsetWidth || el.offsetHeight));
-      }
-      cover.addEventListener("keydown", (e) => {
-        if (!e.isTrusted) return;
-        if (e.key === "Escape" && esc && !e.defaultPrevented) {
-          e.preventDefault();
-          finish(null);
-        }
-        if (e.key === "Tab") {
-          const all = targets(),
-            i = all.indexOf(sh.activeElement);
-          if (!all.length) {
-            e.preventDefault();
-            card.focus();
-          } else if (e.shiftKey && i <= 0) {
-            e.preventDefault();
-            all.at(-1).focus();
-          } else if (!e.shiftKey && (i === all.length - 1 || i === -1)) {
-            e.preventDefault();
-            all[0].focus();
-          }
-        }
-      });
-      if (!full)
-        cover.addEventListener("pointerdown", (e) => {
-          if (e.isTrusted && e.target === cover) finish(null);
-        });
-      queueMicrotask(() => {
-        if (!ended)
-          (card.querySelector("[autofocus]") || targets()[0] || card).focus({
-            preventScroll: true,
-          });
+      queueMicrotask(()=>{
+        if(!ended)(card.querySelector("[autofocus]")||dialogTargets(card)[0]||card).focus({preventScroll:true});
       });
     });
   }
@@ -4628,12 +4623,25 @@
       card.append(row);
     });
   }
+  // One Settings surface per installed shell. Chromium can retain detached
+  // modal subtrees; closing this surface never detaches and rebuilds its form.
+  const settingsSurface={};
+  function discardSettingsSurface(){
+    if(settingsSurface.card&&modal?.card===settingsSurface.card)closeModal(null);
+    settingsSurface.view?.dispose();
+    settingsSurface.cover?.remove();
+    delete settingsSurface.cover;delete settingsSurface.card;delete settingsSurface.view;
+  }
   function settings(initial="appearance") {
-    const page = typeof initial==="string" ? initial : "appearance";
-    return dialog(page==="keys"?"Keyboard shortcuts":"Workspace settings",(card,end)=>{
-      window.RevSettingsStudio.render({card,end,initial:page,node,btn,ico,K,A,appearance,
-        P:window.RevEditorPaper,paper,sh,fitTiming,openUpdates,choice,storage:chrome.storage,again:settings});
-    },{wide:true});
+    if(!clean())return Promise.resolve(null);
+    const page=typeof initial==="string"?initial:"appearance";
+    return dialog(page==="keys"?"Keyboard shortcuts":"Workspace settings",card=>{
+      if(settingsSurface.view)settingsSurface.view.open(page);
+      else settingsSurface.view=window.RevSettingsStudio.render({
+        card,end:v=>{if(modal?.card===card)closeModal(v);},initial:page,node,btn,ico,K,A,appearance,
+        P:window.RevEditorPaper,paper,sh,fitTiming,openUpdates,choice,storage:chrome.storage,again:settings,
+      });
+    },{wide:true,reuse:settingsSurface});
   }
   const canStepPdf=()=>!!pdf?.controller&&viewerAlive(pdf)&&panel.active==="primary"&&
     !modal&&!popup&&!editorLocks&&!pendingPdf&&!panes.primary.loading;
@@ -4852,6 +4860,7 @@
     for (const p of Object.values(panes)) cancelTimer(p);
     closeMenu();
     closeModal(null);
+    discardSettingsSurface();
     panel.open = false;
     layout();
     launch.hidden = true;
@@ -4935,6 +4944,7 @@
       }
     });
     window.addEventListener("pagehide", () => {
+      discardSettingsSurface();
       if(cameraTimer&&panel.open&&clean())record();
       stopPdf(false); closePrivateDrop();
       for (const p of Object.values(panes)) cancelTimer(p);

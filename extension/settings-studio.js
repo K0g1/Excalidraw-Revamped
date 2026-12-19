@@ -195,7 +195,7 @@
       searchWrap=node("div","studio-search"),search=node("input"),nav=node("nav","studio-nav"),
       main=node("div","studio-body"),footer=node("div","studio-footer"),feedback=node("div","form-error"),
       empty=node("div","studio-empty","No matching settings."),sections=new Map(),navButtons=new Map(),blocks=[],
-      syncers=[],appearanceSync=[],searchHooks=[];
+      syncers=[],appearanceSync=[],searchHooks=[],reopeners=[];
     search.type="search";search.placeholder="Search settings";search.autocomplete="off";search.maxLength=160;search.setAttribute("aria-label","Search settings");
     search.setAttribute("autofocus","");searchWrap.append(ico("search"),search);
     const miniTitle=node("div","studio-title");miniTitle.append(ico("settings"),node("span","","Settings"));
@@ -207,7 +207,8 @@
     footer.append(feedback,btn("Done",()=>end(true),{cls:"primary"}));frame.append(rail,main,footer);
     let currentId="", keyView=false, pendingScroll=0, currentTheme=appearance?.get(), keyEditor, commandIndex, activeRecording=null;
     const say=s=>{feedback.textContent=String(s||"").slice(0,300);};
-    const active=()=>card.isConnected;
+    let period=0,isOpen=false,disposed=false;
+    const active=(token=period)=>isOpen&&token===period&&card.isConnected;
     function setNav(id){
       if(currentId===id)return;currentId=id;
       for(const [k,b] of navButtons){if(k===id)b.setAttribute("aria-current","location");else b.removeAttribute("aria-current");}
@@ -265,11 +266,11 @@
       });
       return i;
     }
-    function apply(patch){const result=K.configure(patch);say(result.ok?"":result.error);sync();}
+    function apply(patch){if(!active())return;const result=K.configure(patch);say(result.ok?"":result.error);sync();}
     const sync=()=>{const p=K.prefs();commandIndex=undefined;for(const fn of syncers)fn(p);};
     const syncTheme=v=>{if(!v)return;currentTheme=v;for(const fn of appearanceSync)fn(v);};
-    card.addEventListener("exr-prefs-state",sync);
-    card.addEventListener("exr-theme-state",()=>syncTheme(appearance?.get()));
+    card.addEventListener("exr-prefs-state",()=>{if(active())sync();});
+    card.addEventListener("exr-theme-state",()=>{if(active())syncTheme(appearance?.get());});
     // Use simple native inputs for color pickers and an exact keyboard-editable hex.
     function colorControls(label,{transparent=false,edit,commit}={}){
       const box=node("div","accent-controls"),chip=node("input"),hex=node("input");
@@ -297,10 +298,10 @@
       const picker=row(group,"Interface palette",selectBox,{keywords:"theme preset "+A.choices.map(c=>c[1]).join(" ")});
       let editing=false,browsing=false,editMode=sh.host.dataset.theme==="dark"?"dark":"light",saving=0;
       const change=async patch=>{
-        if(!active())return;const ticket=++saving;
-        try{await appearance.set(patch);if(active()&&ticket===saving)say("");}
-        catch{if(active())say("Could not save the interface color.");}
-        if(active()&&ticket===saving)syncTheme(appearance.get());
+        if(!active())return;const ticket=++saving,token=period;
+        try{await appearance.set(patch);if(active(token)&&ticket===saving)say("");}
+        catch{if(active(token)&&ticket===saving)say("Could not save the interface color.");}
+        if(active(token)&&ticket===saving)syncTheme(appearance.get());
       };
       const palette=id=>change(v=>({...v,palette:id}));
       selectBox.addEventListener("change",e=>{if(e.isTrusted)void palette(selectBox.value);});
@@ -382,30 +383,33 @@
         }
         if(!gallery.hidden)for(const [id,{b,swatches}] of cards){b.setAttribute("aria-pressed",String(id===v.palette));{const t=A.swatch({...v,palette:id},uiDark);for(const [i,k] of ["canvas","selected","accent","strong"].entries())swatches[i].style.backgroundColor=t[k];}}
       });
-      searchHooks.push(panels);panels();
+      searchHooks.push(panels);
+      reopeners.push(()=>{
+        editing=false;browsing=false;editMode=sh.host.dataset.theme==="dark"?"dark":"light";panelState=undefined;
+      });
     }
     addTheme();
     const canvas=section("canvas","Choose how selection works and how the canvas looks on this device.");
     select(canvas,"boxSelectionMode","Box selection behavior",[["enclose","Fully enclosed"],["intersect","Touching the box"]],"string","marquee intersect overlap partial enclosed selection rectangle");
     bool("protectConnections","Protect connections when moving shapes",canvas,"move guard binding endpoint arrow connected detach");
+    let paperView;
     if(paper){
       const wrap=node("div","studio-paper");block(canvas,wrap,"canvas paper graph dots blank pattern grid spacing strength ink automatic color display backdrop");
-      paper.render(wrap);
+      paperView=paper.render(wrap);
     }
     const pointer=choices([["box","Box select"],["lasso","Lasso select"]]);pointer.setAttribute("aria-label","Pointer tool");let pointerSerial=0;
     row(canvas,"Pointer tool",pointer,{keywords:"selection lasso freehand polygon box"});
     const loadPointer=async()=>{const rev=++pointerSerial;try{const v=(await storage?.local?.get(POINTER_KEY))?.[POINTER_KEY];if(active()&&rev===pointerSerial)pointer.value=v==="lasso"?"lasso":"box";}catch{}};
-    void loadPointer();
     const pointerChanged=(changes,area)=>{
       if(area!=="local"||!has(changes,POINTER_KEY)||!active())return;
       ++pointerSerial;pointer.value=changes[POINTER_KEY].newValue==="lasso"?"lasso":"box";
     };
-    storage?.onChanged?.addListener(pointerChanged);
-    card.addEventListener("exr-studio-close",()=>{
-      storage?.onChanged?.removeListener?.(pointerChanged);
-      if(pendingScroll)cancelAnimationFrame(pendingScroll);
-    },{once:true});
-    pointer.addEventListener("change",async e=>{if(!e.isTrusted)return;try{++pointerSerial;await storage.local.set({[POINTER_KEY]:pointer.value});say("");}catch{say("Could not save the pointer tool.");void loadPointer();}});
+    pointer.addEventListener("change",async e=>{
+      if(!e.isTrusted||!active())return;
+      const token=period;
+      try{++pointerSerial;await storage.local.set({[POINTER_KEY]:pointer.value});if(active(token))say("");}
+      catch{if(active(token)){say("Could not save the pointer tool.");void loadPointer();}}
+    });
     const lens=section("lens","A view-only preview of selected elements. Drag a frame edge or the top-right corner to resize it.");
     bool("lensEnabled","Show selection magnifier",lens,"loupe lens preview selection enable disable hide show");
     number(lens,["lensOpacity","Magnifier opacity (%)",...K.lensLimits.lensOpacity,1]);
@@ -539,11 +543,17 @@
         const chord=K.chord(e);if(chord)commit(chord);
       },true);
       const reset=btn("Restore all defaults",async()=>{
+        const token=period;
         const ok=await choice("Restore defaults?","Reset shortcuts, shape defaults, selection behavior, movement, and text-fit settings? Your themes, paper and drawings will stay unchanged.",[["Cancel",false],["Restore defaults",true,"primary"]]);
+        // choice() closes this opening before showing its own dialog. Don't
+        // revive a disposed surface or replace a later opening on resolution.
+        if(disposed||period!==token+1)return;
         if(ok)K.reset();return again("keys");
       });
       keyPane.append(reset);
-      return keyEditor={pane:keyPane,filter,paint:paintCommands,clear:()=>keyList.replaceChildren()};
+      return keyEditor={pane:keyPane,filter,paint:paintCommands,clear(){
+        keyList.replaceChildren();recordTools.hidden=true;typed.value="";recMessage.textContent="";
+      }};
     }
     const backup=section("backup","Transfer settings between installations. Boards, files, directory access, components and workspace history are never included.");
     row(backup,"Extension version"+(version?" · "+version:""),btn("Extension updates",openUpdates,{icon:"down"}),{labeled:false,keywords:"current version releases check updates"});
@@ -554,23 +564,24 @@
     }
     const bar=node("div","transfer-actions"),file=node("input");file.type="file";file.accept=".json,application/json";file.hidden=true;file.setAttribute("aria-label","Settings file");
     const pending=node("div","transfer-pending"),sum=node("span");pending.hidden=true;
-    let draft=null,busy=false,fileToken=0;
+    let draft=null,busy=false,fileToken=0,chooserPeriod=0;
     const scopes=()=>[...gates].filter(([,b])=>b.checked).map(([s])=>s);
     const scopeNames={preferences:"workspace preferences",shortcuts:"shortcuts",themes:"themes"};
     const deps={K,A,P,paperKey:globalThis.RevPaperSettings?.key||"exr.paper.v1"};
     const available=()=>{if(!A||!P||!paper||!appearance||!K.exportProfile||K.profileState?.()!=="ready")throw Error("Settings aren’t ready. Reopen Settings and try again.");};
     async function exportLocal(){
+      if(!active())return;const token=period;
       try{
         available();const scope=scopes();if(!scope.length)throw Error("Choose at least one section.");
         await Promise.all([paper.flush?.()||paper.ready,appearance.flush?.()||appearance.ready,K.flushProfile?.()]);
         const selectedPointer=scope.includes("preferences")?(await storage.local.get(POINTER_KEY))?.[POINTER_KEY]:"box";
-        if(!active())return;
+        if(!active(token))return;
         const doc=make(scope,{keyboard:K.exportProfile(),paper:P.normalize(paper.get()),appearance:A.normalize(appearance.get()),pointer:selectedPointer==="lasso"?"lasso":"box"});
         const json=JSON.stringify(doc,null,2)+"\n";parse(json);prepare(doc,scope,deps);
         const url=URL.createObjectURL(new Blob([json],{type:"application/json"})),a=node("a");a.download="excalidraw-revamped-settings.json";a.href=url;
         card.append(a);try{a.click();}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),60_000);}
         say("Exported "+scope.map(s=>scopeNames[s]).join(", ")+".");
-      }catch(e){say(e.message||"Could not export settings.");}
+      }catch(e){if(active(token))say(e.message||"Could not export settings.");}
     }
     function resetFile(){++fileToken;draft=null;file.value="";pending.hidden=true;}
     function updatePending(){
@@ -581,20 +592,20 @@
     }
     const confirm=btn("Apply imported settings",async()=>{
       if(busy||!draft||!active())return;
-      busy=true;updatePending();
+      const token=period;busy=true;updatePending();
       try{
         available();
         await Promise.all([paper.flush?.()||paper.ready,appearance.flush?.()||appearance.ready,K.flushProfile?.()]);
-        if(!active()||!draft)return;
+        if(!active(token)||!draft)return;
         const entries=prepare(draft,scopes(),deps); // rebuild from the latest unaffected settings
         await storage.local.set(entries); // one bounded local update, no clear or remove
-        if(active()){resetFile();say("Imported settings.");void loadPointer();}
-      }catch(e){say(e.message||"Import failed. Settings were not changed.");}
-      finally{busy=false;updatePending();}
+        if(active(token)){resetFile();say("Imported settings.");void loadPointer();}
+      }catch(e){if(active(token))say(e.message||"Import failed. Settings were not changed.");}
+      finally{if(active(token)){busy=false;updatePending();}}
     },{cls:"primary"});
     pending.append(sum,confirm,btn("Cancel import",()=>{resetFile();say("Import cancelled.");}));
     file.addEventListener("change",async e=>{
-      if(!e.isTrusted||busy)return;
+      if(!e.isTrusted||busy||!active(chooserPeriod))return;
       const f=file.files?.[0],ticket=++fileToken;draft=null;pending.hidden=true;file.value="";
       if(!f)return;
       try{
@@ -605,7 +616,9 @@
       }catch(err){if(active()&&ticket===fileToken)say(err.message||"Could not read this settings file.");}
     });
     for(const b of gates.values())b.addEventListener("change",e=>{if(e.isTrusted){updatePending();if(draft)say("");}});
-    bar.append(btn("Export settings",exportLocal,{icon:"download"}),btn("Import settings",()=>file.click(),{icon:"folder"}),file);
+    bar.append(btn("Export settings",exportLocal,{icon:"download"}),btn("Import settings",()=>{
+      if(active()){chooserPeriod=period;file.click();}
+    },{icon:"folder"}),file);
     block(backup,bar,"backup transfer file json export settings import settings download upload");
     backup.content.append(pending);main.append(empty);empty.hidden=true;
     function jump(id,focus=true,keyQuery=""){
@@ -668,7 +681,7 @@
       }
     });
     main.addEventListener("scroll",()=>{
-      if(keyView||search.value||pendingScroll)return;
+      if(!active()||keyView||search.value||pendingScroll)return;
       pendingScroll=requestAnimationFrame(()=>{
         pendingScroll=0;if(!active()||keyView||search.value)return;
         const top=main.getBoundingClientRect().top+80;
@@ -680,10 +693,31 @@
         if(current)setNav(current.id);
       });
     },{passive:true});
-    // Initialize off-tree, then attach a complete frame. Jump still uses the
-    // browser's real geometry, so order, scrolling and focus do not change.
-    sync();card.append(frame,close);jump(initial,false,query);
-    if(initial==="keys"){search.removeAttribute("autofocus");keyEditor.filter.setAttribute("autofocus","");}
+    function open(id="appearance",keyQuery=""){
+      if(disposed||isOpen)return;
+      isOpen=true;++period;
+      currentTheme=appearance?.get();search.value="";say("");
+      reopeners.forEach(reset=>reset());
+      for(const gate of gates.values())gate.checked=true;
+      pointer.value="box";storage?.onChanged?.addListener(pointerChanged);void loadPointer();
+      paperView?.reset();
+      sync();jump(id,false,keyQuery);
+      if(id==="keys"){search.removeAttribute("autofocus");keyEditor.filter.setAttribute("autofocus","");}
+      else{keyEditor?.filter.removeAttribute("autofocus");search.setAttribute("autofocus","");}
+    }
+    function closeView(){
+      if(!isOpen)return;
+      isOpen=false;++period;++pointerSerial;
+      storage?.onChanged?.removeListener?.(pointerChanged);
+      if(pendingScroll)cancelAnimationFrame(pendingScroll);
+      pendingScroll=0;activeRecording=null;keyEditor?.clear();keyView=false;commandIndex=undefined;
+      keySuggestions.replaceChildren();search.value="";say("");busy=false;chooserPeriod=0;resetFile();
+      paperView?.pause();
+    }
+    card.addEventListener("exr-studio-close",closeView);
+    card.append(frame,close);
+    open(initial,query);
+    return {open,dispose(){closeView();disposed=true;}};
   }
   Object.defineProperty(globalThis,"RevSettingsStudio",{value:Object.freeze({render,transfer})});
 })();
