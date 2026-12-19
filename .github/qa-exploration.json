@@ -8,7 +8,7 @@
   "profiles": {
     "fresh": [
       {
-        "id": "r10-one-first-right-click",
+        "id": "r10-painted-right-first",
         "after": "initial",
         "actions": [
           {
@@ -26,6 +26,15 @@
             "op": "click",
             "x": 174,
             "y": 290
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "screenshot"
           },
           {
             "op": "click",
@@ -52,8 +61,8 @@
         ]
       },
       {
-        "id": "r10-pdf-stock-visible",
-        "after": "r10-one-first-right-click",
+        "id": "r10-stock-pdf-native-crop",
+        "after": "r10-painted-right-first",
         "actions": [
           {
             "op": "click",
@@ -71,6 +80,25 @@
           },
           {
             "op": "screenshot"
+          },
+          {
+            "op": "drag",
+            "x": 1021,
+            "y": 409,
+            "to_x": 1253,
+            "to_y": 489,
+            "steps": 14
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "drag",
+            "x": 1137,
+            "y": 450,
+            "to_x": 585,
+            "to_y": 505,
+            "steps": 19
           },
           {
             "op": "screenshot"
@@ -180,7 +208,7 @@
         ]
       },
       {
-        "id": "r10-pdf-upgraded-visible",
+        "id": "r10-themed-pdf-native-crop",
         "after": "r10-apply-blueprint",
         "actions": [
           {
@@ -194,6 +222,25 @@
           },
           {
             "op": "screenshot"
+          },
+          {
+            "op": "drag",
+            "x": 1021,
+            "y": 409,
+            "to_x": 1253,
+            "to_y": 489,
+            "steps": 14
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "drag",
+            "x": 1137,
+            "y": 450,
+            "to_x": 529,
+            "to_y": 510,
+            "steps": 19
           },
           {
             "op": "screenshot"
