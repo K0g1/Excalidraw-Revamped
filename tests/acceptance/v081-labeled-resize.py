@@ -27,6 +27,12 @@ def fixture():
     return h.scene(es)
 
 def seed(s):
+    # Observe only three shortcuts in this disposable synthetic tab, before
+    # the extension's document_idle capture handler can consume them.
+    s.context.add_init_script("""(()=>{if(location.hostname!=='excalidraw.com')return;
+      const keys=[],moves={n:0};window.__qaResizeInput={keys,moves,early:true};
+      for(const t of ['pointermove','pointerdown','pointerup'])window.addEventListener(t,e=>{if(e.isTrusted)moves.n++},{capture:true,passive:true});
+      window.addEventListener('keydown',e=>{if(e.isTrusted&&['KeyE','KeyC','KeyZ'].includes(e.code)&&(e.altKey||e.ctrlKey||e.metaKey))keys.push([e.code,e.altKey,e.ctrlKey,e.metaKey,e.shiftKey])},{capture:true,passive:true});})()""")
     s.evaluate('''async ([path,scene])=>{const d=await RevWorkspaceCore.Database.open();try{const m=await RevWorkspaceCore.Manager.open(d),old=await m.read(path);await m.save(path,scene,old.revision)}finally{d.db.close()}}''',[w.BOARD,fixture()])
 h.seed=seed
 
@@ -38,11 +44,8 @@ MONITOR="""base=>{
  const canvas=()=>document.querySelector(selector);
  if(!canvas())throw Error('Cannot inspect the native static canvas; this host may have changed.');
  const palette=[[11,119,83],[170,23,111],[246,207,131],[169,220,230]];
- const colors=['wire','caption','source','target'],keys=[],moves={n:0};
- if(!window.__qaResizeInput){window.__qaResizeInput={keys,moves};
-   for(const t of ['pointermove','pointerdown','pointerup'])document.addEventListener(t,e=>{if(e.isTrusted)moves.n++},true);
-   document.addEventListener('keydown',e=>{if(e.isTrusted)keys.push([e.code,e.altKey,e.ctrlKey,e.metaKey,e.shiftKey])},true);
- }
+ const colors=['wire','caption','source','target'];
+ if(!window.__qaResizeInput?.early)throw Error('Physical-input observer did not initialize before native capture handlers.');
  function snap(lane,pixels=true){
   const es=new Map(api.getSceneElements().filter(e=>!e.isDeleted).map(e=>[e.id,e])), a=es.get(lane+'-source'),b=es.get(lane+'-target'),w=es.get(lane+'-wire'),t=es.get('manual-caption'),s=api.getAppState();
   const arr=p=>[w.x+p[0],w.y+p[1]],shape=e=>[e.x,e.y,e.width,e.height],bound=e=>(e.boundElements||[]).some(ref=>ref.id===w.id && ref.type==='arrow');
@@ -149,11 +152,26 @@ def errors(row,lane,side,reference=None):
                     if abs(delta-rmid)>4:bad(n,desc+' visible label did not move with equivalent unlabelled geometry',[round(delta,2),round(rmid,2)])
     return problems
 
+def native_caption_setup(q):
+    # Normal native editing provides genuine persisted font widths/positions:
+    # replacing the provisional seed text avoids guessing a font's text box.
+    # All of these setup gestures precede the zero-pointer observation window.
+    if getattr(q,'_qa_caption_ready',False):return
+    edge=q.els()['caption-wire'];a,b=edge['points'][0],edge['points'][-1];x=edge['x']+(a[0]+b[0])/2;y=edge['y']+(a[1]+b[1])/2
+    q.p.mouse.dblclick(*q.xy(x,y));area=q.p.locator('textarea.excalidraw-wysiwyg');area.wait_for(timeout=5500)
+    assert area.input_value()=='Drifts east',('Failed to open pre-existing native arrow caption',area.input_value())
+    q.key('Mod+a');q.p.keyboard.insert_text('Drifts east.');q.key('Backspace');q.key('Escape');area.wait_for(state='detached',timeout=5500)
+    e=q.els()['manual-caption'];assert e['containerId']=='caption-wire' and e['originalText']=='Drifts east'
+    def match():
+        l=disk_obj(q).get('manual-caption',{});return l.get('originalText')=='Drifts east' and all(l.get(k)==e.get(k) for k in ['x','y','width','height'])
+    h.eventually(match,14);q.ui('Scratch','tab');h.eventually(lambda:'caption-wire' not in q.els(),7);q.ui('Plan','tab');h.eventually(lambda:'caption-wire' in q.els(),8)
+    q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint();q._qa_caption_ready=True
+
 def one(q,name):
     side=name.rsplit('-',1)[1];q.prefs();q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint()
     expected={e['id'] for e in fixture()['elements']};h.eventually(lambda:set(q.els())==expected,10);stored=disk_obj(q);assert set(stored)==expected and stored['manual-caption']['containerId']=='caption-wire'
     assert all('customData' not in e or not e['customData'] for e in stored.values()),'Fixture must use manual, never organizer-stamped arrows'
-    q.p.evaluate(MONITOR,None)
+    native_caption_setup(q);q.p.evaluate(MONITOR,None)
     plain=exercise_lane(q,'plain',side);control=errors(plain,'plain',side)
     labelled=exercise_lane(q,'caption',side);fault=errors(labelled,'caption',side,plain) if not control else []
     # Snapshot the actual final disk state only after the before-pointer reads.
@@ -165,7 +183,7 @@ def one(q,name):
                 if ds[id].get(k)!=now[id].get(k):return False
         return True
     h.eventually(persisted,14)
-    result={'verifiedSavedFixture':True,'verifiedFinalOPFS':True,'side':side,'plainControlFailures':control,'labelledFailures':fault,'plain':plain,'labelled':labelled}
+    result={'verifiedSavedFixture':True,'captionReauthoredWithNativeWYSIWYGAndReopened':True,'verifiedFinalOPFS':True,'side':side,'plainControlFailures':control,'labelledFailures':fault,'plain':plain,'labelled':labelled}
     (q.out/(name+'-frames.json')).write_text(json.dumps(result,indent=2,ensure_ascii=False)+'\n')
     if control:return 'BLOCKED',result
     return ('REPRODUCED' if fault else 'NOT_REPRODUCED') if h.PARAM.baseline else ('FAIL' if fault else 'PASS'),result

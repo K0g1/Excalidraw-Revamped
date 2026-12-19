@@ -199,7 +199,7 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
     worker = next(w for w in page.context.service_workers if w.url.startswith(reference))
     q = G.Session(page, ax, disk, out, report, store)
     scenes = G.board()
-    scenes[0].update(x=150, y=180, width=132, height=75)
+    scenes[0].update(x=235, y=190, width=132, height=75)
     scenes[1].update(x=480, y=365)
     anchor_id = scenes[0]["id"]
     context = page.context
@@ -354,7 +354,7 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
         if row["status"] == "PASS":
             page.screenshot(path=str(out / ("hid-" + direction + ".png")), animations="disabled")
     CURRENT = "finish"
-    passed("HID probe observed four directions using two disposable native Chrome tabs and no external fixture requests")
+    passed("Installed fixture remained in two disposable Chrome tabs with no external fixture requests; per-direction HID results are reported separately")
 
 
 def summary(report):
