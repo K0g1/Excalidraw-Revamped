@@ -1,8 +1,120 @@
 {
   "schema": 1,
-  "candidate": null,
+  "candidate": {
+    "run_id": 50425548163,
+    "revision": "dd7ec572fd991d5b86c332a63777d07a6ee39fe1",
+    "sha256": "f8defcfbaf752fecd8a75357dccbe255062a83a5a1c8cb03de8ba6c28a899cf8"
+  },
   "profiles": {
-    "fresh": [],
-    "upgraded": []
+    "fresh": [
+      {
+        "id": "green-note-live",
+        "after": "initial",
+        "actions": [
+          {
+            "op": "click",
+            "x": 725,
+            "y": 392
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Enter"
+          },
+          {
+            "op": "key",
+            "key": "End"
+          },
+          {
+            "op": "key",
+            "key": "Space"
+          },
+          {
+            "op": "key",
+            "key": "b"
+          },
+          {
+            "op": "key",
+            "key": "y"
+          },
+          {
+            "op": "key",
+            "key": "Space"
+          },
+          {
+            "op": "key",
+            "key": "t"
+          },
+          {
+            "op": "key",
+            "key": "h"
+          },
+          {
+            "op": "key",
+            "key": "e"
+          },
+          {
+            "op": "key",
+            "key": "Space"
+          },
+          {
+            "op": "key",
+            "key": "l"
+          },
+          {
+            "op": "key",
+            "key": "a"
+          },
+          {
+            "op": "key",
+            "key": "k"
+          },
+          {
+            "op": "key",
+            "key": "e"
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      }
+    ],
+    "upgraded": [
+      {
+        "id": "upgrade-ordered-link",
+        "after": "initial",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Alt+Shift+u"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 1104,
+            "y": 418
+          },
+          {
+            "op": "click",
+            "x": 801,
+            "y": 647,
+            "modifiers": [
+              "Shift"
+            ]
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Alt+k"
+          }
+        ]
+      }
+    ]
   }
 }
