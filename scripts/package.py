@@ -24,7 +24,7 @@ EXT = ROOT / 'extension'
 # Storage and settings stay in the isolated world.
 EDITOR_STACK = [
     'editor-vendor/fit-metrics.js','editor-fit.js','editor-scale.js',
-    'editor-organize.js','editor-connections.js','editor-lasso.js',
+    'editor-organize.js','editor-connections.js','editor-interactions.js','editor-magnifier-caret.js','editor-selection-lens.js','editor-lasso.js',
     'editor-paper.js','editor-core.js',
 ]
 SPLIT_STACK = [*EDITOR_STACK[:5],'selection-mode.js',*EDITOR_STACK[5:]]
@@ -84,7 +84,8 @@ def validate(root: Path = EXT) -> Result:
             'PDF crop broker and UI must run only in the isolated gesture controller')
     require(len(scripts)==3 and sum(cs.get('world')=='MAIN' for cs in scripts)==1 and
             any(cs.get('world')=='ISOLATED' and cs.get('js')==['selection-mode.js','editor.js'] for cs in scripts)
-            and work[0]['js'][-6:-4]==['editor-paper.js','paper-settings.js'],
+            and work[0]['js'][-6:-4]==['editor-paper.js','paper-settings.js']
+            and 'lens-session.js' in work[0]['js'] and 'selection-lens.css' in work[0].get('css',[]),
             'selection and canvas settings need their isolated controllers')
     exposed=m.get('web_accessible_resources', [])
     require(len(exposed)==1 and exposed[0].get('resources')==['editor-pane.html','pdf-pane.html','workspace-drop.html'], 'only the split editor, PDF pane and private file-drop frame may be web-accessible')
@@ -134,7 +135,9 @@ def validate(root: Path = EXT) -> Result:
             if rel=='editor-pane.html':
                 require([m for m in parser.scripts if m in SPLIT_STACK] == SPLIT_STACK,
                         'split editor geometry and tools must load once, in order, before the bridge')
-                require('paper-settings.js' not in parser.scripts,
+                require('selection-lens.css' in parser.urls,
+                        'split editor must load the same selection magnifier styling')
+                require('paper-settings.js' not in parser.scripts and 'lens-session.js' not in parser.scripts,
                         'paper settings stay outside the split editor')
         if fp.suffix in {'.js','.css','.html','.svg','.json'}: data.decode('utf-8')
         payload.append((rel,data))

@@ -30,13 +30,25 @@ Choose **excalidraw-revamped-vX.Y.Z.zip** to install the extension. No Node.js, 
 
 To try [Night sky](docs/media/night-sky.excalidraw) or [Field notes](docs/examples/field-notes.excalidraw), click **Download raw file** on GitHub. Save the file in your drawing folder, then choose **Refresh files** in Revamped. Press <kbd>Shift + 1</kbd> to fit the drawing on screen.
 
-**Updating?** Save your boards, back them up and close the workspace and Excalidraw tabs. Replace the contents of the original extension folder and click **Reload** on the same Chrome extension card. [Update and recovery steps](docs/USER-GUIDE.md#install-or-update) · [What’s new in v0.8.0](docs/releases/0.8.0.md)
+**Updating?** Save your boards, back them up and close the workspace and Excalidraw tabs. Replace the contents of the original extension folder and click **Reload** on the same Chrome extension card. [Update and recovery steps](docs/USER-GUIDE.md#install-or-update) · [What’s new in v0.8.1](docs/releases/0.8.1.md)
+
+## Label a connection without reaching for the mouse
+
+Start on a shape. Press **Command + Option + →** (Windows: **Ctrl + Alt + →**) to add a branch with the **connecting arrow selected**. Press **Enter**, type the relationship, then **Esc**. Press **Tab** to reach the new shape and **Enter** to name it. The usual **Command/Ctrl + arrow** shortcut still selects the new **shape**. **Shift + Tab** follows a connection backward.
+
+Open **Workspace settings** and search for **Default shape** to choose what **Command/Ctrl + Enter** draws. The preview shows your starting shape, text and outgoing line. **Connected shapes** lets a branch copy individual properties from its parent. A branch can keep its parent’s stroke but start with a clean fill and smaller type.
+
+[Workspace Studio guide](docs/WORKSPACE-STUDIO.md) · [Keyboard shortcuts](docs/shortcut-reference.md) · [Release notes](docs/releases/0.8.1.md)
 
 ## Set up your workspace
 
 In **Files**, use the sort button beside **Search files** to sort folders and files separately. Right-click a folder to pin it or choose an icon, color and highlight. To [change the order](docs/USER-GUIDE.md#reorder-folders), drag between folders under the same parent. Dropping **inside** another folder asks you to [move it on disk](docs/USER-GUIDE.md#move-a-folder-on-disk).
 
-Right-click the pointer in the drawing toolbar to switch between [Box and Lasso select](docs/CANVAS-TOOLS.md#box-and-lasso-selection). For graph lines or dots, open [Settings → Appearance → Canvas paper](docs/APPEARANCE.md#canvas-paper). Paper follows the drawing as you zoom and stays out of exports.
+Right-click the pointer in the drawing toolbar to switch between [Box and Lasso select](docs/CANVAS-TOOLS.md#box-and-lasso-selection). For graph lines or dots, open [Settings → Canvas & selection → Canvas paper](docs/APPEARANCE.md#canvas-paper). Paper follows the drawing as you zoom and stays out of exports.
+
+## Read a label without zooming in
+
+Select an object on a zoomed-out board. The **selection magnifier** shows it at a readable size in the lower-left corner of the active canvas, without moving your view. While you're editing, click a word in the magnifier to move the text cursor in the drawing. Resize the panel from its top or right edge; **Settings → Selection magnifier** controls its maximum width and opacity. [Magnifier guide](docs/WORKSPACE-STUDIO.md#read-and-edit-at-any-zoom)
 
 ## Draw with the keyboard
 
@@ -49,7 +61,10 @@ Start with one rectangle. Use <kbd>Alt + Enter</kbd> to focus it and <kbd>Ctrl +
 
 | Action | Windows | Mac |
 | :--- | :--- | :--- |
-| Add a branch | Ctrl + arrow | Cmd + arrow |
+| Add a branch and select the new shape | Ctrl + arrow | Cmd + arrow |
+| Add a branch and select its arrow | Ctrl + Alt + arrow | Cmd + Option + arrow |
+| Follow outgoing / incoming connection | Tab / Shift + Tab | Tab / Shift + Tab |
+| Cycle rectangle → text → oval → diamond | Backtick | Backtick |
 | Move focus | Alt + arrow | Option + arrow |
 | Move a selection | Arrow | Arrow |
 | Paste outline as mind map | Alt + Shift + V | Option + Shift + V |

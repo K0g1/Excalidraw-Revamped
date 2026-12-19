@@ -45,6 +45,7 @@
     if(!enabled)throw Error("Workspace mode is off.");
     // Cancellation should not discover or initialize a new native renderer.
     if(m.op==="command"&&m.value?.type==="cancelFit"&&(!current||!root?.isConnected))return true;
+    if(m.op==="command"&&m.value?.type==="selectionLens"&&m.value.active!==true&&(!current||!root?.isConnected))return true;
     let ed=current&&root?.isConnected?current:await obtain();
     if(m.op==="ready")return {available:true};
     if(m.op==="view")return ed.getView();

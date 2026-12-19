@@ -8,10 +8,18 @@
   let pointerMenu=null;
   function stopMenu(){pointerMenu?.close();pointerMenu=null;}
   window.addEventListener("pagehide",stopMenu,{once:true});
-  const events={change:new Set,view:new Set,focus:new Set,app:new Set};
+  const events={change:new Set,view:new Set,focus:new Set,app:new Set,lensResize:new Set};
   const on=(k,cb)=>{if(typeof cb!=="function")throw TypeError("Callback required.");events[k].add(cb);return()=>events[k].delete(cb);};
   const fire=(k,...a)=>{for(const cb of events[k])try{cb(...a);}catch{/* independent subscribers */}};
   const allowed=()=>!blocked&&local();
+  // A long trusted drag may outlive transient userActivation. Remember only the
+  // most recent down on the lens itself; the page never supplies a preference key.
+  let lensGestureUntil=0;
+  document.addEventListener("pointerdown",e=>{
+    if(!e.isTrusted)return;
+    lensGestureUntil=e.composedPath().some(n=>n?.classList?.contains?.("exr-selection-magnifier"))?performance.now()+120000:0;
+  },true);
+  document.addEventListener("pointercancel",()=>{lensGestureUntil=0;},true);
   function link(pane,port,timeout=13000){
     let n=0,closed=false;const pending=new Map;
     port.onmessage=({data:m})=>{if(!m||closed)return;if(m.type){
@@ -21,6 +29,10 @@
         if(m.type==="change")fire("change",pane);
         else if(m.type==="view"&&m.value&&typeof m.value.zoom==="number")fire("view",{pane,view:m.value});
         else if(m.type==="focus")fire("focus",pane);
+        else if(m.type==="lensResize"&&Number.isInteger(m.value)&&m.value>=160&&m.value<=720) {
+          const gestureOK=pane==="secondary"||navigator.userActivation?.isActive===true||performance.now()<lensGestureUntil;
+          lensGestureUntil=0;if(gestureOK)fire("lensResize",pane,m.value,true);
+        }
         else if(m.type==="app"&&pane==="secondary"&&typeof m.value==="string"&&m.value.length<90)fire("app",m.value);
         return;}
       const work=pending.get(m.id);if(!work)return;pending.delete(m.id);clearTimeout(work.timer);
@@ -74,7 +86,7 @@
     getScene:(p="primary",o)=>action(p,"scene",o?.files!==false),getElements:(p="primary")=>action(p,"elements"),
     getView:(p="primary")=>action(p,"view"),loadScene:(p,sc,view)=>action(p,"load",view?{scene:sc,cameraToken:view.token,camera:view.camera}:sc),command:(p,c)=>action(p,"command",c),focus:(p="primary")=>action(p,"focus"),
     hasUnsavedNativeScene:async()=>allowed()?(await connection().call("info")).nonempty:true,
-    mountSecondary,unmountSecondary,onChange:cb=>on("change",cb),onView:cb=>on("view",cb),onFocus:cb=>on("focus",cb),onAppCommand:cb=>on("app",cb),
+    mountSecondary,unmountSecondary,onChange:cb=>on("change",cb),onView:cb=>on("view",cb),onFocus:cb=>on("focus",cb),onAppCommand:cb=>on("app",cb),onLensResize:cb=>on("lensResize",cb),
     secondaryConfig:(v)=>action("secondary","config",v),
   };
   Object.defineProperty(globalThis,"RevEditor",{value:Object.freeze(api),configurable:false});

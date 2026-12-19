@@ -6,6 +6,8 @@ In split view, click the drawing you want to work on first.
 
 ## Box and lasso selection
 
+In **Settings → Canvas & selection** the box selector can require full enclosure (default) or select elements as soon as the box touches them. This changes the native selection rectangle; it doesn't change lasso or document geometry. When a selection includes both a shape and an attached arrow, **Protect connections** keeps an accidental drag from detaching the arrow at the other shape. You can still select, recolor and label the arrow. [Workspace settings](WORKSPACE-STUDIO.md#select-without-pulling-connectors-apart)
+
 Right-click the **pointer in the drawing toolbar**, not the canvas. Choose **Box select** for a rectangular selection or **Lasso select** to trace a freehand loop. The toolbar icon reflects your choice on current editors. Press **V** to return to your preferred selection tool after drawing.
 
 1. With a mouse or pen, start on empty canvas and draw around the items you want. Hold **Shift** to add to the selection. **Esc** cancels a loop and restores the previous selection.
@@ -76,3 +78,8 @@ Each successful command takes **one Undo**. Redo brings back the new boxes, labe
 If you started on a blank board, Undo can return it to blank after autosave. Revamped checks that the editor removed exactly the map it created. If the editor can’t confirm that history, or you deleted or replaced the entire drawing, **Review replacement** protects the saved file. Choose **Save a separate copy** to keep both versions.
 
 To rearrange an existing map, see [Organize a mind map](ORGANIZE.md).
+
+
+### Resize a node with labeled connections
+
+**Option/Alt + E** enlarges a shape and its text; **Option/Alt + C** shrinks them. Arrows attached to the resized shape, including those with labels, update along with the resize. You do not need to move the shape a second time to refresh the labels. A manually fixed elbow segment keeps its lane. Locked connectors, locked labels and damaged bindings are left alone. Undo reverses the shape and connector changes together.

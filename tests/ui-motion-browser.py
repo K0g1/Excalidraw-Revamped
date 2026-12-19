@@ -46,7 +46,7 @@ def main():
           };
           chrome.runtime={async sendMessage(m){if(m.type==='exr.organize.geometry.v1')return {ok:true};return {ok:false};},onMessage:{addListener(){}}};
         }''')
-        for name in ['keyboard.js','appearance.js','ui-theme.js','app.js']:
+        for name in ['keyboard.js','appearance.js','ui-theme.js','settings-studio.js','app.js']:
             pg.evaluate((args.extension/name).read_text())
         for name in ['styles.css','appearance.css']:
             pg.add_style_tag(content=(args.extension/name).read_text())

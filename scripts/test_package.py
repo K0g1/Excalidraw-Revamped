@@ -18,7 +18,7 @@ class PackageTests(unittest.TestCase):
                 fp=self.root/p;fp.parent.mkdir(parents=True,exist_ok=True);fp.write_text('/* packaged fixture */\n')
         for e in self.m.get('web_accessible_resources',[]):
             for p in e['resources']:(self.root/p).write_text('<!doctype html><title>fixture</title>')
-        (self.root/'editor-pane.html').write_text('<script src="editor-vendor/fit-metrics.js"></script><script src="editor-fit.js"></script><script src="editor-scale.js"></script><script src="editor-organize.js"></script><script src="editor-connections.js"></script><script src="selection-mode.js"></script><script src="editor-lasso.js"></script><script src="editor-paper.js"></script><script src="editor-core.js"></script>')
+        (self.root/'editor-pane.html').write_text('<link rel="stylesheet" href="selection-lens.css">'+''.join(f'<script src="{mod}"></script>' for mod in package.SPLIT_STACK))
         (self.root/'pdf-pane.html').write_text('<script src="appearance.js"></script><script type="module" src="pdf-pane.mjs"></script>')
         (self.root/'workspace-drop.html').write_text('<script src="appearance.js"></script><script src="workspace.js"></script><script src="workspace-drop-frame.js"></script>')
         shutil.copytree(package.EXT/'pdf-renderer-assets',self.root/'pdf-renderer-assets')
@@ -69,14 +69,14 @@ class PackageTests(unittest.TestCase):
         (self.root/'editor-pane.html').write_text('<script src="editor-connections.js"></script><script src="editor-core.js"></script>')
         with self.assertRaisesRegex(package.InvalidPackage,'split editor'):package.validate(self.root)
     def test_mode_settings_stay_isolated_and_both_renderers_have_tools(self):
-        for module in ('selection-mode.js','paper-settings.js'):
+        for module in ('selection-mode.js','paper-settings.js','lens-session.js'):
             group=next(x for x in self.m['content_scripts'] if module in x['js'])
             items=group['js'];index=items.index(module)
             items.pop(index);self.save()
             with self.assertRaisesRegex(package.InvalidPackage,'isolated'):package.validate(self.root)
             items.insert(index,module);self.save()
         pane=self.root/'editor-pane.html';original=pane.read_text()
-        for module in ('selection-mode.js','editor-lasso.js','editor-paper.js'):
+        for module in ('selection-mode.js','editor-interactions.js','editor-magnifier-caret.js','editor-selection-lens.js','editor-lasso.js','editor-paper.js'):
             tag=f'<script src="{module}"></script>'
             for other in ('',tag+tag):
                 pane.write_text(original.replace(tag,other))

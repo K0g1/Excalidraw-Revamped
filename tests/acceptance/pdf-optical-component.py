@@ -37,7 +37,7 @@ class Offline(L.Driver):
             save:async(path,scene,revision)=>{if(path!==b.path)throw Error('test: not a board');const r=await fetch('/__test-file',{method:'POST',body:JSON.stringify({scene,revision})});if(!r.ok)throw Error('test: conflict');return r.json();}
           };globalThis.RevWorkspace={open:async()=>w};})()""".replace('atob(DATA)','atob('+json.dumps(base64.b64encode(L.F.pdf()).decode())+')')
         iv(init)
-        for s in ['editor.js','keyboard.js','ui-theme.js','editor-crop.js','pdf-pane-client.js','app.js']:
+        for s in ['editor.js','keyboard.js','ui-theme.js','settings-studio.js','editor-crop.js','pdf-pane-client.js','app.js']:
             content=((self.args.pdf_overlay or src)/s if s in ('pdf-pane-client.js','app.js') else src/s).read_text();iv(content)
         pg.add_style_tag(content=(src/'styles.css').read_text());self.ax=L.Ax(pg)
         self.ax.find('Alpha','treeitem',14,True);cdp.detach()

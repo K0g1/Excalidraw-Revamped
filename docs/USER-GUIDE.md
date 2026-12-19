@@ -140,7 +140,7 @@ To move a selected or focused shape, use the arrow keys alone. Hold **Shift** fo
 
 Go to **Settings → Customize shortcuts** and search for a command. Activate its current binding, press the replacement combination, then read the conflict message if another command uses it. Escape cancels recording. You can also type a chord or clear the assigned shortcut in the binding editor. Reset an individual binding or use **Restore all defaults** for shortcuts and movement settings together. In **Settings**, tune move/resize increments, fine/coarse modifiers, hold delay, speed, acceleration, and transition duration. Turn off **Animate navigation** if you prefer immediate jumps.
 
-In **Settings**, **Copy source fill and color** and **Copy source size** are independent. Clear either to start a keyboard-created branch with its default appearance or size. **Center the view on new shapes** follows the new branch even when it was already visible. **Delay continuous arrow-key movement** can be turned off without losing your saved hold delay.
+In **Settings → Connected shapes**, independently choose which properties to inherit, including fill, stroke color, size, line width and font size. Unchecked properties use the values in **Default shape**. See the [Workspace Studio guide](WORKSPACE-STUDIO.md) for examples, including how to label a new connection before naming its shape. **Center the view on new shapes** follows the new branch even when it was already visible. **Delay continuous arrow-key movement** can be turned off without losing your saved hold delay.
 
 ### Connect shapes in a chosen order
 
@@ -208,3 +208,8 @@ If clearing or importing a scene would replace the whole drawing, review the rep
 ## What “local” means
 
 Revamped uses the folder you select. The Excalidraw website still loads from the internet and retains its own features. This extension does not provide a hosted backup, version history service, or multi-user editor. Use your own backup policy and avoid saving sensitive material in a publicly shared folder. See [Privacy and permissions](PRIVACY.md).
+
+
+### Read small objects without zooming
+
+The [selection magnifier](WORKSPACE-STUDIO.md#read-and-edit-at-any-zoom) follows the selection in the active pane. The fixed frame can show a box, text, an arrow, a drawing stroke, an embedded image or several selected items. Turn it off or set its width and opacity in **Settings → Selection magnifier**. While a label is open, clicking its magnified text moves the real editor’s cursor.

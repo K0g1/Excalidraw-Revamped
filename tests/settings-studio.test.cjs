@@ -1,0 +1,209 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
+const T=require("../extension/settings-studio.js"),A=require("../extension/appearance.js"),P=require("../extension/editor-paper.js"),UI=require("../extension/paper-settings.js");
+const code=fs.readFileSync(path.join(__dirname,"../extension/keyboard.js"),"utf8");
+const copy=v=>JSON.parse(JSON.stringify(v));
+async function keyboard(legacy,editor) {
+  const db={privateWorkspace:"/home/private/Patient One.excalidraw",components:"do not transfer"};
+  if(legacy)db["exr.keyboard.v1"]=legacy;
+  const writes=[],env={RevEditor:editor,document:{addEventListener(){}},navigator:{platform:"Linux"},crypto:require("node:crypto").webcrypto,
+    structuredClone,performance,setTimeout,clearTimeout,console,addEventListener(){},dispatchEvent(){},CustomEvent:class{},
+    chrome:{storage:{local:{get:async k=>({[k]:db[k]}),set:async updates=>{writes.push(updates);Object.assign(db,updates);}},onChanged:{addListener(){}}}}};
+  env.parent=env;vm.runInNewContext(code,env);env.RevKeyboard.init();await new Promise(r=>setImmediate(r));return {K:env.RevKeyboard,db,writes};
+}
+test("all transfer scopes are independent and preserve omitted settings, keyboard slots and themes",async()=>{
+  const {K,db,writes}=await keyboard();assert.equal(K.profileState(),"ready");
+  assert.ok(K.configure({defaultWidth:173,protectConnections:true,lensEnabled:false,lensOpacity:63,lensMaxWidth:310,lensWidth:275}).ok);assert.ok(K.bind("create.right","Alt+Shift+F8",1).ok);
+  const profile=K.exportProfile(),state={keyboard:profile,paper:{...P.defaults,mode:"dots",ink:"#123abc",backdrop:"#fffcee"},pointer:"lasso",
+    appearance:A.validate({palette:"lilac",accent:"#1234ab",nativeControls:false,edits:{lilac:{dark:{bg:"#26232a"}}}})};
+  const deps={K,P,A,paperKey:UI.key};
+  const future=()=>{assert.ok(K.configure({defaultWidth:351,lensEnabled:true,lensOpacity:92,lensMaxWidth:420,lensWidth:260}).ok);assert.ok(K.bind("create.right","Shift+F8",1).ok);};
+  for(let mask=1;mask<=7;mask++) {
+    const scope=T.SCOPES.filter((_,i)=>mask&(1<<i));const doc=copy(T.make(scope,state));const json=JSON.stringify(doc);
+    assert.equal(doc.version,1);assert.deepEqual(Object.keys(doc.sections).sort(),[...scope].sort());assert.doesNotMatch(json,/Patient|\/home\/|do not transfer|privateWorkspace|exr\.components/);
+    future();const next=T.prepare(T.parse(json),scope,deps);
+    const allowed=[...(scope.includes("preferences")?[UI.key,T.POINTER_KEY]:[]),...(mask&3?[K.profileKey]:[]),...(scope.includes("themes")?[A.key]:[])];
+    assert.deepEqual(Object.keys(next).sort(),allowed.sort());
+    if(mask&3){
+      const p=next[K.profileKey].settings;
+      assert.equal(p.defaultWidth,mask&1?173:351);assert.equal(next[K.profileKey].secondaryOverrides["create.right"],mask&2?"Alt+Shift+F8":"Shift+F8");
+      assert.deepEqual([p.lensEnabled,p.lensOpacity,p.lensMaxWidth,p.lensWidth],mask&1?[false,63,310,275]:[true,92,420,260]);
+    }
+    if(mask&1){assert.deepEqual(next[UI.key],state.paper);assert.equal(next[T.POINTER_KEY],"lasso");}
+    if(mask&4)assert.deepEqual(next[A.key],state.appearance);
+  }
+  assert.equal(db.privateWorkspace,"/home/private/Patient One.excalidraw");assert.ok(writes.every(row=>Object.keys(row).every(k=>k===K.profileKey)));
+});
+test("reject malformed, over-limit and future files; bounded scope never admits arbitrary storage keys",async()=>{
+  const {K,writes}=await keyboard(),deps={K,A,P,paperKey:UI.key};
+  const doc=copy(T.make(T.SCOPES,{keyboard:K.exportProfile(),paper:P.defaults,pointer:"box",appearance:A.defaults}));
+  for(const bad of [null,"{}",'{"__proto__":{}}',"xyz",JSON.stringify({...doc,version:2}),JSON.stringify({...doc,shared:true}),
+    JSON.stringify({...doc,sections:{...doc.sections,files:{}}}),JSON.stringify({...doc,sections:{}}), " ".repeat(T.MAX_BYTES+1), "界".repeat(T.MAX_BYTES/2)])
+    assert.throws(()=>T.parse(bad));
+  for(const change of [
+    d=>d.preferences.settings.defaultWidth=50000,d=>d.preferences.settings.privatePath="secret",d=>d.preferences.paper.ink="url(test)",
+    d=>d.preferences.settings.lensWidth=36,d=>d.preferences.settings.lensMaxWidth=900,d=>d.preferences.settings.lensOpacity=19.4,
+    d=>d.preferences.settings.lensEnabled="true",
+    d=>d.preferences.paper.mode="fabric",d=>d.preferences.paper.backdrop="red",d=>d.preferences.unlisted="x",
+    d=>d.preferences.pointer="unknown",d=>d.themes.palette="unknown",d=>d.themes.edits={classic:{light:{bg:"var(--hax)"}}},
+    d=>d.themes.edits={classic:{pink:{bg:"#ffffff"}}},d=>d.themes.edits={classic:{light:{board:"#ff00ff"}}},
+    d=>d.themes.nativeControls="yes",d=>d.shortcuts.overrides["create.right"]="Mod+T",
+    d=>{d.shortcuts.overrides["create.right"]="Shift+F8";d.shortcuts.secondaryOverrides["create.right"]="Shift+F8";},
+    d=>d.shortcuts.secondaryOverrides["nonexistent"]="Q",
+    d=>d.shortcuts.path="/home/private",d=>d.preferences.paper=JSON.parse('{"__proto__":{}}')
+  ]){
+    const bad=copy(doc);change(bad.sections);assert.throws(()=>T.prepare(T.parse(JSON.stringify(bad)),["themes"],deps));
+  }
+  assert.equal(writes.length,0);assert.throws(()=>T.prepare(doc,[],deps));
+});
+test("a mixed file can be reviewed and its theme imported without resolving unselected shortcuts against receiver defaults",async()=>{
+  const source=await keyboard(),receiver=await keyboard(),K=receiver.K;
+  const chord="Alt+Shift+ArrowRight";
+  assert.ok(source.K.bind("create.right",chord,1).ok);
+  assert.ok(K.configure({coarseModifier:"Alt+Shift",defaultWidth:301}).ok);
+  await K.flushProfile();
+  const doc=T.parse(JSON.stringify(T.make(["shortcuts","themes"],{keyboard:source.K.exportProfile(),appearance:{...A.defaults,palette:"blueprint"}})));
+  const deps={K,A,P,paperKey:UI.key},prior=copy(receiver.db),n=receiver.writes.length;
+  assert.equal(T.inspect(doc,deps).shortcuts.secondaryOverrides["create.right"],chord);
+  assert.throws(()=>T.prepare(doc,["shortcuts","themes"],deps),/Shortcut conflict/);
+  assert.deepEqual(copy(receiver.db),prior);assert.equal(receiver.writes.length,n);
+  const applied=T.prepare(doc,["themes"],deps);
+  assert.deepEqual(applied,{[A.key]:{...A.defaults,palette:"blueprint"}});
+  Object.assign(receiver.db,applied);
+  assert.deepEqual(copy(receiver.db[K.profileKey]),prior[K.profileKey]);
+  assert.ok(K.configure({coarseModifier:"Shift"}).ok); // a later receiver edit allows only the selected shortcut to apply
+  const next=T.prepare(doc,["shortcuts"],deps);
+  assert.deepEqual(Object.keys(next),[K.profileKey]);
+  assert.equal(next[K.profileKey].secondaryOverrides["create.right"],chord);
+  assert.equal(next[K.profileKey].settings.defaultWidth,301);
+});
+test("0.8.0 selections can be exported without an install migration write and preserve the two legacy color decisions",async()=>{
+  const legacy={settings:{branchInheritFill:false,branchInheritSize:false,fitPaddingEm:1.25},overrides:{"focus.forward":"F7"}};
+  const {K,db,writes}=await keyboard(legacy),state={keyboard:K.exportProfile(),paper:P.normalize({mode:"dots",spacing:28}),pointer:"box",appearance:A.normalize({palette:"evergreen",accent:"#cf9988"})};
+  const rec=T.prepare(T.parse(JSON.stringify(T.make(T.SCOPES,state))),T.SCOPES,{K,P,A,paperKey:UI.key});
+  assert.equal(rec[K.profileKey].settings.branchInheritFill,false);assert.equal(rec[K.profileKey].settings.branchInheritStroke,false);
+  assert.equal(rec[K.profileKey].settings.branchInheritFillStyle,false);assert.equal(rec[K.profileKey].settings.branchInheritSize,false);assert.equal(rec[K.profileKey].settings.fitPaddingEm,1.25);
+  assert.deepEqual([rec[K.profileKey].settings.lensEnabled,rec[K.profileKey].settings.lensOpacity,rec[K.profileKey].settings.lensMaxWidth,rec[K.profileKey].settings.lensWidth],[true,92,420,260]);
+  assert.equal(rec[K.profileKey].overrides["focus.forward"],"F7");assert.equal(rec[A.key].palette,"evergreen");assert.equal(rec[UI.key].spacing,28);
+  assert.deepEqual(db[K.profileKey],legacy);assert.equal(writes.length,0,"reading, migrating in memory, and previewing must not rewrite the original");
+});
+test("magnifier width is profile-wide, survives a reload and clamps when a stored maximum shrinks",async()=>{
+  const {K,db,writes}=await keyboard(),keys=["lensEnabled","lensOpacity","lensMaxWidth","lensWidth"],values=k=>keys.map(n=>k.prefs()[n]);
+  assert.deepEqual(values(K),[true,92,420,260]);
+  for(const patch of [{lensEnabled:1},{lensOpacity:9},{lensOpacity:100.5},{lensMaxWidth:721},{lensWidth:159},{lensWidth:"280"}])assert.equal(K.configure(patch).ok,false);
+  assert.equal(writes.length,0);assert.deepEqual(values(K),[true,92,420,260]);
+  assert.ok(K.configure({lensEnabled:false,lensOpacity:72,lensWidth:403}).ok);
+  assert.ok(K.configure({lensMaxWidth:291}).ok);
+  assert.deepEqual(values(K),[false,72,291,291]);
+  await K.flushProfile();const again=await keyboard(copy(db[K.profileKey]));
+  assert.deepEqual(values(again.K),[false,72,291,291]);assert.equal(again.writes.length,0);
+  assert.ok(again.K.configure({lensMaxWidth:604}).ok);
+  assert.deepEqual(values(again.K),[false,72,604,291]);
+  assert.ok(again.K.reset().ok);assert.deepEqual(values(again.K),[true,92,420,260]);
+});
+test("25 curated themes have distinct light and dark paint; all text roles remain legible with clashing custom palettes",()=>{
+  assert.equal(A.presets.length,25);const signatures=new Set();
+  function check(t){
+    for(const [fg,bgs,min] of [["ink",["bg","canvas","selected","wash"],4.5],["sub",["bg","canvas"],4.5],["strong",["selected"],4.5],
+      ["accent",["bg"],4.49],["onbrand",["accent"],4.5]])for(const bg of bgs)
+      assert.ok(A.contrast(t[fg],t[bg])>=min,fg+" vs "+bg+": "+JSON.stringify(t));
+  }
+  for(const [id] of A.presets){const theme={palette:id};const pair=[false,true].map(d=>A.swatch(theme,d));pair.forEach(check);signatures.add(JSON.stringify(pair));}
+  assert.equal(signatures.size,25);
+  let rng=12;const hex=()=>"#"+((rng=(Math.imul(rng,1664525)+1013904223)>>>0)&0xffffff).toString(16).padStart(6,"0");
+  for(const mode of ["light","dark"])for(let i=0;i<128;i++){
+    const fields=Object.fromEntries(A.editable.map(k=>[k,i===0?"#ffffff":i===1?"#000000":hex()]));
+    const p=A.validate({palette:"plum",accent:"#00abcd",nativeControls:false,edits:{plum:{[mode]:fields}}});
+    check(A.swatch(p,mode==="dark"));assert.deepEqual(A.swatch(p,mode!=="dark"),A.swatch({palette:"plum"},mode!=="dark"));
+  }
+});
+test("legacy fonts, sidebar and native controls revert cleanly when the last Classic override is cleared",()=>{
+  const attrs=new Map(),vars=new Map(),root={hasAttribute:n=>attrs.has(n),setAttribute:(n,v)=>attrs.set(n,v),removeAttribute:n=>attrs.delete(n),style:{setProperty:(k,v)=>vars.set(k,v),removeProperty:k=>vars.delete(k)}};
+  const value={...A.defaults,nativeControls:false,edits:{classic:{light:{accent:"#226687"}}}};A.paint(root,value);
+  assert.equal(attrs.get("data-exr-palette"),"classic");assert.equal(attrs.get("data-exr-native-tones"),"off");assert.ok(vars.size>20);
+  A.paint(root,{...value,nativeControls:true});assert.equal(attrs.has("data-exr-native-tones"),false);
+  A.paint(root,{...value,edits:{classic:{light:{}}}});assert.equal(attrs.size,0);assert.equal(vars.size,0);
+});
+test("disclosure and runtime UI code is local to the isolated shell, with no new exposed renderer resources",()=>{
+  const manifest=require("../extension/manifest.json"),shell=manifest.content_scripts.find(c=>c.js.includes("app.js"));
+  assert.equal(shell.world,"ISOLATED");assert.ok(shell.js.indexOf("settings-studio.js")<shell.js.indexOf("app.js"));
+  assert.ok(manifest.content_scripts.filter(c=>c.world==="MAIN").every(c=>!c.js.includes("settings-studio.js")));
+  assert.ok(!JSON.stringify(manifest.web_accessible_resources).includes("settings-studio"));
+});
+
+test("shell rendering unit: every keyboard preference has a reachable control; disclosures are lazy; search and both slots route to their own control",async()=>{
+  // Deliberately tiny structural DOM. This does not test browser trust, paint,
+  // focus traps, pixels or layout; the installed Playwright journey covers those.
+  const out=[],elements=[],v={width:900,height:600,scrollX:0,scrollY:0,zoom:1,selectedElementIds:{}};
+  const editor={getView:async()=>v,getElements:async()=>[...elements],async command(_,cmd){
+    out.push(cmd);if(cmd.type==="patch"){elements.push(...cmd.elements);v.selectedElementIds=Object.fromEntries(cmd.selectedIds.map(id=>[id,true]));}return true;
+  }};
+  const {K}=await keyboard(undefined,editor),root={host:{dataset:{theme:"light"}}},doc={};
+  class El{
+    constructor(tag){this.tag=tag;this.className="";this._text="";this.children=[];this.attrs={};this.listeners={};this.dataset={};this.style={setProperty(){}};this.hidden=false;this.value="";this.scrollTop=0;this.ownerDocument=doc;}
+    get classList(){const self=this;return {contains:v=>self.className.split(" ").includes(v),add:v=>{if(!self.classList.contains(v))self.className+=" "+v;},remove:v=>{self.className=self.className.split(" ").filter(c=>c!==v).join(" ");},toggle:(v,yes)=>yes?self.classList.add(v):self.classList.remove(v)};}
+    get textContent(){return this._text+this.children.map(e=>e.textContent).join("");} set textContent(v){this._text=String(v);this.children=[];}
+    append(...nodes){for(const e of nodes){e.remove();e.parent=this;this.children.push(e);}}
+    prepend(...nodes){for(const e of [...nodes].reverse()){e.remove();e.parent=this;this.children.unshift(e);}}
+    replaceChildren(...nodes){for(const e of this.children)e.parent=null;this.children=[];this.append(...nodes);}
+    remove(){if(this.parent){this.parent.children=this.parent.children.filter(c=>c!==this);this.parent=null;}}
+    get isConnected(){return this===card||!!this.parent?.isConnected;}get visible(){return this.isConnected&&!this.hidden&&(!this.parent||this.parent.visible);}
+    setAttribute(k,v){this.attrs[k]=String(v);}getAttribute(k){return Object.hasOwn(this.attrs,k)?this.attrs[k]:null;}removeAttribute(k){delete this.attrs[k];}
+    addEventListener(k,f){(this.listeners[k]??=[]).push(f);}
+    async fire(k,extra={}){for(const fn of this.listeners[k]||[])await fn({isTrusted:true,type:k,target:this,...extra});}
+    get all(){return this.children.flatMap(e=>[e,...e.all]);}
+    querySelector(s){return this.all.find(el=>s[0]==="."?el.classList.contains(s.slice(1)):el.tag===s)||null;}
+    querySelectorAll(s){return this.all.filter(el=>s[0]==="."?el.classList.contains(s.slice(1)):el.tag===s);}
+    getBoundingClientRect(){return {top:0,left:0,right:400,bottom:200};}focus(){root.activeElement=this;}
+  }
+  doc.createElement=t=>new El(t);doc.createElementNS=(_,t)=>new El(t);
+  const node=(t,c,s)=>{const e=new El(t);if(c)e.className=c;if(s)e.textContent=s;return e;};
+  const btn=(label,f,opts={})=>{const e=node("button",opts.cls,label);e.setAttribute("aria-label",label);e.addEventListener("click",f);return e;};
+  const card=node("section"),head=node("div","heading"),close=btn("Close dialog",()=>{});head.append(close);card.append(head);
+  const store=new Set(),storage={local:{get:async k=>({[k]:undefined}),set:async()=>{}},onChanged:{addListener:f=>store.add(f),removeListener:f=>store.delete(f)}};
+  const appearance=A.observe(storage,()=>void card.fire("exr-theme-state"));await appearance.ready;
+  const env={document:doc,TextEncoder,requestAnimationFrame(){return 1;},cancelAnimationFrame(){},setTimeout,console,structuredClone};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../extension/settings-studio.js"),"utf8"),env);
+  root.querySelector=()=>null;
+  const paper=UI.connect(storage,root,()=>[],()=>true);
+  env.RevSettingsStudio.render({card,end(){},node,btn,ico:t=>node("svg"),K,A,appearance,P,paper,sh:root,fitTiming:p=>p.autoFitTyping?"autoFitTyping":p.autoFitAfterEdit?"autoFitAfterEdit":"manualFit",openUpdates(){},choice(){},storage,again(){}});
+  const find=(name,visible=true)=>card.all.find(n=>n.getAttribute("aria-label")===name&&(!visible||n.visible));
+  const byId=id=>card.all.find(n=>n.id===id);
+  for(const k of Object.keys(K.prefs()))assert.ok(byId(k==="holdDelay"?"exr-hold-delay":"exr-pref-"+k),"missing UI for "+k);
+  assert.equal(card.all.filter(n=>n.classList.contains("theme-card")).length,0);
+  assert.ok(!find("Panel surface hex",false));assert.equal(card.all.filter(n=>n.classList.contains("key-record")).length,0);
+  const search=find("Search settings");search.value="panel surface hex";await search.fire("input");assert.ok(find("Panel surface hex"));
+  search.value="magnifier opacity";await search.fire("input");assert.ok(find("Magnifier opacity (%)"));
+  search.value="doesnotmatchabc";await search.fire("input");assert.ok(card.querySelector(".studio-empty").visible);
+  search.value="";await search.fire("input");await find("Browse 25 themes").fire("click");
+  assert.equal(card.all.filter(n=>n.classList.contains("theme-card")&&n.visible).length,25);
+  await find("Use Juniper fog theme").fire("click");await appearance.flush();assert.equal(appearance.get().palette,"juniper");
+  await find("Keyboard shortcuts").fire("click");const filter=find("Find a command");filter.value="Add a shape right";await filter.fire("input");
+  await find("Remap alternate Add a shape right").fire("click");const assign=find("Type a shortcut");assign.value="Alt+Shift+F8";await find("Assign").fire("click");
+  const bound=K.commands().find(c=>c.id==="create.right");assert.equal(bound.binding,"Mod+Enter");assert.equal(bound.secondaryBinding,"Alt+Shift+F8");
+  await find("Default shape").fire("click");assert.equal(card.all.filter(n=>n.classList.contains("key-record")).length,0);
+  const togg=byId("exr-pref-branchInheritFill");togg.checked=false;await togg.fire("change");assert.equal(K.prefs().branchInheritFill,false);assert.equal(K.prefs().branchInheritFillStyle,true);
+  assert.ok(K.configure({defaultWidth:156,defaultHeight:64,defaultStrokeColor:"#94194b",defaultStrokeStyle:"dashed",defaultOpacity:17,defaultArrowWidth:5,defaultRoughness:0}).ok);
+  await card.fire("exr-prefs-state");await K.run("create.right");await K.run("branchArrow.right");
+  const preview=find("Default shape preview"),arrow=preview.all.find(el=>el.getAttribute("class")==="preview-connector"),
+    nodePaint=preview.querySelector("rect"),created=out.find(c=>c.type==="patch").elements[0],connector=out.find(c=>c.type==="createBranch").arrow;
+  assert.deepEqual([nodePaint.getAttribute("stroke"),nodePaint.getAttribute("stroke-dasharray"),Number(nodePaint.parent.getAttribute("opacity"))*100],
+    [created.strokeColor,"8 5",created.opacity]);
+  assert.deepEqual([arrow.getAttribute("stroke"),arrow.getAttribute("stroke-dasharray"),Number(arrow.getAttribute("opacity"))*100,Number(arrow.getAttribute("stroke-width"))],
+    [connector.strokeColor,"none",connector.opacity,connector.strokeWidth]);
+  assert.equal(arrow.parent,preview,"node opacity cannot affect the connector");
+  const type=find("Shape type");type.value="text";await type.fire("change");
+  assert.ok(K.configure({defaultHeight:444,defaultFontFamily:3,defaultFontSize:30}).ok);await card.fire("exr-prefs-state");
+  await K.run("create.right");const text=out.filter(c=>c.type==="patch").at(-1).elements[0],label=preview.querySelector("text");
+  assert.equal(text.height,36);assert.equal(text.text,label.textContent);assert.equal(label.getAttribute("text-anchor"),"start");
+  assert.equal(byId("exr-pref-defaultHeight").value,444);assert.ok(byId("exr-pref-defaultHeight-note").visible);
+  assert.match(preview.parent.querySelector("figcaption").textContent,/156 px wide · Auto height · 30 px type/);
+  type.value="rectangle";await type.fire("change");assert.equal(byId("exr-pref-defaultHeight").value,444);
+  assert.ok(!byId("exr-pref-defaultHeight-note").visible);
+  await find("Selection magnifier").fire("click");
+  const show=find("Show selection magnifier"),width=find("Magnifier width (px)"),max=find("Magnifier maximum width (px)");
+  assert.ok(show.checked);assert.equal(width.value,260);show.checked=false;await show.fire("change");
+  max.valueAsNumber=210;await max.fire("change");
+  assert.equal(K.prefs().lensEnabled,false);assert.equal(width.value,210);assert.equal(width.max,210);
+  paper.close();appearance.close();await card.fire("exr-studio-close");assert.equal(store.size,0);
+});

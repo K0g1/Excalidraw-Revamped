@@ -130,7 +130,7 @@ def main():
                const links=new RevWorkspaceCore.Manager(db,{id:ws.activeId,handle:{queryPermission:async()=>"granted"}});
                ws.getCropSource=links.getCropSource.bind(links);ws.setCropSource=links.setCropSource.bind(links);
             })()'''.replace('atob(PDF)','atob('+json.dumps(pkt)+')'))
-            for src in ['editor.js','keyboard.js','ui-theme.js','editor-crop.js','pdf-pane-client.js','workspace-drop-client.js','app.js']:ev(source(src).read_text())
+            for src in ['editor.js','keyboard.js','ui-theme.js','settings-studio.js','editor-crop.js','pdf-pane-client.js','workspace-drop-client.js','app.js']:ev(source(src).read_text())
             pg.add_style_tag(content=source('styles.css').read_text())
             stop=time.time()+12
             while time.time()<stop:

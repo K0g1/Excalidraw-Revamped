@@ -1,6 +1,6 @@
 # Keyboard shortcuts for Mac
 
-Defaults for Excalidraw Revamped v0.8.0. [Windows reference](SHORTCUTS-WINDOWS.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md)
+Defaults for Excalidraw Revamped v0.8.1. [Windows reference](SHORTCUTS-WINDOWS.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md)
 
 **Command palette:** `Command + K` · **Keyboard settings:** `Command + /` · **Open a board:** `Command + Option + O`
 
@@ -12,7 +12,7 @@ The defaults use **Command (⌘)** and **Option (⌥)**. They do not substitute 
 
 2. Press `Command + →` to add a connected shape on the right. Use `Command + Return` for a separate shape without an arrow.
 
-3. Press `Option + Return` to focus the first visible element. `Option + N` and `Option + P` move through the drawing. `Option + F` follows an outgoing connection through the arrow to its destination; `Option + A` follows it back.
+3. Press `Option + Return` to focus the first visible element. `Option + N` and `Option + P` move through the drawing. `Option + F` (or `Tab`) follows an outgoing connection through the arrow to its destination; `Option + A` (or `Shift + Tab`) follows it back.
 
 4. To connect two existing shapes, focus the first and press `Option + M`. Focus and mark the second the same way, then press `Option + K`. The arrow points from the first mark to the second.
 
@@ -36,6 +36,7 @@ The dashed outline is keyboard focus. Marks are a separate, ordered selection. I
 | Add a connected shape on the right | `Command + →` |
 | Add a connected shape below | `Command + ↓` |
 | Add a connected shape on the left | `Command + ←` |
+| Add a connected shape and select its arrow | `Command + Option + ↑/→/↓/←` |
 | Mark or unmark the focused element | `Option + M` |
 | Add elements to the selection while navigating | `Option + Shift + M` |
 | Connect marks or Shift-clicked shapes | `Option + K` |
@@ -49,12 +50,12 @@ The dashed outline is keyboard focus. Marks are a separate, ordered selection. I
 | Optimize connections | `Option + Shift + K` |
 | Paste outline as mind map | `Option + Shift + V` |
 | Insert shape into arrow | `Option + Shift + J` |
-| Open or cycle the shape/connector type switcher | `Tab` |
+| Open or cycle the shape/connector type switcher | Backtick (grave accent) |
 | Open Mermaid diagram insertion | `Command + Option + Shift + T` |
 | Convert selected ink to a shape | `Command + Option + Shift + O` |
 | Toggle pen mode | `Command + Option + Shift + Y` |
 
-Press `Tab` once to open the type switcher, then again to cycle the current shape or connector. Press `Esc` to close it. Tab keeps its usual focus behavior in text fields, dialogs and workspace controls. Mermaid and pen mode depend on the editor build or device. Ink conversion handles closed freehand loops; it does not replace open strokes.
+Press the **backtick** key to open the type switcher and again to cycle. Shapes cycle through rectangle, standalone text, oval and diamond; connectors keep their own choices. Press `Esc` to close it. Tab keeps its usual focus behavior in text fields, dialogs and workspace controls. Mermaid and pen mode depend on the editor build or device. Ink conversion handles closed freehand loops; it does not replace open strokes.
 
 **[Box and lasso selection](CANVAS-TOOLS.md#box-and-lasso-selection):** Focus the toolbar pointer and press `Shift + F10` or `Option + ↓`. Use the arrow keys, Home or End to choose a mode. Press `Return` or Space to select it, or Esc to cancel. `V` returns to your choice. With the native **Box select** tool active, hold `Option` while dragging on empty canvas for a temporary lasso.
 
@@ -90,8 +91,8 @@ Use **`Option + Shift + O`** to rearrange part of the board, or clear the select
 | Focus the next element | `Option + N` |
 | Focus the previous element | `Option + P` |
 | Focus the next part of a group | `F8` |
-| Follow the outgoing connection | `Option + F` |
-| Follow the incoming connection | `Option + A` |
+| Follow the outgoing connection | `Tab` or `Option + F` |
+| Follow the incoming connection | `Shift + Tab` or `Option + A` |
 | Next unconnected element or branch | `Option + G` |
 | Previous unconnected element or branch | `Option + B` |
 | Clear the focus ring | `Option + X` |

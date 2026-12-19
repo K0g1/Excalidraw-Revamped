@@ -290,3 +290,70 @@ test("in-flight font waits abort safely on changed text/revision, selection, edi
   assert.equal(h.history.length,0,reason);assert.equal(h.scene(),board,reason);
  }
 });
+
+test("live fit corrects native height changes in the same input turn, keeps the edit center and yields the normal final fit",()=>{
+  const doc={createElement:()=>({getContext:()=>({measureText:s=>({width:widthFor(20)(s)})})})};
+  let els=pair("Start","rectangle",{box:{x:216.5,y:211.5,width:67,height:36},label:{text:"Start",width:51,height:25}});
+  const ui={selectedElementIds:{shape:true},editingTextElement:els[1],activeTool:{type:"selection"}};
+  const writes=[],watch={},callbacks={};
+  const root={ownerDocument:doc,querySelector:()=>null,closest:()=>null,addEventListener(k,fn){watch[k]=fn;},removeEventListener(k){delete watch[k];}};
+  const api={getAppState:()=>ui,getSceneElements:()=>els,getFiles:()=>({}),addFiles(){},
+    onChange(){return ()=>{};},onStateChange(k,fn){callbacks[k]=fn;return ()=>{};},
+    updateScene(d){writes.push(d);if(d.elements)els=d.elements;}};
+  const ed=RevEditorCore.adapter(api,root,()=>{});ed.command({type:"typingFitPrefs",enabled:true,settings:{paddingEm:1,maxWidthEm:10}});
+  const original=structuredClone(els),origin=center(els[0]),area={value:"Start",matches:q=>q==="textarea.excalidraw-wysiwyg"};
+  const ev=(v={})=>({isTrusted:true,target:area,...v});
+  watch.focusin(ev());watch.beforeinput(ev());
+  // Simulate the pinned editor's synchronous increase at its old width before
+  // the real submit. The old live-fit re-centered around the increased height.
+  function native(text,height){
+    area.value=text;els[0]={...els[0],height};
+    els[1]={...els[1],originalText:text,text};ui.editingTextElement=els[1];
+  }
+  for(const [text,h] of [["This text wraps at a narrow width.",236],["New\nSecond line\nThird",184],["Smaller",47]]){
+    native(text,h);const n=writes.length;watch.input(ev());
+    assert.ok(writes.length>n,"no wait for the next frame");
+    assert.deepEqual(center(els[0]),origin);assert.equal(els[1].originalText,text);
+    // Native autogrow/autoshrink now agrees with this live box.
+    assert.equal(els[0].height,Math.ceil(els[1].height)+10);
+  }
+  native("Start",70);watch.input(ev());assert.deepEqual([els[0].x,els[0].y,els[0].width,els[0].height],
+    ["x","y","width","height"].map(k=>original[0][k]));
+  native("Unfinished",95);watch.input(ev());const n=writes.length;
+  native("入力",els[0].height);watch.input(ev({isComposing:true}));assert.equal(writes.length,n);
+  watch.compositionend(ev());assert.deepEqual(center(els[0]),origin);assert.equal(els[1].originalText,"入力");
+  native("",170);watch.input(ev());
+  assert.deepEqual([els[0].x,els[0].y,els[0].width,els[0].height],["x","y","width","height"].map(k=>original[0][k]));
+  native("Final\nline",200);watch.input(ev());
+  ui.editingTextElement=null;callbacks.editingTextElement(null);
+  assert.deepEqual(center(els[0]),origin);assert.equal(els[1].originalText,"Final\nline");
+  assert.ok(els[0].height>=els[1].height+40);
+  assert.equal(ed.command({type:"fitText",ids:["shape"],settings:{paddingEm:1,maxWidthEm:10}}).changed,0);
+  assert.ok(writes.every(v=>v.captureUpdate==="EVENTUALLY"&&!v.appState));ed.close();
+});
+
+test("a live-fit session cannot snap back a shape moved elsewhere, or escape a locked wire, even with the same text ID",()=>{
+  const es=pair("A long label"),start={...es[0],expected:{...es[0]},pinCenter:true,preview:true};
+  for(const mod of [{x:180},{width:300},{angle:.4},{type:"ellipse"}]){
+    const changed=[{...es[0],...mod},es[1]];
+    const z=plan(changed,["shape"],{},metrics,{},null,start);assert.equal(z.patches.size,0);assert.equal(z.result.reasons.editAnchorChanged,1);
+  }
+  const wire=plain("wire","arrow",{points:[[0,0],[200,0]],startBinding:{elementId:"shape"},locked:true});
+  const locked=[{...es[0],boundElements:[...es[0].boundElements,{id:"wire",type:"arrow"}]},es[1],wire];
+  assert.equal(plan(locked,["shape"],{},metrics,{},null,start).patches.size,0);
+});
+
+test("live fit indexes only the active neighborhood on big boards, rejecting hidden, locked and malformed relationships like full fit",()=>{
+  const link=plain("wire","arrow",{x:320,y:150,width:140,height:0,points:[[0,0],[140,0]],startBinding:{elementId:"shape",gap:1},endBinding:null,elbowed:false});
+  for(const kind of ["clean","orphan-wire","extra-label","caption","locked-frame","deleted-frame"]){
+    const data=pair("Start"),[b,l]=data;data.push(link,...Array.from({length:2000},(_,i)=>plain("idle-"+i,"rectangle")));
+    if(kind!=="orphan-wire")b.boundElements.push({id:"wire",type:"arrow"});
+    if(kind==="caption"||kind==="extra-label")data.push(plain("other","text",{containerId:kind==="caption"?"wire":"shape"}));
+    if(kind.endsWith("frame")){
+      b.frameId="inner";data.push(plain("inner","frame",{frameId:"outer"}),plain("outer","frame",{locked:kind==="locked-frame",isDeleted:kind==="deleted-frame"}));
+    }
+    const small=globalThis.RevEditorFit.typingScene(data,b,l,new Map(data.map(e=>[e.id,e])));
+    assert.ok(small.length<7);const full=plan(data,["shape"],{},metrics),narrow=plan(small,["shape"],{},metrics);
+    assert.deepEqual(narrow.result,full.result);assert.deepEqual([...narrow.patches],[...full.patches]);
+  }
+});

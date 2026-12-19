@@ -39,6 +39,8 @@ jobs:
         run: |
           python3 scripts/source-manifest.py > /dev/null
           python3 scripts/check.py
+          node tests/acceptance/v081-native-interactions.cjs
+          node tests/acceptance/v081-native-caret.cjs
           python3 scripts/package.py
           (cd dist && sha256sum -c SHA256SUMS.txt)
           version=$(python3 -c 'import json; print(json.load(open("extension/manifest.json"))["version"])')
@@ -308,4 +310,162 @@ jobs:
             ${{ runner.temp }}/v06-evidence/*.json
             ${{ runner.temp }}/v06-evidence/pdf-*/*.json
           if-no-files-found: warn
+          retention-days: 7
+  studio:
+    name: Workspace studio / ${{ matrix.journey }}
+    if: ${{ !startsWith(github.ref_name, 'proof/') }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        journey: [pinned-editor, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison]
+    env:
+      EXR_VERSION: ${{ needs.build.outputs.version }}
+      EXR_DIGEST: ${{ needs.build.outputs.digest }}
+      JOURNEY: ${{ matrix.journey }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: checked-beta-${{ github.sha }}
+          path: dist
+      - name: Pin the installer and browser
+        run: |
+          set -euo pipefail
+          zip="dist/excalidraw-revamped-v$EXR_VERSION.zip"
+          printf '%s  %s\n' "$EXR_DIGEST" "$zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/studio"
+          cp dist/SHA256SUMS.txt "$RUNNER_TEMP/studio/"
+          python3 -m venv "$RUNNER_TEMP/studio-env"
+          py="$RUNNER_TEMP/studio-env/bin/python"
+          "$py" -m pip install --disable-pip-version-check 'playwright==1.56.0' 'Pillow==12.0.0'
+          sudo --preserve-env=GITHUB_ACTIONS python3 scripts/prepare-browser-apt.py
+          "$py" -m playwright install --with-deps chromium
+          browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          echo "PY=$py" >> "$GITHUB_ENV"
+          echo "EXR_BROWSER=$browser" >> "$GITHUB_ENV"
+          echo "EXR_ZIP=$zip" >> "$GITHUB_ENV"
+      - name: Fetch the signed-off public v0.8.0 installer without repacking
+        if: matrix.journey == 'v08-upgrade' || matrix.journey == 'labeled-resize' || matrix.journey == 'resource-comparison'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download v0.8.0 --repo K0g1/Excalidraw-Revamped --pattern 'excalidraw-revamped-v0.8.0.zip' --dir "$RUNNER_TEMP"
+          old="$RUNNER_TEMP/excalidraw-revamped-v0.8.0.zip"
+          sha=74db9cc42b1ead6b0116d5e82b8dad9c47863cafde8e65fc8670282e1dead4f5
+          printf '%s  %s\n' "$sha" "$old" | sha256sum -c -
+          echo "EXR_V08_ZIP=$old" >> "$GITHUB_ENV"
+          echo "OLD_DIGEST=$sha" >> "$GITHUB_ENV"
+      - name: Drive the installed extension
+        run: |
+          set -euo pipefail
+          args=(--zip "$EXR_ZIP" --version "$EXR_VERSION" --digest "$EXR_DIGEST" --browser "$EXR_BROWSER")
+          out="$RUNNER_TEMP/studio"
+          case "$JOURNEY" in
+            pinned-editor)
+              "$PY" tests/acceptance/v081-gestures.py "${args[@]}" --out "$out/pinned"
+              python3 -m zipfile -e "$EXR_ZIP" "$RUNNER_TEMP/studio-unpacked"
+              "$PY" tests/v081-keyboard-nodes-browser.py --extension "$RUNNER_TEMP/studio-unpacked" --browser "$EXR_BROWSER" --out "$out/nodes"
+              "$PY" tests/canvas-interactions-browser.py --extension "$RUNNER_TEMP/studio-unpacked" --browser "$EXR_BROWSER" --out "$out/interactions"
+              ;;
+            selection-lens) "$PY" tests/acceptance/v081-lens.py "${args[@]}" --out "$out/lens" ;;
+            hosted-selection-lens) "$PY" tests/acceptance/v081-lens.py "${args[@]}" --hosted --out "$out/hosted-lens" ;;
+            hosted-editor) "$PY" tests/acceptance/v081-gestures.py "${args[@]}" --hosted --out "$out/hosted" ;;
+            labeled-resize)
+              "$PY" tests/acceptance/v081-labeled-resize.py --baseline --zip "$EXR_V08_ZIP" --version 0.8.0 --digest "$OLD_DIGEST" --browser "$EXR_BROWSER" --out "$out/resize-control"
+              "$PY" tests/acceptance/v081-labeled-resize.py "${args[@]}" --out "$out/resize-candidate"
+              ;;
+            hosted-labeled-resize) "$PY" tests/acceptance/v081-labeled-resize.py "${args[@]}" --hosted --out "$out/hosted-resize" ;;
+            zen) "$PY" tests/acceptance/v081-zen.py --installed "${args[@]}" --out "$out/zen" ;;
+            preferences) "$PY" tests/acceptance/v081-studio.py --installed "${args[@]}" --out "$out/preferences" ;;
+            v08-upgrade)
+              "$PY" tests/acceptance/v081-gestures.py --baseline --zip "$EXR_V08_ZIP" --version 0.8.0 --digest "$OLD_DIGEST" --browser "$EXR_BROWSER" --out "$out/gestures-baseline"
+              python3 -m zipfile -e "$EXR_V08_ZIP" "$RUNNER_TEMP/baseline-unpacked"
+              "$PY" tests/canvas-interactions-browser.py --baseline --extension "$RUNNER_TEMP/baseline-unpacked" --browser "$EXR_BROWSER" --out "$out/baseline-interactions"
+              EXR_UPGRADE_FROM=0.8.0 "$PY" tests/acceptance/v05-upgrade.py
+              ;;
+            resource-comparison)
+              old=(--installed --zip "$EXR_V08_ZIP" --version 0.8.0 --digest "$OLD_DIGEST" --browser "$EXR_BROWSER")
+              # Alternate order within ONE machine to reduce cold-start/caching bias.
+              "$PY" tests/acceptance/v081-perf.py "${old[@]}" --out "$out/baseline-1"
+              "$PY" tests/acceptance/v081-perf.py --installed "${args[@]}" --out "$out/candidate-1"
+              "$PY" tests/acceptance/v081-perf.py --installed "${args[@]}" --out "$out/candidate-2"
+              "$PY" tests/acceptance/v081-perf.py "${old[@]}" --out "$out/baseline-2"
+              python3 scripts/compare-v081-performance.py "$out" > "$out/comparison.json"
+              ;;
+            *) exit 2 ;;
+          esac
+      - name: Keep receipts and intentional synthetic screenshots only
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: workspace-studio-${{ matrix.journey }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/studio/SHA256SUMS.txt
+            ${{ runner.temp }}/studio/*.json
+            ${{ runner.temp }}/studio/**/*.json
+            ${{ runner.temp }}/studio/**/*.png
+            ${{ runner.temp }}/v081-upgrade-evidence/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  studio-macos:
+    name: Workspace studio / macOS keyboard and native accelerators
+    if: ${{ !startsWith(github.ref_name, 'proof/') }}
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 24
+    permissions:
+      contents: read
+    env:
+      EXR_VERSION: ${{ needs.build.outputs.version }}
+      EXR_DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: checked-beta-${{ github.sha }}
+          path: dist
+      - name: Drive physical-layout Mac modifier combinations in installed Chromium
+        run: |
+          set -euo pipefail
+          zip="dist/excalidraw-revamped-v$EXR_VERSION.zip"
+          printf '%s  %s\n' "$EXR_DIGEST" "$zip" | shasum -a 256 -c -
+          # Select the Actions tool-cache Python, not Apple's system Python.
+          python3.12 -m venv "$RUNNER_TEMP/studio-mac"
+          py="$RUNNER_TEMP/studio-mac/bin/python"
+          "$py" -m pip install --disable-pip-version-check 'playwright==1.56.0' 'Pillow==12.0.0'
+          "$py" -m playwright install chromium
+          browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          "$py" tests/acceptance/v081-gestures.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio" \
+            --only directed-label-and-follow,cycle-content-bindings-and-history,both-custom-shortcuts-in-canvas-no-dialog-leak,settings-search-preview-real-shape,tab-fallback-and-escape-focus
+          "$py" tests/acceptance/v081-labeled-resize.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio/label-resize"
+      - name: Check real browser accelerators on the runner's GUI only
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          zip="dist/excalidraw-revamped-v$EXR_VERSION.zip"
+          py="$RUNNER_TEMP/studio-mac/bin/python"
+          browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          "$py" tests/acceptance/v081-macos-hid.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio/hid"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: workspace-studio-macos-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/mac-studio/*.json
+            ${{ runner.temp }}/mac-studio/*.png
+            ${{ runner.temp }}/mac-studio/label-resize/*.json
+            ${{ runner.temp }}/mac-studio/label-resize/*.png
+            ${{ runner.temp }}/mac-studio/hid/*.json
+            ${{ runner.temp }}/mac-studio/hid/*.png
+          if-no-files-found: error
           retention-days: 7

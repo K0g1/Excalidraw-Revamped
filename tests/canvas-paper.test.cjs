@@ -361,3 +361,16 @@ test("new assets are packaged only in the intended worlds and do not broaden acc
   assert.ok(!pane.includes("paper-settings.js"));
   assert.ok(!/chrome\.storage|\.prototype\.|postMessage\(|fetch\(|getImageData\(/.test(fs.readFileSync(path.join(ext,"editor-paper.js"),"utf8")));
 });
+
+test("an explicit display color can paint blank paper without changing drawing contents, file color, grid or history",()=>{
+  const f=fixture(),before=structuredClone(f.state),native=f.ctx.fillRect;
+  assert.deepEqual(P.normalize({...P.defaults,backdrop:"#FdEaC0"}),{...P.defaults,backdrop:"#fdeac0"});
+  assert.deepEqual(P.normalize({...P.defaults,backdrop:"url(secret)"}),P.defaults);
+  assert.equal(f.controller.configure({...P.defaults,backdrop:"#fdeac0"}),true);
+  assert.deepEqual(f.state,before);assert.equal(f.ctx.fillStyle,"#ffffff");
+  assert.deepEqual(f.ops,["native-fill","native-fill"],"only the background was painted a second time");
+  assert.deepEqual(f.updates,[{appState:{zoom:{value:1,meta:5}},captureUpdate:"NEVER"}]);
+  f.ctx.fillRect(0,0,40,30);assert.equal(f.ops.length,3,"a later native element fill was not repainted");
+  f.ops.length=0;f.state.gridModeEnabled=true;f.paint();assert.deepEqual(f.ops,["native-fill"]);
+  f.controller.configure(P.defaults);assert.equal(f.ctx.fillRect,native);
+});

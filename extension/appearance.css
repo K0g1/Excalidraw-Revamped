@@ -62,7 +62,7 @@ html[data-exr-ui-page=editor-pane][data-exr-palette] .excalidraw:not(.theme--dar
 
 /* Pinned Excalidraw's toolbar, menu and input tokens, deliberately not grid,
    canvas, shape, stroke, text, or export colors. All imports remain local. */
-:is(html[data-exr-workspace][data-exr-palette],html[data-exr-ui-page=editor-pane][data-exr-palette]) .excalidraw {
+:is(html[data-exr-workspace][data-exr-palette],html[data-exr-ui-page=editor-pane][data-exr-palette]):not([data-exr-native-tones=off]) .excalidraw {
   --color-selection:var(--exr-ui-accent); /* transient handles, never element ink */
   --color-primary:var(--exr-ui-accent);
   --color-primary-hover:var(--exr-ui-hover);
@@ -75,6 +75,11 @@ html[data-exr-ui-page=editor-pane][data-exr-palette] .excalidraw:not(.theme--dar
   --color-brand-hover:var(--exr-ui-hover);
   --color-brand-active:var(--exr-ui-active);
   --color-logo-text:var(--exr-ui-strong);
+  --color-on-surface:var(--exr-ui-ink);
+  --color-on-surface-variant:var(--exr-ui-sub);
+  --color-text-secondary:var(--exr-ui-sub);
+  --color-border-outline:var(--exr-ui-line);
+  --color-border-outline-variant:var(--exr-ui-line);
   --color-surface-high:var(--exr-ui-wash);
   --color-surface-mid:var(--exr-ui-canvas);
   --color-surface-low:var(--exr-ui-wash);

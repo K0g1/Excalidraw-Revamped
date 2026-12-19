@@ -357,11 +357,32 @@
   }
   const sideLimit = (vw) => limit(vw - 180, 180, 480);
   const shownSide = (vw) => panel.side ? Math.min(panel.width, sideLimit(vw)) : 0;
+  // Native Zen belongs to each renderer, not the file. Follow the active
+  // canvas; hovering or focusing the overlay never changes canvas geometry.
+  const paneZen = {primary:false, secondary:false};
+  let lastHead=null;
+  function syncZenHeader(on=panel.open && clean()) {
+    const zen=on && paneZen[panel.active]===true;
+    const height=on && !zen ? 43 : 0;
+    host.toggleAttribute("data-zen", zen);
+    if(height===lastHead)return;
+    lastHead=height;
+    document.documentElement.style.setProperty("--exr-head",height+"px");
+  }
+  const lensSession=globalThis.RevLensSession?.create({
+    send:(pane,options)=>E.command(pane,options),
+    primaryURL:()=>chrome.runtime?.getURL?.("editor-pane.html")||"",
+    saveWidth:width=>K?.configure?.({lensWidth:width}),
+  });
+  function syncLens(force=null) {
+    lensSession?.sync({open:panel.open&&clean(),split:panel.split,active:panel.active,prefs:K?.prefs?.()||{}},force);
+  }
   let nativeLeft=null;
   function layout() {
     const on = panel.open && clean(),
-      vw = innerWidth,
-      top = on ? 43 : 0;
+      vw = innerWidth;
+    if(!panel.split)paneZen.secondary=false;
+    syncZenHeader(on);syncLens();
     const sideWidth = on ? shownSide(vw) : 0;
     const second =
       on && (panel.split || pdf)
@@ -370,7 +391,6 @@
     document.documentElement.toggleAttribute("data-exr-workspace", on);
     for (const [k, v] of [
       ["--exr-side", sideWidth],
-      ["--exr-head", top],
       ["--exr-second", second],
       ["--exr-second-left", panel.secondarySide==="left"?second:0],
       ["--exr-second-right", panel.secondarySide==="right"?second:0],
@@ -412,6 +432,7 @@
       settings: {paddingEm:prefs.fitPaddingEm, maxWidthEm:prefs.fitMaxWidthEm, aspectRatio:prefs.fitAspectRatio},
     };
   }
+  const interactionPrefs = p => ({boxSelectionMode:p.boxSelectionMode==="intersect"?"intersect":"enclose",protectConnections:p.protectConnections===true});
   function settingsChanged() {
     const bindings = new Map(K?.commands?.().map(c => [c.id, c.binding]));
     for (const [id, {button, description}] of mapButtons) {
@@ -419,12 +440,15 @@
       button.title = description + (binding ? " (" + K.display(binding) + ")" : "");
     }
     const prefs = K?.prefs?.() || {};
+    syncLens();
+    sh.querySelector(".dialog.studio")?.dispatchEvent(new Event("exr-prefs-state"));
     // An explicit zero is a valid setting. A missing value gets the default.
     const ms = Number.isFinite(prefs.animationMs) ? limit(prefs.animationMs, 0, 1000) : 140;
     host.toggleAttribute("data-no-motion", prefs.animations === false || ms === 0);
     host.style.setProperty("--ease", ms + "ms");
     if(panel.open&&clean())for(const p of panel.split?["primary","secondary"]:["primary"]){
       void E.command(p,{type:"typingFitPrefs",...typingFitPrefs(prefs)}).catch(()=>{});
+      void E.command(p,{type:"canvasInteractionPrefs",...interactionPrefs(prefs)}).catch(()=>{});
     }
   }
   // This is a profile preference, not part of a workspace or Excalidraw file.
@@ -432,28 +456,18 @@
     () => !panel.open || !clean() ? [] : panel.split ? ["primary","secondary"] : ["primary"],
     (id, value) => E.command(id, {type:"canvasPaper", value}));
   const A = window.RevAppearance;
-  function syncPaletteFields(v) {
-    const select = sh.querySelector("#exr-interface-palette");
-    if (!select) return;
-    select.value = v.palette;
-    const line = sh.querySelector("#exr-accent-row");
-    if (line) {
-      line.hidden = v.palette !== "custom";
-      line.querySelector('input[type=color]').value = v.accent;
-      line.querySelector('input[type=text]').value = v.accent;
-    }
-  }
   const appearance = A?.observe(chrome.storage, (v) => {
     if (!clean()) return;
     A.paint(document.documentElement, v);
-    if (v.palette === "classic") host.removeAttribute("data-palette");
+    if (!document.documentElement.hasAttribute("data-exr-palette")) host.removeAttribute("data-palette");
     else host.dataset.palette = v.palette;
-    syncPaletteFields(v);
+    sh.querySelector(".dialog.studio")?.dispatchEvent(new Event("exr-theme-state"));
   });
   function secondaryCfg() {
     const prefs=K.prefs();
     return {
       typingFit:typingFitPrefs(prefs),
+      interactionPrefs:interactionPrefs(prefs),
       theme: host.dataset.theme === "dark" ? "dark" : "light",
       appCommands: appDefs.map(([id, label, defaultBinding]) => ({
         id,
@@ -471,6 +485,7 @@
     if (clean()) document.documentElement.dataset.exrInterface = next;
     if (host.dataset.theme !== next) {
       host.dataset.theme = next;
+      sh.querySelector(".dialog.studio")?.dispatchEvent(new Event("exr-theme-state"));
       dropBox?.theme?.(dark);
       if (panel.split) void E.secondaryConfig(secondaryCfg()).catch(() => {});
     }
@@ -718,6 +733,7 @@
       const finish = (v) => {
         if (ended) return;
         ended = true;
+        if(card.classList.contains("studio"))card.dispatchEvent(new Event("exr-studio-close"));
         cover.remove();
         inerted.forEach(release);
         modal = null;
@@ -1971,6 +1987,10 @@
   }
   function onCameraView({pane,view}){
     const p=panes[pane];
+    if(p && (pane==="primary" || panel.split) && paneZen[pane]!== (view.zenModeEnabled===true)){
+      paneZen[pane]=view.zenModeEnabled===true;
+      if(pane===panel.active)syncZenHeader();
+    }
     // Selection changes may update the affordance, never trigger a disk read.
     if(pane==="primary"&&sourceButton)
       sourceButton.hidden=!(p?.path && !panel.split && ws?.getCropSource && globalThis.RevBoardCrop?.selected(view));
@@ -1987,7 +2007,7 @@
   async function loadLinkedScene(id,file,path){
     const p=panes[id],token=crypto.randomUUID(),camera=cameras.get(path)||null;
     const result=await E.loadScene(id,file,{token,camera});
-    void paper?.apply(id);
+    void paper?.apply(id);syncLens(id);
     // This readback samples the outgoing camera in the renderer at the
     // exact moment of replacement. No last-frame pan can fall between two
     // independent RPCs, and a failed load cannot reassign the old board.
@@ -2209,6 +2229,7 @@
         void E.command(panel.active,{type:"stopViewport",cameraToken:panes[panel.active].cameraToken}).catch(()=>{});
       }
       panel.active = id;
+      syncZenHeader();syncLens();
       if(!pendingResume)lastActivityAt=Date.now();
       followBoard(panes[id].path);
       updateTabHighlight();
@@ -3004,7 +3025,7 @@
         finally{
           if(!moved&&live()){
             panel.secondarySide=priorSide;panel.split=true;layout();
-            try{await E.mountSecondary(split);await E.ready("secondary");await E.secondaryConfig(secondaryCfg());
+            try{await E.mountSecondary(split);await E.ready("secondary");await E.secondaryConfig(secondaryCfg());syncLens("secondary");
               if(!await protectedOpen(keepBoard,"secondary",true))throw Error("Select its tab to reopen that board.");
               markActive(priorActive);
             }catch(err){await closeSplit(false);throw err;}
@@ -3146,7 +3167,7 @@
         try {
           await E.mountSecondary(split);
           await E.ready("secondary");
-          await E.secondaryConfig(secondaryCfg());
+          await E.secondaryConfig(secondaryCfg());syncLens("secondary");
         } catch (e) {
           try {
             await E.unmountSecondary();
@@ -3278,7 +3299,7 @@
         try {
           await E.mountSecondary(split);
           await E.ready("secondary");
-          await E.secondaryConfig(secondaryCfg());
+          await E.secondaryConfig(secondaryCfg());syncLens("secondary");
           if(!await protectedOpen(s.secondary, "secondary", true))throw Error("Select its tab to recover it.");
           markActive(s.active === "secondary" ? "secondary" : "primary");
         } catch (e) {
@@ -4598,186 +4619,7 @@
     showMessage("Restored " + result.path + (parent(result.path) ? "." : " in the workspace root.")+
       (result.explorerStale?" Some folder preferences could not be restored.":""));
   }
-  function shortcutDialog() {
-    return dialog(
-      "Keyboard shortcuts",
-      (c, end) => {
-        const { input, list } = pickerContents(c, "Find a command");
-        let recording = null;
-        const helper = node("div", "form-error");
-        helper.setAttribute("role", "status");
-        c.insertBefore(helper, list);
-        const editTools = node("div", "row"),
-          typed = node("input", "grow");
-        typed.type = "text";
-        typed.setAttribute("aria-label", "Type a shortcut");
-        typed.placeholder = "e.g. Mod+Shift+P";
-        editTools.hidden = true;
-        const setManual = (k) => {
-          if (!recording) return;
-          const out = K.bind(recording.r.id, k);
-          helper.textContent = out.ok
-            ? k
-              ? "Shortcut assigned."
-              : "Shortcut cleared."
-            : out.error;
-          if (out.ok) {
-            paint();
-            input.focus();
-          }
-        };
-        editTools.append(
-          typed,
-          btn("Assign", () => setManual(typed.value.trim())),
-          btn("Clear", () => setManual("")),
-        );
-        c.insertBefore(editTools, list);
-        typed.addEventListener("keydown", (e) => {
-          if (e.isTrusted && e.key === "Enter") {
-            e.preventDefault();
-            setManual(typed.value.trim());
-          }
-        });
-        const paint = () => {
-          recording = null;
-          editTools.hidden = true;
-          const q = input.value.trim().toLocaleLowerCase(),
-            data = (K?.commands?.() || []).filter((r) =>
-              (
-                r.label +
-                " " +
-                r.category +
-                " " +
-                r.binding +
-                " " +
-                K.display(r.binding) +
-                " " +
-                (r.limitation || "")
-              )
-                .toLocaleLowerCase()
-                .includes(q),
-            );
-          list.replaceChildren();
-          const cats = new Map();
-          for (const r of data) {
-            if (!cats.has(r.category)) cats.set(r.category, []);
-            cats.get(r.category).push(r);
-          }
-          for (const [cat, items] of cats) {
-            list.append(node("h3", "section", cat));
-            for (const r of items) {
-              const row = node("div", "command");
-              const key = node("kbd", "", K.display(r.binding));
-              if (r.remappable === false) {
-                const name = node("div", "grow");
-                name.append(
-                  node("div", "", r.label),
-                  node(
-                    "small",
-                    "browser-managed",
-                    r.limitation || "Use the editor's existing shortcut.",
-                  ),
-                );
-                row.append(name, key);
-                list.append(row);
-                continue;
-              }
-              const rec = node("button");
-              rec.type = "button";
-              rec.setAttribute("aria-label", "Remap " + r.label);
-              rec.append(key);
-              rec.addEventListener("click", (e) => {
-                if (!e.isTrusted) return;
-                recording = { r, key, rec };
-                typed.value = r.binding || "";
-                editTools.hidden = false;
-                helper.textContent =
-                  "Press a shortcut for " + r.label + ". Escape cancels.";
-                key.textContent = "Press keys…";
-                rec.focus();
-              });
-              row.append(node("span", "grow", r.label), rec);
-              if (r.binding !== r.defaultBinding) {
-                row.append(
-                  btn("Reset", () => {
-                    const out = K.reset(r.id);
-                    helper.textContent = out.ok
-                      ? "Default restored."
-                      : out.error;
-                    paint();
-                  }),
-                );
-              }
-              list.append(row);
-            }
-          }
-          if (!data.length)
-            list.append(node("div", "empty", "No matching commands."));
-        };
-        c.addEventListener(
-          "keydown",
-          (e) => {
-            if (!recording || !e.isTrusted) return;
-            if (sh.activeElement !== recording.rec) return;
-            if (e.key === "Tab") {
-              e.preventDefault();
-              typed.focus();
-              return;
-            }
-            e.preventDefault();
-            e.stopPropagation();
-            const { r } = recording;
-            if (e.key === "Escape") {
-              helper.textContent = "No change.";
-              paint();
-              return;
-            }
-            const k = K.chord(e);
-            if (!k) return;
-            const out = K.bind(r.id, k);
-            helper.textContent = out.ok
-              ? "Assigned " + K.display(k) + " to " + r.label + "."
-              : out.error;
-            if (out.ok) {
-              paint();
-              input.focus();
-            }
-          },
-          true,
-        );
-        input.addEventListener("input", paint);
-        paint();
-        const f = node("div", "buttons");
-        f.append(
-          btn("Restore all defaults", async () => {
-            const ok = await choice(
-              "Restore defaults?",
-              "Reset all shortcuts, movement settings and text-fit settings to their defaults?",
-              [
-                ["Cancel", false],
-                ["Restore defaults", true, "primary"],
-              ],
-            );
-            if (ok) K.reset();
-            await shortcutDialog();
-          }),
-          btn("Done", () => end(true), { cls: "primary" }),
-        );
-        c.append(f);
-      },
-      { wide: true },
-    );
-  }
-  const motionFields = [
-    ["step", "Move increment (px)", 0.1],
-    ["fineStep", "Fine increment (px)", 0.05],
-    ["coarseStep", "Coarse increment (px)", 1],
-    ["resizeStep", "Resize increment (px)", 1],
-    ["speed", "Movement speed (px/s)", 10],
-    ["acceleration", "Acceleration (px/s²)", 10],
-    ["holdDelay", "Hold delay (ms)", 5],
-    ["animationMs", "Transition duration (ms)", 10],
-  ];
+  function shortcutDialog() { return settings("keys"); }
   function paperDialog() {
     return dialog("Canvas paper", (card,end) => {
       paper.render(card,true);
@@ -4786,196 +4628,12 @@
       card.append(row);
     });
   }
-  function settings() {
-    return dialog(
-      "Workspace settings",
-      (c, end) => {
-        const current = K.prefs(),
-          body = node("div", "list");
-        const feedback = node("div", "form-error");
-        feedback.setAttribute("role", "status");
-        const update = (k, value, el) => {
-          const r = K.configure({ [k]: value });
-          feedback.textContent = r.ok ? "" : r.error;
-          if (!r.ok) {
-            if (el.type === "checkbox") el.checked = K.prefs()[k];
-            else el.value = K.prefs()[k];
-          } else settingsChanged();
-        };
-        const top = node("div", "field");
-        top.append(
-          node("span", "", "Keyboard shortcuts"),
-          btn(
-            "Customize shortcuts",
-            () => {
-              end(true);
-              return shortcutDialog();
-            },
-            { icon: "keys" },
-          ),
-        );
-        body.append(top);
-        const updates = node("div", "field");
-        updates.append(node("span", "", "Extension version"), btn("Extension updates", openUpdates, { icon:"down" }));
-        body.append(updates);
-        const row = (name, control, parent = body) => {
-          const l = node("label", "field");
-          l.append(node("span", "grow", name), control);
-          parent.append(l);
-        };
-        const toggle=(key,label,onChange)=>{
-          const input=node("input");input.type="checkbox";input.checked=current[key];input.id="exr-pref-"+key;
-          input.addEventListener("change",e=>{if(e.isTrusted){update(key,input.checked,input);onChange?.(input.checked);}});
-          row(label,input);return input;
-        };
-        if (appearance) {
-          body.append(node("h3", "section", "Appearance"));
-          const select = node("select"); select.id = "exr-interface-palette";
-          for (const [id, title] of A.choices) {
-            const opt = node("option", "", title);
-            opt.value = id; select.append(opt);
-          }
-          const help = node("p", "muted", "Colors follow the editor’s light or dark mode. Drawings and exports keep their own colors.");
-          help.id = "exr-palette-help";
-          select.setAttribute("aria-describedby", help.id);
-          row("Interface palette", select);
-          const line = node("div", "field"); line.id = "exr-accent-row";
-          const controls = node("span", "accent-controls");
-          const chip = node("input"); chip.type = "color";
-          chip.setAttribute("aria-label", "Accent color");
-          const hex = node("input"); hex.type = "text"; hex.maxLength = 7;
-          hex.autocomplete = "off"; hex.spellcheck = false;
-          hex.setAttribute("aria-label", "Accent hex");
-          controls.append(chip, hex);
-          line.append(node("span", "grow", "Custom accent"), controls);
-          body.append(line, help);
-          function paintControls(v) {
-            select.value = v.palette; line.hidden = v.palette !== "custom";
-            chip.value = hex.value = v.accent;
-          }
-          paintControls(appearance.get());
-          async function save(value) {
-            try { await appearance.set(value); feedback.textContent = ""; }
-            catch { feedback.textContent = "Could not save the interface color."; }
-            if (select.isConnected) paintControls(appearance.get());
-          }
-          select.addEventListener("change", (ev) => {
-            if (ev.isTrusted) void save({...appearance.get(), palette: select.value});
-          });
-          for (const control of [chip, hex]) control.addEventListener("change", (ev) => {
-            if (!ev.isTrusted) return;
-            let value = control.value.trim();
-            if (!value.startsWith("#")) value = "#" + value;
-            if (!A.isHex(value)) {
-              feedback.textContent = "Enter six hex digits, for example #167C80.";
-              return;
-            }
-            void save({palette:"custom", accent:value});
-          });
-        }
-        paper?.render(body);
-        const fitHeading = node("h3", "section", "Fit shape to text");
-        const fitHelp = node("p", "muted", "1 em equals the label’s font size. Increase padding for more space around the text, or increase the preferred width / height for wider shapes.");
-        fitHelp.id = "exr-fit-help";
-        fitHeading.id = "exr-fit-heading";
-        const timing = node("div");
-        timing.setAttribute("role", "radiogroup");
-        timing.setAttribute("aria-labelledby", fitHeading.id);
-        for (const [key, label] of [
-          ["manualFit", "Fit shapes manually"],
-          ["autoFitAfterEdit", "Fit shapes after editing their labels"],
-          ["autoFitTyping", "Fit shapes while editing their labels"],
-        ]) {
-          const input = node("input");
-          input.type = "radio";
-          input.name = "exr-fit-timing";
-          input.id = "exr-pref-" + key;
-          input.checked = key === fitTiming(current);
-          input.addEventListener("change", event => {
-            if (!event.isTrusted || !input.checked) return;
-            const result = K.configure({autoFitTyping:key === "autoFitTyping", autoFitAfterEdit:key === "autoFitAfterEdit"});
-            feedback.textContent = result.ok ? "" : result.error;
-            if (!result.ok) timing.querySelector("#exr-pref-" + fitTiming(K.prefs())).checked = true;
-          });
-          row(label, input, timing);
-        }
-        body.append(fitHeading, timing, fitHelp);
-        for (const [key, label, min, max, step] of [
-          ["fitPaddingEm", "Label padding (em)", 0.25, 2, 0.05],
-          ["fitMaxWidthEm", "Maximum line width (em)", 8, 64, 1],
-          ["fitAspectRatio", "Preferred width / height", 1, 4, 0.1],
-        ]) {
-          const input = node("input");
-          input.type = "number";
-          input.min = min;
-          input.max = max;
-          input.step = step;
-          input.value = current[key];
-          input.setAttribute("aria-describedby", fitHelp.id);
-          input.addEventListener("change", (event) => {
-            if (event.isTrusted) update(key, input.valueAsNumber, input);
-          });
-          row(label, input);
-        }
-        body.append(node("h3","section","Keyboard-created shapes"));
-        toggle("branchInheritFill","Copy source fill and color");
-        toggle("branchInheritSize","Copy source size");
-        toggle("followNewShapes","Center the view on new shapes");
-        body.append(node("h3", "section", "Movement and navigation"));
-        toggle("useHoldDelay","Delay continuous arrow-key movement",enabled=>{const field=body.querySelector("#exr-hold-delay");if(field)field.disabled=!enabled;});
-        const a = node("input");
-        a.type = "checkbox";
-        a.checked = current.animations;
-        a.addEventListener(
-          "change",
-          (e) => e.isTrusted && update("animations", a.checked, a),
-        );
-        row("Animate navigation", a);
-        for (const [k, name, step] of motionFields) {
-          const i = node("input");
-          i.type = "number";
-          i.step = step;
-          i.value = current[k];
-          if(k==="holdDelay"){i.id="exr-hold-delay";i.disabled=!current.useHoldDelay;}
-          i.addEventListener(
-            "change",
-            (e) => e.isTrusted && update(k, i.value, i),
-          );
-          row(name, i);
-        }
-        const mods = [
-          "Shift",
-          "Alt",
-          "Mod",
-          "Alt+Shift",
-          "Mod+Shift",
-          "Mod+Alt",
-          "Mod+Alt+Shift",
-        ];
-        for (const [k, title] of [
-          ["coarseModifier", "Coarse adjustment modifier"],
-          ["fineModifier", "Fine adjustment modifier"],
-        ]) {
-          const s = node("select");
-          for (const m of mods) {
-            const o = node("option", "", K.display(m));
-            o.value = m;
-            s.append(o);
-          }
-          s.value = current[k];
-          s.addEventListener(
-            "change",
-            (e) => e.isTrusted && update(k, s.value, s),
-          );
-          row(title, s);
-        }
-        c.append(body, feedback);
-        const f = node("div", "buttons");
-        f.append(btn("Done", () => end(true), { cls: "primary" }));
-        c.append(f);
-      },
-      { wide: true },
-    );
+  function settings(initial="appearance") {
+    const page = typeof initial==="string" ? initial : "appearance";
+    return dialog(page==="keys"?"Keyboard shortcuts":"Workspace settings",(card,end)=>{
+      window.RevSettingsStudio.render({card,end,initial:page,node,btn,ico,K,A,appearance,
+        P:window.RevEditorPaper,paper,sh,fitTiming,openUpdates,choice,storage:chrome.storage,again:settings});
+    },{wide:true});
   }
   const canStepPdf=()=>!!pdf?.controller&&viewerAlive(pdf)&&panel.active==="primary"&&
     !modal&&!popup&&!editorLocks&&!pendingPdf&&!panes.primary.loading;
@@ -5230,6 +4888,9 @@
     changesOff = E.onChange(changed);
     E.onView?.(onCameraView);
     focusOff = E.onFocus(markActive);
+    E.onLensResize?.((pane,w,gestureOK)=>{
+      if(clean()&&!modal&&!popup)lensSession?.resized(pane,w,gestureOK);
+    });
     E.onAppCommand?.((id) => {
       if (!panel.split || !clean() || !appMap.has(id)) return;
       void perform(appMap.get(id));

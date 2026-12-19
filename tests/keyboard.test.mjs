@@ -11,15 +11,24 @@ const box=(id,x=20,y=20,extra={})=>({id,type:'rectangle',x,y,width:100,height:60
 function fixture(elements=[],selected=[], extra={}){
   let now=0,seq=0,onView=null,onChange=null,ring=null,fullReads=0;
   const raf=new Map(),listeners=new Map(),log=[],notices=[],database=extra.database||{},appLog=[];
-  const root={focus(){},dispatchEvent(e){input(e.type,e);return true;},matches:()=>false},fakeNode=()=>({style:{},setAttribute(){},dataset:{},remove(){},focus(){},matches:()=>false});
+  const nativeListeners=new Map();
+  const root={focus(){},dispatchEvent(e){
+    if(!e.target)e.target=root;
+    for(const h of nativeListeners.get(e.type)||[])h(e);
+    if(!e.type.startsWith('exr-keyboard-tab-')&&e.type!=='click')input(e.type,e);
+    return !e.defaultPrevented;
+  },matches:s=>s==='.excalidraw',closest:s=>s.includes('.excalidraw')?root:null,contains:n=>n===root,
+  querySelector:()=>null,addEventListener(k,h){if(!nativeListeners.has(k))nativeListeners.set(k,new Set());nativeListeners.get(k).add(h);},
+  removeEventListener(k,h){nativeListeners.get(k)?.delete(h);}},fakeNode=()=>({style:{},setAttribute(){},dataset:{},remove(){},focus(){},matches:()=>false});
   const canvasDocument={body:{append(el){if('exrKeyboardFocus' in el.dataset)ring=el;}},activeElement:root,querySelector(s){if(s==='.excalidraw, [data-exr-editor], canvas'||s==='.excalidraw, [data-exr-editor]')return root;return null;},addEventListener(){},removeEventListener(){},createElement:fakeNode};
   const v={cameraToken:null,sceneGeneration:0,scrollX:0,scrollY:0,zoom:1,width:900,height:600,offsetLeft:0,offsetTop:0,selectedElementIds:Object.fromEntries(selected.map(id=>[id,true])),...extra.view};
   const data=new Map(elements.map(e=>[e.id,e])),changes=new Set(),updates=[];
+  const bridgeApi={getAppState:()=>v,getSceneElements:()=>[...data.values()],getSceneElementsMapIncludingDeleted:()=>data,getFiles:()=>({}),onChange(){},addFiles(){},updateScene(u){updates.push(u);for(const e of u.elements||[])data.set(e.id,e);Object.assign(v,u.appState);}};
+  const nativeBridge=extra.tabHost?RevEditorCore.adapter(bridgeApi,root,()=>{}):null;
   const editor={getView:async()=>({...v}),getElements:async()=>{fullReads++;return [...data.values()].filter(x=>!x.isDeleted);},
     getScene:async()=>({elements:[...data.values()],files:{}}),onView(fn){onView=fn;return ()=>{onView=null;};},
-    async command(p,c){log.push(structuredClone(c));if(c.type==='connectMarks'||c.type==='createBranch'||c.type==='remove'||c.type==='cycleFill'){
-      const adapter=RevEditorCore.adapter({getAppState:()=>v,getSceneElements:()=>[...data.values()],getFiles:()=>({}),onChange(){},addFiles(){},updateScene(u){updates.push(u);for(const e of u.elements||[])data.set(e.id,e);Object.assign(v,u.appState);}}, {querySelector:()=>null},()=>{});
-      return adapter.command(c);}
+    async command(p,c){log.push(structuredClone(c));if(['connectMarks','createBranch','remove','cycleFill','cycleNode','prepareLabel','deleteOwned'].includes(c.type)){
+      return (nativeBridge||RevEditorCore.adapter(bridgeApi,{querySelector:()=>null},()=>{})).command(c);}
       if(c.type==='focusGeometry'){const e=data.get(c.id);return e&&!e.isDeleted?{x:e.x,y:e.y,width:e.width,height:e.height,angle:e.angle||0}:null;}if(c.type==='scaleText'){
       const q=ctx.RevEditorScale.plan([...data.values()],c.ids,c,()=>{throw Error('unexpected text metrics in unlabelled fixture');});
       for(const [id,patch] of q.patches)data.set(id,{...data.get(id),...patch});return q.result;}
@@ -30,26 +39,27 @@ function fixture(elements=[],selected=[], extra={}){
   if(extra.observe)editor.onChange=fn=>{onChange=fn;return()=>{onChange=null;};};
   const ctx=createContext({structuredClone,crypto:webcrypto,Map,Set,navigator:{platform:extra.mac?'MacIntel':'Linux x86_64'},RevEditor:editor,
     performance:{now:()=>now},document:canvasDocument,setTimeout,clearTimeout,console,Promise,
-    CustomEvent:class{constructor(type){this.type=type;}},KeyboardEvent:class{constructor(type,opt){Object.assign(this,opt,{type,isTrusted:false});}},
+    CustomEvent:class{constructor(type,opts){Object.assign(this,opts,{type});}preventDefault(){if(this.cancelable)this.defaultPrevented=true;}},KeyboardEvent:class{constructor(type,opt){Object.assign(this,opt,{type,isTrusted:false});}},
     addEventListener(k,f){if(!listeners.has(k))listeners.set(k,[]);listeners.get(k).push(f);},removeEventListener(){},dispatchEvent(){},
     requestAnimationFrame(f){const id=++seq;raf.set(id,f);return id;},cancelAnimationFrame(id){raf.delete(id);},matchMedia:()=>({matches:false}),
     chrome:{storage:{local:{get:async k=>({[k]:database[k]}),set:async r=>{for(const [k,n] of Object.entries(r)){const oldValue=database[k];database[k]=structuredClone(n);for(const h of changes)h({[k]:{oldValue,newValue:n}},'local');}}},
       onChanged:{addListener:f=>changes.add(f),removeListener:f=>changes.delete(f)}}}});
   ctx.parent=ctx;for(const src of scaleCode)runInContext(src,ctx);runInContext(code,ctx);const K=ctx.RevKeyboard;
-  K.init({getPane:()=> 'primary',isActive:()=>true,notify:m=>notices.push(m),onAppCommand:i=>appLog.push(i),appCommands:extra.app||[]});
-  function input(type,extra){
-    const e={key:'',code:'',isTrusted:true,getModifierState:()=>false,composedPath:()=>[root],preventDefault(){this.defaultPrevented=true;},stopImmediatePropagation(){this.stopped=true;},...extra};
+  K.init({getPane:()=> extra.pane||'primary',isActive:()=>true,notify:m=>notices.push(m),onAppCommand:i=>appLog.push(i),appCommands:extra.app||[]});
+  function input(type,eventProps){
+    const e={key:'',code:'',isTrusted:true,...(extra.tabHost?{target:root}:{}),getModifierState:()=>false,composedPath:()=>[root],preventDefault(){this.defaultPrevented=true;},stopImmediatePropagation(){this.stopped=true;},...eventProps};
     for(const l of listeners.get(type)||[])l(e);return e;
   }
   function press(key,opts={}){const e=input('keydown',{key,code:key.length===1?'Key'+key.toUpperCase():key,...opts});return e;}
   function up(key){return input('keyup',{code:key,key});}
   async function frame(ms=16){now+=ms;const f=[...raf.values()];raf.clear();for(const cb of f)cb(now);await new Promise(r=>setImmediate(r));}
-  return {K,ctx,v,data,log,updates,notices,press,up,frame,appLog,root,database,input,ring:()=>ring,fullReads:()=>fullReads,sceneChange:()=>onChange?.('primary'),camera:()=>onView?.({pane:'primary',view:{...v}})};
+  return {K,ctx,v,data,log,updates,notices,press,up,frame,appLog,root,database,input,ring:()=>ring,fullReads:()=>fullReads,sceneChange:()=>onChange?.('primary'),camera:()=>onView?.({pane:extra.pane||'primary',view:{...v}})};
 }
 test('public command inventory and recorded Blankpaper keys, including ten styles',()=>{
   const {K}=fixture(),a=K.commands(),find=id=>a.find(x=>x.id===id)?.binding;
   assert.ok(a.length>=135);assert.equal(new Set(a.map(x=>x.id)).size,a.length);
-  for(const [id,k] of [['tool.sticky','N'],['tool.text.alternate','8'],['native.theme','Mod+Alt+T'],['mark.toggle','Alt+M'],['mark.mode','Alt+Shift+M'],['focus.back','Alt+A'],['focus.islandNext','Alt+G'],['focus.part','F8'],['style.strokeColor','Alt+O'],['scaleUp','Alt+E'],['scaleDown','Alt+C'],['grow','Alt+]'],['shrink','Alt+['],['create.right','Mod+Enter'],['branch.up','Mod+ArrowUp'],['walk.left','Alt+ArrowLeft'],['components.insert','/'],['coarse.right','Shift+ArrowRight'],['fine.up','Mod+Alt+Shift+ArrowUp']])assert.equal(find(id),k,id);
+  for(const [id,k] of [['tool.sticky','N'],['tool.text.alternate','8'],['native.theme','Mod+Alt+T'],['mark.toggle','Alt+M'],['mark.mode','Alt+Shift+M'],['focus.back','Shift+Tab'],['focus.forward','Tab'],['convert','`'],['branchArrow.up','Mod+Alt+ArrowUp'],['focus.islandNext','Alt+G'],['focus.part','F8'],['style.strokeColor','Alt+O'],['scaleUp','Alt+E'],['scaleDown','Alt+C'],['grow','Alt+]'],['shrink','Alt+['],['create.right','Mod+Enter'],['branch.up','Mod+ArrowUp'],['walk.left','Alt+ArrowLeft'],['components.insert','/'],['coarse.right','Shift+ArrowRight'],['fine.up','Mod+Alt+Shift+ArrowUp']])assert.equal(find(id),k,id);
+  assert.equal(a.find(r=>r.id==='focus.back').secondaryBinding,'Alt+A');assert.equal(a.find(r=>r.id==='focus.forward').secondaryBinding,'Alt+F');
   assert.equal(a.filter(c=>c.category==='Style').length,10);
   assert.equal(find('style.backgroundColor'),'Alt+I');
   assert.equal(find('style.backgroundColorExtended'),'Alt+Shift+I');
@@ -63,6 +73,8 @@ test('platform events normalize physical Option keys, punctuation and IME, and s
 });
 test('settings persist, remap dispatches, conflicts and Chrome-reserved chords are rejected',async()=>{
   const f=fixture([],[],{app:[{id:'files.new',label:'New board',category:'Files',defaultBinding:'Mod+Alt+N'}]});
+  assert.equal(f.K.bind('files.new','F9').ok,false,'do not overwrite a profile that has not loaded');
+  await new Promise(r=>setImmediate(r));
   assert.equal(f.K.bind('create.right','Alt+M').ok,false);assert.equal(f.K.bind('create.right','Mod+W').ok,false);assert.equal(f.K.bind('files.new','Mod+Alt+Shift+ArrowUp').ok,false);
   assert.equal(f.K.bind('files.new','F9').ok,true);assert.equal(f.K.configure({speed:550,acceleration:0}).ok,true);
   f.press('F9');await f.K.flush();assert.deepEqual(f.appLog,['files.new']);assert.equal(f.K.prefs().speed,550);
@@ -100,9 +112,10 @@ test('group/island and multi-select mode, styling text labels and safe deletion'
   await f.K.run('focus.clear');await f.K.run('focus.first');await f.K.run('focus.islandNext');await f.K.run('style.fontSize');assert.equal(f.data.get('txt').fontSize,28);
   await f.K.run('remove');assert.ok(f.data.get('c').isDeleted&&f.data.get('txt').isDeleted);assert.equal(f.data.get('a').isDeleted,false);
 });
-test('type cycles, styling, grow/shrink and reciprocal connector bounds remain valid',async()=>{
-  const a=box('a'),f=fixture([a],['a']);await f.K.run('convert');assert.equal(f.data.get('a').type,'rectangle');await f.K.run('convert');assert.equal(f.data.get('a').type,'diamond');
-  await f.K.run('convert');assert.equal(f.data.get('a').type,'ellipse');await f.K.run('style.strokeColor');assert.ok(f.data.get('a').strokeColor);
+test('type cycles, styling, grow/shrink and reciprocal connector bounds remain valid',async t=>{
+  textMetrics(t);
+  const a=box('a'),f=fixture([a],['a']);await f.K.run('convert');assert.equal(f.data.get('a').type,'text');await f.K.run('convert');assert.equal(f.data.get('a').type,'ellipse');
+  await f.K.run('convert');assert.equal(f.data.get('a').type,'diamond');await f.K.run('style.strokeColor');assert.ok(f.data.get('a').strokeColor);
   await f.K.run('grow');assert.ok(f.data.get('a').width>100);await f.K.run('shrink');assert.equal(f.data.get('a').width,100);
   await f.K.run('branch.right');const ar=[...f.data.values()].find(x=>x.type==='arrow');assert.ok(ar);
 });
@@ -293,7 +306,7 @@ test('only a single selected arrow can prepare the old insert shortcut, never a 
 });
 test('fine and coarse increments apply in all directions and functional resize respects user setting',async()=>{
   for(const [command,step] of [['fine',.7],['coarse',8]])for(const [dir,axis,sign] of [['up','y',-1],['right','x',1],['down','y',1],['left','x',-1]]){
-    const f=fixture([box('a')],['a']);assert.equal(f.K.configure({fineStep:.7,coarseStep:8,resizeStep:45}).ok,true);
+    const f=fixture([box('a')],['a']);await new Promise(r=>setImmediate(r));assert.equal(f.K.configure({fineStep:.7,coarseStep:8,resizeStep:45}).ok,true);
     await f.K.run(command+'.'+dir);assert.ok(Math.abs(f.data.get('a')[axis]-20-step*sign)<1e-9);
     await f.K.run('grow');assert.equal(f.data.get('a').width,145);await f.K.run('shrink');assert.equal(f.data.get('a').width,100);
   }
@@ -406,14 +419,14 @@ test('a delayed initial view or focus acknowledgement cannot revert the active b
  }
 });
 
-test('v0.6 independent branch fill and size, physical gap and camera follow',async()=>{
+test('branch fill and size retain independent geometry and camera behavior; stroke now has its own toggle',async()=>{
   for(const fill of [true,false])for(const size of [true,false])for(const direction of ['left','right','up','down']){
     const a=box('anchor',260,225,{width:69,height:33,backgroundColor:'#df540f',fillStyle:'solid',strokeColor:'#ad0885'});
     const f=fixture([a],['anchor']);await new Promise(r=>setImmediate(r));
     assert.equal(f.K.configure({branchInheritFill:fill,branchInheritSize:size,followNewShapes:true}).ok,true);
     await f.K.run('branch.'+direction);const n=f.log.find(e=>e.type==='createBranch').shape;
     assert.deepEqual([n.width,n.height],size?[69,33]:[180,80]);
-    assert.deepEqual([n.backgroundColor,n.strokeColor],fill?['#df540f','#ad0885']:['transparent','#1b1b1f']);
+    assert.deepEqual([n.backgroundColor,n.strokeColor],[fill?'#df540f':'transparent','#ad0885']);
     assert.equal(direction==='right'?n.x-a.x-a.width:direction==='left'?a.x-n.x-n.width:direction==='up'?a.y-n.y-n.height:n.y-a.y-a.height,70);
     const pan=f.log.find(e=>e.type==='animateViewport');assert.equal(pan?.centered,true);assert.equal(pan?.target,n.id);
   }
@@ -499,11 +512,284 @@ test('consume only the matching canvas move release, not navigation, lost focus 
     }
     f.press('ArrowLeft',{altKey:true});
     assert.notEqual(f.up('ArrowLeft').stopped,true);await f.K.flush();
+    assert.equal(f.press('ArrowRight',{altKey:true,[mac?'metaKey':'ctrlKey']:true}).stopped,true);await f.K.flush();
+    assert.equal(f.up('ArrowRight').stopped,true,'native keyup must not rebind the selected new arrow');
+    assert.notEqual(f.up('ArrowRight').stopped,true);
     f.press('ArrowDown');f.input('blur');
     assert.notEqual(f.up('ArrowDown').stopped,true);await f.K.flush();
     f.press('ArrowUp');
     const input=f.input('keyup',{key:'ArrowUp',code:'ArrowUp',composedPath:()=>[{matches:()=>true}]});
     assert.notEqual(input.stopped,true);await f.K.flush();
     assert.notEqual(f.up('ArrowUp').stopped,true);
+  }
+});
+
+
+// Focused unit verification of the actual adapter transactions. Only font metrics
+// and the native geometry projector are stand-ins here; the packaged Chromium
+// suite v081-keyboard-nodes-browser.py also renders these as real editor objects.
+function textMetrics(t){
+  const original=globalThis.RevFitMetrics;
+  Object.defineProperty(globalThis,'RevFitMetrics',{value:{
+    wrap(label,w){const chars=Math.max(1,Math.floor(w/(label.fontSize*.5))),lines=label.originalText.split('\n').flatMap(line=>line.match(new RegExp('.{1,'+chars+'}','gu'))||['']);
+      return {text:lines.join('\n'),width:Math.max(1,...lines.map(x=>[...x].length*label.fontSize*.5)),height:lines.length*label.fontSize*label.lineHeight};},
+    moveBoundArrow(edge,map,caption){const c=map.get(edge.endBinding.elementId),a=map.get(edge.startBinding.elementId);
+      const x=a.x+a.width,y=a.y+a.height/2,dx=c.x-x,dy=c.y+c.height/2-y;
+      return {geometry:{x,y,width:Math.abs(dx),height:Math.abs(dy),points:[[0,0],[dx,dy]]},text:caption&&{x:x+dx/2,y:y+dy/2,text:caption.text,width:caption.width,height:caption.height}};}
+  },configurable:true});t.after(()=>Object.defineProperty(globalThis,'RevFitMetrics',{value:original,configurable:true}));
+}
+const settled=()=>new Promise(resolve=>setImmediate(resolve)),profileKey='exr.keyboard.v1';
+test('two shortcut slots dispatch, conflict, reset independently, survive reopen and never override a managed browser key',async()=>{
+  for(const mac of [true,false]){
+    const f=fixture([],[],{mac,app:[{id:'app.peek',label:'Peek',defaultBinding:'F7'}]});await settled();
+    const row=(k,id)=>k.commands().find(r=>r.id===id),peek=()=>row(f.K,'app.peek'),pressed=[];
+    assert.equal(f.K.bind('app.peek','F8',1).conflict,'focus.part');
+    assert.equal(f.K.bind('app.peek','Mod+C',1).conflict,'native.copy');
+    assert.equal(f.K.bind('native.copy','F9',1).ok,false);
+    assert.equal(f.K.bind('app.peek','F7',1).ok,false,'no duplicate within an action');
+    assert.equal(f.K.bind('app.peek','F9',1).ok,true);assert.deepEqual(Array.from(peek().bindings),['F7','F9']);
+    for(const code of ['F7','F9']){pressed.push(f.press(code).stopped);await f.K.flush();}
+    assert.deepEqual(pressed,[true,true]);assert.deepEqual(f.appLog,['app.peek','app.peek']);
+    assert.equal(f.K.bind('app.peek','F10',0).ok,true);await f.K.flushProfile();
+    const re=fixture([],[],{mac,app:[{id:'app.peek',label:'Peek',defaultBinding:'F7'}],database:f.database});await settled();
+    assert.deepEqual(Array.from(row(re.K,'app.peek').bindings),['F10','F9']);assert.equal(re.K.reset('app.peek',0).ok,true);
+    assert.deepEqual(Array.from(row(re.K,'app.peek').bindings),['F7','F9']);assert.equal(re.K.reset('app.peek',1).ok,true);
+    assert.deepEqual(Array.from(row(re.K,'app.peek').bindings),['F7','']);
+  }
+});
+test('old Tab and old outgoing/incoming custom bindings take precedence without any storage migration',async()=>{
+  for(const [overrides,forward,back] of [
+    [{},['Tab','Alt+F'],['Shift+Tab','Alt+A']],
+    [{convert:'Tab'},['','Alt+F'],['Shift+Tab','Alt+A']],
+    [{'focus.forward':'F9','focus.back':''},['F9',''],['','']],
+    [{'app.legacy':'Tab','focus.back':'Alt+A'},['','Alt+F'],['Alt+A','']],
+    [{'app.legacy':'Alt+F'},['Tab',''],['Shift+Tab','Alt+A']],
+  ]){
+    const legacy={overrides,settings:{branchInheritFill:false}},f=fixture([],[],{app:[{id:'app.legacy',label:'Legacy',defaultBinding:'F10'}],database:{[profileKey]:legacy}});
+    await settled();assert.equal(f.database[profileKey],legacy);const r=id=>Array.from(f.K.commands().find(r=>r.id===id).bindings);
+    assert.deepEqual(r('focus.forward'),forward);assert.deepEqual(r('focus.back'),back);
+    assert.equal(f.K.prefs().branchInheritFill,false);assert.equal(f.K.prefs().branchInheritStroke,false);assert.equal(f.K.prefs().branchInheritFillStyle,false);
+    assert.equal(f.K.prefs().branchInheritFontSize,false);
+    assert.equal(f.K.validateProfile(f.K.exportProfile()).settings.branchInheritStroke,false);
+  }
+});
+test('profile validation rejects out-of-bounds, foreign fields, held browser chords, duplicate aliases and displaced ordinary defaults',async()=>{
+  const f=fixture();await settled();const o=f.K.exportProfile();assert.equal(f.K.validateProfile(o).settings.defaultShapeType,'rectangle');
+  for(const patch of [{settings:{badField:true}},{settings:{defaultFontSize:NaN}},{settings:{defaultFontFamily:202}},{settings:{defaultFillColor:'url(data:foo)'}},
+    {overrides:{'unknown.action':'F9'}},{overrides:{'branch.right':'Mod+T'}},{overrides:{'branch.left':'F9'},secondaryOverrides:{'branch.up':'F9'}},
+    {overrides:{'branch.right':'R'}},{secondaryOverrides:{'branch.right':'H'}},{secondaryOverrides:{'branch.right':'Mod+C'}},{unrelated:[]}])
+    assert.throws(()=>f.K.validateProfile({...o,...patch}));
+  assert.equal(f.K.validateProfile({...o,overrides:{'tool.rect':'','branch.right':'R'}}).overrides['branch.right'],'R');
+  assert.equal(f.database[profileKey],undefined);
+});
+test('new Cmd+Enter always uses configured node; all independent style flags read a real source label or use the configured fallback',async()=>{
+  const anchor=box('src',25,40,{type:'diamond',width:76,height:83,strokeColor:'#aabbcc',backgroundColor:'#ddeeff',fillStyle:'solid',strokeWidth:3,strokeStyle:'dashed',
+    roughness:2,opacity:62,roundness:null,boundElements:[{type:'text',id:'label'}]});
+  const label=box('label',25,50,{type:'text',containerId:'src',fontSize:35,fontFamily:7});
+  const f=fixture([anchor,label],['src']);await settled();
+  const defaults={defaultShapeType:'ellipse',defaultWidth:161,defaultHeight:91,defaultStrokeColor:'#454545',defaultFillColor:'#c0ffee',
+    defaultFillStyle:'cross-hatch',defaultStrokeWidth:2.25,defaultArrowWidth:4.5,defaultStrokeStyle:'dotted',defaultRoughness:0,defaultOpacity:87,defaultFontSize:19,defaultFontFamily:2};
+  assert.equal(f.K.configure(defaults).ok,true);
+  const source=()=>{f.K.clearFocus();f.v.selectedElementIds={src:true};};
+  await f.K.run('create.right');const plain=f.data.get(Object.keys(f.v.selectedElementIds)[0]);
+  assert.deepEqual([plain.type,plain.width,plain.height,plain.strokeColor,plain.backgroundColor,plain.strokeWidth,plain.strokeStyle,plain.roughness,plain.opacity],
+    ['ellipse',161,91,'#454545','#c0ffee',2.25,'dotted',0,87]);assert.equal(plain.customData.revampedNodeStyleV1.fontFamily,2);
+  const options={branchInheritFill:false,branchInheritFillStyle:true,branchInheritStroke:true,branchInheritStrokeWidth:false,branchInheritSize:false,branchInheritFontSize:true,
+    branchInheritFontFamily:false,branchInheritShape:true,branchInheritStrokeStyle:true,branchInheritRoughness:false,branchInheritOpacity:true};
+  assert.equal(f.K.configure(options).ok,true);source();await f.K.run('branchArrow.down');const arrow=f.data.get(Object.keys(f.v.selectedElementIds)[0]),node=f.data.get(arrow.endBinding.elementId);
+  assert.deepEqual([node.type,node.width,node.height,node.strokeColor,node.backgroundColor,node.strokeWidth,node.strokeStyle,node.roughness,node.opacity,node.fillStyle],
+    ['diamond',161,91,'#aabbcc','#c0ffee',2.25,'dashed',0,62,'solid']);
+  assert.deepEqual([node.customData.revampedNodeStyleV1.fontFamily,node.customData.revampedNodeStyleV1.fontSize,arrow.strokeWidth],[2,35,4.5]);
+  await f.K.run('focus.forward');assert.deepEqual(Object.keys(f.v.selectedElementIds),[node.id]);await f.K.run('focus.back');assert.deepEqual(Object.keys(f.v.selectedElementIds),[arrow.id]);
+  for(const k in options)options[k]=!options[k];f.K.configure(options);source();await f.K.run('branch.up');
+  const inverse=f.data.get(Object.keys(f.v.selectedElementIds)[0]);assert.deepEqual([inverse.type,inverse.width,inverse.height,inverse.strokeColor,inverse.backgroundColor,inverse.strokeWidth,
+    inverse.strokeStyle,inverse.roughness,inverse.opacity,inverse.fillStyle,inverse.customData.revampedNodeStyleV1.fontSize,inverse.customData.revampedNodeStyleV1.fontFamily],
+    ['ellipse',76,83,'#454545','#ddeeff',3,'dotted',2,87,'cross-hatch',19,7]);
+});
+test('default focus-only modifiers and physical backquote leave controls, IME and an empty canvas untouched',async t=>{
+  textMetrics(t);const f=fixture();await settled();f.camera();
+  for(const [key,code,mod] of [['Tab','Tab',{}],['Tab','Tab',{shiftKey:true}],['`','Backquote',{}]])assert.notEqual(f.press(key,{code,...mod}).stopped,true);
+  f.data.set('n',box('n'));f.v.selectedElementIds={n:true};f.camera();
+  for(const extra of [{isComposing:true},{getModifierState:()=>true},{composedPath:()=>[{matches:()=>true}]}])assert.notEqual(f.press('`',{code:'Backquote',...extra}).stopped,true);
+  assert.equal(f.press('`',{code:'Backquote'}).stopped,true);await f.K.flush();assert.equal(f.data.get('n').type,'text');
+});
+test('a styled node cycles through four native types with original text, shape ID, label ID and native wire/backlinks intact',async t=>{
+  textMetrics(t);
+  const root=box('root',8,8),n=box('n',260,4,{strokeColor:'#334455',backgroundColor:'#ffeeaa',strokeWidth:4,opacity:87,roundness:{type:3},
+    groupIds:['bundle'],boundElements:[{id:'text',type:'text'},{id:'e',type:'arrow'}],customData:{userStyle:'keep'}});
+  const caption=box('text',284,20,{type:'text',originalText:'space  here\nnext',text:'space\nhere\nnext',containerId:'n',fontFamily:2,fontSize:21,lineHeight:1.15,
+    strokeColor:'#123123',textAlign:'right',verticalAlign:'bottom',opacity:79,link:'https://example.org/',customData:{userLabel:true}});
+  const wire=box('e',110,28,{type:'arrow',startBinding:{elementId:'root'},endBinding:{elementId:'n'},points:[[0,0],[146,0]],customData:{manual:true},
+    boundElements:[{type:'text',id:'edgeLabel'}]});const edgeLabel=box('edgeLabel',160,23,{type:'text',containerId:'e',fontFamily:6,fontSize:17,lineHeight:1.25,text:'relationship',originalText:'relationship'});
+  root.boundElements=[{type:'arrow',id:'e'}];const f=fixture([root,n,caption,wire,edgeLabel],['n']);await settled();await f.K.run('convert');
+  const text=f.data.get('n');assert.equal(text.type,'text');assert.equal(text.containerId,null);assert.equal(text.originalText,caption.originalText);assert.equal(text.strokeColor,'#123123');
+  assert.equal(f.data.get('text').isDeleted,true);assert.deepEqual(text.groupIds,['bundle']);assert.equal(f.data.get('e').endBinding.elementId,'n');assert.equal(f.data.get('edgeLabel').originalText,'relationship');
+  assert.equal(f.updates.length,1);assert.equal(f.updates[0].captureUpdate,'IMMEDIATELY');
+  f.data.delete('text'); // emulates native export/restore, which drops tombstones
+  f.data.set('n',{...text,text:'Edited in plain text',originalText:'Edited in plain text',fontSize:23});
+  for(const type of ['ellipse','diamond','rectangle']){await f.K.run('convert');const node=f.data.get('n'),c=f.data.get('text');assert.equal(node.type,type);
+    assert.equal(c.originalText,'Edited in plain text');assert.equal(c.fontSize,23);assert.equal(c.strokeColor,'#123123');assert.equal(node.strokeColor,'#334455');
+    assert.equal(c.containerId,'n');assert.equal(c.link,'https://example.org/');assert.equal(c.customData.userLabel,true);assert.equal(node.customData.userStyle,'keep');
+    assert.equal(f.data.get('e').customData.manual,true);assert.equal(f.data.get('e').endBinding.elementId,'n');assert.equal(node.boundElements.some(b=>b.type==='arrow'&&b.id==='e'),true);}
+  assert.deepEqual(f.data.get('n').roundness,{type:3});assert.ok(!Object.hasOwn(f.data.get('n'),'text'));
+});
+test('generated incoming edge and both labels delete atomically; manually added or rebound edges and descendants survive',async()=>{
+  const f=fixture([box('parent')],['parent']);await settled();await f.K.run('branchArrow.right');
+  const edge=f.data.get(Object.keys(f.v.selectedElementIds)[0]),child=f.data.get(edge.endBinding.elementId);
+  await f.K.run('focus.forward');await f.K.run('branch.down');const grand=f.data.get(Object.keys(f.v.selectedElementIds)[0]);
+  const below=f.data.get(grand.customData.revampedParentEdgeV1.edge),manual={...edge,id:'manual',customData:{},boundElements:[]};
+  for(const [node,lab] of [[child,'childCaption'],[edge,'edgeCaption']]){
+    f.data.set(node.id,{...f.data.get(node.id),boundElements:[...(f.data.get(node.id).boundElements||[]),...(node===child?[{id:'manual',type:'arrow'}]:[]),{id:lab,type:'text'}]});
+    f.data.set(lab,box(lab,10,10,{type:'text',containerId:node.id,originalText:lab,text:lab}));
+  }
+  f.data.set(manual.id,manual);const par=f.data.get('parent');f.data.set('parent',{...par,boundElements:[...par.boundElements,{type:'arrow',id:'manual'}]});
+  f.K.clearFocus();f.v.selectedElementIds={[child.id]:true};f.camera();
+  const count=f.updates.length;await f.K.run('native.delete');assert.equal(f.updates.length,count+1);assert.equal(f.updates.at(-1).captureUpdate,'IMMEDIATELY');
+  for(const id of [edge.id,child.id,'childCaption','edgeCaption'])assert.equal(f.data.get(id).isDeleted,true);
+  for(const id of ['parent','manual',grand.id,below.id])assert.equal(f.data.get(id).isDeleted,false);
+  assert.equal(f.data.get('manual').endBinding,null);assert.equal(f.data.get(below.id).startBinding,null);
+  assert.ok(!f.data.get('parent').boundElements.some(b=>b.id===edge.id));
+});
+test('delete cascade refuses a locked generated edge and does not infer ownership from an arbitrary, duplicated or rebound edge',async()=>{
+  for(const how of ['rebinding','copied receipt','removed backlink','locked']){
+    const f=fixture([box('root'),box('other',450,110)],['root']);await settled();await f.K.run('branch.right');
+    const n=f.data.get(Object.keys(f.v.selectedElementIds)[0]),e=f.data.get(n.customData.revampedParentEdgeV1.edge);
+    if(how==='locked')f.data.set(e.id,{...e,locked:true});
+    if(how==='rebinding')f.data.set(e.id,{...e,startBinding:{...e.startBinding,elementId:'other'}});
+    if(how==='copied receipt'){f.data.set(n.id,{...n,customData:{...n.customData,revampedParentEdgeV1:{...n.customData.revampedParentEdgeV1,child:'original'}}});}
+    if(how==='removed backlink'){const r=f.data.get('root');f.data.set(r.id,{...r,boundElements:[]});}
+    const before=f.updates.length;
+    if(how==='locked'){await assert.rejects(f.K.run('remove'),/locked/);assert.equal(f.updates.length,before);assert.ok(!f.data.get(n.id).isDeleted);}
+    else{await f.K.run('remove');assert.equal(f.data.get(e.id).isDeleted,false);assert.equal(f.data.get(n.id).isDeleted,true);}
+  }
+});
+
+test('diamond fitting cannot inflate the original compact rectangle; subsequent moves remain centered and explicit container resize starts a fresh geometry cycle',async t=>{
+  textMetrics(t);const words='Words that wrap into a number of lines in the diamond';
+  const node=box('n',10,20,{width:100,height:42,roundness:{type:3},boundElements:[{type:'text',id:'v'}]});
+  const label=box('v',10,20,{type:'text',containerId:'n',fontFamily:2,fontSize:20,lineHeight:1.15,originalText:words,text:words,textAlign:'center',verticalAlign:'middle'});
+  const f=fixture([node,label],['n']);await settled();const convert=()=>f.K.run('convert');
+  await convert();await convert();await convert();const diamond=f.data.get('n');assert.ok(diamond.height>42);
+  f.data.set('n',{...diamond,x:diamond.x+93,y:diamond.y-72});await convert();const rect=f.data.get('n');
+  assert.deepEqual([rect.x,rect.y,rect.width,rect.height],[103,-52,100,42]);
+  await convert();await convert();const ellipse=f.data.get('n');f.data.set('n',{...ellipse,width:380,height:170});
+  await convert();await convert();const resized=f.data.get('n');assert.ok(resized.width>=380);assert.ok(resized.height>=170);
+});
+
+function tabBoard(){
+  const wire=box('edge',125,49,{type:'arrow',points:[[0,0],[105,0]],startBinding:{elementId:'a'},endBinding:{elementId:'b'}});
+  return [box('a',20,20,{boundElements:[{id:'edge',type:'arrow'}]}),wire,box('b',236,20,{boundElements:[{id:'edge',type:'arrow'}]}),box('solo',500)];
+}
+function freeTab(e){assert.equal(e.stopped,true,'stop only the old native canvas converter');assert.notEqual(e.defaultPrevented,true,'preserve real browser focus traversal');}
+function graphTab(e){assert.equal(e.stopped,true);assert.equal(e.defaultPrevented,true,'consume only for a proven live graph hop');}
+test('canvas Tab and Shift+Tab yield to browser focus at isolated and terminal nodes while valid routes select native objects',async()=>{
+  for(const pane of ['primary','secondary']){
+    const f=fixture(tabBoard(),['solo'],{tabHost:true,pane});f.camera();await settled();
+    for(const where of [{solo:true},{},{b:true}]){f.v.selectedElementIds=where;freeTab(f.press('Tab'));}
+    f.v.selectedElementIds={a:true};freeTab(f.press('Tab',{shiftKey:true}));
+    // Never fetch scene/nav data during the synchronous "no destination" probe.
+    assert.equal(f.fullReads(),0);
+    graphTab(f.press('Tab'));await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{edge:true});
+    graphTab(f.press('Tab'));await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{b:true});
+    freeTab(f.press('Tab'));
+    graphTab(f.press('Tab',{shiftKey:true}));await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{edge:true});
+    graphTab(f.press('Tab',{shiftKey:true}));await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{a:true});
+    // Native mutation arrives *before* the coalesced view/change callback.
+    f.data.delete('edge');freeTab(f.press('Tab'));assert.deepEqual(f.v.selectedElementIds,{a:true});
+  }
+});
+test('Escape clears badge/ring and never steals native deselection or the next immediate Tab; native controls keep their own keys',async t=>{
+  textMetrics(t);
+  for(const pane of ['primary','secondary']){
+    const f=fixture(tabBoard(),['a'],{tabHost:true,pane});f.camera();await settled();
+    await f.K.run('focus.first');assert.equal(f.ring().hidden,false);
+    await f.K.run('convert');assert.equal(f.data.get('a').type,'text');assert.equal(f.ring().hidden,false);
+    const escape=f.press('Escape');assert.notEqual(escape.defaultPrevented,true);assert.notEqual(escape.stopped,true);assert.equal(f.ring().hidden,true);
+    f.v.selectedElementIds={}; // genuine native Escape action; do not notify the keyboard yet
+    freeTab(f.press('Tab'));freeTab(f.press('Tab',{shiftKey:true}));
+    await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{});
+    f.v.selectedElementIds={b:true};f.camera();await f.K.run('focus.back');assert.equal(f.ring().hidden,false);
+    for(const extra of [{isComposing:true},{composedPath:()=>[{matches:()=>true}]}])for(const key of ['Tab','Escape']){
+      const ev=f.press(key,extra);assert.notEqual(ev.stopped,true);assert.notEqual(ev.defaultPrevented,true);
+      assert.equal(f.ring().hidden,false);
+    }
+    f.v.editing=true;f.camera();assert.notEqual(f.press('Escape').stopped,true);assert.equal(f.ring().hidden,false);
+    f.v.editing=false;f.camera();
+    assert.equal(f.K.bind('native.escape','F9').ok,true);
+    assert.equal(f.K.bind('focus.clear','Escape').ok,true);graphTab(f.press('Escape'));await f.K.flush();
+    assert.equal(f.ring().hidden,true);assert.deepEqual(f.v.selectedElementIds,{edge:true},'custom Escape does not deselect native elements');
+    assert.equal(f.K.bind('focus.clear','').ok,true);
+    assert.equal(f.K.bind('focus.forward','F10').ok,true);freeTab(f.press('Tab'));
+    graphTab(f.press('F10'));await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{b:true});
+    const alternate=f.press('a',{altKey:true});assert.equal(alternate.defaultPrevented,true);await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{edge:true});
+  }
+});
+test('native deselection dismisses a stale tracked ring, while an explicit ring and intentional keyboard marks remain navigable',async()=>{
+  const f=fixture(tabBoard(),[],{tabHost:true});f.camera();await settled();
+  await f.K.run('focus.first');assert.equal(f.ring().hidden,false);graphTab(f.press('Tab'));
+  await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{edge:true});f.camera();
+  f.v.selectedElementIds={}; // terminal native deselect *before* its view signal
+  freeTab(f.press('Tab'));f.camera();assert.equal(f.ring().hidden,true);
+  await f.K.run('focus.first');await f.K.run('mark.toggle');assert.deepEqual(f.v.selectedElementIds,{a:true});
+  graphTab(f.press('Tab'));await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{a:true},'do not overwrite explicit marks');
+  graphTab(f.press('Tab'));await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{a:true},'follow from the focused arrow despite marks elsewhere');
+  freeTab(f.press('Tab'));
+  const g=fixture(tabBoard(),[],{tabHost:true});g.camera();await settled();
+  await g.K.run('focus.first');await g.K.run('mark.toggle');g.camera();
+  await g.K.run('mark.toggle');g.camera();assert.equal(g.ring().hidden,false);
+  graphTab(g.press('Tab'));await g.K.flush();assert.deepEqual(g.v.selectedElementIds,{edge:true});
+});
+test('native inspector trash is scoped to translated/known Actions controls and deletes only the actual owned arrow in the same undo entry',async()=>{
+  for(const ui of ['desktop','compact']){
+    const f=fixture([box('a')],['a'],{tabHost:true});await settled();await f.K.run('branch.right');
+    const owned=[...f.data.values()].find(e=>e.type==='arrow'),child=f.data.get(owned.endBinding.elementId),manual={...owned,id:'manual',customData:{}};
+    f.data.set(manual.id,manual);f.data.set(child.id,{...child,boundElements:[...child.boundElements,{id:manual.id,type:'arrow'}]});
+    let target;
+    const click=({label='Delete',registered=true,icon=false,isTrusted=true,disabled=false}={})=>{
+      const button={disabled,matches:()=>registered,getAttribute:()=>label,querySelector:()=>icon?{}:null};
+      target={closest:s=>s==='button.ToolIcon_type_button'?button:null};
+      const ev={type:'click',target,isTrusted,preventDefault(){this.defaultPrevented=true;},stopImmediatePropagation(){this.stopped=true;}};
+      f.root.dispatchEvent(ev);return ev;
+    };
+    const n=f.updates.length;
+    for(const negative of [{registered:false},{label:'Undo'},{isTrusted:false},{disabled:true}])assert.notEqual(click(negative).stopped,true);
+    assert.equal(f.updates.length,n);
+    const evt=ui==='desktop'?click():click({label:'Eliminar',icon:true});
+    assert.equal(evt.defaultPrevented,true);
+    assert.deepEqual(f.updates.slice(n).map(u=>u.captureUpdate),['IMMEDIATELY']);
+    assert.equal(f.data.get(child.id).isDeleted,true);assert.equal(f.data.get(owned.id).isDeleted,true);
+    assert.equal(f.data.get(manual.id).isDeleted,false);assert.equal(f.data.get(manual.id).endBinding,null);
+    assert.equal(f.data.get('a').isDeleted,false);
+  }
+});
+
+test('standalone text branch lanes, gaps, collision checks and connector endpoints use actual native text dimensions at every font size',async()=>{
+  const width=100,nativeSize=(font,family)=>font*(family===2?1.15:1.25),near=(a,b)=>Math.abs(a-b)<1e-8;
+  const touches=(n,b)=>n.x+n.width>b.x+2&&n.x<b.x+b.width-2&&n.y+n.height>b.y+2&&n.y<b.y+b.height-2;
+  for(const family of [2,5])for(const fontSize of [20,60,80,100,140,256])for(const direction of ['right','left','down','up']){
+    const anchor=box('parent',260,320,{width:114,height:64}),h=nativeSize(fontSize,family),horizontal=['left','right'].includes(direction);
+    const bx=direction==='right'?anchor.x+anchor.width+70:direction==='left'?anchor.x-width-70:anchor.x+(anchor.width-width)/2;
+    const by=direction==='down'?anchor.y+anchor.height+70:direction==='up'?anchor.y-h-70:anchor.y+(anchor.height-h)/2;
+    for(const constrained of [false,true]){
+      // Put the blocker just inside the text's trailing edge. At large font
+      // sizes it is outside the old hypothetical 80px rectangle.
+      const obstacle=box('blocker',bx+width-14,by+h-13,{width:18,height:18});
+      const f=fixture(constrained?[anchor,obstacle]:[anchor],['parent']);
+      await settled();assert.ok(f.K.configure({defaultShapeType:'text',defaultWidth:width,defaultHeight:80,defaultFontSize:fontSize,
+        defaultFontFamily:family,branchInheritSize:false,branchInheritShape:false,branchInheritFontSize:false,branchInheritFontFamily:false}).ok);
+      for(const [i,action] of ['branch','branchArrow','branch'].entries()){
+        f.K.clearFocus();f.v.selectedElementIds={parent:true};
+        assert.equal(await f.K.run(action+'.'+direction),true,[family,fontSize,direction,constrained,i]);
+        const {shape,arrow}=f.log.filter(c=>c.type==='createBranch').at(-1);
+        const row=i+(constrained?1:0);
+        assert.ok(near(shape.x,bx+(horizontal?0:row*(width+36)))&&near(shape.y,by+(horizontal?row*(h+36):0)),
+          [family,fontSize,direction,constrained,i,shape]);
+        assert.equal(shape.width,width);assert.ok(near(shape.height,h));assert.equal(shape.type,'text');assert.equal(shape.autoResize,false);
+        assert.equal(arrow.startBinding.elementId,'parent');assert.equal(arrow.endBinding.elementId,shape.id);
+        assert.ok(arrow.points.flat().every(Number.isFinite));assert.ok(!constrained||!touches(shape,obstacle));
+        for(const s of f.data.values())if(s.type==='text'&&s.id!==shape.id)assert.ok(!touches(shape,s));
+        assert.deepEqual(Object.keys(f.v.selectedElementIds),[action==='branchArrow'?arrow.id:shape.id]);
+      }
+    }
   }
 });

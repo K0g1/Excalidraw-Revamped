@@ -1,11 +1,12 @@
 import {exportMode} from "./export-native.mjs";
+import {renderSelectionLens,selectionLensRenderMode} from "./selection-lens-native.mjs";
 import React from "react";
 import {createRoot} from "react-dom/client";
 import {Excalidraw} from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 
 
-const container=document.getElementById("board"),app=createRoot(container);
+const container=document.getElementById("board");let app;
 let editor=null,api=null,port=null,enabled=false,theme=matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light",keyboardInstalled=false,workspaceCommands=[],toastTimer=0;
 const connected=()=>enabled&&!!port;
 function notice(text){let n=document.getElementById("notice");if(!n){n=document.createElement("div");n.id="notice";n.setAttribute("role","status");document.body.append(n);}n.textContent=String(text).slice(0,240);clearTimeout(toastTimer);toastTimer=setTimeout(()=>n.textContent="",2400);}
@@ -19,21 +20,22 @@ const viewAPI={getScene:async(_p,o)=>editor.getScene(o?.files!==false),getElemen
 const listeners=new Set,changeListeners=new Set;
 Object.defineProperty(globalThis,"RevEditor",{value:viewAPI,configurable:false});
 function gotApi(a){if(!a||a===api)return;api=a;editor?.close();
-  editor=RevEditorCore.adapter(a,container,(t,v)=>{send(t,v);if(t==="change")for(const f of changeListeners)f("secondary");if(t==="view")for(const f of listeners)f({pane:"secondary",view:v});},connected);
+  editor=RevEditorCore.adapter(a,container,(t,v)=>{send(t,v);if(t==="change")for(const f of changeListeners)f("secondary");if(t==="view")for(const f of listeners)f({pane:"secondary",view:v});},connected,{renderSelectionLens});
   safeKeyboard();}
-function draw(){app.render(React.createElement(Excalidraw,{
+function draw(){(app??=createRoot(container)).render(React.createElement(Excalidraw,{
   onExcalidrawAPI:gotApi,theme,name:"Workspace drawing",handleKeyboardGlobally:false,detectScroll:true,
   autoFocus:false,validateEmbeddable:false,UIOptions:{canvasActions:{export:false,saveAsImage:false,loadScene:false,saveToActiveFile:false,toggleTheme:false}},
   onLinkOpen:(_e,ev)=>ev.preventDefault(),
 }));}
 async function ready(){for(let i=0;i<150;i++){if(editor){safeKeyboard();return {available:true};}await new Promise(r=>setTimeout(r,70));}throw Error("Bundled Excalidraw did not start.");}
-if(!exportMode()) window.addEventListener("message",ev=>{
+if(!exportMode()&&!selectionLensRenderMode()) window.addEventListener("message",ev=>{
   if(ev.source!==parent||ev.origin!=="https://excalidraw.com"||ev.data?.kind!=="excalidraw-revamped:secondary-v1"||!ev.ports[0]||port)return;
   port=ev.ports[0];enabled=true;
   port.onmessage=async({data:m})=>{if(!m||!Number.isSafeInteger(m.id)||m.id<1||typeof m.op!=="string")return;
     try{let result;
       if(m.op==="ready")result=await ready();
       else if(m.op==="config"){const c=m.value||{};if(c.theme==="dark"||c.theme==="light"){theme=c.theme;draw();}
+        if(c.interactionPrefs)await editor.command({type:"canvasInteractionPrefs",boxSelectionMode:c.interactionPrefs.boxSelectionMode,protectConnections:c.interactionPrefs.protectConnections});
         if(c.typingFit)await editor.command({type:"typingFitPrefs",enabled:c.typingFit.enabled===true,afterEdit:c.typingFit.afterEdit===true,settings:c.typingFit.settings});
         if(Array.isArray(c.appCommands)){workspaceCommands=c.appCommands.filter(x=>x&&typeof x.id==="string").slice(0,150);if(keyboardInstalled)globalThis.RevKeyboard.init({appCommands:workspaceCommands});}
         result=true;

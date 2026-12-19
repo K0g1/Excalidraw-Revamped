@@ -165,7 +165,7 @@ test('both shortcut guides match the actual resolver and the settings use its bo
     assert.equal(f.entry('fitText').defaultBinding,chord);
     assert.ok(docs.includes('| Fit shape to text | `'+pretty+'` |'));assert.ok(docs.includes('0.55 em, 24 em, 1.8'));
   }
-  const source=await file('../extension/app.js');
+  const source=await file('../extension/settings-studio.js');
   for(const [id,name,low,hi] of [['fitPaddingEm','Label padding (em)',0.25,2],['fitMaxWidthEm','Maximum line width (em)',8,64],['fitAspectRatio','Preferred width / height',1,4]]){
     assert.ok(source.includes('["'+id+'", "'+name+'", '+low+', '+hi+','));
   }

@@ -19,7 +19,7 @@ with sync_playwright() as w:
     pg.evaluate("""()=>{const command=RevEditor.command;window.fitPrefs={};
         RevEditor.command=async(id,c)=>{if(c.type!=='typingFitPrefs')return command(id,c);fitPrefs[id]=c;return true;};
         RevEditor.secondaryConfig=async c=>{fitPrefs.config=c.typingFit;};}""")
-    for name in ('keyboard.js','ui-theme.js','app.js'):pg.evaluate((a.extension/name).read_text())
+    for name in ('keyboard.js','ui-theme.js','settings-studio.js','app.js'):pg.evaluate((a.extension/name).read_text())
     pg.add_style_tag(content=(a.extension/'styles.css').read_text())
     def button(label):
         expr='n=>[...testShell().querySelectorAll("button")].find(b=>b.getAttribute("aria-label")===n&&b.offsetWidth)'

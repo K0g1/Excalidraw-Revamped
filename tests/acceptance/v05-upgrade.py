@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Prove unpacked upgrades from the published v0.4, v0.5 and v0.6 ZIPs with Chrome Reload.
+"""Prove unpacked upgrades from the published v0.4, v0.5, v0.6 and v0.8 ZIPs with Chrome Reload.
 
 Uses a disposable extension origin, OPFS fixture and the actual pinned editor. No fake
 updater, playback substitute, filesystem permission override, or store-signing claim.
 Set EXR_ZIP, EXR_VERSION, EXR_DIGEST, EXR_BROWSER, RUNNER_TEMP, EXR_UPGRADE_FROM
-(default 0.4.0), and EXR_V04_ZIP, EXR_V05_ZIP or EXR_V06_ZIP for that baseline.
+(default 0.4.0), and EXR_V04_ZIP, EXR_V05_ZIP EXR_V06_ZIP, or EXR_V08_ZIP for that baseline.
 On Actions the v0.5 invocation also runs v0.6 and retains both receipts.
 """
 from contextlib import ExitStack
@@ -17,6 +17,8 @@ T=HERE.parent
 # The existing native job retains *.json from the v05 and v06 upgrade directories.
 # Keep their established receipts; never allow another baseline to overwrite them.
 BASELINES = {
+    '0.8.0': ('74db9cc42b1ead6b0116d5e82b8dad9c47863cafde8e65fc8670282e1dead4f5',
+              'EXR_V08_ZIP', 'v081-upgrade-evidence/observations.json'),
     '0.4.0': ('b288c4f5b07ae74253b5c5e0cea9b59c17228dde1ea66072d44b223ee37845b4',
               'EXR_V04_ZIP', 'v05-upgrade-evidence/observations.json'),
     '0.5.0': ('4f803045526c6b1f829c60f3ad6535838d66e0942a58452c2d4e860d550dc9a7',
@@ -115,17 +117,32 @@ def run_upgrade(baseline):
                 ax.click('Settings','button')
                 if baseline=='0.6.0':
                     ax.click(LIVE_FIT,'checkbox')
+                if baseline=='0.8.0':
+                    driver.keychoice(pg,ax,'Interface palette','Evergreen')
+                    ax.click('Copy source fill and color','checkbox')
+                    ax.click('Copy source size','checkbox')
+                    ax.click(LIVE_FIT,'radio')
                 ax.click('Animate navigation','checkbox')
                 ax.click('Done','button')
+                if baseline=='0.8.0':
+                    # No direct storage seeding: remap a real v0.8.0 control and verify it persists.
+                    command='Focus the first visible element'
+                    ax.click('Keyboard shortcuts','button');ax.click('Find a command',['searchbox','textbox'])
+                    pg.keyboard.type(command);ax.click('Remap '+command,'button');pg.keyboard.press('Alt+Shift+u')
+                    u.eventually(lambda:'Shift' in u.label_text(ax,'Remap '+command,'button'),5)
+                    ax.click('Done','button')
                 pg.wait_for_timeout(1400)
                 def stored_pref():
                     s=u.snapshot_legacy(sp)
                     prefs=s.get('keyboard',{}).get('settings',{})
-                    if baseline=='0.6.0' and prefs.get('autoFitTyping') is not True:
+                    if baseline=='0.8.0' and (prefs.get('branchInheritFill') is not False or prefs.get('branchInheritSize') is not False or
+                                               s.get('keyboard',{}).get('overrides',{}).get('focus.first')!='Alt+Shift+U'):
+                        return None
+                    if baseline in ('0.6.0','0.8.0') and prefs.get('autoFitTyping') is not True:
                         return None
                     return s if prefs.get('animations') is False else None
                 ours=u.eventually(stored_pref,12)
-                if baseline in ('0.5.0','0.6.0'):
+                if baseline in ('0.5.0','0.6.0','0.8.0'):
                     # Use a trusted pan to give this file a non-default camera. Persist before reloading.
                     before=camera(pg,u.NATIVE)
                     rect=pg.locator('canvas.interactive').first.bounding_box();px=rect['x']+rect['width']*.55;py=rect['y']+rect['height']*.64
@@ -159,13 +176,13 @@ def run_upgrade(baseline):
                 assert now['active']==ours['active'] and now['workspace']==ours['workspace']
                 assert now['session']['tabs']==ours['session']['tabs'] and now['keyboard']['settings']['animations'] is False
                 assert after==original,'A workspace file changed during upgrade'
-                if baseline in ('0.5.0','0.6.0'):
+                if baseline in ('0.5.0','0.6.0','0.8.0'):
                     assert dict(now['session']['cameras'])[BOARD]==dict(ours['session']['cameras'])[BOARD],'Saved board camera changed during the upgrade'
                     retained['storedCameraRetained']=True
-                if baseline=='0.6.0':
+                if baseline in ('0.6.0','0.8.0'):
                     assert now['keyboard']['settings']['autoFitTyping'] is True, 'Lost live-fit preference'
                 pg.bring_to_front();pg.reload(wait_until='domcontentloaded');u.await_native(pg);ax=u.Ax(pg);u.eventually(bound,20);ax.find('Save status: Saved locally','button')
-                if baseline=='0.6.0':
+                if baseline in ('0.6.0','0.8.0'):
                     def restored_view():
                         pose=camera(pg,u.NATIVE)
                         return pose if same_pose(pose,panned) else None
@@ -180,6 +197,27 @@ def run_upgrade(baseline):
                     assert driver.attr(ax,'Animate navigation','checkbox',checked) is False
                     ax.click('Done','button')
                     retained['liveFitRadioSelected']=True
+                    if baseline=='0.8.0':
+                        ax.click('Settings','button')
+                        # Resolve by stable, public HTML input IDs inside the actual dialog.
+                        # Query the accessible descendants to avoid relying on implementation-only storage.
+                        inspected={}
+                        for n in ax.nodes():
+                            if n.get('role',{}).get('value') not in ('checkbox','switch') or 'backendDOMNodeId' not in n:continue
+                            ref=ax.c.send('DOM.resolveNode',{'backendNodeId':n['backendDOMNodeId']})['object']['objectId']
+                            try:
+                                val=ax.c.send('Runtime.callFunctionOn',{'objectId':ref,'functionDeclaration':'function(){return [this.id,this.checked]}','returnByValue':True})['result'].get('value')
+                                if val and val[0]:inspected[val[0]]=val[1]
+                            finally:ax.c.send('Runtime.releaseObject',{'objectId':ref})
+                        ids=['exr-pref-branchInheritFill','exr-pref-branchInheritStroke','exr-pref-branchInheritFillStyle','exr-pref-branchInheritSize']
+                        assert all(inspected.get(k) is False for k in ids), ('incorrect migration',ids,inspected)
+                        palette=driver.attr(ax,'Interface palette','combobox','function(){return this.value}')
+                        assert palette=='evergreen', ('lost old palette',palette)
+                        ax.click('Done','button');ax.click('Keyboard shortcuts','button');ax.click('Find a command',['searchbox','textbox'])
+                        pg.keyboard.type(command);visibleBinding=u.label_text(ax,'Remap '+command,'button')
+                        assert 'Shift' in visibleBinding and 'U' in visibleBinding, ('lost custom binding',visibleBinding)
+                        ax.click('Done','button')
+                        retained.update(legacyCombinedCheckboxSplit=True,legacySizeRetained=True,paletteRetained=palette,customBindingRetained=visibleBinding)
                     assert files(sp)==original, 'Reopening a board modified the workspace'
                 record(current,retained)
                 current=names[4]

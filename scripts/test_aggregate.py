@@ -18,7 +18,9 @@ class Evidence(unittest.TestCase):
             if name=='v04-upgrade':meta['baseline_sha256']=mod.V03_BASELINE_SHA256
             if name in mod.MAP_TRACKS:meta['track']='interaction' if name=='map-interaction' else 'upgrade'
             if name in mod.MAP_BASELINES:meta['baseline'],meta['baseline_sha256']=mod.MAP_BASELINES[name]
-            (folder/'observations.json').write_text(json.dumps({'metadata':meta,'cases':{x:{'status':'pass'} for x in checks}}))
+            receipt={'metadata':meta,'cases':{x:{'status':'pass'} for x in checks}}
+            if name=='map-interaction':receipt['runtime']=self.installed_runtime(self.version)
+            (folder/'observations.json').write_text(json.dumps(receipt))
             (folder/'SHA256SUMS.txt').write_text(f'{self.sha}  excalidraw-revamped-v{self.version}.zip\n')
     def go(self):return mod.aggregate(self.root,self.git,self.sha,self.version)
     def test_all_unique_receipts_and_hashes_required(self):
@@ -65,13 +67,13 @@ class Evidence(unittest.TestCase):
         self.assertTrue(any('v0.3.0' in m for m in problems))
         self.assertTrue(any('identity' in m for m in problems))
         self.assertTrue(any('missing:' in m for m in problems))
-    def installed_runtime(self):
+    def installed_runtime(self,version='0.8.0'):
         # Synthetic copies of the two CLI schemas. Only the folder runner has no ZIP argument.
         runtime={}
         for name,count in [('Map',13),('Snap',3),('Images',9),('Lasso',20),('Paper',14),('Folders',22)]:
-            row=dict(complete=True,installedVersion='0.8.0',passed=[f'{name} {i}' for i in range(count)])
+            row=dict(complete=True,installedVersion=version,passed=[f'{name} {i}' for i in range(count)])
             if name=='Folders':row.update(scope='installed extension',workspace='disposable OPFS')
-            else:row.update(mode='installed extension, synthetic host and OPFS',version='0.8.0',sha256=self.sha)
+            else:row.update(mode='installed extension, synthetic host and OPFS',version=version,sha256=self.sha)
             if name=='Map':
                 row.update(organizeClearance=15,wideCaptionBeforeRedo=41.0,wideCaptionAfterRedo=41.0,optimizeClearance=129.49)
             runtime[f'installedSynthetic{name}Workflow']=row
@@ -96,6 +98,18 @@ class Evidence(unittest.TestCase):
         runtime=self.installed_runtime()
         runtime['installedSyntheticSnapWorkflow']=runtime['installedSyntheticImagesWorkflow']
         self.assertFalse(self.map_passes(runtime))
+
+    def test_patch_and_later_releases_must_retain_every_v08_journey(self):
+        for version in ('0.8.1','0.9.0','1.0.0'):
+            with self.subTest(version=version):
+                self.assertFalse(self.map_passes(None,version))
+                runtime=self.installed_runtime()
+                for entry in runtime.values():
+                    entry['installedVersion']=version
+                    if 'version' in entry:entry['version']=version
+                self.assertTrue(self.map_passes(runtime,version))
+                runtime.pop('installedSyntheticPaperWorkflow')
+                self.assertFalse(self.map_passes(runtime,version))
 
     def test_v08_rejects_missing_or_corrupt_installed_workflows(self):
         runtime=self.installed_runtime()

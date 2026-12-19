@@ -113,7 +113,7 @@ def main():
                     out=c.send('Runtime.evaluate',{'expression':s,'contextId':cid,'returnByValue':True,'awaitPromise':True})
                     if out.get('exceptionDetails'):raise Exception(out['exceptionDetails'])
                 ev(source('workspace-core.js'));ev(UISTUB)
-                for n in ['editor.js','keyboard.js','ui-theme.js','app.js']:ev(source(n))
+                for n in ['editor.js','keyboard.js','ui-theme.js','settings-studio.js','app.js']:ev(source(n))
                 pg.add_style_tag(path=str(e/'styles.css'))
                 c.detach()
             return Ax(pg)
@@ -386,7 +386,7 @@ def main():
     # full Chromium and extracted files. Isolate the additional v0.7 journeys
     # in fresh profiles and propagate any failure to the existing job.
     version=os.getenv('EXR_VERSION')
-    if args.installed and version in ('0.7.0','0.8.0') and os.getenv('EXR_DIGEST'):
+    if args.installed and version and tuple(map(int,version.split('.'))) >= (0,7,0) and os.getenv('EXR_DIGEST'):
         if not args.browser or not args.out:
             raise ValueError('Exact ZIP checks require a browser and evidence path')
         cmd=[sys.executable,str(T/'acceptance'/'v07-workflow.py'),'--installed','--browser',args.browser,

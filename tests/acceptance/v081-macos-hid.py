@@ -1,0 +1,486 @@
+#!/usr/bin/env python3
+"""Observe real Chrome's handling of CGEvent-posted Cmd+Option+Arrow on a GitHub-hosted Mac.
+
+Only the exact checksummed, unpacked ZIP and a disposable headed Chrome profile
+are used. CDP is for fixture setup/readback, not posting any of the five keys.
+Exit 0: all four commands verified; 1: an observed browser intercept or product
+failure; 77: native input/foreground cannot be verified; 2: runner/setup error.
+Read macos-hid.json for per-direction outcomes. No permission prompts or changes.
+"""
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+DIRECTIONS = ("left", "up", "down", "right")
+CHROME_EXECUTABLES = (
+    "/Chromium.app/Contents/MacOS/Chromium",
+    "/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+    "/Google Chrome.app/Contents/MacOS/Google Chrome",
+)
+INPUT_LIMITS = {"directionSet": list(DIRECTIONS), "requiredControl": "physical H position"}
+STEPS_INCONCLUSIVE = {
+    "REFUSED_RUNNER", "NO_GUI_SESSION", "HID_PERMISSION_DENIED", "FOREGROUND_REFUSED",
+    "FOREGROUND_LOST_DURING_POST", "HID_CONTROL_UNOBSERVED",
+    "CHORD_DELIVERY_UNOBSERVED", "EDITOR_TAB_NOT_FOCUSED",
+}
+STEPS_FAILED = {"RESERVED_BROWSER_SHORTCUT", "COMMAND_NOT_HANDLED", "CONTROL_WRONG_EFFECT"}
+CONTROL_SCRIPT = """(() => {
+  if (self !== top || location.origin !== 'https://excalidraw.com' || location.pathname !== '/') return;
+  const accepted = new Set(['KeyH', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight']);
+  const trace = [];
+  let armed = false;
+  window.__exrMacHIDFixture = {
+    arm() { trace.length = 0; armed = true; },
+    read() { return trace.slice(); },
+    disarm() { armed = false; }
+  };
+  // Init script precedes the app's isolated-world idle handler. No listeners
+  // for arbitrary keys, no content recording, no prevention or synthesis.
+  addEventListener('keydown', e => {
+    if (armed && accepted.has(e.code) && trace.length < 12)
+      trace.push({code:e.code, trusted:e.isTrusted, meta:e.metaKey, alt:e.altKey,
+                  shift:e.shiftKey, ctrl:e.ctrlKey, repeat:e.repeat});
+  }, { capture:true, passive:true });
+})();"""
+
+
+class ProbeError(Exception):
+    def __init__(self, status, reason):
+        self.status = status
+        super().__init__(reason)
+
+
+def emit(payload):
+    path = PARAM.out / "macos-hid.json"
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    temp.replace(path)
+
+
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def runner_ok():
+    return (
+        sys.platform == "darwin" and os.getuid() != 0
+        and os.environ.get("GITHUB_ACTIONS") == "true"
+        and os.environ.get("RUNNER_OS") == "macOS"
+        and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+    )
+
+
+def compile_probe(to):
+    cmd = ["/usr/bin/xcrun", "--sdk", "macosx", "swiftc", "-O",
+           "-module-cache-path", str(to.parent / "swift-cache"),
+           str(HERE / "mac-key-probe.swift"), "-o", str(to)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=75)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ProbeError("PROBE_BUILD_FAILED", type(e).__name__) from e
+    if r.returncode:
+        raise ProbeError("PROBE_BUILD_FAILED", r.stderr.strip()[-900:] or "swiftc failed")
+    return to
+
+
+def probe(op, expect, *, proc=None):
+    if proc is not None and proc.poll() is not None:
+        raise ProbeError("LAUNCHER_FAILED", "The owned Chrome process exited.")
+    cmd = [str(PROBE), op]
+    if proc is not None:
+        cmd.extend([str(proc.pid), str(PARAM.browser)])
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        x = json.loads(r.stdout)
+        status = x["status"]
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
+        raise ProbeError("PROBE_LAUNCH_FAILED", "Swift helper did not return a status: " + type(e).__name__) from e
+    if status != expect or r.returncode:
+        raise ProbeError(status, x.get("detail", "Swift helper refused this operation."))
+    if expect == "POSTED" and not (x.get("postedEvents") == 2 and x.get("tap") == "cghidEventTap"
+                                   and x.get("exactExecutableAndPID") is True):
+        raise ProbeError("PROBE_LAUNCH_FAILED", "Swift helper did not attest to two foreground-guarded HID events.")
+    return x
+
+
+def wait_for_debugging(profile, proc):
+    path = profile / "DevToolsActivePort"
+    until = time.monotonic() + 25
+    while time.monotonic() < until:
+        if proc.poll() is not None:
+            raise ProbeError("LAUNCHER_FAILED", f"Chrome exited ({proc.returncode}) before its local debugging endpoint was ready.")
+        if path.is_file():
+            lines = path.read_text().splitlines()
+            if (len(lines) == 2 and lines[0].isdigit() and 1 <= int(lines[0]) <= 65535
+                    and re.fullmatch(r"/devtools/browser/[0-9a-fA-F-]{36}", lines[1])):
+                return "ws://127.0.0.1:" + lines[0] + lines[1]
+        time.sleep(.1)
+    raise ProbeError("LAUNCHER_FAILED", "Chrome did not publish its local debugging endpoint.")
+
+
+def prove_process(browser, proc, profile, ext):
+    cdp = browser.new_browser_cdp_session()
+    try:
+        processes = cdp.send("SystemInfo.getProcessInfo")["processInfo"]
+        owner = [row["id"] for row in processes if row["type"] == "browser"]
+        argv = cdp.send("Browser.getBrowserCommandLine")["arguments"]
+        if (
+            owner != [proc.pid] or "--user-data-dir=" + str(profile) not in argv
+            or "--load-extension=" + str(ext) not in argv
+            or any(arg.startswith("--headless") for arg in argv)
+        ):
+            raise ProbeError("LAUNCHER_FAILED", "CDP did not describe the exact owned, headed, disposable Chrome process.")
+        return cdp.send("Browser.getVersion")["product"]
+    finally:
+        cdp.detach()
+
+
+def seed(store):
+    G.seed(store)
+    # Only non-keyboard rendering preferences. All accelerator assignments
+    # and movement modifiers are the release defaults.
+    store.evaluate("""() => chrome.storage.local.set({
+      'exr.keyboard.v1': {overrides:{},secondaryOverrides:{},settings:{animations:false,lensEnabled:false}}
+    })""")
+
+
+def layout(direction, anchor, child):
+    ax, ay = anchor["x"] + anchor["width"]/2, anchor["y"] + anchor["height"]/2
+    bx, by = child["x"] + child["width"]/2, child["y"] + child["height"]/2
+    dx, dy = bx-ax, by-ay
+    return ({"left": -dx, "right": dx, "up": -dy, "down": dy}[direction] > 40
+            and abs(dy if direction in ("left", "right") else dx) < 2)
+
+
+def result_for(direction, row):
+    trace = row["rendererKeyDown"]
+    code = "Arrow" + direction.title()
+    delivered = any(
+        e == {"code": code, "trusted": True, "meta": True, "alt": True,
+              "shift": False, "ctrl": False, "repeat": False} for e in trace
+    )
+    if row["ownsChromeAfter"] is not True:
+        return "FOREGROUND_LOST_DURING_POST"
+    if row["activeTargetAfter"] == "sentinel":
+        # Check the browser's own selected tab plus the documents' visibility,
+        # not merely DOM focus loss (a chrome toolbar could have focus).
+        if row["sentinelVisible"] and not row["editorVisible"] and not row["boardChanged"]:
+            return "RESERVED_BROWSER_SHORTCUT"
+        return "COMMAND_NOT_HANDLED"
+    if delivered and row["activeTargetAfter"] == "editor" and row["editorVisible"] and row["correctBranch"]:
+        return "PASS"
+    if delivered or row["boardChanged"]:
+        return "COMMAND_NOT_HANDLED"
+    return "CHORD_DELIVERY_UNOBSERVED"
+
+
+def run(page, ax, disk, out, report, passed, reference, navigation_idle):
+    from live import eventually
+    global CURRENT
+    mode = page.evaluate("navigator.platform")
+    if "Mac" not in mode or not reference.startswith("chrome-extension://"):
+        raise ProbeError("FIXTURE_FAILED", "Need native Mac platform and an installed extension.")
+    report["navigatorPlatform"] = mode
+    store = next(p for p in page.context.pages if p.url.startswith(reference + "workspace-picker.html"))
+    worker = next(w for w in page.context.service_workers if w.url.startswith(reference))
+    q = G.Session(page, ax, disk, out, report, store)
+    scenes = G.board()
+    scenes[0].update(x=150, y=180, width=132, height=75)
+    scenes[1].update(x=480, y=365)
+    anchor_id = scenes[0]["id"]
+    context = page.context
+    sentinel = next((p for p in context.pages if p.url == "about:blank"), None)
+    if sentinel is None:
+        raise ProbeError("FIXTURE_FAILED", "Chrome did not open the expected first disposable tab.")
+    for p in list(context.pages):
+        if p is not page and p is not sentinel:
+            p.close()
+    marker = "<!doctype html><title>EXR Mac HID sentinel</title><p>Disposable adjacent Chrome tab</p>"
+    sentinel.set_content(marker)
+    page.bring_to_front()
+    report["activation"] = probe("activate", "FOREGROUND_VERIFIED", proc=PROC)
+
+    def tabs():
+        rows = worker.evaluate("""async () => (await chrome.tabs.query({windowType:'normal'}))
+          .map(({id,index,windowId,active})=>({id,index,windowId,active}))
+          .sort((a,b)=>a.index-b.index)""")
+        if len(rows) != 2 or len({r["windowId"] for r in rows}) != 1 or sum(r["active"] for r in rows) != 1:
+            raise ProbeError("FIXTURE_FAILED", "The disposable browser did not have exactly two tabs in one window.")
+        return rows
+
+    def active_id():
+        return next(r["id"] for r in tabs() if r["active"])
+
+    def visible(p):
+        return p.evaluate("document.visibilityState === 'visible'")
+
+    def canvas_focus():
+        return page.evaluate("""() => !document.hidden && document.hasFocus() &&
+          !!document.activeElement?.closest('.excalidraw') &&
+          !document.activeElement.matches('input,textarea,select,[contenteditable=true]')""")
+
+    def identify_adjacent(expected_position):
+        eventually(lambda: visible(page) and not visible(sentinel), 6)
+        before = tabs()
+        row = next(r for r in before if r["active"])
+        if row["index"] != expected_position:
+            raise ProbeError("FIXTURE_FAILED", "The sentinel is not on the intended side of the editor tab.")
+        return row["id"], next(r["id"] for r in before if not r["active"])
+
+    def setup_anchor(i):
+        page.bring_to_front()
+        eventually(lambda: visible(page) and not visible(sentinel), 6)
+        fixture = [{**e, "version": i+4, "versionNonce": 23001 + i*9 + j,
+                    "index": "a" + str(j)} for j, e in enumerate(scenes)]
+        page.evaluate("""es=>{const a=""" + G.N + """;
+          const activeTool={...a.getAppState().activeTool,type:'selection',lastActiveTool:null,locked:false};
+          a.updateScene({elements:es,appState:{activeTool,scrollX:0,scrollY:0,zoom:{value:1},
+            selectedElementIds:{},selectedGroupIds:{},editingGroupId:null},captureUpdate:'NEVER'});
+        }""", fixture)
+        eventually(lambda: set(q.els()) == {e["id"] for e in fixture}, 6)
+        q.paint()
+        q.pick(anchor_id)
+        try:
+            eventually(canvas_focus, 5)
+        except AssertionError as e:
+            raise ProbeError("EDITOR_TAB_NOT_FOCUSED", "The actual fixture canvas could not receive focus.") from e
+        q.paint()
+        return q.els()
+
+    def arm():
+        if not canvas_focus():
+            raise ProbeError("EDITOR_TAB_NOT_FOCUSED", "The fixture canvas lost focus before posting.")
+        page.evaluate("window.__exrMacHIDFixture.arm()")
+
+    def read_trace():
+        return page.evaluate("window.__exrMacHIDFixture.read()")
+
+    def disarm():
+        page.evaluate("window.__exrMacHIDFixture.disarm()")
+
+    CURRENT = "positive-control"
+    baseline = setup_anchor(0)
+    editor_id, _ = identify_adjacent(1)
+    arm()
+    h = probe("control", "POSTED", proc=PROC)
+    try:
+        eventually(lambda: any(e["code"] == "KeyH" and e["trusted"] for e in read_trace())
+                   and q.state()["tool"] == "hand", 4)
+    except AssertionError:
+        pass
+    report["positiveControl"] = control = {
+        "backend": h, "rendererKeyDown": read_trace(),
+        "toolAfter": q.state()["tool"], "sameBoard": q.els() == baseline,
+        "sameTab": active_id() == editor_id,
+        "foreground": probe("front", "FOREGROUND_VERIFIED", proc=PROC),
+    }
+    disarm()
+    if not any(e == {"code": "KeyH", "trusted": True, "meta": False, "alt": False,
+                     "shift": False, "ctrl": False, "repeat": False} for e in control["rendererKeyDown"]):
+        control["status"] = "HID_CONTROL_UNOBSERVED"
+        raise ProbeError(control["status"], "No unmodified, trusted H arrived via Quartz. The tested chords were not posted.")
+    control["status"] = "PASS" if control["sameTab"] and control["sameBoard"] and control["toolAfter"] == "hand" else "CONTROL_WRONG_EFFECT"
+    if control["status"] != "PASS":
+        raise ProbeError(control["status"], "Trusted H did not select the Hand tool while leaving the board and active tab unchanged.")
+    emit(report)
+
+    for i, direction in enumerate(DIRECTIONS, 1):
+        CURRENT = direction
+        if direction == "right":
+            # Place the sibling to the right without relying on tab wrapping.
+            old = sentinel
+            sentinel = context.new_page()
+            sentinel.set_content(marker)
+            old.close()
+        before = setup_anchor(i)
+        editor_id, sentinel_id = identify_adjacent(0 if direction == "right" else 1)
+        row = report["cases"][direction] = {
+            "tabOrder": ["editor", "sentinel"] if direction == "right" else ["sentinel", "editor"]
+        }
+        arm()
+        row["backend"] = probe(direction, "POSTED", proc=PROC)
+        until = time.monotonic() + 4.2
+        while time.monotonic() < until:
+            if active_id() != editor_id or set(q.els()) != set(before):
+                break
+            page.wait_for_timeout(65)
+        # Let the native model, selected IDs and tab visibility settle once.
+        # No focus changes or browser commands occur between posting and reading.
+        page.wait_for_timeout(125)
+        latest = active_id()
+        after = q.els()
+        selection = q.state()["selected"]
+        trace = read_trace()
+        disarm()
+        try:
+            foreground = probe("front", "FOREGROUND_VERIFIED", proc=PROC)
+        except ProbeError as e:
+            row.update(status=e.status, reason=str(e), rendererKeyDown=trace, ownsChromeAfter=False)
+            raise
+        added = {i: e for i, e in after.items() if i not in before}
+        links = [e for e in added.values() if e["type"] == "arrow"]
+        child = added.get((links[0].get("endBinding") or {}).get("elementId")) if len(links) == 1 else None
+        correct = (
+            len(added) == 2 and len(links) == 1 and child is not None and child["type"] == "rectangle"
+            and (links[0].get("startBinding") or {}).get("elementId") == anchor_id
+            and links[0].get("customData", {}).get("revampedCreatedEdgeV1", {}).get("child") == child["id"]
+            and selection == [links[0]["id"]] and layout(direction, before[anchor_id], child)
+        )
+        row.update({
+            "rendererKeyDown": trace, "ownsChromeAfter": foreground["exactExecutableAndPID"],
+            "activeTargetAfter": "editor" if latest == editor_id else "sentinel" if latest == sentinel_id else "unknown",
+            "editorVisible": visible(page), "sentinelVisible": visible(sentinel),
+            "boardChanged": after != before, "newElementTypes": sorted(x["type"] for x in added.values()),
+            "selectedNewArrow": len(links) == 1 and selection == [links[0]["id"]],
+            "correctBranch": correct,
+        })
+        row["status"] = result_for(direction, row)
+        print(direction, row["status"], flush=True)
+        emit(report)
+        if row["status"] == "PASS":
+            page.screenshot(path=str(out / ("hid-" + direction + ".png")), animations="disabled")
+    CURRENT = "finish"
+    passed("HID probe observed four directions using two disposable native Chrome tabs and no external fixture requests")
+
+
+def summary(report):
+    states = {row["status"] for row in report["cases"].values() if "status" in row}
+    if "RESERVED_BROWSER_SHORTCUT" in states:
+        return "RESERVED_BROWSER_SHORTCUT", 1
+    if states & STEPS_FAILED:
+        return "COMMAND_NOT_HANDLED", 1
+    if set(report["cases"]) == set(DIRECTIONS) and states == {"PASS"} and report.get("positiveControl", {}).get("status") == "PASS":
+        return "PASS", 0
+    if states & STEPS_INCONCLUSIVE:
+        return "CHORD_DELIVERY_UNOBSERVED", 77
+    return "FIXTURE_FAILED", 2
+
+
+def main():
+    global PARAM, PROBE, PROC, G, CURRENT
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--zip", type=Path, required=True)
+    p.add_argument("--digest", required=True)
+    p.add_argument("--version", default="0.8.1")
+    p.add_argument("--browser", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    PARAM = p.parse_args()
+    if not runner_ok():
+        print("REFUSED_RUNNER: test is restricted to official non-root GitHub-hosted macOS runners; no browser or helper was started.", flush=True)
+        return 77
+    if not __debug__:
+        p.error("assertions must be enabled")
+    PARAM.out = PARAM.out.resolve()
+    PARAM.out.mkdir(parents=True, exist_ok=True)
+    report = {
+        "status": "NOT_RUN", "version": PARAM.version, "sha256": PARAM.digest,
+        "macOS": platform.mac_ver()[0], "arch": platform.machine(), "headed": True,
+        "input": "Quartz CGEvent at cghidEventTap, not manual hardware and not CDP keyboard events",
+        "contract": INPUT_LIMITS, "cases": {}, "passed": [],
+        "manualFollowup": "With the exact candidate in a new Chrome test profile, open two tabs, select one shape, and press each Command+Option+arrow. Record whether a bound arrow was created and selected, the active browser tab changed, or no input was observed. Do not change runner Accessibility settings.",
+    }
+    CURRENT = "artifact"
+    emit(report)
+    try:
+        if (not PARAM.zip.is_file() or not re.fullmatch(r"[0-9a-f]{64}", PARAM.digest)
+                or hashlib.sha256(PARAM.zip.read_bytes()).hexdigest() != PARAM.digest):
+            raise ProbeError("ARTIFACT_MISMATCH", "The candidate ZIP digest did not match the supplied build digest.")
+        runner_temp = Path(os.environ.get("RUNNER_TEMP", ""))
+        if not runner_temp.is_absolute() or not runner_temp.is_dir():
+            raise ProbeError("RUNNER_SETUP_FAILED", "The official runner did not provide a valid temporary directory.")
+        if not PARAM.browser.is_file() or not os.access(PARAM.browser, os.X_OK):
+            raise ProbeError("LAUNCHER_FAILED", "The specified Chrome executable is unavailable.")
+        PARAM.browser = PARAM.browser.resolve(strict=True)
+        if not str(PARAM.browser).endswith(CHROME_EXECUTABLES):
+            raise ProbeError("LAUNCHER_FAILED", "Use a full Chrome or Chromium macOS app executable, not a wrapper or headless shell.")
+        with tempfile.TemporaryDirectory(prefix="exr-macos-hid-", dir=runner_temp) as d:
+            root = Path(d)
+            CURRENT = "preflight"
+            PROBE = compile_probe(root / "mac-key-probe")
+            report["preflight"] = probe("preflight", "READY")
+            emit(report)
+            G = load_module("hid_gestures", HERE / "v081-gestures.py")
+            ext = root / "extension"
+            CURRENT = "package"
+            manifest = G.w.native.unpack(PARAM.zip, ext, PARAM.version)
+            profile = root / "chrome-profile"
+            profile.mkdir()
+            flags = [
+                "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
+                "--user-data-dir=" + str(profile), "--enable-automation", "--no-first-run",
+                "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
+                "--disable-sync", "--disable-default-apps", "--use-mock-keychain",
+                "--disable-search-engine-choice-screen", "--force-renderer-accessibility", "--site-per-process",
+                "--disable-extensions-except=" + str(ext), "--load-extension=" + str(ext),
+                "--window-size=1460,900", "about:blank",
+            ]
+            CURRENT = "launch"
+            from playwright.sync_api import sync_playwright
+            with (root / "chrome-startup.log").open("wb") as log:
+                try:
+                    PROC = subprocess.Popen([str(PARAM.browser), *flags], stdout=log, stderr=log,
+                                            stdin=subprocess.DEVNULL)
+                except OSError as e:
+                    raise ProbeError("LAUNCHER_FAILED", type(e).__name__) from e
+                try:
+                    endpoint = wait_for_debugging(profile, PROC)
+                    with sync_playwright() as pw:
+                        try:
+                            browser = pw.chromium.connect_over_cdp(endpoint, timeout=18_000)
+                        except Exception as e:
+                            raise ProbeError("LAUNCHER_FAILED", "Couldn't attach to the owned local Chrome endpoint: " + type(e).__name__) from e
+                        try:
+                            report["chromeProduct"] = prove_process(browser, PROC, profile, ext)
+                            if len(browser.contexts) != 1:
+                                raise ProbeError("LAUNCHER_FAILED", "Expected only the disposable browser context.")
+                            context = browser.contexts[0]
+                            CURRENT = "fixture"
+                            start = context.pages[0] if context.pages else context.new_page()
+                            start.goto("about:blank")
+                            for extra in context.pages[1:]:
+                                if extra is not start:
+                                    extra.close()
+                            context.add_init_script(script=CONTROL_SCRIPT)
+                            G.w.exercise(context, ext, manifest, report, PARAM.out, True, sys.modules[__name__])
+                        finally:
+                            browser.close()
+                finally:
+                    if PROC.poll() is None:
+                        PROC.terminate()
+                        try:
+                            PROC.wait(timeout=8)
+                        except subprocess.TimeoutExpired:
+                            PROC.kill()
+                            PROC.wait(timeout=8)
+        report["status"], rc = summary(report)
+    except ProbeError as e:
+        report["status"], report["reason"], report["stage"] = e.status, str(e), CURRENT
+        if CURRENT in DIRECTIONS:
+            report["cases"].setdefault(CURRENT, {}).update(status=e.status, reason=str(e))
+        rc = 77 if e.status in STEPS_INCONCLUSIVE else 1 if e.status in STEPS_FAILED else 2
+    except Exception as e:
+        report["status"] = "LAUNCHER_FAILED" if CURRENT == "launch" else "FIXTURE_FAILED"
+        report["stage"] = CURRENT
+        report["reason"] = (type(e).__name__ + ": " + str(e).split("Call log:")[0])[:650]
+        rc = 2
+    emit(report)
+    print(report["status"], report.get("reason", ""), flush=True)
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

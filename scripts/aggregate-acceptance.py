@@ -8,7 +8,7 @@ COMPONENTS={'save_named_component','search_and_stamp_component','rename_componen
 def v08_workflow_problems(runtime,version,digest):
     """Check the six installed journeys separately from the original headed map cases."""
     if not isinstance(runtime,dict):
-        yield 'v0.8.0: missing or invalid installed workflow runtime'
+        yield f'v{version}: missing or invalid installed workflow runtime'
         return
     seen=set()
     for name,minimum in (('Map',13),('Snap',3),('Images',9),('Lasso',20),('Paper',14),('Folders',22)):
@@ -70,7 +70,7 @@ def aggregate(root,commit,digest,version,selected=None):
             if track in MAP_TRACKS:
                 meta=data.get('metadata',{})
                 if meta.get('track')!=('interaction' if track=='map-interaction' else 'upgrade'):problems.append('Map track identity differs from dedicated VM')
-                if track=='map-interaction' and version=='0.8.0':
+                if track=='map-interaction' and tuple(map(int,version.split('.'))) >= (0,8,0):
                     problems.extend(v08_workflow_problems(data.get('runtime'),version,digest))
                 if track in MAP_BASELINES:
                     old_v,old_h=MAP_BASELINES[track]

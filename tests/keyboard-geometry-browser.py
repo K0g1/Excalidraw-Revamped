@@ -163,14 +163,19 @@ with sync_playwright() as pw:
     def cfg(prefs):assert f.evaluate('p=>RevKeyboard.configure(p)',prefs)['ok']
     fork=[]
     for fill,size,follow in ((True,True,False),(False,True,True),(True,False,True),(False,False,False)):
-        reset(fixture({}));cfg({'branchInheritFill':fill,'branchInheritSize':size,'followNewShapes':follow,'animations':False})
+        # v0.8.1 has distinct fill and stroke inheritance switches. Set
+        # opposite values so accidentally treating them as one setting fails.
+        stroke=not fill
+        reset(fixture({'strokeColor':'#336699'}));cfg({'branchInheritFill':fill,'branchInheritStroke':stroke,
+            'defaultStrokeColor':'#382654','branchInheritSize':size,'followNewShapes':follow,'animations':False})
         key('Alt+Enter');initial=ask('view');key('Control+ArrowRight')
         scene=qa.native_elements(f);n=next(e for e in scene if e['type']=='rectangle' and e['id']!='a');at=ask('view')
         assert n['backgroundColor']==('#9ed6bf' if fill else 'transparent')
+        assert n['strokeColor']==('#336699' if stroke else '#382654')
         assert (n['width'],n['height'])==((100,66) if size else (180,80))
         z=at['zoom'];cx=(n['x']+n['width']/2+at['scrollX'])*z;cy=(n['y']+n['height']/2+at['scrollY'])*z
         assert (abs(cx-at['width']/2)<.55 and abs(cy-at['height']/2)<.55) if follow else (at['scrollX']==initial['scrollX'] and at['scrollY']==initial['scrollY'])
-        fork.append({'copyFill':fill,'copySize':size,'center':follow,'width':n['width'],'height':n['height'],'background':n['backgroundColor'],'scroll':[at['scrollX'],at['scrollY']]})
+        fork.append({'copyFill':fill,'copyStroke':stroke,'stroke':n['strokeColor'],'copySize':size,'center':follow,'width':n['width'],'height':n['height'],'background':n['backgroundColor'],'scroll':[at['scrollX'],at['scrollY']]})
     records['v06_native_branch_and_camera']=fork
     motion=[]
     for delay in (True,False):

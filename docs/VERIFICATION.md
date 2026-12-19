@@ -125,3 +125,12 @@ Source-only and offline runs can execute the deterministic unit and packaging ch
 [First fully isolated VM matrix](https://github.com/K0g1/Excalidraw-Revamped/actions/runs/48467798248): disjoint edits reached the original files in both panes, and both keyboard and pointer resizing passed. A saved drawing with an embedded PNG, sticky note and bound text reopened intact in unmodified Excalidraw. Closing the access tab and reconnecting, actual read-only file recovery, and native multiselect drag all passed. The dedicated performance VM verified the intended 1,500-element scene before timing: 635 ms to open it, and 388 ms to search 1,000 real synthetic files at 1440 × 940. After the correct board was open and idle, 44 requestAnimationFrame intervals had a 16.7 ms p95. This short software-Chromium sample does not measure presented FPS, smoothness while dragging, or a hardware refresh-rate guarantee. External-change recovery, two file-organization cases, switching workspaces, and part of the separate keyboard component suite remained red; an install beta was still withheld.
 
 </details>
+
+## Workspace Studio acceptance
+
+The v0.8.1 release gate includes the v0.8 feature matrix, not only the new settings UI. The exact-package **Workspace studio** jobs cover a fresh install, same-ID update from the stock v0.8.0 ZIP, scope-limited settings backups, two shortcut slots, real shape/arrow labeling, graph traversal, identity preservation, undo, native marquee selection and Zen. The machine-readable receipts distinguish a failed test from a blocked browser launch.
+
+The resource comparison repeats the same 2,400-shape fixture with the stock release and candidate on the same runner. A JavaScript callback microbenchmark only measures that callback; it is not an app FPS number. Hardware GPU/battery use, trackpad behavior and screen refresh should be checked on a physical device.
+
+
+The installed selection-magnifier journeys cover both a pinned native editor and the current hosted editor. They draw from synthetic boards, drive real pointer and keyboard input, compare magnified text clicks with the native text control, and check saved text. Read the workflow’s receipts for exact browser, package and OS details; a source-only unit test is not a substitute for those results.

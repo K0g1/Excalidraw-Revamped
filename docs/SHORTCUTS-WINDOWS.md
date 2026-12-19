@@ -1,6 +1,6 @@
 # Keyboard shortcuts for Windows
 
-Defaults for Excalidraw Revamped v0.8.0. [Mac reference](SHORTCUTS-MAC.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md)
+Defaults for Excalidraw Revamped v0.8.1. [Mac reference](SHORTCUTS-MAC.md) · [User guide](USER-GUIDE.md) · [Test coverage](VERIFICATION.md)
 
 **Command palette:** `Ctrl + K` · **Keyboard settings:** `Ctrl + /` · **Open a board:** `Ctrl + Alt + O`
 
@@ -12,7 +12,7 @@ The defaults use **Ctrl** and **Alt**, not the Windows key. **Backspace** and **
 
 2. Press `Ctrl + →` to add a connected shape on the right. Use `Ctrl + Enter` for a separate shape without an arrow.
 
-3. Press `Alt + Enter` to focus the first visible element. `Alt + N` and `Alt + P` move through the drawing. `Alt + F` follows an outgoing connection through the arrow to its destination; `Alt + A` follows it back.
+3. Press `Alt + Enter` to focus the first visible element. `Alt + N` and `Alt + P` move through the drawing. `Alt + F` (or `Tab`) follows an outgoing connection through the arrow to its destination; `Alt + A` (or `Shift + Tab`) follows it back.
 
 4. To connect two existing shapes, focus the first and press `Alt + M`. Focus and mark the second the same way, then press `Alt + K`. The arrow points from the first mark to the second.
 
@@ -36,6 +36,7 @@ The dashed outline is keyboard focus. Marks are a separate, ordered selection. I
 | Add a connected shape on the right | `Ctrl + →` |
 | Add a connected shape below | `Ctrl + ↓` |
 | Add a connected shape on the left | `Ctrl + ←` |
+| Add a connected shape and select its arrow | `Ctrl + Alt + ↑/→/↓/←` |
 | Mark or unmark the focused element | `Alt + M` |
 | Add elements to the selection while navigating | `Alt + Shift + M` |
 | Connect marks or Shift-clicked shapes | `Alt + K` |
@@ -49,12 +50,12 @@ The dashed outline is keyboard focus. Marks are a separate, ordered selection. I
 | Optimize connections | `Alt + Shift + K` |
 | Paste outline as mind map | `Alt + Shift + V` |
 | Insert shape into arrow | `Alt + Shift + J` |
-| Open or cycle the shape/connector type switcher | `Tab` |
+| Open or cycle the shape/connector type switcher | Backtick (grave accent) |
 | Open Mermaid diagram insertion | `Ctrl + Alt + Shift + T` |
 | Convert selected ink to a shape | `Ctrl + Alt + Shift + O` |
 | Toggle pen mode | `Ctrl + Alt + Shift + Y` |
 
-Press `Tab` once to open the type switcher, then again to cycle the current shape or connector. Press `Esc` to close it. Tab keeps its usual focus behavior in text fields, dialogs and workspace controls. Mermaid and pen mode depend on the editor build or device. Ink conversion handles closed freehand loops; it does not replace open strokes.
+Press the **backtick** key to open the type switcher and again to cycle. Shapes cycle through rectangle, standalone text, oval and diamond; connectors keep their own choices. Press `Esc` to close it. Tab keeps its usual focus behavior in text fields, dialogs and workspace controls. Mermaid and pen mode depend on the editor build or device. Ink conversion handles closed freehand loops; it does not replace open strokes.
 
 **[Box and lasso selection](CANVAS-TOOLS.md#box-and-lasso-selection):** Focus the toolbar pointer and press `Shift + F10`, the Menu key or `Alt + ↓`. Use the arrow keys, Home or End to choose a mode. Press `Enter` or Space to select it, or Esc to cancel. `V` returns to your choice. With the native **Box select** tool active, hold `Alt` while dragging on empty canvas for a temporary lasso.
 
@@ -90,8 +91,8 @@ Use **`Alt + Shift + O`** to rearrange part of the board, or clear the selection
 | Focus the next element | `Alt + N` |
 | Focus the previous element | `Alt + P` |
 | Focus the next part of a group | `F8` |
-| Follow the outgoing connection | `Alt + F` |
-| Follow the incoming connection | `Alt + A` |
+| Follow the outgoing connection | `Tab` or `Alt + F` |
+| Follow the incoming connection | `Shift + Tab` or `Alt + A` |
 | Next unconnected element or branch | `Alt + G` |
 | Previous unconnected element or branch | `Alt + B` |
 | Clear the focus ring | `Alt + X` |

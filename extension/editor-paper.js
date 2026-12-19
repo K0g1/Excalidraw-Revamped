@@ -10,6 +10,7 @@
       spacing: [16, 20, 28].includes(value?.spacing) ? value.spacing : defaults.spacing,
       strength: [65, 100, 150].includes(value?.strength) ? value.strength : defaults.strength,
       ink: hex(value?.ink) ? value.ink.toLowerCase() : null,
+      ...(hex(value?.backdrop) ? {backdrop:value.backdrop.toLowerCase()} : {}),
     };
   }
 
@@ -150,14 +151,19 @@
       if (clear !== blank) { armed = clear; return; }
       const pref = settings();
       const g = geometry(a.zoom?.value, a.scrollX, a.scrollY, t.a, pref.spacing);
-      if (!g || pref.mode === "blank") return;
+      if (!g || (pref.mode === "blank" && !pref.backdrop)) return;
       ctx.save();
       try {
         ctx.resetTransform();
-        ctx.fillStyle = inkColor(pref.ink, clear ? null : ctx.fillStyle, a.theme === "dark");
+        const background = pref.backdrop || (clear ? null : ctx.fillStyle);
+        if (pref.backdrop) {
+          ctx.fillStyle = pref.backdrop;
+          native.fillRect.call(ctx,0,0,width,height);
+        }
+        ctx.fillStyle = inkColor(pref.ink,background,a.theme === "dark");
         const strength = pref.strength / 100;
         if (pref.mode === "dots") dots(ctx,win,g,width,height,strength,cache,native.fillRect);
-        else graph(ctx,win,g,width,height,strength);
+        else if (pref.mode === "graph") graph(ctx,win,g,width,height,strength);
         painted = true;
       } finally {
         ctx.restore();
@@ -224,7 +230,7 @@
     function apply(input) {
       if (closed || !active()) return false;
       const next = normalize(input);
-      if (next.mode === "blank") {
+      if (next.mode === "blank" && !next.backdrop) {
         const refresh = !!binding;
         detach();
         pref = next;

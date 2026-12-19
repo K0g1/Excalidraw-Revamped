@@ -18,7 +18,7 @@ def shortcut_workflow(p,ax,reload_host=None):
     p.keyboard.press('Alt+8');bound=eventually(lambda:(x if (x:=label_text(ax,control,'button'))!=default and '8' in x else None),5)
     ax.click('Done','button')
     if reload_host:reload_host()
-    open_search();assert label_text(ax,control,'button')==bound;ax.click('Reset','button');assert label_text(ax,control,'button')==default
+    open_search();assert label_text(ax,control,'button')==bound;ax.click('Reset '+name,'button');assert label_text(ax,control,'button')==default
     ax.click('Done','button')
     return {'original':default,'conflicting_chord_refused':'Alt+N','new_binding':bound,'restored':default,
             'retention':'full installed tab reload' if reload_host else 'dialog closed and reopened (component only)'}

@@ -5,7 +5,7 @@ test('v0.3 missing key preserves exact Classic default and validates stored inpu
   for(const input of [null,[],false,{palette:'__proto__',accent:'url(https://example.invalid)'}])assert.deepEqual(A.normalize(input),A.defaults);
   assert.deepEqual(A.normalize({palette:'custom',accent:'#AA00F1'}),{palette:'custom',accent:'#aa00f1'});
   for(const h of ['#f08','#1234567','#ff 0000',45,null,'red','url(a)'])assert.equal(A.isHex(h),false);
-  assert.equal(new Set(A.choices.map(x=>x[0])).size,6);
+  assert.equal(new Set(A.choices.map(x=>x[0])).size,26);
 });
 test('palette contrast for 729 evenly sampled custom colors and all four presets in both modes',()=>{
   const steps=[0,32,64,96,128,156,192,224,255],seeds=A.choices.map(x=>x[2]).filter(Boolean);

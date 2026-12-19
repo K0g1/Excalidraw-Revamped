@@ -76,7 +76,7 @@ def run():
             getDraft:async()=>null,changed:async()=>false};globalThis.RevWorkspace={open:async()=>ws};globalThis.qaDisk=()=>structuredClone(file);
         })()""".replace('SCENE',json.dumps(scene))
         iv(setup)
-        for n in ['editor.js','keyboard.js','ui-theme.js','editor-crop.js','pdf-pane-client.js','workspace-drop-client.js','app.js']:iv(src(n).read_text())
+        for n in ['editor.js','keyboard.js','ui-theme.js','settings-studio.js','editor-crop.js','pdf-pane-client.js','workspace-drop-client.js','app.js']:iv(src(n).read_text())
         iv("""(()=>{globalThis.qaNotices=[];const t=qaShadow.querySelector('.toast');new MutationObserver(()=>{if(t.textContent)qaNotices.push(t.textContent)}).observe(t,{childList:true,characterData:true,subtree:true});})()""")
         page.add_style_tag(content=src('styles.css').read_text())
         def wait(f,sec=15):

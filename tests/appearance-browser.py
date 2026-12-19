@@ -44,7 +44,7 @@ def main():
                 if 'exceptionDetails' in r:raise RuntimeError(r['exceptionDetails'].get('exception',{}).get('description',str(r['exceptionDetails'])))
                 return r['result'].get('value')
             ev('('+ui.FIXTURE+')()')
-            for name in ['keyboard.js','appearance.js','ui-theme.js','app.js']:ev((ext/name).read_text())
+            for name in ['keyboard.js','appearance.js','ui-theme.js','settings-studio.js','app.js']:ev((ext/name).read_text())
             for name in ['styles.css','appearance.css']:pg.add_style_tag(content=(ext/name).read_text())
             return ev
         iv=inject()

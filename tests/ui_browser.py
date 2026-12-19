@@ -23,7 +23,7 @@ def main():
   pg.on('pageerror',lambda e:errors.append(str(e)));pg.route('https://excalidraw.com/**',lambda rt:rt.fulfill(status=200,content_type='text/html',body=HTML));pg.goto('https://excalidraw.com/')
   def inject():
    pg.evaluate(FIXTURE);pg.add_style_tag(path=str(EXT/'styles.css'))
-   for script in ['keyboard.js','ui-theme.js','app.js']:pg.add_script_tag(path=str(EXT/script))
+   for script in ['keyboard.js','ui-theme.js','settings-studio.js','app.js']:pg.add_script_tag(path=str(EXT/script))
   inject()
   pg.wait_for_function("window.testShell()?.querySelector('.welcome')")
   def get(css):

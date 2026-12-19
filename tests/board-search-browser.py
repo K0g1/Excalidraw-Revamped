@@ -97,7 +97,7 @@ def run(args):
             c=ctx.new_cdp_session(pg)
             fid=c.send('Page.getFrameTree')['frameTree']['frame']['id']
             cid=c.send('Page.createIsolatedWorld',{'frameId':fid,'worldName':'board-search-component'})['executionContextId']
-            for s in [source('workspace-core.js'),source('workspace.js'),STUB,*[source(n) for n in ['editor.js','keyboard.js','ui-theme.js','app.js']]]:
+            for s in [source('workspace-core.js'),source('workspace.js'),STUB,*[source(n) for n in ['editor.js','keyboard.js','ui-theme.js','settings-studio.js','app.js']]]:
                 out=c.send('Runtime.evaluate',{'expression':s,'contextId':cid,'returnByValue':True,'awaitPromise':True})
                 if out.get('exceptionDetails'):raise RuntimeError(out['exceptionDetails'])
             pg.add_style_tag(path=str(ext/'styles.css'));c.detach()

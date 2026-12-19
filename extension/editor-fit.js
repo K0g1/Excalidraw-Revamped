@@ -169,7 +169,7 @@
         (radius<=spare||Math.hypot(Math.max(0,radius-dx),Math.max(0,radius-dy))<=radius-spare+EPS);
     });
   }
-  function layout(shape,text,opts,measure) {
+  function layout(shape,text,opts,measure,live=false) {
     const source=text.originalText;
     if(typeof source!=="string")fail("missingOriginalText");
     if(!source.trim())fail("emptyText");
@@ -182,17 +182,27 @@
     const src=source.replace(/\r\n?/g,"\n").replace(/\t/g,"        ").split("\n");
     const raw=src.map(s=>measure(s||" ")), nat=Math.max(...raw);
     const total=raw.reduce((a,b)=>a+b,0), softCap=font*opts.maxWidthEm;
-    const max=Math.min(nat,softCap), parts=src.map(tokens);
+    const max=Math.min(nat,softCap), fast=live&&typeof measure.wrap==="function";
+    const parts=fast?[]:src.map(tokens);
     // Do not break long ordinary words merely to hit a pretty aspect ratio.
     // Words longer than the user's cap and scripts without spaces still wrap.
     let longest=0;
     for(const par of parts)for(const t of par)if(!noSpaces.test(t)&&!/^ +$/.test(t)&&measure(t)<=softCap)longest=Math.max(longest,measure(t));
     const min=Math.min(max,Math.max(font*6,longest));
     const ideal=clamp(Math.sqrt(total*lineHeight*opts.aspectRatio),min,max,max);
-    const widths=new Set([max,min,ideal]);
-    if(max>min)for(const multiplier of [.70,.82,.93,1.08,1.20,1.36,1.55])widths.add(clamp(ideal*multiplier,min,max,max));
+    // A live label grows along a hard line up to its configured wrap width.
+    // Do not re-optimize the aspect ratio on each letter: that can unwrap an
+    // earlier word and then wrap it again while the caret is on another line.
+    // The final edit still uses the same balanced layout as one-shot Fit.
+    const widths=new Set(live?[max]:[max,min,ideal]);
+    if(!live&&max>min)for(const multiplier of [.70,.82,.93,1.08,1.20,1.36,1.55])widths.add(clamp(ideal*multiplier,min,max,max));
     let best=null;
-    for(const width of widths){
+    // A real renderer already has the exact Unicode wrapper and cached font
+    // metrics. Live typing has a single target width; don't tokenize a long
+    // pasted paragraph twice just to score that sole candidate.
+    const first=fast?measure.wrap(max):null;
+    if(first)best={lines:first.text.split("\n"),ink:first.width,h:first.height,score:0};
+    for(const width of first?[]:widths){
       const {lines,splits}=wrap(parts,width+1e-6,measure);
       const advances=lines.map(s=>measure(s||" ")), ink=Math.max(...advances), h=lineHeight*lines.length;
       const w=ink+2*pad,hh=h+2*pad, ratio=w/hh;
@@ -225,7 +235,7 @@
       return inset;
     }
     const inset=clearance(best.ink,best.h,getOverhang(best.lines));
-    const targetW=best.ink+2*inset;
+    const targetW=live?Math.min(nat+2*inset,softCap+10):best.ink+2*inset;
     // Native bound text has a fixed 5px inset on its anchored edge. If an
     // original line exceeds the configured limit, keep native wrapping under
     // the same requested cap, including when the user selects wide margins.
@@ -233,7 +243,7 @@
     const nativeSize=size=>(f===1?size:Math.round(size))-10;
     function dimensions(width,extraH=0) {
       let w=Math.min(width,limitW);
-      const actual=measure.wrap?measure.wrap(nativeSize(w)):{text:best.lines.join("\n"),width:best.ink,height:best.h};
+      const actual=first&&close(nativeSize(w),max)?first:measure.wrap?measure.wrap(nativeSize(w)):{text:best.lines.join("\n"),width:best.ink,height:best.h};
       if(typeof actual.text!=="string"||![actual.width,actual.height].every(finite)||actual.width<0||actual.height<=0)fail("unsupportedMetrics");
       if(actual.width>nativeSize(w)+.501)w=actual.width+10; // one unbreakable grapheme
       return {w,h:actual.height+2*clearance(actual.width,actual.height,getOverhang(actual.text.split("\n")))+extraH,actual};
@@ -265,8 +275,21 @@
         dim=alternative;
       }
     }
-    const {w:insideW,h:insideH,actual}=dim;
-    const outerW=insideW/f,outerH=insideH/f,[cx,cy]=center(shape);
+    const {w:insideW,actual}=dim;
+    let insideH=dim.h,outerH=insideH/f;
+    if(live){
+      // While a native textarea is open, its own height manager can collapse
+      // excess padding to the minimum text height (or expand a smaller box).
+      // Give both writers one fixed point. Keep the requested extra vertical
+      // padding and balanced aspect ratio for submission, in the SAME undo.
+      // These are the native computeContainerDimensionForBoundText rules.
+      const inner=Math.ceil(actual.height)+10;
+      outerH=shape.type==="ellipse"?Math.round(inner*Math.SQRT2):shape.type==="diamond"?2*inner:inner;
+      insideH=outerH*f;
+      // Do not preview ink outside a rounded corner just to force a compact box.
+      if(rounded&&!roundedInkFits(shape,insideW,insideH,actual,ax,ay,lineHeight,measure))fail("roundedTextEdge");
+    }
+    const outerW=insideW/f,[cx,cy]=center(shape);
     if(![outerW,outerH,cx,cy,cx-outerW/2,cy-outerH/2].every(finite))fail("unsupportedGeometry");
     // Keep the host's existing alignment anchor. Native undo, redo, or the
     // next text edit recalculates this derived position from the container.
@@ -326,6 +349,26 @@
     }
     return true; // missing or deleted frame
   }
+  // The typing hot path has ONE box. A scan is still necessary to detect a
+  // broken arrow/label pointing at the box without a reciprocal reference, but
+  // never build full-board adjacency maps for thousands of unrelated nodes on
+  // every keystroke. Opposite endpoints aren't resized. Include every actual
+  // affected wire/label and its frame ancestry for the same safety checks.
+  function typingScene(elements,box,label,index) {
+    if(!index||elements.length<256||!Array.isArray(box.boundElements||[]))return elements;
+    const wires=new Set((box.boundElements||[]).filter(b=>b?.type==="arrow").map(b=>b.id));
+    const relevant=new Map([[box.id,box],[label.id,label]]);
+    for(const e of elements){
+      if(e.isDeleted)continue;
+      if(e.type==="arrow"&&(e.startBinding?.elementId===box.id||e.endBinding?.elementId===box.id)||
+        e.type==="text"&&(e.containerId===box.id||wires.has(e.containerId)))relevant.set(e.id,e);
+    }
+    for(const e of relevant.values()){
+      const frame=e.frameId&&!relevant.has(e.frameId)&&index.get(e.frameId);
+      if(frame&&!frame.isDeleted)relevant.set(frame.id,frame);
+    }
+    return [...relevant.values()];
+  }
   // The optional strategy is an internal function from this renderer, never command data.
   // Fit requires safe connected geometry. Proportional Scale treats connector updates as best effort.
   function plan(elements, ids, rawOpts, measurer, lockedGroups, strategy=null, editStart=null) {
@@ -365,14 +408,14 @@
       if(label&&groupLocked(label,byId,lockedGroups)){skip("locked");continue;}
       const links=arrows.get(shape.id)||[],advertisedLinks=bound.filter(b=>b.type==="arrow");
       const supportedArrow=a=>!groupLocked(a,byId,lockedGroups)&&
-        (!labels.has(a.id)||strategy?.allowCaption?.(a)===true);
+        (!labels.has(a.id)||strategy?.allowCaption?.(a,labels.get(a.id),byId,l=>groupLocked(l,byId,lockedGroups),measurer)===true);
       if(!strategy?.permissiveConnectors){
         if(advertisedLinks.length!==links.length||!advertisedLinks.every(b=>links.some(a=>a.id===b.id))){skip("incompleteBinding");continue;}
         if(links.some(a=>!supportedArrow(a)||!properArrow(a))){skip("complexConnector");continue;}
       }
       const source=label?.originalText;
       if(label){
-        if(typeof source!=="string"||!source.trim()){skip(typeof source==="string"?"emptyText":"missingOriginalText");continue;}
+        if(typeof source!=="string"||!source.trim()&&!strategy?.allowEmptyText){skip(typeof source==="string"?"emptyText":"missingOriginalText");continue;}
         if(source.length>8192||source.length>charBudget){skip("textTooLong");continue;}
         charBudget-=source.length;
       }
@@ -381,8 +424,15 @@
         // label. A move, rotation or width change invalidates the old anchor.
         const grew=editStart && editStart.height>0 && editStart.height<shape.height &&
           ["id","type","x","y","width","angle"].every(k=>editStart[k]===shape[k]);
-        const anchor=grew?{...shape,height:editStart.height}:shape;
-        const layouted=strategy?strategy(shape,label,measurer,roundedInkFits):layout(anchor,label,opts,measurer(label,source));
+        const expected=editStart?.expected;
+        const pinned=editStart?.pinCenter===true&&expected&&shape.id===editStart.id&&shape.type===editStart.type&&
+          close(shape.angle||0,editStart.angle||0)&&close(shape.x,expected.x)&&close(shape.y,expected.y)&&close(shape.width,expected.width);
+        // A replacement, move or manual resize from another source must not
+        // snap back to the geometry captured by this textarea.
+        if(editStart?.pinCenter&&!pinned){skip("editAnchorChanged");continue;}
+        const anchor=pinned?{...shape,x:editStart.x,y:editStart.y,width:editStart.width,height:editStart.height}
+          :grew?{...shape,height:editStart.height}:shape;
+        const layouted=strategy?strategy(shape,label,measurer,roundedInkFits):layout(anchor,label,opts,measurer(label,source),!!editStart?.preview);
         const cs=changed(shape,layouted.shape),ct=!!label&&changed(label,layouted.text);
         if(!cs&&!ct){result.unchanged++;continue;}
         if(cs){
@@ -412,8 +462,9 @@
         continue;
       }
       if(strategy?.permissiveConnectors&&!properArrow(a)){
-        const patch=strategy.repositionManualArrow(a,byId,resized,resizeEndpoint,projectedMap);
-        if(patch)patches.set(a.id,patch);
+        const out=strategy.repositionManualArrow(a,byId,resized,resizeEndpoint,projectedMap);
+        if(out?.wire)patches.set(a.id,out.wire);
+        if(out?.caption)patches.set(out.caption.id,out.caption.patch);
         continue;
       }
       const ends=a.points.map((p,i)=>{
@@ -427,5 +478,5 @@
     }
     return {result,patches,managed,permissiveConnectors:strategy?.permissiveConnectors===true};
   }
-  Object.defineProperty(globalThis,"RevEditorFit",{value:Object.freeze({defaults,settings,makeMeasurer,plan}),configurable:true});
+  Object.defineProperty(globalThis,"RevEditorFit",{value:Object.freeze({defaults,settings,makeMeasurer,plan,typingScene}),configurable:true});
 })();

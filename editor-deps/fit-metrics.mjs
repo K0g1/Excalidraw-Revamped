@@ -2,7 +2,8 @@
  * release builds this as a local IIFE; an installed extension makes no fetch. */
 import {getFontString,getVerticalOffset,isRTL} from "@excalidraw/common";
 import {wrapText,measureText,ShapeCache,getElementBounds,updateBoundPoint,
-  isBindableElement,LinearElementEditor,moveFrameArrows,mutateElement,updateBoundArrow} from "@excalidraw/element";
+  isBindableElement,LinearElementEditor,moveFrameArrows,mutateElement,updateBoundArrow,
+  getElementAbsoluteCoords,getTextElementAngle} from "@excalidraw/element";
 const font = element => getFontString(element);
 const baseline=(element,lineHeight)=>getVerticalOffset(element.fontFamily,element.fontSize,lineHeight);
 function wrap(element, width) {
@@ -40,7 +41,7 @@ function canonicalRoute(arrow,map,fields){
 // The same helpers Excalidraw calls for a drag or a native nudge. Restrict
 // their mutable scene to one private arrow and its verified caption. Binding
 // owners supply geometry only; the adapter owns history, versions and writes.
-function moveBoundArrow(arrow,map,label,frameOffset){
+function moveBoundArrow(arrow,map,label,frameOffset,boundElementMoved=true){
   const copy=b=>b&&{...b,fixedPoint:b.fixedPoint&&[...b.fixedPoint]};
   const wire={...arrow,startBinding:copy(arrow.startBinding),endBinding:copy(arrow.endBinding),
     points:arrow.points.map(p=>[...p]),boundElements:null};
@@ -65,7 +66,7 @@ function moveBoundArrow(arrow,map,label,frameOffset){
     }
   };
   if(frameOffset)moveFrameArrows([wire.id],frameOffset,scene);
-  else updateBoundArrow(wire,scene,local);
+  else updateBoundArrow(wire,scene,local,undefined,boundElementMoved);
   const {x,y,width,height,points}=wire,geometry={x,y,width,height,points};
   if(wire.elbowed)Object.assign(geometry,{fixedSegments:wire.fixedSegments,
     startIsSpecial:wire.startIsSpecial,endIsSpecial:wire.endIsSpecial});
@@ -74,4 +75,11 @@ function moveBoundArrow(arrow,map,label,frameOffset){
   return {geometry,text};
 }
 const nativeBounds=(e,map)=>getElementBounds({...e},map);
-Object.defineProperty(globalThis,"RevFitMetrics",{value:Object.freeze({font,wrap,baseline,isRTL,ink,nativeBounds,canonicalRoute,moveBoundArrow}),configurable:true});
+// Readonly scene placement for the magnifier's idle label hit layer, including
+// native arrow caption positions (which are not always in the label's x/y).
+function magnifierText(element,map) {
+  const [x,y]=getElementAbsoluteCoords(element,map);
+  return {x,y,angle:getTextElementAngle(element,map.get(element.containerId)||null),
+    font:font(element),direction:isRTL(element.text)?"rtl":"ltr"};
+}
+Object.defineProperty(globalThis,"RevFitMetrics",{value:Object.freeze({font,wrap,baseline,isRTL,ink,nativeBounds,canonicalRoute,moveBoundArrow,magnifierText}),configurable:true});

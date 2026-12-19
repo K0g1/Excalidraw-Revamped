@@ -363,7 +363,7 @@ def main():
                 if args.old_version=='0.1.0':assert args.old_sha256==h.OLD_SHA
                 report.metadata.update(baseline=args.old_version,baseline_sha256=args.old_sha256)
             h.unpack(args.old_zip if args.track=='upgrade' else args.zip,ext,args.old_version if args.track=='upgrade' else args.version)
-            if args.track=='interaction' and args.version=='0.8.0':
+            if args.track=='interaction' and tuple(map(int,args.version.split('.'))) >= (0,8,0):
                 installed_map_workflow(args,report,root,args.browser or play.chromium.executable_path,ext)
             for name,p in [('Alpha',''),('Beta','B-')]:h.render(folder/(name+'.excalidraw'),drawing(h,p))
             if args.track=='interaction':h.render(folder/'Routed map.excalidraw',json.loads((HERE/'map-routed-board.json').read_text()))

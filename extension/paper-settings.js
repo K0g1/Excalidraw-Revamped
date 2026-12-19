@@ -1,4 +1,4 @@
-/* Isolated workspace UI only. Persist four bounded appearance fields;
+/* Isolated workspace UI only. Persist bounded appearance fields;
  * never attach background metadata to a drawing, file, or undo operation. */
 (() => {
   "use strict";
@@ -68,7 +68,7 @@
       closed = true;
       storage?.onChanged?.removeListener?.(listener);
     }
-    return {get:()=>({...value}),set,ready,close};
+    return {get:()=>({...value}),set,ready,flush:()=>queue,close};
   }
 
   function connect(storage, shadow, panes, send) {
@@ -85,14 +85,15 @@
     async function apply(id) {
       if (closed || !panes().includes(id)) return;
       const value = store.get();
-      if (value.mode === "blank" && !pending.has(id)) return;
+      const off = value.mode === "blank" && !value.backdrop;
+      if (off && !pending.has(id)) return;
       const token = {};
       pending.set(id,token);
       let ok = false;
       try { ok = await send(id,value) === true; } catch { /* pane may have closed */ }
       if (closed || pending.get(id) !== token) return;
-      if (value.mode === "blank") pending.delete(id);
-      if (value.mode === "blank" || ok) unsupported.delete(id);
+      if (off) pending.delete(id);
+      if (off || ok) unsupported.delete(id);
       else unsupported.add(id);
       sync();
     }
@@ -110,7 +111,23 @@
       const note = node("p","note","Paper stays out of exports. Excalidraw’s grid takes priority.");
       const status = node("p","problem");
       status.setAttribute("role","status");
-      group.append(strip,options,note,status);
+      const backing=node("div","paper-backing");
+      const enabled=node("input","studio-switch");
+      enabled.type="checkbox";enabled.id="exr-paper-backdrop";
+      const lab=node("label","field");lab.append(node("span","grow","Use a display-only canvas color"),enabled);
+      const tint=node("input"),tintHex=node("input");
+      tint.type="color";tint.setAttribute("aria-label","Canvas display color");
+      tintHex.type="text";tintHex.maxLength=16;tintHex.spellcheck=false;tintHex.setAttribute("aria-label","Canvas display hex");
+      const chips=node("div","accent-controls");chips.append(tint,tintHex);
+      const tintRow=node("div","field");tintRow.append(node("span","","Canvas color"),chips);
+      enabled.addEventListener("change",e=>{if(e.isTrusted)void save({backdrop:enabled.checked?tint.value:null});});
+      for(const input of [tint,tintHex])input.addEventListener("change",e=>{
+        if(!e.isTrusted)return;
+        const v=input.value.trim().replace(/^#?/,"#");
+        if(P.hex(v))void save({backdrop:v});else status.textContent="Enter a six-digit canvas color.";
+      });
+      backing.append(lab,tintRow);
+      group.append(strip,options,backing,note,status);
       parent.append(group);
       let problem = "";
       async function save(patch) {
@@ -182,6 +199,10 @@
       function show(value) {
         for (const radio of radios) radio.checked = radio.value === value.mode;
         options.hidden = value.mode === "blank";
+        enabled.checked = !!value.backdrop;
+        tintRow.hidden = !enabled.checked;
+        tint.value = value.backdrop || (shadow.host.dataset.theme==="dark"?"#25272c":"#f7f4ed");
+        if(shadow.activeElement!==tintHex)tintHex.value=tint.value;
         spacing.value = value.spacing;
         strength.value = value.strength;
         auto.setAttribute("aria-pressed",String(!value.ink));
@@ -192,14 +213,14 @@
         group.style.setProperty("--paper-dot", .65 * value.strength + "%");
         color.value = value.ink || (dark ? "#b2c6de" : "#3c5879");
         if (shadow.activeElement !== text) text.value = value.ink || color.value;
-        const unavailable = value.mode !== "blank" && panes().some(id=>unsupported.has(id));
+        const unavailable = (value.mode !== "blank" || !!value.backdrop) && panes().some(id=>unsupported.has(id));
         status.textContent = problem || (unavailable ? "Paper isn’t available in this editor. The original background is unchanged." : "");
       }
       views.set(group,show);
       show(store.get());
       if (standalone) radios.find(r=>r.checked).setAttribute("autofocus","");
     }
-    return {render,apply,close(){closed=true;store.close();}};
+    return {render,apply,get:store.get,ready:store.ready,flush:store.flush,close(){closed=true;store.close();}};
   }
   const api = Object.freeze({key,css,observe,connect});
   if (typeof module === "object" && module.exports) { module.exports = api; return; }

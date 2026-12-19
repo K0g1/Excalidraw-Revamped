@@ -9,7 +9,13 @@
   const fail = message => { throw new Error(message); };
   const validId = id => typeof id === "string" && id.length > 0 && id.length <= 512 && !badKey(id);
   const persistent = ["gridSize","gridStep","gridModeEnabled","viewBackgroundColor","lockedMultiSelections"];
-  const exportState = state => Object.fromEntries(persistent.filter(k => own(state,k)).map(k=>[k,state[k]]));
+  // Called by every native change (including pans). Avoid two temporary
+  // arrays and a key/value tuple for every persisted field on each event.
+  function exportState(state) {
+    const out={};
+    for(const k of persistent)if(own(state,k))out[k]=state[k];
+    return out;
+  }
   const isDefaultColor = value => value == null || /^$|^(?:#fff|#ffff|#ffffff|#ffffffff)$|^white$|^rgb\(255,255,255\)$|^rgba\(255,255,255,1(?:\.0*)?\)$|^rgb\(255 255 255(?: *\/ *(?:1(?:\.0*)?|100%))?\)$/i.test(typeof value==="string"?value.trim().replace(/\s*([,()])\s*/g,"$1").replace(/\s+/g," "):String(value));
   function hasNativeContent(elements,state) {
     // Dark mode filters the rendered canvas, not the exported drawing color.
@@ -206,7 +212,7 @@
     });
   }
   const connectionTypes=new Set(['rectangle','ellipse','diamond','image','text','frame','magicframe','embeddable']);
-  const branchTypes=new Set(['rectangle','ellipse','diamond']);
+  const branchTypes=new Set(['rectangle','ellipse','diamond','text']);
   // Match Excalidraw's fillable elements. Arrows, labels, images and frames
   // have a backgroundColor field too, but no visible fill to cycle.
   const fillTypes=new Set(["rectangle","diamond","ellipse","stickynote","line","freedraw","iframe","embeddable"]);
@@ -239,6 +245,148 @@
       return true; // broken frame ancestry
     }
     return {by,protectedNode};
+  }
+  // An auto-created parent edge is not just any incoming arrow. Require both
+  // creation receipts, their original endpoint identities, and both live
+  // backlinks. Duplicated/imported unrelated graphs and rebound wires do not
+  // accidentally acquire an obligation to delete something else.
+  function parentEdge(child,by){
+    const receipt=child?.customData?.revampedParentEdgeV1;
+    if(!receipt||receipt.child!==child.id||!validId(receipt.edge)||!validId(receipt.parent))return null;
+    const edge=by.get(receipt.edge),parent=by.get(receipt.parent),r=edge?.customData?.revampedCreatedEdgeV1;
+    return edge?.type==='arrow'&&!edge.isDeleted&&r?.child===child.id&&r.edge===edge.id&&r.parent===parent?.id&&
+      parent&&!parent.isDeleted&&edge.startBinding?.elementId===parent.id&&edge.endBinding?.elementId===child.id&&
+      child.boundElements?.some(b=>b.type==='arrow'&&b.id===edge.id)&&parent.boundElements?.some(b=>b.type==='arrow'&&b.id===edge.id)?edge:null;
+  }
+  const nodeCycle=['rectangle','text','ellipse','diamond'];
+  const textFields=['fontSize','fontFamily','lineHeight','textAlign','verticalAlign','autoResize','baseline','text','originalText','containerId','labelPosition'];
+  const appearanceFields=['strokeColor','backgroundColor','fillStyle','strokeWidth','strokeStyle','roughness','opacity','roundness'];
+  const snapshot=(el,fields)=>Object.fromEntries(fields.filter(k=>own(el,k)).map(k=>[k,el[k]]));
+  const sizeOf=(value,fallback)=>finite(value)&&value>=4&&value<=256?value:fallback;
+  const nativeLineHeight=family=>family===3?1.2:[2,7,9].includes(family)?1.15:1.25;
+  function emptyLabel(box,fontSize,fontFamily,id){
+    return {id,type:'text',x:box.x+box.width/2,y:box.y+box.height/2-fontSize*nativeLineHeight(fontFamily)/2,
+      width:1,height:fontSize*nativeLineHeight(fontFamily),angle:box.angle||0,strokeColor:box.strokeColor,backgroundColor:'transparent',
+      fillStyle:'solid',strokeWidth:1,strokeStyle:'solid',roughness:0,opacity:box.opacity??100,roundness:null,groupIds:box.groupIds||[],frameId:box.frameId??null,
+      seed:crypto.getRandomValues(new Uint32Array(1))[0]>>>1,version:1,versionNonce:crypto.getRandomValues(new Uint32Array(1))[0]>>>1,updated:Date.now(),locked:false,
+      index:null,isDeleted:false,boundElements:null,link:null,text:'',originalText:'',fontSize,fontFamily,lineHeight:nativeLineHeight(fontFamily),
+      textAlign:'center',verticalAlign:'middle',autoResize:true,containerId:box.id};
+  }
+  function cycleNode(old,index,node,c){
+    const {by,protectedNode}=index,type=nodeCycle[(nodeCycle.indexOf(node.type)+1)%nodeCycle.length];
+    if(!nodeCycle.includes(node.type)||node.containerId||protectedNode(node))fail('Select one unlocked shape or standalone text to cycle.');
+    const children=new Map(),connected=[];
+    for(const e of old)if(!e.isDeleted){
+      if(e.containerId){if(!children.has(e.containerId))children.set(e.containerId,[]);children.get(e.containerId).push(e);}
+      if(e.type==='arrow'&&(e.startBinding?.elementId===node.id||e.endBinding?.elementId===node.id))connected.push(e);
+    }
+    const refs=node.boundElements||[],bound=refs.filter(b=>b.type==='text'),labels=children.get(node.id)||[],label=labels[0];
+    if(bound.length!==labels.length||labels.length>1||label&&(bound[0].id!==label.id||label.type!=='text'||protectedNode(label))||node.type==='text'&&label)
+      fail('The node label is locked or not fully bound. Nothing was changed.');
+    const edgeRefs=new Set(refs.filter(b=>b.type==='arrow').map(b=>b.id));
+    if(edgeRefs.size!==connected.length||connected.some(e=>protectedNode(e)||!edgeRefs.has(e.id)))
+      fail('A connection is locked or not fully bound. Nothing was changed.');
+    const used=new Set(by.keys()),fresh=()=>{let id;do{id=crypto.randomUUID();}while(used.has(id));used.add(id);return id;};
+    const custom={...node.customData},memo=custom.revampedShapeCycleV1||{},ownMemo=memo.owner===node.id;
+    const n={...node,customData:custom,type,boundElements:refs.filter(b=>b.type!=='text')};
+    const cx=node.x+node.width/2,cy=node.y+node.height/2,patches=new Map;
+    const font=node.customData?.revampedNodeStyleV1||{};
+    const fontSize=sizeOf(font.fontSize,sizeOf(c.fontSize,20)),fontFamily=Number.isInteger(font.fontFamily)?font.fontFamily:c.fontFamily||5;
+    const rewrap=(t,w)=>{
+      const actual=globalThis.RevFitMetrics?.wrap;
+      if(!actual)fail('Native text measurements are unavailable. Nothing was changed.');
+      const result=actual(t,Math.max(1,w));
+      if(!result||typeof result.text!=='string'||![result.width,result.height].every(finite))fail('The label could not be measured. Nothing was changed.');
+      return result;
+    };
+    const factor=k=>k==='diamond'?.5:k==='ellipse'?Math.SQRT1_2:1;
+    const prev=custom.revampedCycleGeometryV1,boxes={};
+    // A diamond has much less inscribed label space than a rectangle. Keep
+    // each visited shape's original geometry so auto-fitting that diamond
+    // never permanently inflates another type. A manual container resize
+    // starts a fresh size cycle; movement always uses the live center.
+    if(prev?.owner===node.id&&(node.type==='text'||prev.type===node.type&&prev.width===node.width&&prev.height===node.height))
+      for(const t of ['rectangle','ellipse','diamond']){
+        const b=prev.boxes?.[t];
+        if(b&&[b.width,b.height,b.required,b.fontSize].every(finite)&&b.width>0&&b.height>0)boxes[t]=b;
+      }
+    if(node.type!=='text'){
+      const fac=factor(node.type),req=label?rewrap({...label,originalText:label.originalText??label.text},Math.floor(node.width*fac)-10).height:0;
+      boxes[node.type]={width:node.width,height:node.height,required:req,fontSize:label?.fontSize||0,roundness:node.roundness??null};
+    }
+    const previousBox=boxes[type],restoreSize=box=>{
+      if(previousBox){box.width=previousBox.width;box.height=previousBox.height;box.roundness=previousBox.roundness;box.x=cx-box.width/2;box.y=cy-box.height/2;}
+    };
+    const addLabel=(t,box)=>{
+      const fac=factor(box.type);
+      if(!previousBox||t.fontSize>previousBox.fontSize)box.width=Math.max(box.width,(t.fontSize*1.5+10)/fac);
+      // Text layout uses the exact native wrapper. Keep literal line breaks
+      // separate from visual wrapping; grow only enough to contain the label.
+      const m=rewrap(t,Math.floor(box.width*fac)-10);
+      if(!previousBox||m.height>previousBox.required+1e-6)box.height=Math.max(box.height,(m.height+10)/fac);
+      box.x=cx-box.width/2;box.y=cy-box.height/2;
+      const roomW=box.width*fac-10,roomH=box.height*fac-10;
+      const dx=t.textAlign==='left'?(-roomW+m.width)/2:t.textAlign==='right'?(roomW-m.width)/2:0;
+      const dy=t.verticalAlign==='top'?(-roomH+m.height)/2:t.verticalAlign==='bottom'?(roomH-m.height)/2:0;
+      Object.assign(t,m,{x:cx-m.width/2+dx,y:cy-m.height/2+dy,angle:box.angle||0,containerId:box.id,groupIds:box.groupIds||[],frameId:box.frameId??null});
+      box.boundElements.push({type:'text',id:t.id});patches.set(t.id,t);
+    };
+    if(type==='text'){
+      const blank=!label?.originalText&&!label?.text,t=label||emptyLabel(node,fontSize,fontFamily,fresh());
+      const content=blank?'Text':t.originalText??t.text,measure={...t,originalText:content};
+      if(typeof content!=='string'||content.length>32768)fail('This label is too long to convert safely.');
+      // Keep the owner's ID: links, groups, frame membership and both ends of
+      // every edge keep referring to the same graph node, now actual native text.
+      const plain=rewrap(measure,Math.max(4,node.width));
+      Object.assign(n,snapshot(t,textFields),plain,{
+        originalText:content,containerId:null,strokeColor:t.strokeColor||node.strokeColor,
+        opacity:t.opacity??node.opacity,backgroundColor:'transparent',roundness:null,autoResize:plain.text===content,verticalAlign:'top'});
+      n.x=cx-n.width/2;n.y=cy-n.height/2;
+      custom.revampedShapeCycleV1={owner:n.id,box:snapshot(node,appearanceFields),width:node.width,height:node.height,empty:blank,
+        ...(label?{labelId:t.id,label:snapshot(t,[...appearanceFields,'textAlign','verticalAlign','autoResize','link','customData'])}:{})};
+      if(label)patches.set(label.id,{...label,isDeleted:true});
+    }else if(node.type==='text'){
+      const source=node.originalText??node.text;
+      if(typeof source!=='string'||source.length>32768)fail('This text cannot be converted safely.');
+      // Build a clean native shape (do not leave text-only fields on a box).
+      for(const k of textFields)delete n[k];
+      const box=ownMemo&&dict(memo.box)?snapshot(memo.box,appearanceFields):{};
+      Object.assign(n,box,{roundness:type==='rectangle'?box.roundness??null:null});
+      n.width=ownMemo&&finite(memo.width)&&memo.width>0?memo.width:Math.max(40,node.width+22);
+      n.height=ownMemo&&finite(memo.height)&&memo.height>0?memo.height:Math.max(36,node.height+16);
+      n.x=cx-n.width/2;n.y=cy-n.height/2;restoreSize(n);
+      if(!(ownMemo&&memo.empty&&source==='Text')&&source){
+        const oldLabel=ownMemo&&validId(memo.labelId)&&by.get(memo.labelId),reuse=ownMemo&&validId(memo.labelId)&&(!oldLabel||oldLabel.isDeleted&&oldLabel.containerId===node.id);
+        const lid=reuse?memo.labelId:fresh();
+        const t={...emptyLabel(n,node.fontSize,node.fontFamily,lid),...(oldLabel&&reuse?oldLabel:{}),
+          ...(ownMemo&&dict(memo.label)?snapshot(memo.label,[...appearanceFields,'textAlign','verticalAlign','autoResize','link','customData']):{}),
+          id:lid,text:node.text,originalText:source,fontSize:node.fontSize,fontFamily:node.fontFamily,lineHeight:node.lineHeight,
+          textAlign:node.textAlign||'center',strokeColor:node.strokeColor,opacity:node.opacity,isDeleted:false,boundElements:null};
+        addLabel(t,n);
+      }
+      delete custom.revampedShapeCycleV1;
+    }else{
+      n.roundness=null;restoreSize(n);
+      if(label)addLabel({...label},n);
+    }
+    custom.revampedCycleGeometryV1={owner:n.id,type:n.type,width:n.width,height:n.height,boxes};
+    patches.set(n.id,n);const staged=new Map(by);staged.set(n.id,n);
+    for(const e of connected){
+      const captions=children.get(e.id)||[],ids=e.boundElements?.filter(b=>b.type==='text')||[];
+      if(ids.length!==captions.length||captions.length>1||captions.length&&(ids[0].id!==captions[0].id||protectedNode(captions[0])))fail('A connector label is locked or incomplete. Nothing was changed.');
+      const result=globalThis.RevFitMetrics?.moveBoundArrow?.(e,staged,captions[0],null),g=result?.geometry;
+      if(!g||![g.x,g.y,g.width,g.height].every(finite)||!Array.isArray(g.points)||g.points.length<2||g.points.some(p=>!Array.isArray(p)||!p.every(finite)))fail('The connected arrow could not be repositioned. Nothing was changed.');
+      patches.set(e.id,{...e,...g});if(captions[0]&&result.text)patches.set(captions[0].id,{...captions[0],...result.text});
+    }
+    const elements=old.map(e=>{
+      if(!patches.has(e.id))return e;const next=patches.get(e.id);patches.delete(e.id);
+      // bump() deliberately merges for normal geometry patches. A conversion
+      // must instead remove stale text-only keys from the native shape.
+      const {version,versionNonce,updated}=bump(e,{});return {...next,version,versionNonce,updated};
+    });
+    const placed=[...patches.values()];
+    if(placed.length)elements.splice(elements.findIndex(e=>e.id===n.id)+1,0,...placed); // new bound label directly after its owner
+    return {elements,node:n};
   }
   function checkedEndpoint(index,n,id,unavailable,changed) {
     const e=index.by.get(id);
@@ -305,7 +453,7 @@
       read(){settle();const a=api.getAppState();return !gesture&&order.length>=2&&allowed(a)&&matches(order,a)?{serial,ids:[...order]}:null;},
       close(){reset();off.forEach(f=>f());}};
   }
-  function adapter(api,root,emit,canEdit=()=>true) {
+  function adapter(api,root,emit,canEdit=()=>true,features={}) {
     if(!api||!["getSceneElements","getAppState","getFiles","addFiles","updateScene","onChange"].every(k=>typeof api[k]==="function"))fail("This editor version is not supported.");
     // Native onChange supplies the including-deleted array. Comparing that
     // to the separate visible-only array falsely dirties an untouched file on
@@ -322,7 +470,11 @@
       interruptGlide();
       if(e)outlineGesture(e);
     });
+    const interactions=globalThis.RevEditorInteractions?.attach(api,root,()=>!closed&&!suppress&&canEdit(),(ids,dx,dy)=>{
+      try{command({type:"translate",ids,dx,dy});}catch{/* A native lock or a changed scene vetoes the nudge. */}
+    });
     const lasso=globalThis.RevEditorLasso?.attach(api,root,()=>!closed&&!suppress&&canEdit());
+    let lens=null;
     // ResizeObserver/React can still report the old full width after the shell
     // has already split the canvas. Use the visible pane for both recording
     // and applying a camera (no delayed correction that could undo a new pan).
@@ -341,57 +493,176 @@
     watch(clock,"pagehide",interruptGlide,true);
     watch(root.ownerDocument,"visibilitychange",()=>{if(root.ownerDocument.hidden)interruptGlide();},true);
     watch(motionMedia,"change",e=>{if(e.matches)interruptGlide();});
+    const nativeEditing=a=>!!(a.editingTextElement||a.editingElement||a.editingLinearElement?.isEditing||
+      a.selectedLinearElement?.isEditing||a.openDialog||a.activeEmbeddable?.state==="active"||
+      root.querySelector("textarea.excalidraw-wysiwyg"));
+    // Browser focus can only be canceled while the original trusted Tab is
+    // dispatching, not after a port/RAF round trip. Answer a synchronous,
+    // read-only one-bit query on this editor's DOM root. The holder of the
+    // key still revalidates selection and geometry before doing anything.
+    watch(root,"exr-keyboard-tab-route-v1",e=>{
+      if(!e.cancelable||typeof e.detail!=='string'||e.detail.length>3500||
+        e.target!==root&&!root.contains?.(e.target)||closed||!canEdit())return;
+      let request;try{request=JSON.parse(e.detail);}catch{return;}
+      if(!Array.isArray(request)||request.length!==3)return;
+      const [dir,focused,generation]=request,a=api.getAppState();
+      if(!['in','out'].includes(dir)||focused!==null&&!validId(focused)||
+        generation!==null&&generation!==sceneGeneration||resizeBusy(a)||a.selectedLinearElement?.isEditing||
+        !['selection','lasso'].includes(a.activeTool?.type||'selection'))return;
+      const id=focused||trueKeys(a.selectedElementIds)[0];if(!id)return;
+      const by=api.getSceneElementsMapIncludingDeleted?.()||new Map(elementsNow().map(n=>[n.id,n]));
+      const get=id=>{const el=by.get(id);return el&&!el.isDeleted&&!el.containerId?el:null;};
+      const node=get(id);if(!node)return;
+      if(node.type==='arrow'){
+        if(get(node[dir==='out'?'endBinding':'startBinding']?.elementId))e.preventDefault();
+      }else if(node.boundElements?.some(ref=>{
+        const wire=ref.type==='arrow'&&get(ref.id);
+        return wire?.type==='arrow'&&wire[dir==='out'?'startBinding':'endBinding']?.elementId===id;
+      }))e.preventDefault();
+    });
+    // Attach the configured font to a new native label only on the actual
+    // edit gesture. Empty nodes stay empty and export without phantom labels;
+    // double-click/Enter work after save and reopen, without changing global
+    // tool defaults or restyling a previously typed label.
+    function primeLabel(id){
+      const a=api.getAppState();if(!id||closed||suppress||!canEdit()||a.viewModeEnabled||resizeBusy(a))return;
+      const by=api.getSceneElementsMapIncludingDeleted?.()||new Map(elementsNow().map(e=>[e.id,e]));
+      const box=by.get(id),style=box?.customData?.revampedNodeStyleV1;
+      if(!box||!style||!['rectangle','ellipse','diamond'].includes(box.type)||box.isDeleted||box.locked||box.boundElements?.some(r=>r.type==='text'))return;
+      const {fontSize,fontFamily}=style;
+      if(!finite(fontSize)||fontSize<4||fontSize>256||![1,2,3,5,6,7,8,9,10].includes(fontFamily)||
+        (fontSize===a.currentItemFontSize&&fontFamily===a.currentItemFontFamily))return;
+      const old=elementsNow(),index=connectionIndex(old,a.lockedMultiSelections||{});
+      if(index.protectedNode(box)||old.some(e=>!e.isDeleted&&e.containerId===id))return;
+      let lid;do{lid=crypto.randomUUID();}while(by.has(lid));
+      const t=emptyLabel(box,fontSize,fontFamily,lid);
+      // EVENTUALLY lets the native text edit take the history snapshot;
+      // pressing Escape without typing discards this empty native label.
+      api.updateScene({elements:old.flatMap(e=>e===box?[bump(e,{boundElements:[...(e.boundElements||[]),{id:lid,type:'text'}]}),t]:[e]),captureUpdate:'EVENTUALLY'});
+    }
+    const inputPath=e=>e.composedPath?.().some(n=>n?.matches?.('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="dialog"],[role="menu"],[role="button"],button,a[href],#exr-shell,[data-exr-ui]'));
+    function canvasKey(e){
+      if(!e.isTrusted||e.defaultPrevented||e.isComposing||e.keyCode===229||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||
+        !['Delete','Backspace','Enter'].includes(e.key)||inputPath(e)||closed||suppress||!canEdit()||api.getAppState().viewModeEnabled)return;
+      const a=api.getAppState(),ids=trueKeys(a.selectedElementIds);
+      if(!ids.length||resizeBusy(a)||a.selectedLinearElement?.isEditing||!['selection','lasso'].includes(a.activeTool?.type||'selection'))return;
+      if(e.key==='Enter'){if(ids.length===1)primeLabel(ids[0]);return;}
+      deleteOwned(e,ids);
+    }
+    function deleteOwned(e,ids){
+      const by=api.getSceneElementsMapIncludingDeleted?.()||new Map(elementsNow().map(x=>[x.id,x]));
+      if(!ids.some(id=>parentEdge(by.get(id),by)))return false;
+      e.preventDefault();e.stopImmediatePropagation();
+      if(e.repeat)return true;
+      try{command({type:'remove',targets:ids.map(id=>{const n=by.get(id);return [id,n?.version,n?.versionNonce];})});return true;}
+      catch(err){api.setToast?.({message:err.message});return false;}
+    }
+    // The hosted editor can handle global keys while document.body has focus.
+    // Never intercept another surface (workspace chrome, text fields or a
+    // sibling editor); the offline pane has its own ownerDocument.
+    watch(root.ownerDocument||root,'keydown',e=>{
+      const d=root.ownerDocument;
+      if(e.composedPath?.().includes(root)||root.contains?.(e.target)||
+        d&&(e.target===d.body||e.target===d.documentElement)&&(d.activeElement===d.body||d.activeElement===d.documentElement))canvasKey(e);
+    },true);
+    watch(root,'dblclick',e=>{
+      if(!e.isTrusted||e.defaultPrevented||e.button!==0||e.target?.tagName!=='CANVAS')return;
+      const a=api.getAppState(),ids=trueKeys(a.selectedElementIds);if(ids.length===1)primeLabel(ids[0]);
+    },true);
+    function isInspectorTrash(target){
+      const button=target?.closest?.('button.ToolIcon_type_button');
+      if(!button?.matches('.selected-shape-actions .buttonList > button.ToolIcon_type_button,.compact-action-item > button.ToolIcon_type_button')||button.disabled)return false;
+      // Pinned Excalidraw's Actions trash has no test ID, unlike the context
+      // menu. The precise panel location and native icon work in translated
+      // UI, while the paired native label covers compatible hosted builds.
+      const label=button.getAttribute('aria-label');
+      return !!label&&label===button.getAttribute('title')&&(label==='Delete'||!!button.querySelector('svg path[d^="M3.333 5.833h13.334M8.333 9.167v5M11.667 9.167v5"]'));
+    }
+    watch(root,'click',e=>{
+      if(!e.isTrusted||e.defaultPrevented||closed||suppress||!canEdit())return;
+      const a=api.getAppState();if(a.viewModeEnabled||resizeBusy(a)||a.selectedLinearElement?.isEditing)return;
+      const menu=e.target?.closest?.('[data-testid="deleteSelectedElements"]');
+      if((menu||isInspectorTrash(e.target))&&deleteOwned(e,trueKeys(a.selectedElementIds))){
+        if(menu)e.target.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));
+        else focus(); // the deleted selection's inspector button is about to unmount
+      }
+    },true);
     // Only a trusted input in this pane's native bound-label editor arms a fit.
     // Pan, restore, startup or unrelated scene changes never remeasure labels.
-    let typingOpts=null,typingEdit=null,typingFrame=0;
+    let typingOpts=null,typingEdit=null,typingFrame=0,typingEpoch=0;
     function forgetTyping(){if(typingFrame)clock.cancelAnimationFrame(typingFrame);typingFrame=0;typingEdit=null;}
     const readEditing=a=>a.editingTextElement||a.editingElement;
     // A narrow box can grow downwards in the native editor before submission.
     // Keep the starting geometry per textarea, never per reusable element ID.
     const typingStarts=new WeakMap();
     function rememberStart(ev){
-      if(!typingOpts?.afterEdit||!ev.isTrusted||!ev.target?.matches?.("textarea.excalidraw-wysiwyg")||typingStarts.has(ev.target))return;
-      const label=readEditing(api.getAppState());
-      if(!label?.containerId||label.type!=="text")return;
+      if(!typingOpts||!ev.isTrusted||!ev.target?.matches?.("textarea.excalidraw-wysiwyg"))return;
+      const label=readEditing(api.getAppState()),prior=typingStarts.get(ev.target);
+      if(!label?.containerId||label.type!=="text"||
+        prior?.label===label.id&&prior.board===sequence&&prior.epoch===typingEpoch)return;
       const box=api.getSceneElementsMapIncludingDeleted?.()?.get(label.containerId)||elementsNow().find(e=>e.id===label.containerId);
-      if(box)typingStarts.set(ev.target,{label:label.id,board:sequence,id:box.id,x:box.x,y:box.y,
-        width:box.width,height:box.height,angle:box.angle,type:box.type});
+      if(box&&["rectangle","ellipse","diamond"].includes(box.type))typingStarts.set(ev.target,{
+        label:label.id,board:sequence,epoch:typingEpoch,id:box.id,x:box.x,y:box.y,width:box.width,height:box.height,angle:box.angle,type:box.type,
+        expected:{x:box.x,y:box.y,width:box.width},original:label.originalText,labelSize:{
+          x:label.x,y:label.y,width:label.width,height:label.height,angle:label.angle||0,text:label.text},
+        font:label.fontFamily,size:label.fontSize,lineHeight:label.lineHeight});
     }
     watch(root,"focusin",rememberStart,true);watch(root,"beforeinput",rememberStart,true);
     function applyTyping(final=false,captureUpdate="EVENTUALLY"){
       const task=typingEdit,fit=globalThis.RevEditorFit;
       if(!task||!typingOpts||!fit||closed||suppress||!canEdit()||task.board!==sequence)return;
+      // On an older host that never exposed the opening textarea or beforeinput,
+      // fit the submitted result once rather than reviving native/live drift.
+      if(!final&&!typingOpts.afterEdit&&!task.start)return;
       const a=api.getAppState(),live=readEditing(a);
       if(a.viewModeEnabled||a.isCollaborating||a.collaborators?.size||a.isResizing||a.isRotating||a.openDialog||
         root.closest?.('[inert]')||(live ? final||live.id!==task.label||live.containerId!==task.shape : !final))return;
       const old=elementsNow(),index=api.getSceneElementsMapIncludingDeleted?.();
       const get=id=>index?.get(id)||old.find(e=>e.id===id),label=get(task.label),box=get(task.shape);
       if(!label||!box||label.isDeleted||box.isDeleted||label.containerId!==box.id||
-         label.originalText!==task.text||label.locked||box.locked)return;
+         label.locked||box.locked)return;
+      if(label.originalText!==task.text)return false; // legacy host has not flushed the input yet
       // Native Excalidraw registers the reciprocal reference for a newly typed
       // label only on submission. Use it for planning, never add it to the file.
       const links=box.boundElements||[];
       if(!Array.isArray(links))return;
       const needsRef=live&&!links.some(b=>b?.type==="text");
-      const scene=needsRef?old.map(e=>e===box?{...box,boundElements:[...links,{id:label.id,type:"text"}]}:e):old;
+      const related=fit.typingScene?.(old,box,label,index)||old;
+      const scene=needsRef?related.map(e=>e===box?{...box,boundElements:[...links,{id:label.id,type:"text"}]}:e):related;
       try{
-        const measure=fit.makeMeasurer(root.ownerDocument);
-        const plan=fit.plan(scene,[box.id],typingOpts.settings,measure,a.lockedMultiSelections,null,task.start);
+        const session=task.start;
+        const measure=session?(session.measure??=fit.makeMeasurer(root.ownerDocument)):fit.makeMeasurer(root.ownerDocument);
+        const anchor=session&&!typingOpts.afterEdit?{...session,pinCenter:true,preview:!final}:session;
+        // Undoing all text input or clearing the textarea must not leave the
+        // last wide preview behind. Restore only this edit's unchanged box and
+        // derived text geometry. Empty text itself stays under native control.
+        const restore=anchor?.pinCenter&&(task.text===session.original||!task.text.trim())&&
+          session.font===label.fontFamily&&session.size===label.fontSize&&session.lineHeight===label.lineHeight;
+        const strategy=restore?Object.assign(()=>({shape:{x:session.x,y:session.y,width:session.width,height:session.height},
+          text:task.text===session.original?session.labelSize:{}}),{allowEmptyText:true}):null;
+        const plan=fit.plan(scene,[box.id],typingOpts.settings,measure,a.lockedMultiSelections,strategy,anchor);
         const waiting=!final&&measure.waitForFonts();
         if(waiting&&!task.waiting){task.waiting=true;void waiting.then(()=>{if(typingEdit===task&&task.text===label.originalText)applyTyping();});}
-        if(plan.patches.size)api.updateScene({elements:old.map(e=>plan.patches.has(e.id)?bump(e,plan.patches.get(e.id)):e),captureUpdate});
+        if(plan.patches.size){
+          const next=plan.patches.get(box.id);
+          if(session&&next)session.expected={x:next.x,y:next.y,width:next.width};
+          api.updateScene({elements:old.map(e=>plan.patches.has(e.id)?bump(e,plan.patches.get(e.id)):e),captureUpdate});
+        }
       }catch{/* Incomplete labels, unsupported host geometry or cold fonts remain native. */}
     }
     function typingInput(ev){
       if(!typingOpts||!ev.isTrusted||ev.isComposing||!ev.target?.matches?.("textarea.excalidraw-wysiwyg"))return;
       const el=readEditing(api.getAppState());
       if(!el?.containerId||el.type!=="text")return;
-      const text=ev.target.value,original=typingEdit?.label===el.id?typingEdit.original:el.originalText;
-      if(typeof text!=="string"||!text.trim()||text.length>8192||typingOpts.afterEdit&&text===original){forgetTyping();return;}
-      const start=typingOpts.afterEdit&&typingStarts.get(ev.target);
-      typingEdit={label:el.id,shape:el.containerId,board:sequence,text,original,
-        start:start?.label===el.id&&start.board===sequence?start:null};
-      if(!typingOpts.afterEdit&&!typingFrame)typingFrame=clock.requestAnimationFrame(()=>{typingFrame=0;applyTyping();});
+      const start=typingStarts.get(ev.target),session=start?.label===el.id&&start.board===sequence&&start.epoch===typingEpoch?start:null;
+      const text=ev.target.value,original=session?.original??(typingEdit?.label===el.id?typingEdit.original:el.originalText);
+      if(typeof text!=="string"||text.length>8192||(!session||typingOpts.afterEdit)&&!text.trim()||typingOpts.afterEdit&&text===original){forgetTyping();return;}
+      typingEdit={label:el.id,shape:el.containerId,board:sequence,text,original,start:session};
+      // The native textarea's target listener has already normalized its text
+      // and updated the scene. Fit in the same input turn, before the browser
+      // can paint the host's temporary downward growth or autoshrink.
+      if(!typingOpts.afterEdit&&applyTyping()===false&&!typingFrame)
+        typingFrame=clock.requestAnimationFrame(()=>{typingFrame=0;applyTyping();});
     }
     // Read after native normalization (e.g. pasted tabs). Excalidraw indents
     // with a synthetic input event, so observe the trusted indent key itself.
@@ -453,7 +724,7 @@
       if(span)job.raf=clock.requestAnimationFrame(step);else step(started);
       return true;
     }
-    const getView=()=>{const a=api.getAppState(),r=root.getBoundingClientRect?.();return {...cameraView(a),inputGeneration,sceneGeneration,selectedElementIds:{...a.selectedElementIds},clickChain:picks.read(),editing:!!(a.editingTextElement||a.editingElement||a.editingLinearElement&&a.editingLinearElement.isEditing||a.openDialog||a.activeEmbeddable?.state==="active"||root.querySelector("textarea.excalidraw-wysiwyg")),offsetLeft:r?.left??(a.offsetLeft||0),offsetTop:r?.top??(a.offsetTop||0),theme:a.theme==="dark"?"dark":"light",readOnly:!!a.viewModeEnabled,activeTool:a.activeTool?.type||"selection"};};
+    const getView=()=>{const a=api.getAppState(),r=root.getBoundingClientRect?.();return {...cameraView(a),zenModeEnabled:a.zenModeEnabled===true,inputGeneration,sceneGeneration,selectedElementIds:{...a.selectedElementIds},clickChain:picks.read(),editing:nativeEditing(a),offsetLeft:r?.left??(a.offsetLeft||0),offsetTop:r?.top??(a.offsetTop||0),theme:a.theme==="dark"?"dark":"light",readOnly:!!a.viewModeEnabled,activeTool:a.activeTool?.type||"selection"};};
     function emitView(){
       if(closed||!canEdit())return;
       const v=getView(),sig=JSON.stringify(v);
@@ -467,7 +738,7 @@
     }
     function callback(elements,appState,files) {
       if(closed||!canEdit()) return;
-      paper?.checkMount();picks.changed(appState);lasso?.changed(appState);
+      paper?.checkMount();lens?.changed(elements,appState,files);picks.changed(appState);lasso?.changed(appState);interactions?.changed(appState);
       if(typingEdit&&!readEditing(appState)){
         const ended=typingEdit;
         // Older hosts may submit without a key or pointer event. History has
@@ -618,7 +889,7 @@
       const fallback=haveView?null:coldMapView(s.elements,previous);
       const viewport=haveView?{scrollX:previous.width/(2*pose[2])-pose[0],scrollY:previous.height/(2*pose[2])-pose[1],zoom:{value:pose[2]}}:
         fallback||{scrollX:0,scrollY:0,zoom:{value:1}};
-      lasso?.leaving();forgetTyping();interruptGlide();picks.reset();const current=++sequence;suppress++;cancelAnimationFrame(changeRaf);changeRaf=0;motion=null;
+      lens?.reset();interactions?.leaving();lasso?.leaving();forgetTyping();interruptGlide();picks.reset();const current=++sequence;suppress++;cancelAnimationFrame(changeRaf);changeRaf=0;motion=null;
       try{
         // Stage and validate all bytes before replacing any drawing content.
         const next=stageFiles(s.files||{},new Map,new Map).bindings;
@@ -642,12 +913,12 @@
       }finally{suppress--;}
       // Attaching a file changes the keyboard's scene, not the file itself.
       // Notify even with the same camera and no native scene-change event.
-      if(current===sequence){lasso?.loaded();emitView();}
+      if(current===sequence){lasso?.loaded();interactions?.loaded();emitView();}
       return linked?{previous,current:cameraView()}:true;}
     function afterPaint(){return new Promise(r=>{const timer=setTimeout(r,90);requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(timer);r();}));});}
     const focus=()=>{const target=root.matches(".excalidraw")?root:root.querySelector(".excalidraw")||root;target.focus({preventScroll:true});return true;};
     const elementsNow=()=>api.getSceneElementsIncludingDeleted?.()||api.getSceneElements();
-    const fitStateBusy=a=>suppress||getView().editing||a.isResizing||a.isRotating||a.draggingElement||a.selectedElementsAreBeingDragged||a.newElement||root.closest?.("[inert]");
+    const fitStateBusy=a=>suppress||nativeEditing(a)||a.isResizing||a.isRotating||a.draggingElement||a.selectedElementsAreBeingDragged||a.newElement||root.closest?.("[inert]");
     const trueKeys=obj=>Object.keys(obj||{}).filter(id=>obj[id]);
     const keyStamp=obj=>JSON.stringify(trueKeys(obj).sort());
     const cancelFitMessage="The drawing or selection changed while fonts loaded. Fit was canceled.";
@@ -1048,6 +1319,13 @@
       if(!dict(c)||typeof c.type!=="string")fail("Invalid editor command.");
       if(c.expectedSceneGeneration!==undefined&&c.expectedSceneGeneration!==sceneGeneration)
         fail("The drawing changed before the command finished.");
+      if(c.type==="selectionLens"){
+        active();
+        if(!lens&&c.active===true&&c.lensEnabled!==false)lens=globalThis.RevSelectionMagnifier?.install({root,api,
+          isAllowed:()=>!closed&&!suppress&&canEdit(),notify:width=>emit("lensResize",width),nativeRender:features.renderSelectionLens});
+        return lens?.configure(c)??true;
+      }
+      if(c.type==="canvasInteractionPrefs"){active();return interactions?.configure(c)===true;}
       if(c.type==="selectionMode"){active();return lasso?.set(c.mode,c.activate)===true;}
       if(c.type==="refreshViewportOrigin"){active();api.refresh?.();return true;}
       if(c.type==="canvasPaper"){
@@ -1059,7 +1337,7 @@
         const settings=c.enabled===true&&globalThis.RevEditorFit?.settings(c.settings);
         const next=settings?{afterEdit:c.afterEdit===true,settings}:null;
         // Theme changes and unrelated shortcut writes resend the same prefs.
-        if(JSON.stringify(next)!==JSON.stringify(typingOpts)){forgetTyping();typingOpts=next;}
+        if(JSON.stringify(next)!==JSON.stringify(typingOpts)){forgetTyping();typingOpts=next;typingEpoch++;}
         return true;
       }
       if(c.type==="focusGeometry")return focusGeometry(c.id);
@@ -1069,11 +1347,24 @@
       }
       if(c.type==="translate"&&(closed||!canEdit()||api.getAppState().viewModeEnabled))motion=null;
       editable();
-      if(["fitText","scaleText","legacyScale","cycleFill","cancelFit","insertCrop","connectSelection","connectMarks","createBranch","select","patch","remove","translate","editText","undo","redo","penMode"].includes(c.type))fitRevision++;
+      if(["fitText","scaleText","legacyScale","cycleFill","cycleNode","cancelFit","insertCrop","connectSelection","connectMarks","createBranch","select","patch","remove","translate","editText","undo","redo","penMode"].includes(c.type))fitRevision++;
       if(c.type==="cancelOptimize"){fitRevision++;return true;}
       if(c.type==="prepareOrganize"||c.type==="optimizeConnections"){fitRevision++;cancelOrganize();}
       if(c.type==="cancelFit"||(c.type==="cancelOrganize"&&(!c.token||activeOrganize?.token===c.token)))cancelOrganize();
       switch(c.type){
+        case "prepareLabel":primeLabel(c.id);return true;
+        case "deleteOwned":{
+          const a=api.getAppState(),ids=trueKeys(a.selectedElementIds),by=api.getSceneElementsMapIncludingDeleted?.()||new Map(elementsNow().map(e=>[e.id,e]));
+          if(!ids.some(id=>parentEdge(by.get(id),by)))return {handled:false};
+          command({type:"remove",targets:ids.map(id=>[id,by.get(id)?.version,by.get(id)?.versionNonce])});return {handled:true};
+        }
+        case "cycleNode":{
+          const a=api.getAppState(),old=elementsNow(),index=connectionIndex(old,a.lockedMultiSelections||{}),n=index.by.get(c.id);
+          if(resizeBusy(a)||!n||n.version!==c.version||n.versionNonce!==c.nonce||n.isDeleted)fail('The node changed. Select it again.');
+          const out=cycleNode(old,index,n,c);
+          api.updateScene({elements:out.elements,appState:{selectedElementIds:selection([n.id])},captureUpdate:'IMMEDIATELY'});
+          const {id,type,x,y,width,height,angle}=out.node;return {id,type,x,y,width,height,angle};
+        }
         case "createBranch": {
           const a=api.getAppState(),shape=c.shape,arrow=c.arrow;
           if(c.cameraToken!==cameraToken||c.sceneGeneration!==sceneGeneration||resizeBusy(a))
@@ -1091,7 +1382,10 @@
           // Only the anchor's backlink changes. Never overwrite it with a
           // stale snapshot or create the branch without its arrow.
           const link={id:arrow.id,type:'arrow'},next=old.map(e=>e===anchor?bump(e,{boundElements:[...(e.boundElements||[]),link]}):e);
-          api.updateScene({elements:next.concat({...shape,boundElements:[link]},arrow),appState:{selectedElementIds:selection([shape.id])},captureUpdate:"IMMEDIATELY"});
+          const receipt={edge:arrow.id,child:shape.id,parent:anchor.id};
+          const child={...shape,customData:{...shape.customData,revampedParentEdgeV1:receipt},boundElements:[link]};
+          const edge={...arrow,customData:{...arrow.customData,revampedCreatedEdgeV1:receipt}};
+          api.updateScene({elements:next.concat(child,edge),appState:{selectedElementIds:selection([c.selectArrow===true?edge.id:child.id]),selectedGroupIds:{},editingGroupId:null},captureUpdate:"IMMEDIATELY"});
           return true;
         }
         case "connectSelection": case "connectMarks": {
@@ -1229,6 +1523,10 @@
           // A frame deletion releases its contents (including locked children).
           // Ctrl/Shift selections can contain both the frame and direct children.
           for(const e of old)if(frames.has(e.frameId)||frames.has(by.get(e.containerId)?.frameId))remove.delete(e.id);
+          for(const id of [...remove]){
+            const edge=parentEdge(by.get(id),by);
+            if(edge){if(protectedNode(edge))fail('The child’s incoming connector is locked. Nothing was deleted.');remove.add(edge.id);}
+          }
           for(const e of old)if(!e.isDeleted&&e.containerId&&remove.has(e.containerId)){
             if(protectedNode(e))fail("A bound label is locked. Nothing was deleted.");
             remove.add(e.id);
@@ -1289,7 +1587,7 @@
               for(const k in now)if(own(now,k)&&now[k]){if(!motion.selected.has(k)){finish();fail("The selection changed during movement.");}matched++;}
               if(matched!==motion.selected.size){finish();fail("The selection changed during movement.");}
             }
-            const selected=phased?motion.ids:ids;if(!selected.length)return true;
+            const requested=phased?motion.ids:ids,selected=interactions?.targets(requested)||requested;if(!selected.length)return true;
             const old=elementsNow();let next;
             try{next=translated(old,selected,c.dx||0,c.dy||0,a.lockedMultiSelections||{},phased?motion.touched:null,
               (before,after)=>{if(!phased||!motion.wrote)rememberAxis(before);if(!phased)rememberAxis(after);});}
@@ -1302,7 +1600,7 @@
         case "properties":return afterPaint().then(()=>{const panel=root.querySelector('.selected-shape-actions,.panelColumn,[aria-label="Selected shape actions"]');const b=panel?.querySelector('button:not([disabled]),input:not([disabled]),[tabindex="0"]');if(b){b.focus();return true;}return false;});
         default:fail("Unknown editor command.");
       }}
-    function close(){lasso?.close();paper?.close();closed=true;activeCanvasTool=null;soloOutline=null;toolCameras.clear();routeHistory.clear();forgetTyping();interruptGlide();panOff.forEach(remove=>remove());picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
+    function close(){lens?.close();interactions?.close();lasso?.close();paper?.close();closed=true;activeCanvasTool=null;soloOutline=null;toolCameras.clear();routeHistory.clear();forgetTyping();interruptGlide();panOff.forEach(remove=>remove());picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
     return {getScene,load,command,getView,focus,close,elements:()=>{active();return exportedElements(api.getSceneElements());}};
   }
   const api=Object.freeze({adapter,validateScene,translated,exportState,hasNativeContent});

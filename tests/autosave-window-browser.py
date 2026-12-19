@@ -95,7 +95,7 @@ def main():
                     out=c.send('Runtime.evaluate',{'expression':s,'contextId':cid,'returnByValue':True,'awaitPromise':True})
                     if out.get('exceptionDetails'):raise Exception(out['exceptionDetails'])
                 ev(source('workspace-core.js'));ev(UISTUB)
-                for n in ['editor.js','keyboard.js','ui-theme.js','app.js']:ev(source(n))
+                for n in ['editor.js','keyboard.js','ui-theme.js','settings-studio.js','app.js']:ev(source(n))
                 pg.add_style_tag(path=str(e/'styles.css'))
                 c.detach()
             return Ax(pg)

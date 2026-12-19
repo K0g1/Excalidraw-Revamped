@@ -676,6 +676,7 @@ def main(scenario=None):
     parser.add_argument('--installed', action='store_true')
     parser.add_argument('--version', default='0.8.0' if scenario else '0.7.0')
     parser.add_argument('--record', action='store_true', help='Record page video in the evidence directory.')
+    parser.add_argument('--headed', action='store_true', help='Use a visible browser window; requires a display (or xvfb-run).')
     parser.add_argument('--browser', required=True)
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
@@ -684,13 +685,13 @@ def main(scenario=None):
     assert hashlib.sha256(args.zip.read_bytes()).hexdigest() == args.digest
     args.out.mkdir(parents=True, exist_ok=True)
     mode = 'installed extension, synthetic host and OPFS' if args.installed else 'offline component, synthetic host and Chrome transport'
-    report = dict(mode=mode, sha256=args.digest, passed=[])
+    report = dict(mode=mode, headless=not args.headed, sha256=args.digest, passed=[])
     with tempfile.TemporaryDirectory(prefix='workflow-') as folder, sync_playwright() as pw:
         ext = Path(folder).resolve()/'extension'
         manifest = native.unpack(args.zip, ext, args.version)
         report['version'] = manifest['version']
         flags = ['--disable-dev-shm-usage','--force-renderer-accessibility','--site-per-process']
-        opts = dict(headless=True,executable_path=args.browser,args=flags,viewport={'width':1630,'height':960},
+        opts = dict(headless=not args.headed,executable_path=args.browser,args=flags,viewport={'width':1630,'height':960},
                     screen={'width':1920,'height':1280})
         if args.installed:
             opts['ignore_default_args'] = ['--disable-extensions']
