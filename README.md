@@ -34,7 +34,9 @@ To try [Night sky](docs/media/night-sky.excalidraw) or [Field notes](docs/exampl
 
 ## Label a connection without reaching for the mouse
 
-Start on a shape. Press **Command + Control + →** (Windows/Linux: **Ctrl + Alt + →**) to add a branch with the **connecting arrow selected**. Press **Enter**, type the relationship, then **Esc**. Press **Tab** to reach the new shape and **Enter** to name it. The usual **Command/Ctrl + arrow** shortcut still selects the new **shape**. **Shift + Tab** follows a connection backward. To connect existing nodes, click the first, Shift-click the rest in order, then press **Option/Alt + K**.
+Start on a shape. Press **Command + Control + →** (Windows/Linux: **Ctrl + Alt + →**) to add a branch immediately with the **connecting arrow selected**. Press **Enter**, type the relationship, then **Esc**. Press **Tab** to reach the new shape and **Enter** to name it. **Shift + Tab** follows a connection backward. To connect existing nodes, click the first, Shift-click the rest in order, then press **Option/Alt + K**.
+
+**On Mac, preview several branches at once.** Hold **Command** on a shape and tap **→ → ↑**. Two branches appear in preview to the right and one above the same starting shape. Release **Command** to add all three and select the last new shape. Press **Esc** before releasing Command to cancel without changing the board, or use one **Undo** after release to remove the whole batch. [Mac branch keys](docs/SHORTCUTS-MAC.md#preview-branches-on-mac)
 
 Open **Workspace settings** and search for **Default shape** to choose what **Command/Ctrl + Enter** draws. The preview shows your starting shape, text and outgoing line. **Connected shapes** lets a branch copy individual properties from its parent. A branch can keep its parent’s stroke but start with a clean fill and smaller type. To change how much **Option/Alt + E** enlarges a shape and its label, look under **Movement → Scale up (%)**. **Option/Alt + C** shrinks by the inverse factor.
 
@@ -61,7 +63,7 @@ Select an object on a zoomed-out board. The **selection magnifier** shows it at 
 
 ## Draw with the keyboard
 
-Start with one rectangle. Use <kbd>Alt + Enter</kbd> to focus it and <kbd>Ctrl + →</kbd> to add a branch on the right. Press <kbd>Enter</kbd>, type a name, then press <kbd>Esc</kbd> to finish. On Mac, use Option for Alt and Command for Ctrl.
+Start with one rectangle. Use <kbd>Alt + Enter</kbd> to focus it and <kbd>Ctrl + →</kbd> to add a branch immediately on the right. Press <kbd>Enter</kbd>, type a name, then press <kbd>Esc</kbd> to finish. On Mac, use <kbd>Option + Return</kbd> to focus the rectangle, then hold <kbd>Command</kbd>, tap <kbd>→</kbd> and release Command to add the branch.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/add-branch.png">
@@ -70,7 +72,7 @@ Start with one rectangle. Use <kbd>Alt + Enter</kbd> to focus it and <kbd>Ctrl +
 
 | Action | Windows | Mac |
 | :--- | :--- | :--- |
-| Add a branch and select the new shape | Ctrl + arrow | Cmd + arrow |
+| Add a branch and select the new shape | Ctrl + arrow | Hold Cmd, tap an arrow, release Cmd |
 | Add a branch and select its arrow | Ctrl + Alt + ↑/→/↓/← | Cmd + Control + ↑/→/↓/← |
 | Follow outgoing / incoming connection | Tab / Shift + Tab | Tab / Shift + Tab |
 | Cycle rectangle → text → oval → diamond | Backtick | Backtick |

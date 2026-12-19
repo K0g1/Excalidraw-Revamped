@@ -403,6 +403,157 @@
     const dot=(e.points[1][0]-e.points[0][0])*dx+(e.points[1][1]-e.points[0][1])*dy;
     if(!finite(dot)||dot<=0)fail('Move the two shapes farther apart before connecting them.');
   }
+  const branchDraftLimit=32,branchQueueLimit=8,branchDraftSides={up:[0,-1],right:[1,0],down:[0,1],left:[-1,0]};
+  function branchPair(parent,shape,arrow){
+    const link={id:arrow.id,type:'arrow'},receipt={edge:arrow.id,child:shape.id,parent:parent.id};
+    return {link,child:{...shape,customData:{...shape.customData,revampedParentEdgeV1:receipt},boundElements:[link]},
+      edge:{...arrow,customData:{...arrow.customData,revampedCreatedEdgeV1:receipt}}};
+  }
+  function draftBox(e,by){
+    let native;
+    try{native=globalThis.RevFitMetrics?.nativeBounds?.(e,by);}catch{/* fall back to the stored element geometry */}
+    if(Array.isArray(native)&&native.length>=4&&native.slice(0,4).every(finite))
+      return [Math.min(native[0],native[2]),Math.min(native[1],native[3]),Math.max(native[0],native[2]),Math.max(native[1],native[3])];
+    if(![e.x,e.y,e.width,e.height,e.angle??0].every(finite))return null;
+    const w=Math.abs(e.width),h=Math.abs(e.height),c=Math.abs(Math.cos(e.angle||0)),s=Math.abs(Math.sin(e.angle||0));
+    const W=w*c+h*s,H=w*s+h*c,x=e.x+w/2,y=e.y+h/2;
+    return [x-W/2,y-H/2,x+W/2,y+H/2];
+  }
+  const draftOverlap=(a,b,pad)=>a[0]<b[2]+pad&&a[2]>b[0]-pad&&a[1]<b[3]+pad&&a[3]>b[1]-pad;
+  function draftSegment(a,b,box,pad){
+    // Clip the segment against the padded body on both axes. This lets a
+    // diagonal wire cross the bounding rectangle without blocking empty
+    // corners of that rectangle.
+    let lower=0,upper=1;
+    for(let i=0;i<2;i++){
+      const d=b[i]-a[i],min=box[i]-pad,max=box[i+2]+pad;
+      if(!d){if(a[i]<min||a[i]>max)return false;continue;}
+      const one=(min-a[i])/d,two=(max-a[i])/d;
+      lower=Math.max(lower,Math.min(one,two));upper=Math.min(upper,Math.max(one,two));
+      if(lower>upper)return false;
+    }
+    return true;
+  }
+  function draftWireSegments(e){
+    if(!Array.isArray(e.points)||e.points.length<2)return [];
+    let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+    for(const p of e.points){
+      if(!Array.isArray(p)||!p.slice(0,2).every(finite)||p.length<2)return [];
+      left=Math.min(left,p[0]);top=Math.min(top,p[1]);right=Math.max(right,p[0]);bottom=Math.max(bottom,p[1]);
+    }
+    const cx=e.x+(left+right)/2,cy=e.y+(top+bottom)/2,c=Math.cos(e.angle||0),s=Math.sin(e.angle||0);
+    const position=p=>{
+      const x=e.x+p[0]-cx,y=e.y+p[1]-cy;return [cx+x*c-y*s,cy+x*s+y*c];
+    };
+    const pp=e.points.map(position),out=[];
+    for(let i=1;i<pp.length;i++)if([...pp[i-1],...pp[i]].every(finite))
+      out.push({a:pp[i-1],b:pp[i],pad:4+Math.max(0,Number(e.strokeWidth)||0)/2});
+    return out;
+  }
+  function draftObstacles(elements,by){
+    const solid=[],wires=[],placed=[],placedWires=[];
+    for(const e of elements){
+      if(e.isDeleted||e.type==='selection')continue;
+      if(e.type==='arrow'){for(const p of draftWireSegments(e))wires.push(p);continue;}
+      const box=draftBox(e,by);if(box)solid.push({id:e.id,owner:e.containerId,frame:e.type==='frame'||e.type==='magicframe',box});
+    }
+    return {solid,wires,placed,placedWires,solids:[solid,placed],segments:[wires,placedWires],bands:new Map()};
+  }
+  // Every candidate body is in the directional strip swept by offsets
+  // -48…48. Every candidate wire lies in the union AABB of that strip and
+  // a circle containing the original (possibly rotated) connector body.
+  // Omit only obstacles that cannot meet an exact clearance predicate.
+  // Cache up to four common directions plus four concurrent style/size
+  // variants; staged siblings remain live arrays, never a captured copy.
+  function draftBand(space,dir,x,y,w,h,stride,anchor,wirePad){
+    if(!finite(wirePad)||wirePad<0||space.solid.length+space.wires.length<256)return space;
+    const key=[dir,x,y,w,h,wirePad].join("/");
+    const found=space.bands.get(key);if(found)return found;
+    const d=branchDraftSides[dir],step=48*stride,ex=d[1]?step:0,ey=d[0]?step:0;
+    const band=[x-ex,y-ey,x+w+ex,y+h+ey];
+    const ax=anchor.x+anchor.width/2,ay=anchor.y+anchor.height/2,r=Math.hypot(anchor.width,anchor.height)/2;
+    const routes=[Math.min(ax-r,band[0]),Math.min(ay-r,band[1]),Math.max(ax+r,band[2]),Math.max(ay+r,band[3])];
+    if(!band.every(finite)||!routes.every(finite))return space;
+    const touches=(a,b,p)=>a[0]<=b[2]+p&&a[2]>=b[0]-p&&a[1]<=b[3]+p&&a[3]>=b[1]-p;
+    // If a corridor is itself large, keep the original reference rather
+    // than retain a near-complete duplicate per band. The exact check and
+    // its original per-attempt work budget still apply.
+    const narrow=(items,within)=>{
+      const bounded=[];
+      for(const item of items)if(within(item)){
+        if(bounded.length>=4096)return items;
+        bounded.push(item);
+      }
+      return bounded;
+    };
+    const solids=narrow(space.solid,item=>touches(item.box,band,12+1e-6)||
+      (!item.frame&&item.id!==anchor.id&&item.owner!==anchor.id&&touches(item.box,routes,wirePad+1e-6)));
+    const segments=narrow(space.wires,({a,b,pad})=>{
+      const p=Math.max(8,pad)+1e-6;
+      return Math.min(a[0],b[0])<=band[2]+p&&Math.max(a[0],b[0])>=band[0]-p&&
+        Math.min(a[1],b[1])<=band[3]+p&&Math.max(a[1],b[1])>=band[1]-p;
+    });
+    const result={solids:[solids,space.placed],segments:[segments,space.placedWires]};
+    if(space.bands.size>=8)space.bands.delete(space.bands.keys().next().value);
+    space.bands.set(key,result);return result;
+  }
+  function draftConnection(from,to,arrow,by){
+    const geo=globalThis.RevEditorConnections;
+    if(!geo)return null;
+    const arc=from.type==='ellipse'&&from.arc!=null,arcPair=globalThis.RevFitMetrics?.branchArcPair;
+    if(arc&&!arcPair)return null;
+    // Use the full ellipse box only to encode its unrotated fixed point,
+    // never to choose a point on a wedge's missing contour.
+    const A=geo.body(arc?{...from,arc:null}:from)||(['frame','magicframe'].includes(from.type)?geo.body({...from,type:'rectangle'}):null),B=geo.body(to);
+    if(!A||!B)return null;
+    const pair=arc?arcPair(from,to,by):undefined;
+    if(pair===null)return null;
+    const [p,q]=pair??geo.closestPair(A,B);
+    const dx=q[0]-p[0],dy=q[1]-p[1],length=Math.hypot(dx,dy);
+    if(!finite(length)||length<=2||(to.x+to.width/2-A.x)*dx+(to.y+to.height/2-A.y)*dy<=0)return null;
+    const gap=Math.min(4,length/3),u=dx/length,v=dy/length,x=p[0]+gap*u,y=p[1]+gap*v;
+    const points=[[0,0],[(length-2*gap)*u,(length-2*gap)*v]];
+    const port=(k,point,id)=>{
+      const x=point[0]-k.x,y=point[1]-k.y,unit=n=>Math.max(0,Math.min(1,n));
+      return {elementId:id,mode:'orbit',fixedPoint:[unit(.5+(x*k.c+y*k.s)/(2*k.a)),unit(.5+(-x*k.s+y*k.c)/(2*k.b))],focus:0,gap};
+    };
+    return {...arrow,x,y,width:Math.abs(points[1][0]),height:Math.abs(points[1][1]),points,elbowed:false,
+      startBinding:port(A,p,from.id),endBinding:port(B,q,to.id),startArrowhead:null,endArrowhead:'arrow'};
+  }
+  function draftClearance(shape,wire,anchor,space,budget){
+    const box=[shape.x,shape.y,shape.x+shape.width,shape.y+shape.height],a=[wire.x,wire.y],b=[wire.x+wire.points[1][0],wire.y+wire.points[1][1]];
+    for(const group of space.solids)for(const item of group){
+      if(--budget.left<0)return false;
+      if(draftOverlap(box,item.box,12))return false;
+      if(!item.frame&&item.id!==anchor.id&&item.owner!==anchor.id&&draftSegment(a,b,item.box,4+(wire.strokeWidth||1)/2))return false;
+    }
+    for(const group of space.segments)for(const segment of group){
+      if(--budget.left<0)return false;
+      if(draftSegment(segment.a,segment.b,box,Math.max(8,segment.pad)))return false;
+    }
+    return true;
+  }
+  function draftOccupy(shape,arrow,space){
+    space.placed.push({id:shape.id,box:[shape.x,shape.y,shape.x+shape.width,shape.y+shape.height]});
+    for(const p of draftWireSegments(arrow))space.placedWires.push(p);
+  }
+  function draftPlacement(anchor,shape,arrow,dir,space,bounds,by){
+    const d=branchDraftSides[dir],w=shape.width,h=shape.height,[left,top,right,bottom]=bounds;
+    const x=d[0]>0?right+70:d[0]<0?left-w-70:(left+right-w)/2;
+    const y=d[1]>0?bottom+70:d[1]<0?top-h-70:(top+bottom-h)/2;
+    const stride=(d[0]?h:w)+36,budget={left:300000};
+    const local=draftBand(space,dir,x,y,w,h,stride,anchor,4+(arrow.strokeWidth||1)/2);
+    // Fan around the original centerline, never advancing the source or
+    // moving existing neighbors. All siblings remain on their requested side.
+    for(let n=0;n<97&&budget.left>0;n++){
+      const offset=n===0?0:Math.ceil(n/2)*(n%2?1:-1)*stride;
+      const node={...shape,x:x+(d[1]?offset:0),y:y+(d[0]?offset:0)};
+      if(Math.abs(node.x)>1e9||Math.abs(node.y)>1e9)continue;
+      const edge=draftConnection(anchor,node,arrow,by);
+      if(edge&&draftClearance(node,edge,anchor,local,budget))return {shape:node,arrow:edge};
+    }
+    return null;
+  }
   // Record real canvas picks, in their own pane. Native selection describes
   // the current set, never the click order. A plain click proves the first
   // node; Shift-clicks add/remove a single node in the proven order.
@@ -535,7 +686,7 @@
     const panOff=[];
     function stopGlide(){if(glide?.raf)clock.cancelAnimationFrame(glide.raf);glide=null;}
     function interruptGlide(){++inputGeneration;stopGlide();}
-    function interruptRoute(){++routeInputGeneration;interruptGlide();}
+    function interruptRoute(){++routeInputGeneration;clearBranchDraft();interruptGlide();}
     function watch(target,event,fn,opts){if(target?.addEventListener){target.addEventListener(event,fn,opts);panOff.push(()=>target.removeEventListener(event,fn,opts));}}
     const directInput=e=>{if(e.isTrusted)interruptRoute();};
     watch(clock,"wheel",directInput,{capture:true,passive:true});
@@ -593,7 +744,7 @@
       let payload;try{payload=JSON.parse(e.detail);}catch{return;}
       if(!Array.isArray(payload)||payload.length!==6)return;
       const [dir,focused,generation,previous,token,prior]=payload;
-      if(!['in','out','ready','cancel'].includes(dir)||![focused,previous,token,prior].every(x=>x===null||validId(x)))return;
+      if(!['in','out','ready','cancel','settled'].includes(dir)||![focused,previous,token,prior].every(x=>x===null||validId(x)))return;
       // Shortcut ownership/remaps are known in the isolated renderer. The
       // same input turn can revoke a proof even if its port request is queued.
       if(dir==='cancel'){if(tabPlan(token))interruptRoute();return;}
@@ -601,7 +752,17 @@
       // Busy Canvas Tab must not reach the upstream type converter even
       // though no graph hop may execute during an active move or resize.
       if(dir==='ready'){if(tabCanvas(a))e.preventDefault();return;}
-      if(generation!==null&&generation!==sceneGeneration||!tabGraph(a))return;
+      if(generation!==null&&generation!==sceneGeneration)return;
+      if(dir==='settled'){
+        const committed=tabPlan(token);
+        // A successful selection does not authorize a later overlay after
+        // a newer native input or selection. Check the committed receipt
+        // against the live renderer, even before a view event arrives.
+        if(committed?.to===focused&&tabCanvas(a)&&
+           sameTabSelection(committed.after,trueKeys(a.selectedElementIds),a))e.preventDefault();
+        return;
+      }
+      if(!tabGraph(a))return;
       const base=tabPlan(prior),depth=(base?.depth||0)+1;
       if(prior!==null&&!base||depth>16||token!==null&&tabPlans.has(token))return;
       const ids=trueKeys(a.selectedElementIds);
@@ -640,6 +801,248 @@
       }
       plan.after=next===null?actual:[...next];
       return {committed:true};
+    }
+    let activeBranchDraft=null,branchReceipt=null,ghostPreview=null,branchHistoryRevision=0,branchReplay=null,branchHistoryWait=null;
+    const queuedBranchDrafts=new Map(),pendingBranchUndos=new Set();
+    const nativeBranchHistory=phase=>root.querySelector(phase==='undo'?'button[data-testid="button-undo"]':'button[data-testid="button-redo"]');
+    function takeBranchHistoryWait(){
+      const job=branchHistoryWait;branchHistoryWait=null;
+      if(job){clearTimeout(job.timer);if(job.frame)clock.cancelAnimationFrame(job.frame);}
+      return job;
+    }
+    function clearBranchDraft(){
+      activeBranchDraft=null;branchReceipt=null;branchReplay=null;queuedBranchDrafts.clear();pendingBranchUndos.clear();ghostPreview?.clear();
+      takeBranchHistoryWait()?.resolve({status:'canceled'});
+    }
+    function cancelBranchDraft(token){
+      if(activeBranchDraft?.token===token||branchReceipt?.token===token||branchReplay?.token===token){clearBranchDraft();return;}
+      // A later still-held gesture can be cancelled without revoking the
+      // earlier Command release. Its projected successors have no source.
+      let remove=false;
+      for(const id of queuedBranchDrafts.keys()){
+        if(id===token)remove=true;
+        if(remove){queuedBranchDrafts.delete(id);pendingBranchUndos.delete(id);}
+      }
+    }
+    function drawBranchGhost(g,a){
+      ghostPreview??=globalThis.RevGhostPreview?.install({root});
+      ghostPreview?.update({elements:g.items.flatMap(({shape,arrow})=>[shape,arrow]),view:cameraView(a)});
+    }
+    function sameBranchStamp(e,stamp){
+      return !!e&&!e.isDeleted&&[e.id,e.type,e.x,e.y,e.width,e.height,e.angle||0,e.version,e.versionNonce].every((x,i)=>x===stamp[i]);
+    }
+    const branchContext=(a,ids=trueKeys(a.selectedElementIds))=>({scene:sceneGeneration,input:routeInputGeneration,
+      revision:fitRevision,selected:ids});
+    const branchPaneCurrent=(g,a)=>g&&g.scene===sceneGeneration&&g.input===routeInputGeneration&&g.revision===fitRevision&&
+      !a.viewModeEnabled&&tabGraph(a);
+    const branchContextCurrent=(g,a)=>branchPaneCurrent(g,a)&&sameTabSelection(g.selected,trueKeys(a.selectedElementIds),a);
+    function branchSource(by,id){
+      const hit=by.get(id),source=hit?.containerId?by.get(hit.containerId):hit;
+      return source&&!source.isDeleted&&!source.containerId&&connectionTypes.has(source.type)?source:null;
+    }
+    function reserveBranchDraft(token,source,a){
+      if(source.locked||!(source.width>0&&source.height>0))return false;
+      activeBranchDraft={token,...branchContext(a),anchor:[source.id,source.type,source.x,source.y,source.width,
+        source.height,source.angle||0,source.version,source.versionNonce],items:[],ids:new Set(),begun:false,cache:null};
+      return true;
+    }
+    function branchDraftLive(g,a,index){
+      if(activeBranchDraft!==g||!branchContextCurrent(g,a))return null;
+      const source=index.by.get(g.anchor[0]);
+      return sameBranchStamp(source,g.anchor)&&!source.containerId&&!index.protectedNode(source)?source:null;
+    }
+    function finishBranchDraft(g,a,result,id,selected,added=[]){
+      activeBranchDraft=null;ghostPreview?.clear();
+      branchReceipt={token:g.token,...branchContext(a,selected),id,result,added,history:null,
+        expectedHistory:branchHistoryRevision+1,source:g.anchor[0]};
+      return result;
+    }
+    function captureBranchHistory(receipt,delta,field,opposite,revision){
+      // The matching increment must be the first durable change after our
+      // own native action. A later or reordered receipt cannot prove the top.
+      if(!receipt?.added.length||receipt.expectedHistory!==revision||!delta)return false;
+      const ids=Object.keys(delta[field]||{});
+      return ids.length===receipt.added.length&&receipt.added.every(id=>own(delta[field],id))&&
+        !Object.keys(delta[opposite]||{}).length&&Object.keys(delta.updated||{}).every(id=>id===receipt.source);
+    }
+    function noteBranchHistory(event){
+      if(event.type!=='durable')return;
+      const revision=++branchHistoryRevision,delta=event.delta?.elements,r=branchReceipt,u=branchReplay;
+      if(captureBranchHistory(r,delta,'added','removed',revision))r.history=revision;
+      if(captureBranchHistory(u,delta,'removed','added',revision)){
+        u.history=revision;u.selected=trueKeys(api.getAppState().selectedElementIds);
+      }
+      // React may publish durable history after the original command reply.
+      // Recheck after the emitter has also delivered to native history.
+      if(branchHistoryWait)queueMicrotask(tryBranchHistory);
+    }
+    function tryBranchHistory(){
+      const job=branchHistoryWait;if(!job)return;
+      const undo=job.phase==='undo',r=undo?branchReceipt:branchReplay,a=api.getAppState(),focus=root.ownerDocument?.activeElement;
+      if(undo&&!pendingBranchUndos.has(job.token)||r?.token!==job.token||!r.added.length||!branchPaneCurrent(r,a)||
+        r.selected&&!sameTabSelection(r.selected,trueKeys(a.selectedElementIds),a)||!focus||focus!==root&&!root.contains?.(focus)||
+        branchHistoryRevision>=r.expectedHistory&&r.history!==branchHistoryRevision){
+        pendingBranchUndos.delete(job.token);takeBranchHistoryWait()?.resolve({status:'canceled'});return;
+      }
+      if(r.history===null)return;
+      const button=nativeBranchHistory(job.phase);
+      if(!button||button.disabled){
+        // The history button can see its own update one React paint later.
+        if(!job.paintRequested){job.paintRequested=true;job.frame=clock.requestAnimationFrame(()=>{job.frame=0;tryBranchHistory();});}
+        return;
+      }
+      // Use the actual native action only while its top durable increment is
+      // exactly our batch or its inverse. Never redo unrelated previous work.
+      takeBranchHistoryWait();clearBranchDraft();
+      if(undo)branchReplay={token:r.token,...branchContext(a,null),added:r.added,source:r.source,history:null,
+        expectedHistory:branchHistoryRevision+1};
+      try{button.click();job.resolve({status:job.phase+'-dispatched'});}
+      catch{branchReplay=null;job.resolve({status:'canceled'});}
+    }
+    function branchHistoryCommand(c){
+      if(branchHistoryWait||c.phase==='undo'&&!pendingBranchUndos.has(c.token)||
+        c.phase==='redo'&&branchReplay?.token!==c.token)return {status:'canceled'};
+      return new Promise(resolve=>{
+        const job=branchHistoryWait={token:c.token,phase:c.phase,resolve,paintRequested:false,frame:0,timer:setTimeout(()=>{
+          if(branchHistoryWait===job){pendingBranchUndos.delete(job.token);takeBranchHistoryWait()?.resolve({status:'canceled'});}
+        },750)};
+        tryBranchHistory();
+      });
+    }
+    watch(root,"exr-keyboard-branch-draft-v1",e=>{
+      if(!e.cancelable||e.target!==root&&!root.contains?.(e.target)||typeof e.detail!=='string'||e.detail.length>2000)return;
+      let value;try{value=JSON.parse(e.detail);}catch{return;}
+      if(!Array.isArray(value)||value.length!==4)return;
+      const [op,token,generation,focused]=value;
+      if(!validId(token)||focused!==null&&!validId(focused))return;
+      if(op==='cancel'){cancelBranchDraft(token);return;}
+      const a=api.getAppState(),ids=trueKeys(a.selectedElementIds);
+      if(generation!==null&&generation!==sceneGeneration||!tabCanvas(a))return;
+      if(op==='settled'){
+        const r=branchReceipt;
+        if(r?.token===token&&r.added.length&&r.id===focused&&branchContextCurrent(r,a)){
+          if(!queuedBranchDrafts.size&&!pendingBranchUndos.has(token))branchReceipt=null;
+          e.preventDefault();
+        }
+        return;
+      }
+      if(!tabGraph(a)||a.viewModeEnabled)return;
+      if(op==='release'){
+        // When every tap has reached this pane, commit on the actual
+        // Command-up event. The asynchronous command only reads its receipt.
+        if(activeBranchDraft?.token===token&&activeBranchDraft.begun){
+          branchDraftCommand({type:'branchDraft',phase:'commit',token});e.preventDefault();
+        }
+        return;
+      }
+      if(op==='redoNative'){
+        const r=branchReplay;
+        if(r?.token===token&&r.history===branchHistoryRevision&&branchContextCurrent(r,a))e.preventDefault();
+        return;
+      }
+      if(op==='requestUndo'){
+        const current=activeBranchDraft||branchReceipt;
+        if(!branchContextCurrent(current,a))return;
+        const pending=activeBranchDraft?.token===token||queuedBranchDrafts.has(token);
+        const awaitingHistory=branchReceipt?.token===token&&branchReceipt.added.length&&branchHistoryRevision<branchReceipt.expectedHistory;
+        if(!pending&&!awaitingHistory)return; // An already written batch uses trusted native Undo.
+        if(typeof api.onIncrement==='function'&&nativeBranchHistory('undo'))pendingBranchUndos.add(token);
+        else if(pending)cancelBranchDraft(token);
+        else return;
+        e.preventDefault();return;
+      }
+      if(op==='queue'){
+        // A second physical hold may arrive before the previous native
+        // mutation or while its ACK is delayed. Never freeze the old
+        // selected source for that hold: link only to the last known token.
+        const current=activeBranchDraft||branchReceipt;
+        let prior=current?.token;
+        for(const id of queuedBranchDrafts.keys())prior=id;
+        if(prior===focused&&branchContextCurrent(current,a)&&token!==focused&&token!==current.token&&
+          !queuedBranchDrafts.has(token)&&queuedBranchDrafts.size<branchQueueLimit-1){
+          queuedBranchDrafts.set(token,focused);e.preventDefault();
+        }
+        return;
+      }
+      if(op!=='reserve'&&op!=='unanchored')return;
+      const source=branchSource(tabIndex(),focused||ids[0]);
+      if(op==='unanchored'){if(!source)e.preventDefault();return;}
+      if(!source||!reserveBranchDraft(token,source,a))return;
+      branchReceipt=null;branchReplay=null;queuedBranchDrafts.clear();pendingBranchUndos.clear();ghostPreview?.clear();e.preventDefault();
+    });
+    function branchDraftCommand(c){
+      const a=api.getAppState();
+      if(!validId(c.token)||c.expectedSceneGeneration!==undefined&&c.expectedSceneGeneration!==sceneGeneration)return {status:'canceled'};
+      if(c.phase==='undo'||c.phase==='redo')return branchHistoryCommand(c);
+      if(c.phase==='commit'&&branchReceipt?.token===c.token)return branchReceipt.result;
+      if(c.phase==='begin'&&!activeBranchDraft&&queuedBranchDrafts.has(c.token)){
+        const r=branchReceipt;
+        const source=r&&branchSource(tabIndex(),r.id);
+        if(queuedBranchDrafts.get(c.token)!==r?.token||!branchContextCurrent(r,a)||!source||!reserveBranchDraft(c.token,source,a)){
+          clearBranchDraft();return {status:'canceled'};
+        }
+        queuedBranchDrafts.delete(c.token);branchReceipt=null;
+      }
+      const g=activeBranchDraft;
+      if(!g||g.token!==c.token)return {status:'canceled'};
+      const old=elementsNow(),cached=g.cache?.elements===old?g.cache:null;
+      const index=c.phase!=='commit'&&cached?cached.index:connectionIndex(old,a.lockedMultiSelections||{});
+      const anchor=branchDraftLive(g,a,index);
+      if(!anchor){clearBranchDraft();return {status:'canceled'};}
+      if(c.phase==='begin'){
+        g.begun=true;
+        g.cache={elements:old,index,space:draftObstacles(old,index.by)};
+        const ref=anchor.boundElements?.find(r=>r.type==='text'),label=index.by.get(ref?.id);
+        return {status:'begun',anchor,label:label?.containerId===anchor.id&&label.type==='text'&&!label.isDeleted?label:null};
+      }
+      if(!g.begun)return {status:'canceled'};
+      if(c.phase==='add'){
+        if(g.items.length>=branchDraftLimit)return {status:'limit',count:g.items.length};
+        const {shape,arrow,dir}=c;
+        if(!own(branchDraftSides,dir))fail('Invalid branch direction.');
+        validateElements([shape,arrow]);
+        if(!branchTypes.has(shape.type)||shape.locked||shape.isDeleted||shape.containerId||shape.frameId||shape.groupIds?.length||
+          shape.width<1||shape.height<1||shape.width>65536||shape.height>65536||shape.angle!==0||
+          shape.type==='text'&&(typeof shape.text!=='string'||shape.text.length>1024||shape.originalText!==shape.text||
+            !finite(shape.fontSize)||shape.fontSize<4||shape.fontSize>256)||
+          arrow.type!=='arrow'||arrow.locked||arrow.isDeleted||arrow.containerId||arrow.frameId||arrow.groupIds?.length||
+          index.by.has(shape.id)||index.by.has(arrow.id)||g.ids.has(shape.id)||g.ids.has(arrow.id))
+          fail('Invalid branch draft element.');
+        let space=cached?.space;
+        if(!space){
+          space=draftObstacles(old,index.by);
+          for(const item of g.items)draftOccupy(item.shape,item.arrow,space);
+          g.cache={elements:old,index,space};
+        }
+        const box=draftBox(anchor,index.by);
+        if(!box)return {status:'crowded',count:g.items.length};
+        const added=draftPlacement(anchor,shape,arrow,dir,space,box,index.by);
+        if(!added)return {status:'crowded',count:g.items.length};
+        checkConnector(added.arrow,anchor,added.shape,index.by);
+        g.items.push(added);g.ids.add(shape.id);g.ids.add(arrow.id);draftOccupy(added.shape,added.arrow,space);
+        if(c.preview!==false)drawBranchGhost(g,a);
+        return {status:'added',count:g.items.length};
+      }
+      if(c.phase!=='commit')fail('Invalid branch draft phase.');
+      if(!g.items.length)return finishBranchDraft(g,a,{status:'empty'},anchor.id,g.selected);
+      // Rebuild occupancy against the actual scene immediately before
+      // applying the whole batch. A later conflict never moves a neighbor.
+      const space=draftObstacles(old,index.by),budget={left:3000000},added=[],links=[];
+      for(const item of g.items){
+        const {shape,arrow}=item;
+        if(index.by.has(shape.id)||index.by.has(arrow.id)||!draftClearance(shape,arrow,anchor,space,budget)){
+          return finishBranchDraft(g,a,{status:'changed'},anchor.id,g.selected);
+        }
+        checkConnector(arrow,anchor,shape,index.by);
+        const pair=branchPair(anchor,shape,arrow);
+        links.push(pair.link);added.push(pair.child,pair.edge);
+        draftOccupy(shape,arrow,space);
+      }
+      const last=added.at(-2),next=old.map(e=>e===anchor?bump(e,{boundElements:[...(e.boundElements||[]),...links]}):e);
+      const result={status:'committed',last,count:links.length};
+      fitRevision++;finishBranchDraft(g,a,result,last.id,[last.id],added.map(e=>e.id));
+      api.updateScene({elements:next.concat(added),appState:{selectedElementIds:selection([last.id]),selectedGroupIds:{},editingGroupId:null},captureUpdate:'IMMEDIATELY'});
+      return result;
     }
     // Attach the configured font to a new native label only on the actual
     // edit gesture. Empty nodes stay empty and export without phantom labels;
@@ -860,16 +1263,20 @@
     function emitView(){
       if(closed||!canEdit())return;
       const v=getView(),sig=JSON.stringify(v);
+      if(activeBranchDraft)ghostPreview?.setView(v);
       if(sig!==lastView){lastView=sig;emit("view",v);}
     }
     const stateSignature=a=>JSON.stringify(exportState(a));
     lastState=stateSignature(api.getAppState());
     function queueChange(){
       if(closed||suppress||changeRaf)return;
-      changeRaf=requestAnimationFrame(()=>{changeRaf=0;if(!closed&&!suppress&&canEdit())emit("change");});
+      const notify=()=>{changeRaf=0;if(!closed&&!suppress&&canEdit())emit("change");};
+      changeRaf=typeof clock.requestAnimationFrame==="function"?clock.requestAnimationFrame(notify):requestAnimationFrame(notify);
     }
     function callback(elements,appState,files) {
       if(closed||!canEdit()) return;
+      const draft=activeBranchDraft||branchReceipt;
+      if(draft&&!branchContextCurrent(draft,appState))clearBranchDraft();
       paper?.checkMount();lens?.changed(elements,appState,files);picks.changed(appState);lasso?.changed(appState);interactions?.changed(appState);
       if(typingEdit&&!readEditing(appState)){
         const ended=typingEdit;
@@ -885,7 +1292,7 @@
       if(!viewRaf)viewRaf=requestAnimationFrame(()=>{viewRaf=0;emitView();});
     }
     const off=api.onChange(callback);
-    const offScroll=typeof api.onScrollChange==="function"?api.onScrollChange(()=>{if(!viewRaf)viewRaf=requestAnimationFrame(()=>{viewRaf=0;if(!closed&&canEdit())emit("view",getView());});}):null;
+    const offScroll=typeof api.onScrollChange==="function"?api.onScrollChange(()=>{if(!viewRaf)viewRaf=requestAnimationFrame(()=>{viewRaf=0;if(!closed&&canEdit()){const v=getView();if(activeBranchDraft)ghostPreview?.setView(v);emit("view",v);}});}):null;
     const capture=c=>c==="never"?"NEVER":c==="eventual"?"EVENTUALLY":"IMMEDIATELY";
     const safeIds=ids=>{if(!Array.isArray(ids)||ids.length>250000||ids.some(i=>!validId(i)))fail("Invalid selection.");return ids;};
     const selection=ids=>Object.fromEntries(safeIds(ids).map(id=>[id,true]));
@@ -1021,7 +1428,7 @@
       const fallback=haveView?null:coldMapView(s.elements,previous);
       const viewport=haveView?{scrollX:previous.width/(2*pose[2])-pose[0],scrollY:previous.height/(2*pose[2])-pose[1],zoom:{value:pose[2]}}:
         fallback||{scrollX:0,scrollY:0,zoom:{value:1}};
-      lens?.reset();interactions?.leaving();lasso?.leaving();forgetTyping();interruptGlide();picks.reset();const current=++sequence;suppress++;cancelAnimationFrame(changeRaf);changeRaf=0;motion=null;
+      lens?.reset();interactions?.leaving();lasso?.leaving();forgetTyping();interruptRoute();picks.reset();const current=++sequence;suppress++;cancelAnimationFrame(changeRaf);changeRaf=0;motion=null;
       try{
         // Stage and validate all bytes before replacing any drawing content.
         const next=stageFiles(s.files||{},new Map,new Map).bindings;
@@ -1166,6 +1573,7 @@
     }
     if(typeof api.onIncrement==="function")watch(clock,"click",outlineGesture,true);
     const offHistory=api.onIncrement?.(event=>{
+      noteBranchHistory(event);
       const delta=event.delta;
       // Native drawing can finalize a shape or reciprocal binding in place
       // after a long drag has already autosaved. onChange sees the same array.
@@ -1453,6 +1861,8 @@
     function command(c) {
       if(!dict(c)||typeof c.type!=="string")fail("Invalid editor command.");
       if(c.type==="followRoute")return followRoute(c);
+      if(c.type==="branchDraft")return branchDraftCommand(c);
+      if(c.type==="cancelBranchDraft"){clearBranchDraft();return true;}
       if(c.expectedSceneGeneration!==undefined&&c.expectedSceneGeneration!==sceneGeneration)
         fail("The drawing changed before the command finished.");
       if(c.type==="selectionLens"){
@@ -1736,7 +2146,7 @@
         case "properties":return afterPaint().then(()=>{const panel=root.querySelector('.selected-shape-actions,.panelColumn,[aria-label="Selected shape actions"]');const b=panel?.querySelector('button:not([disabled]),input:not([disabled]),[tabindex="0"]');if(b){b.focus();return true;}return false;});
         default:fail("Unknown editor command.");
       }}
-    function close(){lens?.close();interactions?.close();lasso?.close();paper?.close();closed=true;activeCanvasTool=null;soloOutline=null;toolCameras.clear();routeHistory.clear();forgetTyping();interruptGlide();panOff.forEach(remove=>remove());picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
+    function close(){clearBranchDraft();ghostPreview?.close();ghostPreview=null;lens?.close();interactions?.close();lasso?.close();paper?.close();closed=true;activeCanvasTool=null;soloOutline=null;toolCameras.clear();routeHistory.clear();forgetTyping();interruptGlide();panOff.forEach(remove=>remove());picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
     return {getScene,load,command,getView,focus,close,elements:()=>{active();return exportedElements(api.getSceneElements());}};
   }
   const api=Object.freeze({adapter,validateScene,translated,exportState,hasNativeContent});

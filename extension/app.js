@@ -2221,6 +2221,8 @@
     if (panel.active !== id) {
       // Cancel geometry work still computing for the pane the user left.
       if(E.allowed()){
+        // A held-Command outline belongs to the old pane, even before its blur arrives.
+        void E.command(panel.active,{type:"cancelBranchDraft"}).catch(()=>{});
         void E.command(panel.active,{type:"cancelOrganize"}).catch(()=>{});
         void E.command(panel.active,{type:"cancelOptimize"}).catch(()=>{});
         void E.command(panel.active,{type:"stopViewport",cameraToken:panes[panel.active].cameraToken}).catch(()=>{});

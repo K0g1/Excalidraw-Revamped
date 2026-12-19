@@ -8,6 +8,7 @@ Only synthetic drawings. No product resize function is called or monkeypatched.
 import importlib.util,json,math,sys,time,traceback
 from pathlib import Path
 from urllib.parse import urlsplit
+from live import is_split_frame, TrustedFrameCanvasPointer
 HERE=Path(__file__).resolve().parent
 sp=importlib.util.spec_from_file_location('independent_resize_support',HERE/'v081-gestures.py');h=importlib.util.module_from_spec(sp);sys.modules[sp.name]=h;sp.loader.exec_module(h)
 w,N=h.w,h.N; h.TESTS.clear()
@@ -440,16 +441,36 @@ def after_xy(surface,q,x,y):
 
 def after_lane(q,surface,case,lane,side,close_key,grow):
     rid=lane+'-'+side
-    owner=surface.evaluate('id=>'+N+'.getSceneElements().find(e=>e.id===id)',rid)
-    q.p.mouse.click(*after_xy(surface,q,owner['x']+owner['width']*.38,owner['y']+owner['height']*.43))
-    surface.wait_for_function('id=>'+N+'.getAppState().selectedElementIds[id]===true',arg=rid,timeout=6000)
+    # The narrow growth fixture's center is inside Tide's native editing
+    # target, not a safe body hit. Verify clear fill before a single click.
+    # The only action allowed to open the WYSIWYG is the explicit Enter below.
+    body=surface.evaluate('''id=>{
+      const a='''+N+''',s=a.getAppState(),es=a.getSceneElements().filter(e=>!e.isDeleted);
+      const o=es.find(e=>e.id===id),t=es.find(e=>e.containerId===id&&e.type==='text');
+      const x=o.x+.24*o.width,y=o.y+.30*o.height;
+      const pixel=[s.offsetLeft+(x+s.scrollX)*s.zoom.value,s.offsetTop+(y+s.scrollY)*s.zoom.value];
+      const target=document.elementFromPoint(...pixel);
+      const labelBox=t&&[t.x,t.y,t.width,t.height],pad=6;
+      const clear=t&&t.originalText==='Tide'&&(x<t.x-pad||x>t.x+t.width+pad||y<t.y-pad||y>t.y+t.height+pad);
+      const inside=o.angle===0&&(o.type==='rectangle'||o.type==='ellipse'&&
+        ((x-o.x-o.width/2)/(o.width/2))**2+((y-o.y-o.height/2)/(o.height/2))**2<1);
+      return {pixel,hit:!!target?.closest('.excalidraw canvas,.excalidraw__canvas-wrapper'),target:target?.tagName??null,
+        clear,inside,labelBox,shape:[o.x,o.y,o.width,o.height],editing:!!(s.editingTextElement||s.editingElement||
+          document.querySelector('textarea.excalidraw-wysiwyg'))};
+    }''',rid)
+    assert body['clear'] and body['inside'] and body['hit'] and not body['editing'],('Unsafe body hit before Enter',body)
+    if surface is q.p:q.p.mouse.click(*body['pixel'])
+    else:TrustedFrameCanvasPointer(q.p,surface).click(lambda:tuple(body['pixel']),receipt=body.setdefault('nativePointer',{}))
+    area=surface.locator('textarea.excalidraw-wysiwyg')
+    assert not area.count(),('Body click opened the native text editor before explicit Enter',body)
+    surface.wait_for_function('''id=>{const a='''+N+''',s=a.getAppState(),ids=Object.keys(s.selectedElementIds).filter(k=>s.selectedElementIds[k]);
+      return ids.length===1&&ids[0]===id&&!s.editingTextElement&&!s.editingElement;}''',arg=rid,timeout=6000)
     after_paint(surface)
     initial=after_snap(surface,lane)
     assert initial['nodeText'][side]['text']=='Tide' and not initial['editing']
     assert initial['ink']['wire'] and initial['ink'][side],('Fixture rail not visible',initial)
     if lane=='caption':assert initial['ink']['caption'],initial
     q.key('Enter')
-    area=surface.locator('textarea.excalidraw-wysiwyg')
     area.wait_for(timeout=5500);assert area.input_value()=='Tide'
     title='Fresh rain brings salt into the bay and the reeds use each drop' if grow else 'Bay'
     q.key('Mod+a');q.p.keyboard.insert_text(title);assert area.input_value()==title
@@ -477,7 +498,7 @@ def after_lane(q,surface,case,lane,side,close_key,grow):
         states[epoch]=after_snap(surface,lane)
         # Detect the unwanted case where native Undo only reverts the fit.
         if states[epoch]['nodeText'][side]['text']!=text:break
-    return {'states':states,'trace':trace,'newText':title,'close':close_key}
+    return {'states':states,'trace':trace,'newText':title,'close':close_key,'bodyClick':body}
 
 def after_errors(result,lane,side,grow,enabled):
     states=result['states'];before=states['initial'];after=states['after'];trace=result['trace']
@@ -527,6 +548,86 @@ def after_errors(result,lane,side,grow,enabled):
     if before['managedStamp'] and enabled and after['managedStamp']==before['managedStamp']:bad('The moved route stamp did not refresh')
     return faults
 
+def after_split_frame(q):
+    ext=urlsplit(q.store.url).hostname
+    return next((f for f in q.p.frames if is_split_frame(f,q.p,ext)),None)
+
+def open_after_split(q,case):
+    ext=urlsplit(q.store.url).hostname
+    q.ax.click(fit_board_title(case),'treeitem',button='right')
+    with q.p.expect_event('framenavigated',predicate=lambda fr:is_split_frame(fr,q.p,ext),timeout=20000) as opening:
+        q.ui('Open in other pane','menuitem')
+    surface=opening.value
+    w.native.await_native(surface)
+    surface.wait_for_function('id=>'+N+'.getSceneElements().some(e=>e.id===id)',arg=case+'-witness',timeout=9000)
+    return surface
+
+# Content read after the first-paint and undo/redo gates. Compare the closed
+# file, independently reopened native elements and native paint, not versions
+# or editor-local selection state. Only sub-pixel native rounding is allowed.
+REOPEN_STABLE=('type','text','originalText','fontSize','fontFamily','containerId','labelPosition',
+    'boundElements','startBinding','endBinding','customData','strokeColor','backgroundColor')
+REOPEN_NUMERIC=('x','y','width','height','angle')
+def reopen_content(elements):
+    return {e['id']:{k:e.get(k) for k in REOPEN_STABLE+REOPEN_NUMERIC+('points',)} for e in elements}
+
+def reopen_differences(saved,visible):
+    faults=[]
+    if set(saved)!=set(visible):faults.append({'elementIDs':sorted(set(saved)^set(visible))})
+    for ident in sorted(set(saved)&set(visible)):
+        a,b=saved[ident],visible[ident]
+        for k in REOPEN_STABLE:
+            if a[k]!=b[k]:faults.append({'id':ident,'field':k,'saved':a[k],'reopened':b[k]})
+        for k in REOPEN_NUMERIC:
+            if not close(a[k],b[k],.05):faults.append({'id':ident,'field':k,'saved':a[k],'reopened':b[k]})
+        p,q=a['points'],b['points']
+        if (p is None)!=(q is None) or p is not None and (len(p)!=len(q) or
+            any(len(x)!=len(y) or any(not close(u,v,.05) for u,v in zip(x,y)) for x,y in zip(p,q))):
+            faults.append({'id':ident,'field':'points','saved':p,'reopened':q})
+    return faults
+
+def reopen_after_fit(q,surface,case,raw):
+    q.require_saved()
+    saved=reopen_content(disk_obj(q).values())
+    split=surface is not q.p
+    if split:
+        q.ui('Split view');h.eventually(surface.is_detached,8)
+        q.p.wait_for_function("()=>!!document.activeElement?.closest('.excalidraw')",timeout=6000)
+    # Use the installed workspace's actual Close and tree Open. This leaves
+    # a different native board on screen before the manager reads the OPFS
+    # file again. The split version also requires a newly mounted renderer.
+    if split:
+        assert case+'-witness' not in q.els(),'Closed right board was already present on the left'
+        reopened=open_after_split(q,case)
+    else:
+        q.ui('Close '+fit_board_title(case))
+        h.eventually(lambda:case+'-witness' not in q.els() and
+            fit_board_title(case) not in q.ax.names(['tab']),8)
+        q.open_seeded(fit_board_title(case),set(saved));reopened=q.p
+    q.require_saved()
+    reopened.evaluate('([z,x,y])=>'+N+'.updateScene({appState:{zoom:{value:z},scrollX:x,scrollY:y},captureUpdate:"NEVER"})',
+        raw['caption']['states']['redo']['camera'])
+    after_paint(reopened);reopened.evaluate(MONITOR,None)
+    visible=reopen_content(w.native.native_elements(reopened))
+    faults=reopen_differences(saved,visible)
+    disk_after=reopen_content(disk_obj(q).values())
+    if disk_after!=saved:faults.append({'check':'OPFS content changed while reopening'})
+    painted={}
+    for lane,row in raw.items():
+        before=row['states']['redo'];now=painted[lane]=after_snap(reopened,lane)
+        if now['editing'] or now['nodeText']!=before['nodeText'] or now['bound']!=before['bound']:
+            faults.append({'lane':lane,'check':'Saved text or reciprocal bindings changed'})
+        for color in ['source','target','wire']+(['caption'] if lane=='caption' else []):
+            a,b=before['ink'][color],now['ink'][color]
+            if not a or not b or any(not close(a[k],b[k],2.3) for k in ['l','r','top','bottom','cx','cy']):
+                faults.append({'lane':lane,'check':color+' paint changed','before':a,'reopened':b})
+    data={'path':fit_board_path(case),'splitRendererRemounted':split,'saved':saved,'reopened':visible,
+        'nativePaint':painted,'failures':faults}
+    file=case+'-reopened.json'
+    (q.out/file).write_text(json.dumps(data,indent=2,ensure_ascii=False)+'\n')
+    q.p.screenshot(path=q.out/(case+'-reopened.png'),animations='allow')
+    return file,faults
+
 def after_edit(q,case):
     side,method,grow,mode,location=AFTER[case]
     expected={e['id'] for e in fixture(case)['elements']}
@@ -543,11 +644,7 @@ def after_edit(q,case):
     if location=='split':
         q.ui('Plan','tab');h.eventually(lambda:'pixel-size-witness' in q.els(),8)
         unrelated=q.disk(w.BOARD)
-        q.ax.click(fit_board_title(case),'treeitem',button='right');q.ui('Open in other pane','menuitem')
-        ext=urlsplit(q.store.url).hostname
-        surface=h.eventually(lambda:next((f for f in q.p.frames if h.is_split_frame(f,q.p,ext)),None),9)
-        w.native.await_native(surface)
-        surface.wait_for_function('id=>'+N+'.getSceneElements().some(e=>e.id===id)',arg=case+'-witness',timeout=9000)
+        surface=open_after_split(q,case)
         surface.evaluate('()=>{const a='+N+';const s=a.getAppState(),z=Math.min(.60,(s.width-48)/950);a.updateScene({appState:{zoom:{value:z},scrollX:s.width/2/z-710,scrollY:s.height/2/z-450},captureUpdate:"NEVER"})}')
         after_paint(surface)
     try:
@@ -568,16 +665,22 @@ def after_edit(q,case):
                     ['x','y','width','height','points','originalText','text','startBinding','endBinding','boundElements','customData'])
             h.eventually(persisted,14)
         else:h.eventually(lambda:disk_matches(q),14)
+        reopened=None;reopen_failures=[]
+        if not h.PARAM.baseline and not (control or labelled) and (case==STOCK_AFTER or location=='split'):
+            reopened,reopen_failures=reopen_after_fit(q,surface,case,raw)
+            if unrelated is not None and q.disk(w.BOARD)!=unrelated:
+                reopen_failures.append({'check':'Reopening the right-tile file changed the left file'})
         if control:status='BLOCKED' if h.PARAM.baseline else 'FAIL'
         elif h.PARAM.baseline:status='NOT_REPRODUCED' if labelled else 'REPRODUCED'
-        else:status='FAIL' if labelled else 'PASS'
+        else:status='FAIL' if labelled or reopen_failures else 'PASS'
         return status,{'fixturePath':fit_board_path(case),'surface':location,'side':side,'closeMethod':method,'afterEdit':mode=='after',
             'liveFit':False,'plainControlFailures':control,'labelledFailures':labelled,'firstClosedFrames':len(raw['caption']['trace']['firstClosedFrames']),
             'oneUndoRedo':set(raw['caption']['states'])=={'initial','after','undo','redo'},'finalOPFS':True,
+            'reopenEvidence':reopened,'postRedoReopenFailures':reopen_failures,
             'leftFileUnchanged':unrelated is not None and q.disk(w.BOARD)==unrelated,'frameEvidence':case+'-observed.json'}
     finally:
         if location=='split':
-            q.ui('Split view')
+            if after_split_frame(q):q.ui('Split view')
             q._qa_fit_case=None
 
 

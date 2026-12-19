@@ -383,8 +383,12 @@
     const path=e?.composedPath?.()||[e?.target];
     return path.some(el=>el?.matches?.(ctl)||el?.isContentEditable)||!!doc()?.activeElement?.matches?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])');
   }
-  function interruptPan(e){if(e&&!e.isTrusted)return;for(const [p,s] of states)stopViewport(p,s);}
-  function pointer(e){if(!e.isTrusted)return;closeType();if(guarded(e))return;interruptPan(e);const p=pane(),s=state(p);clearNavigation(p,s);
+  function interruptPan(e){if(e&&!e.isTrusted)return;if(e?.type==='wheel')cancelBranchHold();for(const [p,s] of states)stopViewport(p,s);}
+  function pointer(e){if(!e.isTrusted)return;cancelBranchHold();closeType();const p=pane(),s=state(p);
+    // Native inspector controls can change selection too. Revoke only an
+    // outstanding hop, without swallowing the control or clearing focus.
+    if(guarded(e)){cancelFollow(s);return;}
+    interruptPan(e);clearNavigation(p,s);
     // Native pointer selection runs after this capture listener.
     const board=s.boardEpoch||0,seq=s.pointerSerial=(s.pointerSerial||0)+1,view=s.viewSerial||0;
     const current=()=>mounted&&pane()===p&&board===(s.boardEpoch||0)&&seq===s.pointerSerial&&view===(s.viewSerial||0);
@@ -409,18 +413,157 @@
     probeRoute(pending.surface,'cancel',null,s.loadedScene??null,null,pending.token);
   }
   const followCurrent=(s,c)=>!c||c.nav===(s.nav||0)&&c.fence===(s.followFence||0);
+  const branchDraftTopic='exr-keyboard-branch-draft-v1',commandKeys=new Set(),branchHolds=[];
+  const lastBranchHold=()=>branchHolds.at(-1);
+  let branchSuppressed=false,branchHistoryKey=null;
+  const commandSide=e=>e.code==='MetaLeft'||e.code==='MetaRight'?e.code:
+    e.key==='Meta'?(e.location===2?'MetaRight':'MetaLeft'):null;
+  function branchDraftProof(g,op,focused=null){
+    const detail=JSON.stringify([op,g.token,g.generation,focused]);
+    return !g.surface.dispatchEvent(new CustomEvent(branchDraftTopic,{bubbles:true,cancelable:true,detail}));
+  }
+  function cancelBranchHold(suppress=true,includeReleased=true){
+    const g=lastBranchHold();if(!g||g.released&&!includeReleased)return;
+    const canceled=includeReleased?branchHolds.splice(0):[branchHolds.pop()];
+    branchSuppressed=suppress&&!g.released;
+    for(const hold of canceled)branchDraftProof(hold,'cancel');
+  }
+  function branchHoldCurrent(g){
+    if(!branchHolds.includes(g))return false;
+    if(pane()!==g.p||g.epoch!==(state(g.p).boardEpoch||0)||options.isActive?.()===false){
+      cancelBranchHold();return false;
+    }
+    return true;
+  }
+  function branchDraftNotice(g,key,msg){
+    if(!g.notices.has(key)){g.notices.add(key);notice(msg);}
+  }
+  function branchDraftQueue(g,fn){
+    const task=busy.catch(()=>{}).then(()=>{if(branchHoldCurrent(g))return fn();});
+    busy=task.catch(err=>{
+      if(branchHolds.includes(g)){cancelBranchHold();notice(err?.message||String(err));}
+    });
+    return busy;
+  }
+  function tapBranchDraft(g,dir){
+    if(g.pending>=64){branchDraftNotice(g,'queue','Release Command to add the pending branches.');return;}
+    g.pending++;
+    branchDraftQueue(g,async()=>{
+      try{
+        if(!g.spec){
+          const start=await cmd(g.p,{type:'branchDraft',phase:'begin',token:g.token});
+          if(!branchHoldCurrent(g))return;
+          if(start?.status!=='begun'){cancelBranchHold();return;}
+          g.spec=branchShapeSpec(start.anchor,start.label,g.settings);
+        }
+        const shape=branchShape(g.spec,0,0);
+        const arrow={...make('arrow',0,0,1,1),points:[[0,0],[1,1]],strokeWidth:g.spec.arrowWidth};
+        const result=await cmd(g.p,{type:'branchDraft',phase:'add',dir,shape,arrow,token:g.token,preview:!g.released});
+        if(!branchHoldCurrent(g))return;
+        if(result?.status==='canceled'){cancelBranchHold();return;}
+        if(result?.status==='limit'||result?.status==='added'&&result.count===32)
+          branchDraftNotice(g,'limit','32 branches ready; release Command to add them.');
+        if(result?.status==='crowded')branchDraftNotice(g,'crowded',result.count?
+          'No clear space for another branch there. Release Command to add the pending branches, or press Esc to cancel.':
+          'No clear space for a branch there. Try another direction, or press Esc to cancel.');
+      }finally{g.pending--;}
+    });
+  }
+  function startBranchDraft(p,s,surface,dir,e){
+    if(branchSuppressed||e.repeat)return true;
+    if(motion){finishMotion();held.clear();return true;}
+    const prior=lastBranchHold();
+    if(prior&&branchHoldCurrent(prior)&&!prior.released){tapBranchDraft(prior,dir);return true;}
+    if(branchHolds.length>=8){branchDraftNotice(prior,'holds','Wait for the pending branches to finish.');return true;}
+    const g={p,surface,epoch:s.boardEpoch||0,generation:s.loadedScene??null,token:uid(),
+      settings:{...settings},pending:0,notices:new Set(),released:false,spec:null};
+    const focused=!s.focusTracksSelection&&s.focus||s.marks.at(-1)||null;
+    if(!prior||!branchHolds.includes(prior)||!branchDraftProof(g,'queue',prior.token)){
+      if(branchHolds.length)cancelBranchHold(false);
+      if(!branchDraftProof(g,'reserve',focused)){
+        // The valid no-source case still uses the existing standalone
+        // creation. Never fall through to immediate branching when native
+        // refused to reserve a real source (locked, busy, wrong board).
+        if(branchDraftProof(g,'unanchored',focused))return false;
+        return true;
+      }
+    }
+    branchHolds.push(g);tapBranchDraft(g,dir);return true;
+  }
+  function releaseBranchDraft(){
+    const g=lastBranchHold();if(!g||g.released||!branchHoldCurrent(g))return;
+    g.released=true;
+    if(!g.pending)branchDraftProof(g,'release');
+    branchDraftQueue(g,async()=>{
+      const r=await cmd(g.p,{type:'branchDraft',phase:'commit',token:g.token});
+      if(!branchHoldCurrent(g))return;
+      if(!g.undoPending)branchHolds.splice(branchHolds.indexOf(g),1);
+      if(r?.status==='changed'){notice('Space next to the source changed. No branches were added.');return;}
+      if(r?.status!=='committed')return;
+      const s=state(g.p);s.memo=null;s.generation=(s.generation||0)+1;
+      // Like a graph hop, a delayed successful ACK is not authority to
+      // publish focus over a more recent native selection or board. Leave a
+      // pending Undo's native receipt live for its history check.
+      if(g.undoPending||!branchDraftProof(g,'settled',r.last.id))return;
+      s.marks=[];s.selectMode=false;
+      // A new physical hold already owns what comes next. Leave its live
+      // source selected, without briefly animating or repainting old focus.
+      if(!branchHolds.length)await focus(g.p,r.last,{centered:g.settings.followNewShapes,tracksSelection:true});
+    });
+  }
+  function requestBranchUndo(g){
+    if(g.undoPending)return true;
+    if(!branchDraftProof(g,'requestUndo'))return false;
+    g.undoPending=true;
+    const s=state(g.p);s.marks=[];s.selectMode=false;clearRing(g.p);
+    branchDraftQueue(g,async()=>{
+      await cmd(g.p,{type:'branchDraft',phase:'undo',token:g.token});
+      const i=branchHolds.indexOf(g);if(i>=0&&!g.redoPending)branchHolds.splice(i,1);
+    });
+    return true;
+  }
+  function requestBranchRedo(g){
+    if(g.redoPending)return true;
+    if(branchDraftProof(g,'redoNative'))return false;
+    g.redoPending=true;
+    branchDraftQueue(g,async()=>{
+      await cmd(g.p,{type:'branchDraft',phase:'redo',token:g.token});
+      const i=branchHolds.indexOf(g);if(i>=0)branchHolds.splice(i,1);
+    });
+    return true;
+  }
   function keyDown(e){
     if(!e?.isTrusted)return;
+    if(isMac()&&commandSide(e)){commandKeys.add(commandSide(e));return;}
+    const lastHold=lastBranchHold(),code=e.code||e.key,arrowKey=/^Arrow(Up|Down|Left|Right)$/.test(e.key);
+    if(!e.repeat&&arrowKey)branchArrowReleases.delete(code);
+    if(!e.repeat&&branchHistoryKey===code)branchHistoryKey=null;
+    if(e.key==='Escape'&&lastHold&&!lastHold.released){
+      const owns=canHandle(e)&&pane()===lastHold.p;
+      cancelBranchHold(true,false);
+      if(owns){e.preventDefault();e.stopImmediatePropagation();return;}
+    }
     const k=chord(e);if(!k)return; // A bare physical modifier is not a new action.
     const r=keyMap.get(k),p=pane(),s=state(p),allowed=canHandle(e);
     const tab=k==='Tab'||k==='Shift+Tab',route=tabRouteCommands.has(r?.id),escape=r?.id==='native.escape'&&k==='Escape';
+    const drafting=isMac()&&r?.id.startsWith('branch.')&&k===r.defaultBinding;
+    if(lastHold&&(!drafting||!allowed))cancelBranchHold(true,false);
     // Only the shortcut owner knows remaps and aliases. Cancel on a real
     // unrelated key, while a literal Tab that simply yields to browser focus
     // must not discard an already accepted hop at the end of the route.
     if((!route||!allowed)&&(!tab||r&&!route))cancelFollow(s);
     if(!allowed)return;
     const editing=!!(s.view?.editing||s.view?.editingElementId);
-    const surface=(tab||route||escape)?e.target?.closest?.('.excalidraw,[data-exr-editor]'):null;
+    const undo=r?.id==='native.undo'&&k===norm(r.native),redo=['native.redo','native.redoAlt'].includes(r?.id)&&k===norm(r.native);
+    const surface=(tab||route||escape||drafting||undo||redo)?e.target?.closest?.('.excalidraw,[data-exr-editor]'):null;
+    if((undo||redo)&&surface&&(e.repeat&&branchHistoryKey===code||lastHold?.released&&lastHold.p===p&&
+      (undo?requestBranchUndo(lastHold):lastHold.undoPending&&requestBranchRedo(lastHold)))){
+      branchHistoryKey=code;e.preventDefault();e.stopImmediatePropagation();return;
+    }
+    if(drafting&&surface&&profileState==='ready'&&startBranchDraft(p,s,surface,r.id.split('.')[1],e)){
+      if(arrowKey&&!e.repeat)branchArrowReleases.add(e.code||e.key);
+      e.preventDefault();e.stopImmediatePropagation();return;
+    }
     const generation=s.loadedScene??null;
     // Do not hand unclaimed canvas Tab to upstream's old type converter.
     // Let the live editor distinguish a real edit from a canvas that has just
@@ -467,7 +610,7 @@
       const d=directionIds.get(r.id);startMove(e.code||e.key,d.dir,p,d.mode);return;
     }
     if(e.repeat)return;
-    if(r.id.startsWith('branchArrow.')&&/^Arrow(Up|Down|Left|Right)$/.test(e.key))branchArrowReleases.add(e.code||e.key);
+    if(r.id.startsWith('branchArrow.')&&arrowKey)branchArrowReleases.add(e.code||e.key);
     // v0.7 used Alt+Shift+I to insert a step. Keep that gesture on one
     // selected arrow only, never on palette invocation or after a remap.
     const insertOnArrow=r.id===extendedFill&&k===r.defaultBinding&&[r,byId.get('insertStep')].every(
@@ -482,10 +625,17 @@
   }
   function keyUp(e){
     if(!e.isTrusted)return;
+    if(branchHistoryKey===(e.code||e.key))branchHistoryKey=null;
+    const side=isMac()&&commandSide(e);
+    if(side){
+      commandKeys.delete(side);
+      if(!commandKeys.size&&!e.metaKey){branchSuppressed=false;releaseBranchDraft();}
+      return;
+    }
     if(branchArrowReleases.delete(e.code||e.key)){
-      // The native arrow-key release tries to bind the *selected arrow* again,
-      // even though the host never saw this keydown. Preserve the just-created
-      // endpoints; do not consume releases in a form or after a lost focus.
+      // The native release can rebind selected arrows although it never saw
+      // the matching keydown. Protect staged inputs and new arrow endpoints,
+      // but never consume releases in a form or after a lost focus.
       if(canHandle(e)){e.preventDefault();e.stopImmediatePropagation();}return;
     }
     if(!held.delete(e.code||e.key))return;
@@ -494,7 +644,7 @@
     if(/^Arrow(Up|Down|Left|Right)$/.test(e.key)&&canHandle(e)){e.preventDefault();e.stopImmediatePropagation();}
     if(!held.size)finishMotion();
   }
-  function releaseAll(){held.clear();branchArrowReleases.clear();finishMotion();closeType();}
+  function releaseAll(){cancelBranchHold(false);branchSuppressed=false;branchHistoryKey=null;commandKeys.clear();held.clear();branchArrowReleases.clear();finishMotion();closeType();}
   const viewData=v=>({...v,viewModeEnabled:!!(v?.viewModeEnabled||v?.readOnly),zoom:typeof v?.zoom==='number'?v.zoom:v?.zoom?.value||1});
   const selection=v=>Object.keys(v?.selectedElementIds||{}).filter(id=>v.selectedElementIds[id]);
   class ChangedDrawing extends Error {constructor(){super('The drawing changed before the command finished.');}}
@@ -610,6 +760,7 @@
   // The focus rectangle is presentation only. Marked IDs, not the rectangle,
   // become Excalidraw's selection. User drawing data never lives in the overlay.
   function clearNavigation(p,s=state(p)){
+    if(lastBranchHold()?.p===p)cancelBranchHold();
     cancelFollow(s);s.nav=(s.nav||0)+1;s.unmarking=false;s.marks=[];s.selectMode=false;
     clearRing(p);
   }
@@ -680,9 +831,11 @@
     const ids=s.selectMode?marks:select?[e.id]:null;
     if(route){
       const result=await cmd(p,{type:'followRoute',token:route.token,dir:route.dir,from,to:e.id,focused,ids});
-      // Selection and proof are committed together in the native renderer.
-      // An undelivered, revoked or failed hop never becomes a local edit target.
-      if(result?.committed!==true||!current())return false;
+      // The native selection can change again while a successful ACK
+      // travels back. Do not publish routing history or an edit target
+      // until its committed receipt still matches the live selection.
+      if(result?.committed!==true||!current()||
+         !probeRoute(route.surface,'settled',e.id,s.loadedScene??null,null,route.token))return false;
     }
     if(from||s.focus!==e.id)s.previous=from||s.focus;
     if(s.focus!==e.id)s.focusSerial=(s.focusSerial||0)+1;
@@ -702,6 +855,35 @@
   }
   const bindable=e=>e&&['rectangle','ellipse','diamond','image','text','frame','magicframe','embeddable'].includes(e.type)&&!e.containerId;
   const shapeTextLineHeight=family=>family===3?1.2:[2,7,9].includes(family)?1.15:1.25;
+  function branchShapeSpec(anchor,label,prefs){
+    const source=anchor?.type==='text'?anchor:label?.type==='text'&&label.containerId===anchor?.id?label:null;
+    const sourcePrefs=anchor?.customData?.revampedNodeStyleV1;
+    const value=(toggle,field,fallback)=>prefs[toggle]&&anchor?.[field]!=null?anchor[field]:fallback;
+    const type=prefs.branchInheritShape&&['rectangle','diamond','ellipse','text'].includes(anchor?.type)?anchor.type:prefs.defaultShapeType;
+    const fontSize=anchor&&prefs.branchInheritFontSize&&(source?.fontSize||sourcePrefs?.fontSize)||prefs.defaultFontSize;
+    const fontFamily=anchor&&prefs.branchInheritFontFamily&&(source?.fontFamily||sourcePrefs?.fontFamily)||prefs.defaultFontFamily;
+    const width=value('branchInheritSize','width',prefs.defaultWidth)||prefs.defaultWidth;
+    // Native standalone text uses its actual font line-height, not box height.
+    const lineHeight=type==='text'?shapeTextLineHeight(fontFamily):null;
+    const height=lineHeight?fontSize*lineHeight:value('branchInheritSize','height',prefs.defaultHeight)||prefs.defaultHeight;
+    const style={strokeColor:value('branchInheritStroke','strokeColor',prefs.defaultStrokeColor),
+      backgroundColor:value('branchInheritFill','backgroundColor',prefs.defaultFillColor),fillStyle:value('branchInheritFillStyle','fillStyle',prefs.defaultFillStyle),
+      strokeWidth:value('branchInheritStrokeWidth','strokeWidth',prefs.defaultStrokeWidth),strokeStyle:value('branchInheritStrokeStyle','strokeStyle',prefs.defaultStrokeStyle),
+      roughness:value('branchInheritRoughness','roughness',prefs.defaultRoughness),opacity:value('branchInheritOpacity','opacity',prefs.defaultOpacity)};
+    const roundness=type==='rectangle'||type==='diamond'?anchor&&prefs.branchInheritShape&&['rectangle','diamond'].includes(anchor.type)?
+      anchor.roundness??null:prefs.defaultRounded?{type:type==='rectangle'?3:2}:null:null;
+    const out=Number(sourcePrefs?.outgoingArrowWidth),arrowWidth=Number.isFinite(out)&&out>=.1&&out<=32?out:prefs.defaultArrowWidth;
+    return {type,width,height,style,roundness,lineHeight,fontFamily,fontSize,arrowWidth,defaultArrowWidth:prefs.defaultArrowWidth};
+  }
+  function branchShape(spec,x,y){
+    const {type,width,height,style,roundness,fontSize,fontFamily,lineHeight,defaultArrowWidth}=spec;
+    const shape=make(type,x,y,width,height,style);
+    shape.roundness=roundness;
+    shape.customData={revampedNodeStyleV1:{fontSize,fontFamily,outgoingArrowWidth:defaultArrowWidth}};
+    if(type==='text')Object.assign(shape,{text:'Text',originalText:'Text',containerId:null,fontSize,fontFamily,lineHeight,
+      textAlign:'left',verticalAlign:'top',autoResize:false});
+    return shape;
+  }
   function endpoint(e,target) {
     const b=bounds(e),[cx,cy]=center(e),[tx,ty]=center(target),angle=e.angle||0,cos=Math.cos(angle),sin=Math.sin(angle);
     let dx=(tx-cx)*cos+(ty-cy)*sin,dy=-(tx-cx)*sin+(ty-cy)*cos;
@@ -801,6 +983,7 @@
     const r=byId.get(id);if(!r)return Promise.reject(Error('Unknown command.'));
     if(r.remappable===false){notice(r.limitation||'Use the displayed Chrome shortcut.');return Promise.resolve(false);}
     if(id!=='convert')closeType();
+    cancelBranchHold(true,false);
     const s=state(p);
     if(!tabContext&&!tabRouteCommands.has(id))cancelFollow(s);
     finishMotion();held.clear();
@@ -948,20 +1131,9 @@
       if(profileState!=='ready'){notice(profileNotice());return false;}
       const anchor=bindable(current)?current:null,d=dirs[arg],branch=kind!=='create'&&!!anchor;
       if(kind==='branchArrow'&&!anchor){notice('Select the shape to connect from first.');return false;}
-      const candidate=branch&&by.get(anchor.boundElements?.find(ref=>ref.type==='text')?.id);
-      const sourceLabel=branch&&(anchor.type==='text'?anchor:candidate?.type==='text'&&candidate.containerId===anchor.id?candidate:null);
-      const sourcePrefs=branch&&anchor.customData?.revampedNodeStyleV1;
-      const src=(toggle,field,fallback)=>branch&&settings[toggle]&&anchor[field]!=null?anchor[field]:fallback;
-      const type=branch&&settings.branchInheritShape&&['rectangle','diamond','ellipse','text'].includes(anchor.type)?anchor.type:settings.defaultShapeType;
-      const fontSize=branch&&settings.branchInheritFontSize&&(sourceLabel?.fontSize||sourcePrefs?.fontSize)||settings.defaultFontSize;
-      const fontFamily=branch&&settings.branchInheritFontFamily&&(sourceLabel?.fontFamily||sourcePrefs?.fontFamily)||settings.defaultFontFamily;
+      const label=branch?by.get(anchor.boundElements?.find(ref=>ref.type==='text')?.id):null;
+      const spec=branchShapeSpec(branch?anchor:null,label,settings),w=spec.width,h=spec.height;
       const vw=v.width||W.innerWidth||800,vh=v.height||W.innerHeight||600;
-      const w=(branch&&settings.branchInheritSize&&anchor.width)||settings.defaultWidth;
-      // Standalone text has a fixed chosen width and native font line height.
-      // Placement, collision tests, sibling spacing and bindings must all use
-      // the same rectangle that will actually be written to Excalidraw.
-      const lineHeight=type==='text'?shapeTextLineHeight(fontFamily):null;
-      const h=lineHeight?fontSize*lineHeight:(branch&&settings.branchInheritSize&&anchor.height)||settings.defaultHeight;
       let x=vw/(2*v.zoom)-(v.scrollX||0)-w/2,y=vh/(2*v.zoom)-(v.scrollY||0)-h/2;
       if(anchor){x=d[0]>0?anchor.x+anchor.width+70:d[0]<0?anchor.x-w-70:anchor.x+(anchor.width-w)/2;
         y=d[1]>0?anchor.y+anchor.height+70:d[1]<0?anchor.y-h-70:anchor.y+(anchor.height-h)/2;}
@@ -973,19 +1145,10 @@
           if(d[0])y+=h+36;else x+=w+36;
         }
       }
-      const style={strokeColor:src('branchInheritStroke','strokeColor',settings.defaultStrokeColor),
-        backgroundColor:src('branchInheritFill','backgroundColor',settings.defaultFillColor),fillStyle:src('branchInheritFillStyle','fillStyle',settings.defaultFillStyle),
-        strokeWidth:src('branchInheritStrokeWidth','strokeWidth',settings.defaultStrokeWidth),strokeStyle:src('branchInheritStrokeStyle','strokeStyle',settings.defaultStrokeStyle),
-        roughness:src('branchInheritRoughness','roughness',settings.defaultRoughness),opacity:src('branchInheritOpacity','opacity',settings.defaultOpacity)};
-      const shape=make(type,x,y,w,h,style);
-      shape.roundness=type==='rectangle'||type==='diamond'?branch&&settings.branchInheritShape&&['rectangle','diamond'].includes(anchor.type)?anchor.roundness??null:settings.defaultRounded?{type:type==='rectangle'?3:2}:null:null;
-      shape.customData={revampedNodeStyleV1:{fontSize,fontFamily,outgoingArrowWidth:settings.defaultArrowWidth}};
-      if(type==='text')Object.assign(shape,{text:'Text',originalText:'Text',containerId:null,fontSize,fontFamily,lineHeight,
-        textAlign:'left',verticalAlign:'top',autoResize:false});
+      const shape=branchShape(spec,x,y);
       let target=shape;
       if(branch){
-        const arrow=arrowBetween(anchor,shape,v),outWidth=Number(sourcePrefs?.outgoingArrowWidth);
-        arrow.strokeWidth=Number.isFinite(outWidth)&&outWidth>=.1&&outWidth<=32?outWidth:settings.defaultArrowWidth;
+        const arrow=arrowBetween(anchor,shape,v);arrow.strokeWidth=spec.arrowWidth;
         if(kind==='branchArrow')target=arrow;
         await cmd(p,{type:'createBranch',cameraToken:v.cameraToken??null,sceneGeneration:v.sceneGeneration,
           anchor:endpointStamp(anchor),shape,arrow,selectArrow:kind==='branchArrow'});

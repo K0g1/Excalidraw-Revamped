@@ -5,7 +5,7 @@ Open **Settings** on the workspace bar. Search by what you want to change, or ch
 ## Build a labeled chain
 
 1. Press **Command + Enter** on Mac or **Ctrl + Enter** on Windows/Linux to make a separate shape.
-2. With the shape selected, hold **Command + Control** on Mac or **Ctrl + Alt** on Windows/Linux and press **↑, →, ↓ or ←**. A new shape appears in that direction and the **arrow** is selected. Use **Command/Ctrl + arrow** to select the new **shape** instead.
+2. With the shape selected, hold **Command + Control** on Mac or **Ctrl + Alt** on Windows/Linux and press **↑, →, ↓ or ←**. A new shape appears immediately in that direction and the **arrow** is selected. For the new **shape** to be selected instead, use **Ctrl + arrow** on Windows/Linux or [preview a branch on Mac](#preview-branches-on-mac).
 3. Press **Enter** to write on the arrow, then **Esc** to finish. **Tab** follows the arrow to its destination. Press **Enter** again to label the destination.
 4. Press **Shift + Tab** to walk back. Tap either key again to move another step: shape → connecting arrow → next shape. If there’s no connection in that direction, Tab moves keyboard focus normally. **Option/Alt + F** and **Option/Alt + A** remain alternate defaults unless you reassigned them.
 5. To remove the newly created branch, select the child and use **Delete** or **Backspace**. Revamped removes the arrow it created for that child. Drawing an arrow yourself doesn't make it a disposable branch connector; deleting the child does not also delete that manually created arrow.
@@ -15,6 +15,12 @@ On Mac, Chrome can use **Command + Option + ←/→** to switch browser tabs. Us
 To link existing nodes, **click the first node without Shift**, Shift-click each additional node in order, then press **Option/Alt + K**. Selecting A, C, B connects A → C → B. Shift-click a selected node twice to remove it and add it back at the end. Box and lasso selections have no click order; click a starting node to begin a new chain. Explicit Option/Alt + M marks still take precedence.
 
 **Backtick** (the grave-accent key) replaces Tab in the shape-type switcher. The cycle is **rectangle → standalone text → oval → diamond**. Standalone text is a native text element, not an invisible box. Backtick has no special function while you type in a label.
+
+## Preview branches on Mac
+
+Select or focus a shape, hold **Command**, and tap **→ → ↑** without releasing Command between taps. The faint branches show two new shapes on the right and one above the same starting shape. Each tap adds one preview; holding down an arrow key doesn’t add more.
+
+Release **Command** to add the branches and select the last new shape. One **Undo** removes all the new shapes and their arrows. Press **Esc** while still holding Command to discard the previews without changing the board. **Command + Control + arrow** still adds one branch immediately with the arrow selected, and **Command + Return** still makes a separate shape.
 
 ## Set the starting shape
 

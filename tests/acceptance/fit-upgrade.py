@@ -167,16 +167,33 @@ def chosen_folder(pg,ax,folder,report,button='Choose folder',expected='Alpha'):
     pg.bring_to_front();return urlsplit(get_keeper(pg).url).hostname
 
 
-def opened(pg,ax,folder,name,target=None):
+def opened(pg,ax,folder,name,target=None,first_input=None):
     path=folder/(name+'.excalidraw'); expected={e['id'] for e in stand(path)['elements'] if not e.get('isDeleted')};target=target or pg
-    ax.click(name,'treeitem',12,True);pg.keyboard.press('Enter')
+    ax.click(name,'treeitem',12,True)
+    if first_input is not None:
+        # Read the focused item in its actual closed shadow root. Do not
+        # repair it with JS focus, a second click, or a synthetic Enter.
+        row=ax.find(name,'treeitem',1)
+        remote=ax.c.send('DOM.resolveNode',{'backendNodeId':row['backendDOMNodeId']})['object']['objectId']
+        try:
+            first_input['firstExplorerClick']=ax.c.send('Runtime.callFunctionOn',{'objectId':remote,'returnByValue':True,
+                'functionDeclaration':'''function(){const a=this.getRootNode().activeElement;
+                  return {treeFocused:a?.getAttribute("role")==="tree",selected:this.getAttribute("aria-selected")==="true",
+                    hasTarget:a?.getAttribute("aria-activedescendant")===this.id};}'''})['result']['value']
+        finally:ax.c.send('Runtime.releaseObject',{'objectId':remote})
+        assert all(first_input['firstExplorerClick'].values()),('First click did not focus the intended existing file',first_input)
+    pg.keyboard.press('Enter')
     def confirmed():
         # Only on an empty or already-saved synthetic board can this dialog occur.
         if 'Keep the current drawing?' in ax.names(['dialog']):
+            assert first_input is None,('A linked file incorrectly offered to discard the canvas',first_input)
             extant=F.index(native_elements(pg)); assert not extant or any(set(extant)==set(F.index(stand(p)['elements'])) for p in folder.glob('*.excalidraw'))
             ax.click('Open without saving','button')
         tab=ax.find(name,'tab',1)
-        return any(p['name']=='selected' and p['value']['value'] is True for p in tab.get('properties',[])) and set(F.index(native_elements(target)))==expected
+        selected=any(p['name']=='selected' and p['value']['value'] is True for p in tab.get('properties',[]))
+        same_ids=set(F.index(native_elements(target)))==expected
+        if first_input is not None:first_input['afterFirstEnter']={'tabSelected':selected,'nativeIdsMatchFile':same_ids}
+        return selected and same_ids
     eventually(confirmed,17)
 
 
@@ -297,8 +314,25 @@ class Installed:
             assert geom_values(native_elements(pg))==values['left']; assert geom_values(stand(f/'Alpha.excalidraw')['elements'])==values['left']
             native_before={n:geom_values(stand(f/(n+'.excalidraw'))['elements']) for n in ('Alpha','Beta')}
             assert all(stand(f/(n+'.excalidraw'))['appState']['fitFixtureLegacyField']=='keep this unknown field' for n in ('Alpha','Beta'))
-            ax.click('Split view','button'); opened(pg,ax,f,'Beta');assert geom_values(native_elements(pg))==native_before['Beta'];opened(pg,ax,f,'Alpha');assert geom_values(native_elements(pg))==native_before['Alpha']
-            return {'onDiskAndReopenedNativePrimary':list(native_before),'untouchedPrimaryDuringSecondaryFit':True,'legacyFieldsRetained':True}
+            detail=self.r.runtime['native_roundtrip_input']={}
+            def split_exit():
+                return {'rightFrameDetached':values['right'].is_detached(),
+                    'primaryHasFocus':pg.evaluate("()=>!!document.activeElement?.closest('.excalidraw')")}
+            ax.click('Split view','button')
+            detail['afterCloseClick']=split_exit()
+            # Closing a split protects its disk revision, then unmounts and
+            # asynchronously refocuses the primary canvas. An Explorer Enter
+            # before that handoff can still be consumed by the old action.
+            def closed():
+                detail['beforeFirstOpenClick']=split_exit()
+                return all(detail['beforeFirstOpenClick'].values())
+            eventually(closed,12)
+            for name in ('Beta','Alpha'):
+                detail[name]={}
+                opened(pg,ax,f,name,first_input=detail[name])
+                assert geom_values(native_elements(pg))==native_before[name]
+            return {'onDiskAndReopenedNativePrimary':list(native_before),'untouchedPrimaryDuringSecondaryFit':True,
+                'legacyFieldsRetained':True,'splitClosureObservedBeforeExplorerInput':True,'firstInputsOpenedBothFiles':True}
         self.cases('native_roundtrip_and_pane_isolation',roundtrip)
         def race():
             # Run through the user's own workspace and still-open file tabs. A brand-new

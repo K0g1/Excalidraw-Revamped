@@ -84,18 +84,38 @@ with sync_playwright() as pw:
         return {'node':id,'type':(element or {}).get('type'),'selected':list(view['selectedElementIds']),
                 'editing':view.get('editing'),'tool':view.get('activeTool'),'notice':status(),**details}
     def pick_shape(id):
-        # Do not reset the extension's board cache before writing an identical
-        # selection: no view event is emitted for deduplicated native state.
-        # Use a real click on the filled body, away from its label and handles.
-        e=ident(native())[id];pos=[e['x']+e['width']*.32,e['y']+e['height']*.24]
-        point=f.evaluate('''([x,y])=>{const a='''+qa.NATIVE+'''.getAppState(),z=a.zoom.value;
-          const cx=a.offsetLeft+(x+a.scrollX)*z,cy=a.offsetTop+(y+a.scrollY)*z;
-          const target=document.elementFromPoint(cx,cy);return {x:cx,y:cy,hit:!!target?.matches('canvas.interactive'),tag:target?.tagName};}''',pos)
-        assert point['hit'],{'node':id,'unreachableNativeCanvas':point}
+        # A previously selected native box enters WYSIWYG on a single click
+        # on its wrapped label. Choose one *actual native body hit*, not a
+        # hard-coded percentage that can land on text or a managed edge.
+        point=f.evaluate('''id=>{const api=NATIVE_TOKEN,a=api.getAppState(),z=a.zoom.value;
+          const canvas=document.querySelector('.excalidraw canvas.interactive');
+          const key=Object.getOwnPropertyNames(canvas).find(k=>k.startsWith('__reactFiber$'));
+          let fiber=canvas[key],app;while(fiber&&!app){const instance=fiber.stateNode;
+            if(typeof instance?.getElementAtPosition==='function'&&typeof instance.text?.getSelectedTextEditingContainerAtPosition==='function')app=instance;
+            fiber=fiber.return;}
+          if(!app)throw Error('The packaged native hit tester is unavailable');
+          const e=api.getSceneElements().find(e=>e.id===id);
+          const ranks=[.5,.28,.72,.17,.83,.10,.90,.36,.64,.08,.92,.43,.57,.21,.79];
+          for(const rx of ranks)for(const ry of ranks){
+            const x=e.x+e.width*rx,y=e.y+e.height*ry;
+            const cx=a.offsetLeft+(x+a.scrollX)*z,cy=a.offsetTop+(y+a.scrollY)*z;
+            if(!document.elementFromPoint(cx,cy)?.matches('canvas.interactive'))continue;
+            const hit=app.getElementAtPosition(x,y),withText=app.getElementAtPosition(x,y,{includeBoundTextElement:true});
+            if(hit?.id!==id||withText?.id!==id||app.text.getSelectedTextEditingContainerAtPosition(hit,{x,y}))continue;
+            // Eight stock resize handles. Their clickable footprint extends
+            // in viewport pixels, so perform this test AFTER applying zoom.
+            if([0,.5,1].some(hx=>[0,.5,1].some(hy=>(hx!==.5||hy!==.5)&&Math.hypot((rx-hx)*e.width*z,(ry-hy)*e.height*z)<12)))continue;
+            return {x:cx,y:cy,scenePoint:[x,y],nativeHit:hit.id,includingText:withText.id,rx,ry};
+          }throw Error('No visible shape-body point distinct from its native label, line, and handles');
+        }'''.replace('NATIVE_TOKEN',qa.NATIVE),id)
         frame=f.frame_element().bounding_box();assert frame
+        step={'bodyClick':point,'expectedNode':id,'before':cycle_state(id)};cycle_trace.append(step)
         tab.mouse.click(frame['x']+point['x'],frame['y']+point['y'])
-        eventually(lambda:selected()==[id],4)
+        try:eventually(lambda:selected()==[id] and not ask('view').get('editing'),4)
+        except AssertionError as exc:
+            step['after']=cycle_state(id);raise AssertionError(step) from exc
         f.evaluate('()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)))')
+        step['after']=cycle_state(id)
     def cycle_step(id,start,want):
         before=cycle_state(id);step={'before':before,'expectedType':want};cycle_trace.append(step)
         assert before['type']==start and before['selected']==[id] and before['focused'] and before['canvas'] and not before['editing'],step

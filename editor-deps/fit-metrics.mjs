@@ -3,7 +3,8 @@
 import {getFontString,getVerticalOffset,isRTL} from "@excalidraw/common";
 import {wrapText,measureText,ShapeCache,getElementBounds,updateBoundPoint,
   isBindableElement,LinearElementEditor,moveFrameArrows,mutateElement,updateBoundArrow,
-  getElementAbsoluteCoords,getTextElementAngle} from "@excalidraw/element";
+  getElementAbsoluteCoords,getTextElementAngle,isEllipseArcElement,getClosestPointOnEllipseArcOutline,
+  intersectElementWithLineSegment,isPointInElement} from "@excalidraw/element";
 const font = element => getFontString(element);
 const baseline=(element,lineHeight)=>getVerticalOffset(element.fontFamily,element.fontSize,lineHeight);
 function wrap(element, width) {
@@ -75,6 +76,30 @@ function moveBoundArrow(arrow,map,label,frameOffset,boundElementMoved=true){
   return {geometry,text};
 }
 const nativeBounds=(e,map)=>getElementBounds({...e},map);
+// Only for held branches from native ellipse wedges. A stored full sweep
+// still takes the ordinary ellipse path (undefined); invalid/unsafe ports
+// return null. Do not use the missing part of the ellipse's full outline.
+function branchArcPair(source,target,map) {
+  const {start,sweep}=source.arc||{};
+  if(![start,sweep].every(Number.isFinite)||start<0||start>=2*Math.PI||sweep<=0||sweep>2*Math.PI)return null;
+  if(!isEllipseArcElement(source))return undefined;
+  const center=[target.x+target.width/2,target.y+target.height/2];
+  if(isPointInElement(center,source,map))return null;
+  const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  const near=(points,at)=>points.reduce((best,p)=>!best||distance(p,at)<distance(best,at)?p:best,null);
+  const nearEdge=getClosestPointOnEllipseArcOutline(source,map,center),len=distance(nearEdge,center);
+  if(!Number.isFinite(len)||len<1e-6)return null;
+  const unit=[(center[0]-nearEdge[0])/len,(center[1]-nearEdge[1])/len],reach=Math.hypot(source.width,source.height);
+  const back=[nearEdge[0]-unit[0]*reach,nearEdge[1]-unit[1]*reach];
+  // Native closest-point uses cubic arcs. Resolve their approximate witness
+  // to the true outside-facing curve or radial edge with the native ray.
+  const p=near(intersectElementWithLineSegment(source,map,[center,back]),center)||nearEdge;
+  const q=near(intersectElementWithLineSegment(target,map,[p,center]),p);
+  if(!q||![...p,...q].every(Number.isFinite)||distance(p,q)<=2)return null;
+  const outside=[p[0]+unit[0]*.25,p[1]+unit[1]*.25];
+  if(isPointInElement(outside,source,map)||intersectElementWithLineSegment(source,map,[outside,q],0,true).length)return null;
+  return [p,q];
+}
 // Readonly scene placement for the magnifier's idle label hit layer, including
 // native arrow caption positions (which are not always in the label's x/y).
 function magnifierText(element,map) {
@@ -82,4 +107,4 @@ function magnifierText(element,map) {
   return {x,y,angle:getTextElementAngle(element,map.get(element.containerId)||null),
     font:font(element),direction:isRTL(element.text)?"rtl":"ltr"};
 }
-Object.defineProperty(globalThis,"RevFitMetrics",{value:Object.freeze({font,wrap,baseline,isRTL,ink,nativeBounds,canonicalRoute,moveBoundArrow,magnifierText}),configurable:true});
+Object.defineProperty(globalThis,"RevFitMetrics",{value:Object.freeze({font,wrap,baseline,isRTL,ink,nativeBounds,canonicalRoute,moveBoundArrow,magnifierText,branchArcPair}),configurable:true});

@@ -142,7 +142,8 @@ def run_long(page,ax,disk,report,passed,reference):
         'stepsPerBlock':PER_BLOCK,'blocks':[],'minimumTapMs':perf.MIN_TAP_MS,'idleMs':CAPS['quietAfterPairMs'],
         'notes':['Fresh installed profile. Alternating two real image elements referencing one unchanged 2MP OPFS asset. One is a native crop with a distinct orange pixel oracle.',
                  'Every warm and idle process snapshot reports all readable Chrome PIDs and roles. A null total means a PID was unreadable, not zero. Same-PID figures are intersections with the first corresponding warm/idle phase, never cross-profile.',
-                 'Idle begins immediately after deselection, waits beyond the timeout for helper release, then collects primary V8 garbage. Measured as ordinary browser work, not hardware GPU or OS memory pressure.']}
+                 'Idle begins immediately after deselection, waits beyond the timeout for helper release, then collects primary V8 garbage. All strict document checks use the same quiet collected pre-pick baseline.',
+                 'A known extra real iframe document after the final measurement checks that the document guard rejects retention; it never changes the measured selection workload. No hardware GPU or OS memory pressure.']}
     page.wait_for_function("()=>"+N+".getSceneElements().length===2400")
     page.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})')
     page.evaluate(perf.PROBE)
@@ -153,7 +154,7 @@ def run_long(page,ax,disk,report,passed,reference):
     assert {e['id']:e['fileId'] for e in initial['elements'] if e['type']=='image'}=={
         perf.IMAGE:perf.FILE,ALT:perf.FILE}
     receipt['soleAssetDataSha256']=digests[perf.FILE]
-    initial_documents=cdp.send('Memory.getDOMCounters')['documents']
+    initial_documents=None
     def count_helper():
         return sum(f.url.startswith(reference+'editor-pane.html#selection-lens-') for f in page.frames)
     def probe(stage,baseline=None):
@@ -178,15 +179,19 @@ def run_long(page,ax,disk,report,passed,reference):
                 'baselineKiB':sum(old[pid]['pssKiB'] for pid in same) if same else None,
                 'currentKiB':sum(live[pid]['pssKiB'] for pid in same) if same else None}
         return result
-    def idle(baseline=None):
+    def require_idle(s,documents):
+        assert s['helperFrames']==0,'Lens helper did not release after deselection and idle grace'
+        if documents is not None:
+            assert s['dom']['documents']==documents,('Unexpected retained documents after idle',s['dom'],documents)
+    def idle(baseline=None,stage='same-idle-after-release-and-gc'):
         page.keyboard.press('Escape')
         page.wait_for_function("()=>__qaLensPerf.active().length===0 && !__qaLensPerf.visible()",timeout=5000)
         page.wait_for_timeout(CAPS['quietAfterPairMs'])
         for _ in range(2):
             cdp.send('HeapProfiler.collectGarbage');page.wait_for_timeout(45)
-        s=probe('same-idle-after-release-and-gc',baseline)
-        assert s['helperFrames']==0,'Lens helper did not release after deselection and idle grace'
-        assert s['dom']['documents']==initial_documents,('Unexpected retained documents after idle',s['dom'],initial_documents)
+        s=probe(stage,baseline)
+        receipt['lastIdleBeforeGuard']=s # preserve raw evidence if the gate fires
+        require_idle(s,initial_documents)
         return s
     def picks(count):
         out=[]
@@ -206,7 +211,13 @@ def run_long(page,ax,disk,report,passed,reference):
         assert [s['id'] for s in out]==[perf.IMAGE,ALT]*(count//2)
         return out
     try:
-        receipt['startup']=probe('before-first-preview')
+        # Fresh renderer attachment briefly reports extra native documents,
+        # even with Lens OFF. Freeze the exact document gate only after both
+        # the same idle interval and the same two primary collections.
+        receipt['startupBeforeIdleGC']=probe('fresh-attachment-before-idle-gc')
+        receipt['startup']=idle(stage='before-first-preview-idle-and-gc')
+        initial_documents=receipt['startup']['dom']['documents']
+        assert initial_documents>=1
         receipt['warmupSelections']=picks(WARMUP)
         warm=receipt['warmupSelected']=probe('after-warmup-selected')
         assert warm['helperFrames']<=int(enable),'Unexpected Lens helper while selected'
@@ -219,6 +230,26 @@ def run_long(page,ax,disk,report,passed,reference):
             row['idle']=idle(quiet)
         final=disk()
         assert final['elements']==initial['elements'] and final['files']==initial['files'],'Pure image selection changed the saved board or asset'
+        # Positive control after every measurement: a real extra same-origin
+        # document (no script or networking) must trip the exact same guard.
+        page.evaluate('''()=>{
+          const f=document.createElement("iframe");f.id="qaExtraLensDocument";
+          f.hidden=true;f.inert=true;f.srcdoc="<p id=qaExtraLensMarker>synthetic control</p>";
+          document.body.append(f);
+        }''')
+        control=receipt['positiveDocumentControl']={}
+        try:
+            page.wait_for_function('()=>!!document.getElementById("qaExtraLensDocument")?.contentDocument?.getElementById("qaExtraLensMarker")')
+            control['withExtra']=probe('known-extra-document-after-measurements')
+            assert control['withExtra']['dom']['documents']>initial_documents,control['withExtra']
+            try:require_idle(control['withExtra'],initial_documents)
+            except AssertionError as e:
+                assert e.args[0][0]=='Unexpected retained documents after idle'
+                control['strictGuardRejectedExtra']=True
+            else:raise AssertionError('Document guard accepted a known extra document')
+        finally:
+            page.evaluate('()=>document.getElementById("qaExtraLensDocument")?.remove()')
+        control['afterRemoval']=idle(quiet,stage='settled-after-control-document-removal')
         passed('Repeated trusted Image/Crop selections verified one unchanged 2MP asset, both pixel witnesses, and stable document count with no Lens helper after each idle interval')
     finally:
         page.evaluate('()=>__qaLensPerf?.dispose()')

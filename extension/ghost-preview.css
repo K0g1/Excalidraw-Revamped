@@ -1,0 +1,41 @@
+/* Staged connector construction sits above canvas ink, below editor controls
+   and the magnifier. It does not receive pointer events or affect canvas size. */
+.excalidraw>.exr-branch-ghost{
+  position:absolute;display:block;inset:0;width:100%;height:100%;overflow:hidden;
+  pointer-events:none!important;user-select:none;z-index:var(--zIndex-interactiveCanvas,2);
+  --exr-ghost-edge-dark:#16141a;--exr-ghost-edge-light:#f8f7fa;
+  --exr-ghost-tone:var(--exr-ui-accent,var(--color-primary,#7568df));
+}
+.exr-branch-ghost *{pointer-events:none!important}
+.exr-branch-ghost-dark,.exr-branch-ghost-light,.exr-branch-ghost-ink{
+  fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:6 4;
+}
+.exr-branch-ghost-dark{stroke:var(--exr-ghost-edge-dark);stroke-width:calc(var(--exr-ghost-width) + 2.8px);opacity:.77}
+.exr-branch-ghost-light{stroke:var(--exr-ghost-edge-light);stroke-width:calc(var(--exr-ghost-width) + 1.4px);opacity:.91}
+.exr-branch-ghost-ink{
+  stroke:color-mix(in srgb,var(--exr-ghost-ink,var(--exr-ghost-tone)) 72%,var(--exr-ghost-tone));
+  stroke-width:var(--exr-ghost-width);opacity:calc(.68 + var(--exr-ghost-opacity,1)*.32)
+}
+.exr-branch-ghost-item[data-ghost-roughness="1"][data-ghost-stroke="solid"] .exr-branch-ghost-ink{stroke-dasharray:5 4 6 4}
+.exr-branch-ghost-item[data-ghost-roughness="2"][data-ghost-stroke="solid"] .exr-branch-ghost-ink{stroke-dasharray:4 4 7 3}
+.exr-branch-ghost-item[data-ghost-stroke="dashed"] :is(.exr-branch-ghost-dark,.exr-branch-ghost-light,.exr-branch-ghost-ink){stroke-dasharray:9 5}
+.exr-branch-ghost-item[data-ghost-stroke="dotted"] :is(.exr-branch-ghost-dark,.exr-branch-ghost-light,.exr-branch-ghost-ink){stroke-dasharray:1 6}
+.exr-branch-ghost-item[data-ghost-kind="text"] :is(.exr-branch-ghost-dark,.exr-branch-ghost-light,.exr-branch-ghost-ink){stroke-dasharray:3 4}
+.exr-branch-ghost-item .exr-branch-ghost-head{stroke-dasharray:none!important}
+.exr-branch-ghost-fill{opacity:calc(var(--exr-ghost-opacity,1)*.23)}
+.exr-branch-ghost-hatch{opacity:calc(var(--exr-ghost-opacity,1)*.33)}
+.exr-branch-ghost-text,.exr-branch-ghost-decoration{
+  paint-order:stroke fill;stroke:var(--exr-ghost-edge-light);stroke-width:1.35px;
+  fill:color-mix(in srgb,var(--exr-ghost-ink,var(--exr-ghost-tone)) 75%,var(--text-primary-color,#252329));
+  opacity:calc(.62 + var(--exr-ghost-opacity,1)*.38)
+}
+.exr-branch-ghost-decoration{stroke:var(--exr-ghost-tone);fill:none;stroke-linecap:round;stroke-linejoin:round}
+.excalidraw.theme--dark>.exr-branch-ghost,.excalidraw.theme--dark-background-none>.exr-branch-ghost{
+  --exr-ghost-edge-dark:#f8f7fa;--exr-ghost-edge-light:#16141a;
+}
+@media(forced-colors:active){
+  .excalidraw>.exr-branch-ghost,.excalidraw:is(.theme--dark,.theme--dark-background-none)>.exr-branch-ghost{forced-color-adjust:none;--exr-ghost-edge-dark:CanvasText;--exr-ghost-edge-light:Canvas;--exr-ghost-tone:Highlight}
+  .exr-branch-ghost-ink,.exr-branch-ghost-decoration{stroke:Highlight}
+  .exr-branch-ghost-text{fill:CanvasText}
+  .exr-branch-ghost-fill,.exr-branch-ghost-hatch{display:none}
+}

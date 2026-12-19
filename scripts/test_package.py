@@ -18,7 +18,7 @@ class PackageTests(unittest.TestCase):
                 fp=self.root/p;fp.parent.mkdir(parents=True,exist_ok=True);fp.write_text('/* packaged fixture */\n')
         for e in self.m.get('web_accessible_resources',[]):
             for p in e['resources']:(self.root/p).write_text('<!doctype html><title>fixture</title>')
-        (self.root/'editor-pane.html').write_text('<link rel="stylesheet" href="selection-lens.css">'+''.join(f'<script src="{mod}"></script>' for mod in package.SPLIT_STACK))
+        (self.root/'editor-pane.html').write_text('<link rel="stylesheet" href="selection-lens.css"><link rel="stylesheet" href="ghost-preview.css">'+''.join(f'<script src="{mod}"></script>' for mod in package.SPLIT_STACK))
         (self.root/'pdf-pane.html').write_text('<script src="appearance.js"></script><script type="module" src="pdf-pane.mjs"></script>')
         (self.root/'workspace-drop.html').write_text('<script src="appearance.js"></script><script src="workspace.js"></script><script src="workspace-drop-frame.js"></script>')
         shutil.copytree(package.EXT/'pdf-renderer-assets',self.root/'pdf-renderer-assets')
@@ -27,6 +27,17 @@ class PackageTests(unittest.TestCase):
         shutil.copytree(package.EXT/'icons',self.root/'icons');self.save()
     def save(self):
         (self.root/'manifest.json').write_text(json.dumps(self.m))
+    def test_ghost_preview_has_script_and_style_in_both_editors(self):
+        pane=self.root/'editor-pane.html'
+        original=pane.read_text()
+        pane.write_text(original.replace('<link rel="stylesheet" href="ghost-preview.css">',''))
+        with self.assertRaisesRegex(package.InvalidPackage,'branch staging styles'):
+            package.validate(self.root)
+        pane.write_text(original)
+        primary=next(cs for cs in self.m['content_scripts'] if cs.get('world')=='MAIN')
+        primary['js'].remove('editor-ghost-preview.js');self.save()
+        with self.assertRaisesRegex(package.InvalidPackage,'run in MAIN'):
+            package.validate(self.root)
     def test_zip_is_rooted_and_identical_after_mtime_change(self):
         first,sha=package.build(self.base/'first', self.root)
         for p in self.root.rglob('*'):os.utime(p,(1734567890,1734567890))

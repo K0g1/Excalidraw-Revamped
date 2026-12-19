@@ -11,14 +11,17 @@ const box=(id,x=20,y=20,extra={})=>({id,type:'rectangle',x,y,width:100,height:60
 function fixture(elements=[],selected=[], extra={}){
   let now=0,seq=0,onView=null,onChange=null,ring=null,fullReads=0;
   const raf=new Map(),listeners=new Map(),log=[],notices=[],database=extra.database||{},appLog=[];
-  const nativeListeners=new Map();
+  const nativeListeners=new Map(),history=extra.history?{past:[],future:[],clicks:0,subscriptions:new Set(),pending:[]}:null;
+  const nativeUndoButton=history&&{get disabled(){return !history.past.length;},click(){history.clicks++;history.undo();}};
+  const nativeRedoButton=history&&{get disabled(){return !history.future.length;},click(){history.redoClicks++;history.redo();}};
+  if(history)history.redoClicks=0;
   const root={focus(){},dispatchEvent(e){
     if(!e.target)e.target=root;
     for(const h of nativeListeners.get(e.type)||[])h(e);
     if(!e.type.startsWith('exr-keyboard-tab-')&&e.type!=='click')input(e.type,e);
     return !e.defaultPrevented;
   },matches:s=>s==='.excalidraw',closest:s=>s.includes('.excalidraw')?root:null,contains:n=>n===root,
-  querySelector:()=>null,addEventListener(k,h){if(!nativeListeners.has(k))nativeListeners.set(k,new Set());nativeListeners.get(k).add(h);},
+  querySelector:s=>s==='button[data-testid="button-undo"]'?nativeUndoButton:s==='button[data-testid="button-redo"]'?nativeRedoButton:null,addEventListener(k,h){if(!nativeListeners.has(k))nativeListeners.set(k,new Set());nativeListeners.get(k).add(h);},
   removeEventListener(k,h){nativeListeners.get(k)?.delete(h);}},fakeNode=()=>({style:{},setAttribute(){},dataset:{},remove(){},focus(){},matches:()=>false});
   const canvasDocument={body:{append(el){if('exrKeyboardFocus' in el.dataset)ring=el;}},activeElement:root,querySelector(s){if(s==='.excalidraw, [data-exr-editor], canvas'||s==='.excalidraw, [data-exr-editor]')return root;return null;},addEventListener(){},removeEventListener(){},createElement:fakeNode};
   const addWindow=(k,h)=>{if(!listeners.has(k))listeners.set(k,[]);listeners.get(k).push(h);};
@@ -26,15 +29,45 @@ function fixture(elements=[],selected=[], extra={}){
   const schedule=cb=>{const id=++seq;raf.set(id,cb);return id;};
   const nativeWindow={addEventListener:addWindow,removeEventListener:removeWindow,performance:{now:()=>now},
     requestAnimationFrame:schedule,cancelAnimationFrame:id=>raf.delete(id)};
-  if(extra.captureOrder)root.ownerDocument={defaultView:nativeWindow,addEventListener:addWindow,removeEventListener:removeWindow,hidden:false};
+  if(extra.captureOrder)root.ownerDocument={defaultView:nativeWindow,activeElement:root,addEventListener:addWindow,removeEventListener:removeWindow,hidden:false};
   const v={cameraToken:null,sceneGeneration:0,scrollX:0,scrollY:0,zoom:1,width:900,height:600,offsetLeft:0,offsetTop:0,selectedElementIds:Object.fromEntries(selected.map(id=>[id,true])),...extra.view};
   const data=new Map(elements.map(e=>[e.id,e])),changes=new Set(),updates=[];
-  const bridgeApi={getAppState:()=>v,getSceneElements:()=>[...data.values()],getSceneElementsMapIncludingDeleted:()=>data,getFiles:()=>({}),onChange(){},addFiles(){},updateScene(u){updates.push(u);for(const e of u.elements||[])data.set(e.id,e);Object.assign(v,u.appState);}};
+  const image=()=>({rows:[...data.values()],selected:{...v.selectedElementIds}});
+  if(history){
+    const restore=state=>{data.clear();for(const e of state.rows)data.set(e.id,e);v.selectedElementIds={...state.selected};};
+    const replay=(record,before,after)=>{
+      const was=new Map(record[before].rows.map(e=>[e.id,e])),now=new Map(record[after].rows.map(e=>[e.id,e]));
+      const added={},updated={},removed={};
+      for(const [id,e] of now){if(!was.has(id))added[id]=e;else if(was.get(id)!==e)updated[id]=e;}
+      for(const [id,e] of was)if(!now.has(id))removed[id]=e;
+      restore(record[after]);history.emit({added,updated,removed});
+    };
+    history.undo=()=>{const record=history.past.pop();if(record){history.future.push(record);replay(record,'after','before');}};
+    history.redo=()=>{const record=history.future.pop();if(record){history.past.push(record);replay(record,'before','after');}};
+    history.emit=elements=>{for(const cb of history.subscriptions)cb({type:'durable',delta:{elements}});};
+  }
+  const bridgeApi={getAppState:()=>v,getSceneElements:()=>[...data.values()],getSceneElementsMapIncludingDeleted:()=>data,getFiles:()=>({}),onChange(){},addFiles(){},updateScene(u){
+    const before=history&&image();updates.push(u);for(const e of u.elements||[])data.set(e.id,e);Object.assign(v,u.appState);
+    if(history&&u.captureUpdate==='IMMEDIATELY'){
+      const prior=new Map(before.rows.map(e=>[e.id,e])),added={},updated={},removed={};
+      for(const e of u.elements||[]){if(!prior.has(e.id))added[e.id]=e;else if(prior.get(e.id)!==e)updated[e.id]=e;}
+      history.past.push({before,after:image()});history.future.length=0;
+      const delta={added,updated,removed};if(extra.holdIncrement)history.pending.push(delta);else history.emit(delta);
+    }
+  }};
+  if(history)bridgeApi.onIncrement=cb=>{history.subscriptions.add(cb);return ()=>history.subscriptions.delete(cb);};
   const attachNative=()=>RevEditorCore.adapter(bridgeApi,root,()=>{});
   let nativeBridge=extra.tabHost&&extra.captureOrder!=='keyboard-first'?attachNative():null;
   const editor={getView:async()=>({...v}),getElements:async()=>{fullReads++;return [...data.values()].filter(x=>!x.isDeleted);},
     getScene:async()=>({elements:[...data.values()],files:{}}),onView(fn){onView=fn;return ()=>{onView=null;};},
     async command(p,c){
+      if(c.type==='cancelBranchDraft')return nativeBridge.command(c);
+      if(c.type==='branchDraft'){
+        log.push(structuredClone(c));
+        const result=nativeBridge.command(c);
+        if(result.status==='committed')onView?.({pane:p,view:{...v}});
+        return result;
+      }
       if(c.type==='followRoute'){
         const result=nativeBridge.command(c);
         // Record the actual successful native selection, not attempted commands.
@@ -69,7 +102,7 @@ function fixture(elements=[],selected=[], extra={}){
   function press(key,opts={}){const e=input('keydown',{key,code:key.length===1?'Key'+key.toUpperCase():key,...opts});return e;}
   function up(key){return input('keyup',{code:key,key});}
   async function frame(ms=16){now+=ms;const f=[...raf.values()];raf.clear();for(const cb of f)cb(now);await new Promise(r=>setImmediate(r));}
-  return {K,ctx,v,data,log,updates,notices,press,up,frame,appLog,root,nativeWindow,database,input,ring:()=>ring,fullReads:()=>fullReads,sceneChange:()=>onChange?.('primary'),camera:()=>onView?.({pane:extra.pane||'primary',view:{...v}})};
+  return {K,ctx,v,data,log,updates,notices,history,press,up,frame,appLog,root,nativeWindow,database,input,ring:()=>ring,fullReads:()=>fullReads,sceneChange:()=>onChange?.('primary'),camera:()=>onView?.({pane:extra.pane||'primary',view:{...v}})};
 }
 test('public command inventory and recorded Blankpaper keys, including ten styles',()=>{
   const {K}=fixture(),a=K.commands(),find=id=>a.find(x=>x.id===id)?.binding;
@@ -586,18 +619,318 @@ test('platform branch keys: four default arrow-first chords select the native co
   }
 });
 
-test('platform branch keys: plain platform Mod still makes and selects the child in all directions',async()=>{
+const metaDown=(f,code='MetaLeft')=>f.press('Meta',{code,metaKey:true});
+const metaUp=(f,code='MetaLeft',held=false)=>f.input('keyup',{code,key:'Meta',metaKey:held});
+const arrowTap=(f,key,repeat=false)=>f.press(key,{metaKey:true,repeat});
+test('platform branch keys: Mac plain Mod commits on release, non-Mac plain Mod remains immediate',async()=>{
   for(const mac of [true,false])for(const [dir,key,axis,delta] of branchKeys){
     const f=fixture([box('source',380,270)],['source'],{mac,tabHost:true});await settled();f.camera();
     assert.equal(f.K.commands().find(r=>r.id==='branch.'+dir).binding,'Mod+'+key);
+    if(mac)metaDown(f);
     const down=f.press(key,mac?{metaKey:true}:{ctrlKey:true});assert.equal(down.stopped,true);
-    assert.notEqual(f.up(key).stopped,true,'regular shape-first native keyup is unchanged');
+    assert.equal(f.up(key).stopped===true,mac,'staging owns only the captured arrow release');
     await f.K.flush();
-    const add=f.log.find(c=>c.type==='createBranch');
-    assert.equal(add.selectArrow,false);assert.deepEqual(f.v.selectedElementIds,{[add.shape.id]:true});
-    assert.equal(Math.sign(add.shape[axis]-f.data.get('source')[axis]),delta);
-    assert.equal(f.data.get(add.arrow.id).endBinding.elementId,add.shape.id);
+    if(mac){assert.equal(f.updates.length,0);assert.deepEqual(f.v.selectedElementIds,{source:true});metaUp(f);await f.K.flush();}
+    const [id]=Object.keys(f.v.selectedElementIds),child=f.data.get(id),arrow=[...f.data.values()].find(e=>e.type==='arrow');
+    assert.equal(child.type,'rectangle');assert.equal(Math.sign(child[axis]-f.data.get('source')[axis]),delta);
+    assert.equal(arrow.startBinding.elementId,'source');assert.equal(arrow.endBinding.elementId,id);
+    assert.equal(f.updates.length,1);assert.equal(f.updates[0].captureUpdate,'IMMEDIATELY');
+    assert.equal(f.log.some(c=>c.type==='createBranch'),!mac);
   }
+});
+
+function observeGhost(t){
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'RevGhostPreview'),rows=[],elements=()=>rows.at(-1)?.elements||[];
+  Object.defineProperty(globalThis,'RevGhostPreview',{value:{install(){
+    return {update(e){rows.push(structuredClone(e));},setView(){},clear(){rows.push({elements:[]});},close(){rows.push({elements:[]});}};
+  }},configurable:true});
+  t.after(()=>previous?Object.defineProperty(globalThis,'RevGhostPreview',previous):delete globalThis.RevGhostPreview);
+  return {rows,elements};
+}
+function nativeDraftFixture(elements,selected=['source'],extra={}){
+  return fixture(elements,selected,{mac:true,pane:'secondary',tabHost:true,captureOrder:'adapter-first',...extra});
+}
+test('held branch draft: mixed-axis ghosts share original source, avoid real neighbors, then commit reciprocal ownership in one history capture',async t=>{
+  const ghost=observeGhost(t),source=box('source',380,270,{type:'ellipse',strokeColor:'#123456',backgroundColor:'#aaccee',strokeWidth:3.25,
+    version:8,boundElements:[{type:'text',id:'caption'}],customData:{revampedNodeStyleV1:{outgoingArrowWidth:4.5}}});
+  const label=box('caption',392,289,{type:'text',containerId:'source',width:74,height:21,fontSize:33,fontFamily:2});
+  const obstruction=box('block',558,268,{width:124,height:62});
+  const f=nativeDraftFixture([source,label,obstruction],['caption']);f.camera();await settled();
+  const initial=structuredClone([...f.data.values()]);
+  assert.equal(f.K.configure({defaultFillColor:'#feeadd',branchInheritFill:false,defaultWidth:112,defaultHeight:66,branchInheritSize:false}).ok,true);
+  metaDown(f);arrowTap(f,'ArrowRight');arrowTap(f,'ArrowRight',true);arrowTap(f,'ArrowRight');arrowTap(f,'ArrowUp');
+  await f.K.flush();
+  const visible=ghost.elements(),nodes=visible.filter(x=>x.type!=='arrow'),arrows=visible.filter(x=>x.type==='arrow');
+  assert.equal(visible.length,6);assert.deepEqual([...f.data.values()],initial);assert.deepEqual(f.v.selectedElementIds,{caption:true});
+  assert.equal(f.updates.length,0,'No scene, selection or history mutation while Meta is held');
+  assert.ok(arrows.every(a=>a.startBinding.elementId==='source'&&a.strokeWidth===4.5));
+  assert.ok(nodes.every(n=>n.type==='ellipse'&&n.customData.revampedNodeStyleV1.fontSize===33&&n.strokeColor==='#123456'&&n.backgroundColor==='#feeadd'));
+  assert.equal(nodes[0].x,nodes[1].x);assert.notEqual(nodes[0].y,nodes[1].y);assert.ok(nodes[2].y+nodes[2].height<source.y);
+  assert.ok(nodes[0].y>=obstruction.y+obstruction.height||nodes[0].y+nodes[0].height<=obstruction.y);
+  metaUp(f);await f.K.flush();
+  assert.equal(ghost.elements().length,0);assert.equal(f.updates.length,1);
+  assert.equal(f.updates[0].captureUpdate,'IMMEDIATELY');
+  assert.deepEqual(f.v.selectedElementIds,{[nodes.at(-1).id]:true});
+  assert.deepEqual(f.data.get('caption'),label);assert.deepEqual(f.data.get('block'),obstruction);
+  assert.equal(f.data.get('source').version,9,'Only one source revision for all new backlinks');
+  for(const [i,node] of nodes.entries()){
+    const wire=arrows[i],actual=f.data.get(node.id);
+    assert.equal(f.data.get(wire.id).endBinding.elementId,node.id);
+    assert.deepEqual(actual.customData.revampedParentEdgeV1,{parent:'source',edge:wire.id,child:node.id});
+    assert.deepEqual(f.data.get(wire.id).customData.revampedCreatedEdgeV1,actual.customData.revampedParentEdgeV1);
+    assert.ok(f.data.get('source').boundElements.some(x=>x.id===wire.id));
+    assert.deepEqual(actual.boundElements,[{type:'arrow',id:wire.id}]);
+  }
+});
+
+test('held branch draft: releasing before initial RPC still commits once, and both Meta keys must release',async t=>{
+  const ghost=observeGhost(t);
+  for(const [pane,captureOrder] of [['primary','keyboard-first'],['secondary','adapter-first']]){
+    const f=nativeDraftFixture([box('source',380,270)],['source'],{pane,captureOrder});f.camera();await settled();
+    const old=f.ctx.RevEditor.command;let enter,release;
+    const arrived=new Promise(r=>enter=r),gate=new Promise(r=>release=r);
+    f.ctx.RevEditor.command=async(p,c)=>{if(c.type==='branchDraft'&&c.phase==='begin'){enter();await gate;}return old(p,c);};
+    metaDown(f);metaDown(f,'MetaRight');arrowTap(f,'ArrowRight');
+    await arrived;
+    arrowTap(f,'ArrowRight');metaUp(f,'MetaLeft',true);
+    assert.equal(f.updates.length,0);
+    assert.ok(!f.log.some(c=>c.phase==='commit'));
+    metaUp(f,'MetaRight');metaUp(f,'MetaLeft');release();await f.K.flush();
+    assert.equal(f.updates.length,1,[pane,'exactly one batch']);
+    assert.equal(f.log.filter(c=>c.type==='branchDraft'&&c.phase==='commit').length,1);
+    assert.equal([...f.data.values()].filter(e=>e.type==='arrow').length,2);
+    assert.equal(ghost.elements().length,0,'No stale preview if Command released before loading');
+  }
+});
+
+function draftGate(){
+  let open;const promise=new Promise(resolve=>open=resolve);
+  return {open,promise};
+}
+test('held branch draft: staged Command release is already native before the ACK or the next trusted Undo input',async t=>{
+  const ghost=observeGhost(t),f=nativeDraftFixture([box('source',380,270)],['source'],{history:true});f.camera();await settled();
+  metaDown(f);arrowTap(f,'ArrowRight');await f.K.flush();
+  assert.equal(ghost.elements().length,2);assert.equal(f.updates.length,0);
+  const original=f.ctx.RevEditor.command,arrived=draftGate(),reply=draftGate();
+  f.ctx.RevEditor.command=async(p,c)=>{
+    if(c.type==='branchDraft'&&c.phase==='commit'){const r=await original(p,c);arrived.open();await reply.promise;return r;}
+    return original(p,c);
+  };
+  metaUp(f);
+  assert.equal(f.updates.length,1,'Native mutation and its single durable capture happened on actual Command keyup');
+  assert.equal(ghost.elements().length,0);assert.equal(f.history.past.length,1);
+  await arrived.promise;
+  metaDown(f);const undo=f.press('z',{metaKey:true});
+  assert.notEqual(undo.stopped,true,'Existing native Undo remains trusted after commit, even without our ACK');
+  f.history.undo();f.camera();metaUp(f);reply.open();await f.K.flush();
+  assert.deepEqual([...f.data.keys()],['source']);assert.notEqual(f.ring()?.hidden,false);
+  assert.equal(f.history.future.length,1);
+});
+test('held branch draft: rapid separate Command releases consult the preceding real native child, both before commit and after ACK delay',async t=>{
+  observeGhost(t);
+  for(const [pane,captureOrder] of [['primary','keyboard-first'],['secondary','adapter-first']])for(const when of ['before','after']){
+    const f=nativeDraftFixture([box('source',380,270)],['source'],{pane,captureOrder,history:true});f.camera();await settled();
+    const original=f.ctx.RevEditor.command,arrived=draftGate(),permit=draftGate();let first=true;
+    f.ctx.RevEditor.command=async(p,c)=>{
+      if(c.type==='branchDraft'&&c.phase==='commit'&&first){
+        first=false;
+        if(when==='before'){arrived.open();await permit.promise;return original(p,c);}
+        const r=await original(p,c);arrived.open();await permit.promise;return r;
+      }
+      return original(p,c);
+    };
+    metaDown(f);arrowTap(f,'ArrowRight');metaUp(f);await arrived.promise;
+    assert.equal(f.updates.length,when==='before'?0:1);
+    metaDown(f);arrowTap(f,'ArrowDown');metaUp(f);
+    metaDown(f);arrowTap(f,'ArrowLeft');metaUp(f);
+    permit.open();await f.K.flush();
+    assert.deepEqual(f.updates.map(x=>x.captureUpdate),['IMMEDIATELY','IMMEDIATELY','IMMEDIATELY']);
+    const wires=[...f.data.values()].filter(e=>e.type==='arrow');
+    assert.equal(wires.length,3);
+    assert.deepEqual(wires.map(e=>e.startBinding.elementId),['source',wires[0].endBinding.elementId,wires[1].endBinding.elementId]);
+    assert.deepEqual(f.v.selectedElementIds,{[wires[2].endBinding.elementId]:true});
+  }
+});
+test('held branch draft: fast Undo behind two releases targets only the latest durable batch and leaves its real redo',async t=>{
+  observeGhost(t);
+  for(const [pane,captureOrder] of [['primary','keyboard-first'],['secondary','adapter-first']]){
+    const sentinel=box('older-edit',120,170,{strokeColor:'#ff6400'});
+    const f=nativeDraftFixture([box('source',380,270),sentinel],['source'],{pane,captureOrder,history:true});f.camera();await settled();
+    const original=f.ctx.RevEditor.command,arrived=draftGate(),delivery=draftGate();let first=true;
+    f.ctx.RevEditor.command=async(p,c)=>{
+      if(c.type==='branchDraft'&&c.phase==='commit'&&first){first=false;arrived.open();await delivery.promise;}
+      return original(p,c);
+    };
+    metaDown(f);arrowTap(f,'ArrowRight');metaUp(f);await arrived.promise;
+    metaDown(f);arrowTap(f,'ArrowDown');arrowTap(f,'ArrowDown');metaUp(f);
+    assert.equal(f.updates.length,0);
+    metaDown(f);const undo=f.press('z',{metaKey:true});
+    assert.equal(undo.stopped,true,'A delayed third input must not undo unrelated existing history');
+    assert.equal(f.press('z',{metaKey:true,repeat:true}).stopped,true,'An autorepeat cannot undo an older step');
+    metaUp(f);delivery.open();await f.K.flush();
+    assert.equal(f.history.clicks,1);assert.equal(f.history.past.length,1);assert.equal(f.history.future.length,1);
+    assert.deepEqual(f.data.get(sentinel.id),sentinel);
+    const [parentEdge]=[...f.data.values()].filter(e=>e.type==='arrow');
+    assert.equal(parentEdge.startBinding.elementId,'source');
+    assert.equal(f.data.size,4);assert.deepEqual(f.updates.map(x=>x.captureUpdate),['IMMEDIATELY','IMMEDIATELY']);
+    const restored=f.history.future.at(-1).after.rows.map(e=>e.id);
+    const redo=f.press('z',{metaKey:true,shiftKey:true});
+    assert.notEqual(redo.defaultPrevented,true);f.history.redo();
+    assert.deepEqual([...f.data.keys()],restored,'Normal native Redo restores both sibling IDs in the latest batch');
+  }
+});
+test('held branch draft: fast Undo waits for a matching durable increment after the native commit reply without blocking unrelated history',async t=>{
+  observeGhost(t);
+  for(const late of ['exact','foreign-after','foreign-before','pointer']){
+    const config={history:true,holdIncrement:true},f=nativeDraftFixture([box('source',380,270),box('other',150,230)],['source'],config);
+    f.camera();await settled();
+    const original=f.ctx.RevEditor.command,arrived=draftGate(),delivery=draftGate(),waiting=draftGate();let first=true;
+    f.ctx.RevEditor.command=async(p,c)=>{
+      if(c.type==='branchDraft'&&c.phase==='commit'&&first){first=false;arrived.open();await delivery.promise;}
+      if(c.type==='branchDraft'&&c.phase==='undo')waiting.open();
+      return original(p,c);
+    };
+    metaDown(f);arrowTap(f,'ArrowRight');metaUp(f);await arrived.promise;
+    metaDown(f);assert.equal(f.press('z',{metaKey:true}).stopped,true);metaUp(f);delivery.open();
+    await waiting.promise;
+    assert.equal(f.updates.length,1);assert.equal(f.history.pending.length,1);assert.equal(f.history.clicks,0);
+    if(late==='pointer'){
+      f.input('pointerdown',{button:0,isPrimary:true,pointerType:'mouse'});f.v.selectedElementIds={other:true};f.camera();
+    }
+    const foreign=()=>f.history.emit({added:{},updated:{other:f.data.get('other')},removed:{}});
+    if(late==='foreign-before'){foreign();await settled();}
+    f.history.emit(f.history.pending.shift());
+    if(late==='foreign-after')foreign();
+    await f.K.flush();
+    assert.equal(f.history.clicks,late==='exact'?1:0,late);
+    assert.equal(f.data.size,late==='exact'?2:4,late);
+  }
+});
+test('held branch draft: rapid native Redo is an inverse of the pending branch Undo, never an older redo entry',async t=>{
+  observeGhost(t);
+  for(const [pane,captureOrder] of [['primary','keyboard-first'],['secondary','adapter-first']]){
+    const other=box('earlier-redo',115,182),f=nativeDraftFixture([box('source',380,270),other],['source'],{pane,captureOrder,history:true});
+    f.camera();await settled();
+    const native=f.ctx.RevEditor.command,arrived=draftGate(),hold=draftGate();let once=true;
+    const before={rows:[...f.data.values()],selected:{source:true}},after={...before,rows:before.rows.map(e=>e===other?{...other,strokeColor:'#445566'}:e)};
+    f.history.future.push({before,after});
+    f.ctx.RevEditor.command=async(p,c)=>{
+      if(once&&c.type==='branchDraft'&&c.phase==='add'){once=false;arrived.open();await hold.promise;}
+      return native(p,c);
+    };
+    metaDown(f);arrowTap(f,'ArrowRight');await arrived.promise;metaUp(f);
+    metaDown(f);assert.equal(f.press('z',{metaKey:true}).stopped,true);f.input('keyup',{code:'KeyZ',key:'z',metaKey:true});metaUp(f);
+    metaDown(f);assert.equal(f.press('Z',{metaKey:true,shiftKey:true}).stopped,true);metaUp(f);
+    assert.equal(f.data.get(other.id).strokeColor,undefined);
+    hold.open();await f.K.flush();
+    assert.equal(f.history.clicks,1);assert.equal(f.history.redoClicks,1);assert.equal(f.history.past.length,1);
+    assert.equal(f.history.future.length,0);assert.equal(f.data.get(other.id).strokeColor,undefined);
+    assert.equal([...f.data.values()].filter(x=>x.type==='arrow').length,1);
+    assert.deepEqual(f.updates.map(u=>u.captureUpdate),['IMMEDIATELY']);
+  }
+});
+test('held branch draft: a late undo lease never invokes native Undo after unrelated durable history or a newer real pointer',async t=>{
+  observeGhost(t);
+  for(const kind of ['history','pointer']){
+    const f=nativeDraftFixture([box('source',380,270),box('other',110,210)],['source'],{history:true});
+    f.camera();await settled();
+    const original=f.ctx.RevEditor.command,arrived=draftGate(),delivery=draftGate();let pause=true;
+    f.ctx.RevEditor.command=async(p,c)=>{
+      if(c.type==='branchDraft'&&c.phase==='commit'&&pause){pause=false;arrived.open();await delivery.promise;}
+      if(c.type==='branchDraft'&&c.phase==='undo'){
+        if(kind==='history')f.history.emit({added:{},updated:{other:f.data.get('other')},removed:{}});
+        else{f.input('pointerdown',{button:0,isPrimary:true,pointerType:'mouse'});f.v.selectedElementIds={other:true};f.camera();}
+      }
+      return original(p,c);
+    };
+    metaDown(f);arrowTap(f,'ArrowRight');metaUp(f);await arrived.promise;
+    metaDown(f);assert.equal(f.press('z',{metaKey:true}).stopped,true);metaUp(f);
+    delivery.open();await f.K.flush();
+    assert.equal(f.updates.length,1,kind);assert.equal(f.history.clicks,0,kind);
+    if(kind==='pointer')assert.deepEqual(f.v.selectedElementIds,{other:true});
+  }
+});
+test('held branch draft: logical editor-pane cancellation clears its preview before any native blur or Command keyup',async t=>{
+  const ghost=observeGhost(t),f=nativeDraftFixture([box('source',380,270)]);
+  f.camera();await settled();metaDown(f);arrowTap(f,'ArrowRight');await f.K.flush();
+  assert.equal(ghost.elements().length,2);
+  assert.equal(await f.ctx.RevEditor.command('secondary',{type:'cancelBranchDraft'}),true);
+  assert.equal(ghost.elements().length,0);
+  metaUp(f);await f.K.flush();assert.equal(f.updates.length,0);
+});
+
+test('held branch draft: Escape, physical interruption, new selection, another pane or a new board leaves no mutation',async t=>{
+  const ghost=observeGhost(t);
+  for(const kind of ['escape','pointer','guarded-control','blur','wheel','visibility','new-selection','board','pane','foreign-key','pagehide']){
+    const extra={pane:'primary',captureOrder:'keyboard-first',mac:true,tabHost:true};
+    const f=fixture([box('source',380,270),box('other',120,250)],['source'],extra);f.camera();await settled();
+    metaDown(f);arrowTap(f,'ArrowDown');await f.K.flush();
+    assert.equal(ghost.elements().length,2,kind);
+    if(kind==='escape'){const ev=f.press('Escape',{metaKey:true});assert.equal(ev.stopped,true);}
+    if(kind==='pointer')f.input('pointerdown',{button:0,isPrimary:true,pointerType:'mouse'});
+    if(kind==='guarded-control'){
+      const ctl={tagName:'BUTTON',matches:x=>x.includes('button')};
+      const ev=f.input('pointerdown',{target:ctl,composedPath:()=>[ctl,f.root],button:0,isPrimary:true,pointerType:'mouse'});
+      assert.notEqual(ev.stopped,true);assert.notEqual(ev.defaultPrevented,true);
+    }
+    if(kind==='blur')f.input('blur',{target:f.nativeWindow});
+    if(kind==='wheel')f.input('wheel');
+    if(kind==='visibility'){f.root.ownerDocument.hidden=true;f.input('visibilitychange');}
+    if(kind==='new-selection'){f.v.selectedElementIds={other:true};f.camera();}
+    if(kind==='board'){f.v.sceneGeneration=1;f.camera();}
+    if(kind==='pane')extra.pane='secondary';
+    if(kind==='foreign-key')f.press('F24',{metaKey:true});
+    if(kind==='pagehide')f.input('pagehide');
+    metaUp(f);await f.K.flush();
+    assert.equal(f.data.size,2,kind);assert.equal(f.updates.length,0,kind);
+    assert.equal(ghost.elements().length,0,kind);
+  }
+});
+
+test('held branch draft: crowded addition retains the earlier ghost; a new collision before release cancels atomically',async t=>{
+  const ghost=observeGhost(t),source=box('source',380,270),wall=box('wall',-1200,-30000,{width:1505,height:60000});
+  for(const external of [false,true]){
+    const f=nativeDraftFixture([source,wall]);f.camera();await settled();
+    metaDown(f);arrowTap(f,'ArrowRight');await f.K.flush();
+    assert.equal(ghost.elements().length,2);
+    arrowTap(f,'ArrowLeft');arrowTap(f,'ArrowLeft');await f.K.flush();
+    assert.equal(ghost.elements().length,2);
+    assert.equal(f.notices.filter(n=>n.startsWith('No clear space')).length,1);
+    const child=ghost.elements().find(x=>x.type!=='arrow');
+    if(external)f.data.set('late-obstruction',box('late-obstruction',child.x,child.y));
+    metaUp(f);await f.K.flush();
+    assert.equal(ghost.elements().length,0);
+    assert.equal(f.updates.length,external?0:1);
+    if(external){assert.equal(f.data.size,3);assert.match(f.notices.at(-1),/No branches were added/);}
+  }
+});
+
+test('held branch draft: capacity is bounded and announced once; releases retain every one of the 32 previewed branches',async t=>{
+  const ghost=observeGhost(t),f=nativeDraftFixture([box('source',380,270)]);f.camera();await settled();
+  metaDown(f);
+  for(let i=0;i<36;i++)arrowTap(f,'ArrowRight');
+  await f.K.flush();
+  assert.equal(ghost.elements().length,64);
+  assert.equal(f.notices.filter(n=>n.startsWith('32 branches ready')).length,1);
+  assert.equal(f.updates.length,0);metaUp(f);await f.K.flush();
+  assert.equal(f.data.size,65);assert.equal(f.updates.length,1);
+  assert.equal(f.updates[0].captureUpdate,'IMMEDIATELY');
+});
+
+test('held branch draft: standalone fallback, custom shortcuts and connector-focused shortcuts retain immediate behavior',async()=>{
+  const absent=nativeDraftFixture([],[]);absent.camera();await settled();
+  metaDown(absent);arrowTap(absent,'ArrowRight');await absent.K.flush();
+  assert.equal(absent.data.size,1);assert.ok(!absent.log.some(c=>c.type==='branchDraft'));
+  const f=nativeDraftFixture([box('source',380,270)]);f.camera();await settled();
+  assert.equal(f.K.bind('branch.right','Mod+F9').ok,true);
+  metaDown(f);assert.equal(f.press('F9',{metaKey:true}).stopped,true);await f.K.flush();
+  const id=Object.keys(f.v.selectedElementIds)[0];assert.notEqual(id,'source');
+  assert.ok(f.log.some(c=>c.type==='createBranch'&&!c.selectArrow));
+  assert.ok(!f.log.some(c=>c.type==='branchDraft'));
+  assert.equal(f.press('ArrowRight',{metaKey:true,ctrlKey:true}).stopped,true);await f.K.flush();
+  assert.equal(f.log.filter(c=>c.type==='createBranch'&&c.selectArrow).length,1);
+  metaUp(f);await f.K.flush();
+  assert.equal(f.data.get(Object.keys(f.v.selectedElementIds)[0]).type,'arrow');
 });
 
 test('platform branch keys: Mac resets reach the new default while explicit pre-upgrade bindings, clears and imported alternates stay intact',async()=>{
@@ -898,6 +1231,40 @@ test('atomic graph commit: delayed port cannot override a later trusted pointer 
     assert.deepEqual(f.v.selectedElementIds,selected,[pane,interrupt]);
     assert.deepEqual([...f.data.values()],before,'Navigation cannot change board bytes');
     assert.ok(!f.ring()||f.ring().hidden,'No stale focus ring is drawn');
+  }
+});
+
+test('graph overlay ACK: newer native selection or guarded inspector use cannot revive a stale ring or edit target',async()=>{
+  for(const [pane,captureOrder] of captureOrders)for(const change of ['native-clear','native-different','guarded-duplicate']){
+    const f=fixture(tabBoard(),['a'],{tabHost:true,pane,captureOrder});f.camera();await settled();
+    let arrived,release;
+    const reached=new Promise(r=>arrived=r),gate=new Promise(r=>release=r);
+    const command=f.ctx.RevEditor.command;
+    f.ctx.RevEditor.command=async(p,c)=>{
+      const result=await command(p,c);
+      if(c.type==='followRoute'&&c.to==='edge'){assert.equal(result.committed,true);arrived();await gate;}
+      return result;
+    };
+    const wire=f.data.get('edge'),stroke=wire.strokeColor;
+    graphTab(physicalHop(f,'tab'));await reached;
+    assert.deepEqual(f.v.selectedElementIds,{edge:true});assert.ok(!f.ring()||f.ring().hidden);
+    const next=change==='native-clear'?{}:{solo:true};
+    try{
+      if(change==='guarded-duplicate'){
+        const control={tagName:'BUTTON',matches:selector=>selector.includes('button')};
+        const down=f.input('pointerdown',{target:control,composedPath:()=>[control,f.root],button:0,isPrimary:true,pointerType:'mouse'});
+        assert.notEqual(down.stopped,true);assert.notEqual(down.defaultPrevented,true);
+      }
+      f.v.selectedElementIds=next;f.camera(); // native mutation only, followed by the newer view
+      freeTab(physicalHop(f,'tab')); // no route from the new selection, even before ACK
+    }finally {release();}
+    await f.K.flush();
+    assert.deepEqual(f.v.selectedElementIds,next);
+    assert.ok(!f.ring()||f.ring().hidden,[pane,change,'late ACK revived a ring']);
+    graphTab(f.press('o',{altKey:true}));await f.K.flush();
+    assert.equal(f.data.get(wire.id).strokeColor,stroke,[pane,change,'stale wire was edited']);
+    if(change!=='native-clear')assert.ok(f.data.get('solo').strokeColor,'the latest native selection receives the edit');
+    else assert.equal(f.data.get('solo').strokeColor,undefined);
   }
 });
 
@@ -1207,3 +1574,27 @@ test('standalone text branch lanes, gaps, collision checks and connector endpoin
     }
   }
 });
+
+// Actual native adapter transactions using the same owner types as the canvas.
+// The installed Mac suite separately measures rendered geometry and native undo.
+for(const [kind,picked] of [['text','source'],['image','source'],['embeddable','source'],['rectangle','caption']]){
+  test(`held branches resolve ${kind} anchor through ${picked} and delete only the last generated pair`,async t=>{
+    const source=box('source',380,270,{type:kind,width:112,height:76,angle:.2,backgroundColor:'#c1d1d5'});
+    if(kind==='text')Object.assign(source,{text:'Grove',originalText:'Grove',containerId:null,fontSize:20,fontFamily:2,lineHeight:1.15,textAlign:'left',verticalAlign:'top'});
+    if(kind==='image')Object.assign(source,{fileId:'test-only',status:'saved',scale:[1,1]});
+    const caption=box('caption',400,292,{type:'text',text:'Bound label',originalText:'Bound label',containerId:'source',fontSize:18,fontFamily:2,lineHeight:1.15});
+    const content=picked==='caption'?[{...source,boundElements:[{type:'text',id:'caption'}]},caption]:[source];
+    const ghost=observeGhost(t),f=nativeDraftFixture(content,[picked],{pane:'primary',captureOrder:'keyboard-first'});f.camera();await settled();
+    metaDown(f);arrowTap(f,'ArrowRight');f.up('ArrowRight');arrowTap(f,'ArrowUp');f.up('ArrowUp');await f.K.flush();
+    assert.equal(f.updates.length,0);assert.equal(ghost.elements().length,4);
+    const children=ghost.elements().filter(x=>x.type!=='arrow'),edges=ghost.elements().filter(x=>x.type==='arrow');
+    metaUp(f);await f.K.flush();assert.deepEqual(f.updates.map(x=>x.captureUpdate),['IMMEDIATELY']);
+    assert.ok(edges.every(e=>f.data.get(e.id).startBinding.elementId==='source'));
+    const [earlier,last]=children,own=edges.find(e=>e.endBinding.elementId===last.id),keep=edges.find(e=>e.endBinding.elementId===earlier.id);
+    await f.K.run('remove');
+    assert.equal(f.data.get(last.id).isDeleted,true);assert.equal(f.data.get(own.id).isDeleted,true);
+    assert.equal(f.data.get(earlier.id).isDeleted,false);assert.equal(f.data.get(keep.id).isDeleted,false);
+    const expected=picked==='caption'?[{type:'text',id:'caption'},{type:'arrow',id:keep.id}]:[{type:'arrow',id:keep.id}];
+    assert.deepEqual(f.data.get('source').boundElements,expected);
+  });
+}

@@ -10,7 +10,7 @@ The defaults use **Command (⌘)** and **Option (⌥)**. They do not substitute 
 
 1. Focus a board and press `Command + Return` to create a shape. Press `Return` to edit its label. Finish editing with `Esc` or `Command + Return`.
 
-2. Press `Command + →` to add a connected shape on the right. Use `Command + Return` for a separate shape without an arrow.
+2. Hold `Command` and tap `→` to preview a connected shape on the right. Release `Command` to add it. Use `Command + Return` for a separate shape without an arrow.
 
 3. Press `Option + Return` to focus the first visible element. `Option + N` and `Option + P` move through the drawing. `Option + F` (or `Tab`) follows an outgoing connection through the arrow to its destination; `Option + A` (or `Shift + Tab`) follows it back.
 
@@ -21,6 +21,16 @@ The defaults use **Command (⌘)** and **Option (⌥)**. They do not substitute 
 Shift-click a selected shape to remove it; Shift-click it again to put it last. Box select, Lasso select and Select All have no click order. Click one shape to start fresh. Keyboard marks still take precedence and connect the last two marks as before.
 
 The dashed outline is keyboard focus. Marks are a separate, ordered selection. In select mode (`Option + Shift + M`), navigation adds each target to the marks. Leave text fields and dialogs before using canvas shortcuts; their own keyboard controls take precedence.
+
+## Preview branches on Mac
+
+With the default **Command + arrow** shortcut, select or focus a shape, hold **Command**, and tap **→ → ↑**. The preview shows two branches to the right and one above the same starting shape. Separate taps count; a held arrow doesn’t repeat. Even a single branch waits for you to release Command.
+
+Release **Command** to create the new shapes and arrows together. The last new shape is selected. One **Undo** removes the whole batch. To cancel instead, press **Esc** before releasing Command. The previews disappear and nothing from that batch is saved.
+
+Preview up to 32 branches per hold, space permitting. If there is no clear spot for another branch, the earlier previews stay.
+
+**Command + Control + arrow** still creates a branch immediately and selects the arrow. Use **Command + Return** to create a separate shape.
 
 ## Canvas shortcuts
 

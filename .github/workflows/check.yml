@@ -324,7 +324,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        journey: [pinned-editor, route-commit, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison, magnifier-resources, settings-retention, magnifier-typing-balance, magnifier-detached-attribution]
+        journey: [pinned-editor, route-commit, route-overlay, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison, magnifier-resources, settings-retention, magnifier-typing-balance, magnifier-detached-attribution]
     env:
       EXR_VERSION: ${{ needs.build.outputs.version }}
       EXR_DIGEST: ${{ needs.build.outputs.digest }}
@@ -453,6 +453,7 @@ jobs:
               "$PY" tests/v081-keyboard-nodes-browser.py --extension "$RUNNER_TEMP/studio-unpacked" --browser "$EXR_BROWSER" --out "$out/nodes"
               "$PY" tests/canvas-interactions-browser.py --extension "$RUNNER_TEMP/studio-unpacked" --browser "$EXR_BROWSER" --out "$out/interactions"
               ;;
+            route-overlay) "$PY" tests/acceptance/v081-route-overlay.py "${args[@]}" --out "$out/route-overlay" ;;
             route-commit) "$PY" tests/acceptance/v081-route-commit.py "${args[@]}" --out "$out/route-commit" ;;
             selection-lens) "$PY" tests/acceptance/v081-lens.py "${args[@]}" --out "$out/lens" ;;
             hosted-selection-lens) "$PY" tests/acceptance/v081-lens.py "${args[@]}" --hosted --out "$out/hosted-lens" ;;
@@ -609,5 +610,64 @@ jobs:
             ${{ runner.temp }}/mac-studio/browser-preflight/*.png
             ${{ runner.temp }}/mac-studio/hid/**/*.json
             ${{ runner.temp }}/mac-studio/hid/**/*.png
+          if-no-files-found: error
+          retention-days: 7
+  studio-macos-held-branches:
+    name: Held Command branches / ${{ matrix.backend }}
+    if: ${{ !startsWith(github.ref_name, 'proof/') }}
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [quartz, playwright]
+    env:
+      EXR_VERSION: ${{ needs.build.outputs.version }}
+      EXR_DIGEST: ${{ needs.build.outputs.digest }}
+      EXR_BACKEND: ${{ matrix.backend }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: checked-beta-${{ github.sha }}
+          path: dist
+      - name: Hold and release the actual shortcuts in a disposable installed Mac browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip="dist/excalidraw-revamped-v$EXR_VERSION.zip"
+          printf '%s  %s\n' "$EXR_DIGEST" "$zip" | shasum -a 256 -c -
+          pyhome="$RUNNER_TEMP/held-command-python"
+          python3.12 -m venv "$pyhome"
+          py="$pyhome/bin/python"
+          "$py" -m pip install --disable-pip-version-check 'playwright==1.56.0' 'Pillow==12.0.0'
+          "$py" -m playwright install chromium
+          browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          case "$EXR_BACKEND" in quartz) set --;; playwright) set -- --cdp;; *) exit 2;; esac
+          "$py" tests/acceptance/v081-held-branch.py "$@" --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/held-branches"
+      - name: Measure staged branches and verify saved geometry on two large boards
+        if: ${{ success() && matrix.backend == 'playwright' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip="dist/excalidraw-revamped-v$EXR_VERSION.zip"
+          py="$RUNNER_TEMP/held-command-python/bin/python"
+          browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          "$py" tests/acceptance/v081-held-branch-perf.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/held-branches/perf"
+      - name: Keep synthetic screenshots, input comparisons and saved-board receipts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: workspace-studio-held-branches-${{ matrix.backend }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/held-branches/*.json
+            ${{ runner.temp }}/held-branches/*.png
+            ${{ runner.temp }}/held-branches/**/*.json
+            ${{ runner.temp }}/held-branches/**/*.png
           if-no-files-found: error
           retention-days: 7

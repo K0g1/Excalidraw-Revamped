@@ -49,6 +49,10 @@ extension/lens-session.js
 extension/editor-magnifier-caret.js
 extension/editor-selection-lens.js
 extension/selection-lens.css
+extension/editor-ghost-preview.js
+extension/ghost-preview.css
+tests/v081-ghost-preview.test.cjs
+tests/v081-held-branch-arc.test.cjs
 editor-deps/static-image.mjs
 tests/lens-projection.test.cjs
 editor-deps/selection-lens-native.mjs
@@ -64,6 +68,9 @@ tests/acceptance/v081-visual-session.py
 tests/acceptance/v081-labeled-resize.py
 tests/acceptance/v081-macos-hid.py
 tests/acceptance/mac-key-probe.swift
+tests/acceptance/mac-branch-batch-probe.swift
+tests/acceptance/v081-held-branch.py
+tests/acceptance/v081-held-branch-perf.py
 tests/acceptance/v081-native-caret.cjs
 tests/editor-magnifier-caret.test.cjs
 tests/editor-selection-lens.test.cjs
@@ -72,6 +79,7 @@ scripts/compare-v081-performance.py
 tests/v081-resize-manual-caption.test.cjs
 tests/acceptance/v081-gestures.py
 tests/acceptance/v081-route-commit.py
+tests/acceptance/v081-route-overlay.py
 tests/acceptance/v081-native-interactions.cjs
 tests/acceptance/v081-perf.py
 tests/acceptance/v081-studio.py
