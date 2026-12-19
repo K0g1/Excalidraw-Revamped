@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const moduleText=fs.readFileSync(new URL('../extension/editor-selection-lens.js',`file://${__filename}`),'utf8');
 function fixture(render){
-  const frames=new Map,events=[],constructed=[];
+  const frames=new Map,events=[],constructed=[],mutations=[];
   let id=0,app={theme:'light',selectedElementIds:{}},readOnly=false;
   class Element {
     constructor(tag){this.tagName=tag;this.style={setProperty(){}};this.children=[];this.attrs={};this.parent=null;this.hidden=false;
@@ -9,9 +9,11 @@ function fixture(render){
     append(...children){for(const element of children){this.children.push(element);element.parent=this;}}
     setAttribute(k,v){this.attrs[k]=v;}
     remove(){if(this.parent)this.parent.children=this.parent.children.filter(x=>x!==this);}
-    querySelector(sel){return this.children.find(e=>e.matches(sel));}
-    matches(sel){return sel==='.'+this.className;}
-    closest(){return null;}
+    querySelector(sel){return this.querySelectorAll(sel)[0];}
+    querySelectorAll(sel){return this.children.flatMap(e=>[...(e.matches(sel)?[e]:[]),...e.querySelectorAll(sel)]);}
+    matches(sel){return sel.split(',').some(s=>s==='.'+this.className||s===this.selector);}
+    closest(){return this.unavailable?this:null;}
+    getBoundingClientRect(){const [left,top,width,height]=this.rect||[0,0,this.clientWidth,this.clientHeight];return {left,top,width,height,right:left+width,bottom:top+height};}
     addEventListener(k,cb){this.handlers[k]=cb;}
     focus(){}setPointerCapture(){}
     getContext(){return {drawImage:()=>events.push('paint')};}
@@ -19,7 +21,9 @@ function fixture(render){
   const timers=new Map;
   const win={requestAnimationFrame:f=>{frames.set(++id,f);return id;},cancelAnimationFrame:i=>frames.delete(i),
     setTimeout:f=>{timers.set(++id,f);return id;},clearTimeout:i=>timers.delete(i),queueMicrotask,devicePixelRatio:1,
-    ResizeObserver:class{constructor(f){this.cb=f;constructed.push(this);}observe(){}disconnect(){this.observed=false;}}};
+    getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'}),
+    MutationObserver:class{constructor(f){this.cb=f;mutations.push(this);}observe(){this.active=true;}disconnect(){this.active=false;}},
+    ResizeObserver:class{constructor(f){this.cb=f;constructed.push(this);this.targets=new Set();}observe(e){this.targets.add(e);}unobserve(e){this.targets.delete(e);}disconnect(){this.targets.clear();}}};
   const doc={defaultView:win,createElement:t=>new Element(t)};
   const surface=new Element('div');surface.className='excalidraw';
   const e=(id,type,index,extra)=>({id,type,index,x:0,y:0,width:25,height:25,version:1,versionNonce:11,...extra});
@@ -35,7 +39,9 @@ function fixture(render){
   const set=(sel,extra={})=>{app={...app,...extra,selectedElementIds:sel};lens.changed(elems,app,assets);};
   const step=async()=>{const f=frames.values().next().value;if(!f)return;
     frames.delete(frames.keys().next().value);return await f();};
-  return {lens,calls,frames,events,set,step,surface,a,l,assets,constructed,setCaret:id=>{caret=id;},
+  const flush=async()=>{for(let i=0;frames.size&&i<6;i++)await step();assert.equal(frames.size,0,'Dock should not leave queued idle frames');};
+  const control=(selector,rect)=>{const x=doc.createElement('div');x.selector=selector;x.rect=rect;surface.append(x);return x;};
+  return {lens,calls,frames,events,set,step,flush,control,surface,a,l,assets,constructed,mutations,setCaret:id=>{caret=id;},
     block:()=>{readOnly=true;lens.changed(elems,app,assets);}};
 }
 const prefs={active:true,lensEnabled:true,lensWidth:260,lensMaxWidth:420,lensOpacity:92};
@@ -59,8 +65,8 @@ test('remembers a single editing object, applies selected panel width without vi
   f.setCaret('label');f.set({}, {editingTextElement:f.l});await f.step();
   assert.deepEqual(f.calls.at(-1).elements.map(e=>e.id),['a','label']);assert.equal(f.calls.at(-1).editingId,'label');
   const root=box(f),grip=root.querySelector('.exr-lens-resize');
-  f.surface.clientWidth=200;f.constructed[0].cb();assert.equal(root.style.width,'176px');assert.equal(f.events.filter(Number.isInteger).length,0);
-  f.surface.clientWidth=900;f.constructed[0].cb();assert.equal(root.style.width,'260px');
+  f.surface.clientWidth=200;f.constructed[0].cb();await f.flush();assert.equal(root.style.width,'176px');assert.equal(f.events.filter(Number.isInteger).length,0);
+  f.surface.clientWidth=900;f.constructed[0].cb();await f.flush();assert.equal(root.style.width,'260px');
   fire(grip,'keydown',{key:'End'});assert.equal(root.style.width,'420px');assert.equal(f.events.at(-1),420);
   const edge=root.children.find(e=>e.className.endsWith('edge-right'));
   fire(edge,'pointerdown',{button:0,pointerId:3,clientX:410,clientY:200});
@@ -77,4 +83,54 @@ test('never applies stale asynchronous pixels after a selection or board change'
   const next=f.step();f.lens.configure({...prefs,lensEnabled:false});
   resolve({x:1,y:2,scale:2,bitmap:{width:200,height:120,close(){f.events.push('disabled-closed');}}});
   await next;assert.deepEqual(f.events,['stale-closed','destroy','disabled-closed']);assert.equal(f.frames.size,0);
+});
+
+test('docks beyond verified inspector and above native controls, then stays put while colors or labels change',async()=>{
+  const f=fixture();f.surface.rect=[264,43,970,675];
+  const inspector=f.control('[data-viewport-ui-name="stylesPanel"]',[279,118,196,540]);
+  const discardedDesktop=f.control('.layer-ui__wrapper',[264,43,970,675]);inspector.remove();discardedDesktop.append(inspector);
+  const zoom=f.control('.zoom-actions',[279,667,96,36]);
+  const mobile=f.control('[data-viewport-ui="bottom"]',[490,624,460,79]);mobile.unavailable=true;
+  f.lens.configure(prefs);f.set({a:true});await f.flush();
+  const panel=box(f);assert.equal(panel.style.left,'221px');assert.equal(panel.style.bottom,'64px');assert.equal(panel.style.width,'260px');
+  assert.ok(f.constructed[0].targets.has(inspector)&&f.constructed[0].targets.has(zoom));
+  inspector.rect=[279,118,155,430];f.constructed[0].cb();await f.flush();
+  assert.equal(panel.style.left,'221px');assert.equal(f.calls.length,1,'just reading another inspector height must not redraw the bitmap');
+  inspector.remove();f.mutations[0].cb([{type:'childList',addedNodes:[],removedNodes:[inspector]}]);await f.flush();
+  f.setCaret('label');f.set({a:true},{editingTextElement:f.l});await f.flush();assert.equal(panel.style.left,'221px');
+  assert.equal(f.constructed[0].targets.has(inspector),false);
+  // Native compact bottom bar may appear without a scene event. Leave it an
+  // actual clear lane rather than using the old constant 64px blindly.
+  discardedDesktop.remove();mobile.remove();
+  const adopted=f.control('[data-viewport-ui="bottom"]',[490,624,460,79]);
+  f.mutations[0].cb([{type:'childList',addedNodes:[adopted],removedNodes:[discardedDesktop]}]);await f.flush();
+  assert.ok(f.constructed[0].targets.has(adopted));
+  assert.equal(panel.style.bottom,'104px');assert.equal(panel.style.left,'221px');
+  f.set({},{editingTextElement:null});assert.equal(panel.hidden,true);
+  assert.equal(f.mutations[0].active,false);assert.equal(f.constructed[0].targets.size,0);
+  f.set({a:true});await f.flush();assert.equal(panel.style.left,'12px');
+});
+
+test('unusable tiny split hides instead of covering controls and returns at the saved width after resize',async()=>{
+  const f=fixture();f.surface.clientWidth=240;f.surface.clientHeight=330;
+  const inspector=f.control('.selected-shape-actions-container',[14,60,165,228]);
+  f.lens.configure(prefs);f.set({a:true});await f.flush();
+  const panel=box(f);assert.equal(panel.hidden,true);assert.equal(f.calls.length,0);
+  f.surface.clientWidth=380;f.constructed[0].cb();await f.flush();assert.equal(panel.hidden,false);
+  assert.equal(panel.style.left,'189px');assert.equal(panel.style.width,'179px');
+  f.surface.clientWidth=740;f.constructed[0].cb();await f.flush();
+  assert.equal(panel.style.width,'260px');assert.equal(f.events.filter(Number.isInteger).length,0);
+  inspector.unavailable=true;f.set({a:true},{zenModeEnabled:true});await f.flush();
+  assert.equal(panel.style.left,'12px','native Zen is an explicit docking reset');
+});
+
+
+test('reset and re-enable discard captured editing state and resume at the newly measured lane',async()=>{
+  const f=fixture();f.lens.configure(prefs);f.setCaret('label');f.set({a:true},{editingTextElement:f.l});await f.flush();
+  assert.equal(f.calls.at(-1).editingId,'label');f.lens.reset();assert.equal(box(f).hidden,true);
+  f.setCaret(null);f.lens.configure({...prefs,lensEnabled:false});assert.equal(box(f),undefined);
+  f.control('[data-viewport-ui-name="stylesPanel"]',[14,60,190,325]);
+  f.set({img:true},{editingTextElement:null});assert.equal(f.frames.size,0);
+  f.lens.configure(prefs);await f.flush();assert.equal(box(f).style.left,'214px');
+  assert.equal(f.calls.at(-1).editingId,null);assert.equal(f.calls.at(-1).elements[0].id,'img');
 });

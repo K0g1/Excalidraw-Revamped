@@ -28,11 +28,16 @@ guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
       CGDisplayIsActive(CGMainDisplayID()) != 0 else {
     finish("NO_GUI_SESSION", 77, "No active logged-in Quartz console/display. Nothing was posted.")
 }
-guard CGPreflightPostEventAccess() else {
+let args = Array(CommandLine.arguments.dropFirst())
+// Separate no-post browser checks do not request or imply an HID grant.
+// They can verify the logged-in display and exact owned foreground process.
+if args == ["browser-preflight"] {
+    finish("READY", 0, "", ["guiConsole": true, "noHIDPostingAttempted": true])
+}
+let browserFocusOnly = ["browser-front", "browser-activate"].contains(args.first ?? "")
+if !browserFocusOnly && !CGPreflightPostEventAccess() {
     finish("HID_PERMISSION_DENIED", 77, "Quartz preflight denied event posting. No prompt was requested and nothing was posted.")
 }
-
-let args = Array(CommandLine.arguments.dropFirst())
 if args == ["preflight"] {
     finish("READY", 0, "", ["guiConsole": true, "postingPreflight": true])
 }
@@ -42,7 +47,7 @@ if args == ["preflight"] {
 let keys: [String: CGKeyCode] = ["control": 0x04, "left": 0x7b,
                                  "right": 0x7c, "down": 0x7d, "up": 0x7e]
 guard args.count == 3, let pid = Int32(args[1]), pid > 1,
-      ["front", "activate"].contains(args[0]) || keys[args[0]] != nil,
+      ["front", "activate", "browser-front", "browser-activate"].contains(args[0]) || keys[args[0]] != nil,
       args[2].hasPrefix("/") else {
     finish("PROBE_ARGUMENTS_INVALID", 2)
 }
@@ -67,7 +72,7 @@ func ownForeground() -> Bool {
 guard let ownedApp = NSRunningApplication(processIdentifier: pid), matches(ownedApp) else {
     finish("FOREGROUND_REFUSED", 77, "The exact launched browser PID and executable are not registered with AppKit.")
 }
-if action == "activate", !ownForeground() {
+if ["activate", "browser-activate"].contains(action), !ownForeground() {
     // Only the precisely matched, freshly launched test app may be activated.
     // This is not a keyboard event and does not request Accessibility access.
     _ = ownedApp.activate(options: [.activateIgnoringOtherApps])
@@ -79,7 +84,7 @@ if action == "activate", !ownForeground() {
 guard ownForeground() else {
     finish("FOREGROUND_REFUSED", 77, "The exact disposable Chrome instance is not the frontmost app. Nothing was posted.")
 }
-if action == "front" || action == "activate" {
+if ["front", "activate", "browser-front", "browser-activate"].contains(action) {
     finish("FOREGROUND_VERIFIED", 0, "", ["exactExecutableAndPID": true])
 }
 

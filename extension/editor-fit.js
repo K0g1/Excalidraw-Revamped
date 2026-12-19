@@ -338,6 +338,61 @@
     const [nx,ny]=center(next);
     return [nx+u*c-v*s,ny+u*s+v*c];
   }
+  const xy=p=>Array.isArray(p)&&p.length===2&&p.every(finite);
+  const world=a=>a.points.map(([x,y])=>[a.x+x,a.y+y]);
+  const visibleText=s=>s.replace(/\s/g,"");
+  // Elbow route interiors are allowed to recalculate, but a manually fixed
+  // segment must keep its axis and world lane. Native stores those points
+  // relative to the first tip, so raw offsets cannot be compared directly.
+  function fixedLanes(segments,x,y,n){
+    if(segments==null)return [];
+    if(!Array.isArray(segments)||segments.length>n-1)return null;
+    const seen=new Set(),out=[];
+    for(const s of segments){
+      if(!Number.isInteger(s?.index)||s.index<1||s.index>=n||seen.has(s.index)||!xy(s.start)||!xy(s.end))return null;
+      const dx=Math.abs(s.start[0]-s.end[0]),dy=Math.abs(s.start[1]-s.end[1]);
+      if(dx<=EPS&&dy<=EPS||dx>EPS&&dy>EPS)return null;
+      out.push([dx<=EPS?"x":"y",dx<=EPS?x+s.start[0]:y+s.start[1]]);seen.add(s.index);
+    }
+    return out;
+  }
+  function projectNativeWire(a,projected,caption){
+    const {moveBoundArrow}=globalThis.RevFitMetrics||{};
+    if(!moveBoundArrow)return null;
+    const previousLanes=a.elbowed?fixedLanes(a.fixedSegments,a.x,a.y,a.points.length):[];
+    if(!previousLanes)return null;
+    try{
+      // Native drag/resize projects both tips and runs the native wrapping
+      // algorithm. A self-loop's non-elbow path must keep user waypoints
+      // rather than translate them as part of moving its common owner.
+      const {geometry:g,text}=moveBoundArrow(a,projected,caption,null,false);
+      if(!g||!Array.isArray(g.points)||g.points.length<2||g.points.length>256||(!a.elbowed&&g.points.length!==a.points.length)||
+         !g.points.every(xy)||Math.hypot(...g.points[0])>EPS||Math.hypot(...g.points.at(-1))<=EPS||
+         !finiteBox({...g,angle:0})||
+         (caption&&(!text||!finiteBox({...text,angle:0})||text.height<=0||
+          typeof text.text!=="string"||visibleText(text.text)!==visibleText(caption.originalText))))return null;
+      const points=world({...a,...g}),before=world(a),last=points.length-1,tail=before.at(-1);
+      if(!points.every(xy)||!before.every(xy)||
+         (!a.startBinding&&Math.hypot(points[0][0]-before[0][0],points[0][1]-before[0][1])>EPS)||
+         (!a.endBinding&&Math.hypot(points[last][0]-tail[0],points[last][1]-tail[1])>EPS))return null;
+      if(a.elbowed){
+        const lanes=fixedLanes(g.fixedSegments,g.x,g.y,g.points.length);
+        if(!lanes||lanes.length!==previousLanes.length||lanes.some(([axis,p],i)=>axis!==previousLanes[i][0]||Math.abs(p-previousLanes[i][1])>EPS)||
+           points.some(([x,y],i)=>i&&Math.abs(x-points[i-1][0])>EPS&&Math.abs(y-points[i-1][1])>EPS))return null;
+      }else if(points.slice(1,-1).some(([x,y],i)=>Math.hypot(x-before[i+1][0],y-before[i+1][1])>EPS)||
+         points.some((p,i)=>i&&Math.hypot(p[0]-points[i-1][0],p[1]-points[i-1][1])<=EPS))return null;
+      const moved=points.length!==before.length||points.some(([x,y],i)=>Math.hypot(x-before[i][0],y-before[i][1])>EPS);
+      const handles=a.elbowed&&(JSON.stringify(g.fixedSegments)!==JSON.stringify(a.fixedSegments)||
+        g.startIsSpecial!==a.startIsSpecial||g.endIsSpecial!==a.endIsSpecial);
+      const next=caption&&{x:text.x,y:text.y,width:text.width,height:text.height,text:text.text};
+      const label=next&&changed(caption,next)?{id:caption.id,patch:next}:null;
+      // Distinguish a valid no-op from a failed projection. Strict Fit may
+      // not resize an owner if the affected wire cannot be projected.
+      const wire=moved||handles?{x:g.x,y:g.y,width:g.width,height:g.height,points:g.points,
+        ...(a.elbowed?{fixedSegments:g.fixedSegments,startIsSpecial:g.startIsSpecial,endIsSpecial:g.endIsSpecial}:{})}:null;
+      return {wire,caption:label};
+    }catch{return null;}
+  }
   function groupLocked(e,byId,lockedGroups) {
     let f=e,trail=new Set();
     const locked=id=>lockedGroups && Object.hasOwn(lockedGroups,id) && lockedGroups[id];
@@ -371,7 +426,7 @@
   }
   // The optional strategy is an internal function from this renderer, never command data.
   // Fit requires safe connected geometry. Proportional Scale treats connector updates as best effort.
-  function plan(elements, ids, rawOpts, measurer, lockedGroups, strategy=null, editStart=null) {
+  function plan(elements, ids, rawOpts, measurer, lockedGroups, strategy=null, editStart=null, typing=false) {
     const opts=settings(rawOpts),byId=new Map(),labels=new Map(),arrows=new Map();
     function append(map,id,x){if(!id)return;let a=map.get(id);if(!a){a=[];map.set(id,a);}a.push(x);}
     for(const e of elements){
@@ -385,7 +440,67 @@
     }
     const result={changed:0,unchanged:0,skipped:0,reasons:{}}, patches=new Map(), resized=new Map(),affectedArrows=new Set(),visited=new Set();
     function skip(k){result.skipped++;result.reasons[k]=(result.reasons[k]||0)+1;}
-    let charBudget=40000;
+    const permissive=strategy?.permissiveConnectors===true, wirePlans=new Map(), resizedLabels=new Map(), reciprocal=new Map();
+    let charBudget=40000,captionBudget=40000;
+    function hasReciprocal(owner,id){
+      if(!owner||!Array.isArray(owner.boundElements))return false;
+      let counts=reciprocal.get(owner.id);
+      if(!counts){
+        counts=new Map();reciprocal.set(owner.id,counts);
+        for(const r of owner.boundElements)if(r?.type==="arrow")counts.set(r.id,(counts.get(r.id)||0)+1);
+      }
+      return counts.get(id)===1;
+    }
+    function inspectWire(a){
+      if(wirePlans.has(a.id))return wirePlans.get(a.id);
+      let out;
+      try{
+        if(groupLocked(a,byId,lockedGroups))fail("lockedConnector");
+        const actual=labels.get(a.id)||[],refs=a.boundElements??[],caption=actual[0];
+        if(!Array.isArray(refs)||refs.length!==actual.length||actual.length>1||
+           caption&&(refs[0]?.id!==caption.id||refs[0]?.type!=="text"))fail("incompleteBinding");
+        if(caption&&groupLocked(caption,byId,lockedGroups))fail("lockedConnector");
+        const stamped=globalThis.RevEditorOrganize?.hasManagedRoute?.(a);
+        if(stamped){
+          // Organize's ink clearance and route stamp are not certified by a
+          // manual projection. Keep its existing protection on one-shot Fit.
+          if(!permissive||!strategy.isManagedArrow(a)||caption&&!strategy.allowManagedCaption?.(a))fail("managedConnector");
+          out={kind:"managed"};
+        }else if(properArrow(a)){
+          out={kind:"simple"};
+        }else if(permissive&&!caption){
+          out={kind:"manual"};
+        }else{
+          // A live textarea uses the preceding lightweight path. Only
+          // explicit geometry commands can read complete endpoint owners,
+          // wait for arrow fonts, and commit an atomic caption update.
+          if(typing||!globalThis.RevFitMetrics?.moveBoundArrow||!finiteBox(a)||!close(a.angle||0,0)||
+             a.lastCommittedPoint||!a.elbowed&&a.fixedSegments?.length||
+             !Array.isArray(a.points)||a.points.length<2||a.points.length>256||
+             !a.points.every(xy)||Math.hypot(...a.points[0])>EPS||Math.hypot(...a.points.at(-1))<=EPS)fail("complexConnector");
+          const bindings=[a.startBinding,a.endBinding].filter(Boolean);
+          if(!bindings.length||bindings.some(b=>!xy(b.fixedPoint)||!["orbit","inside"].includes(b.mode)))fail("complexConnector");
+          for(const id of new Set(bindings.map(b=>b.elementId))){
+            const owner=byId.get(id);
+            if(!hasReciprocal(owner,a.id))fail("incompleteBinding");
+            if(!finiteBox(owner)||owner.width<=0||owner.height<=0)fail("complexConnector");
+          }
+          if(caption){
+            const source=caption.originalText;
+            if(!finiteBox(caption)||!finite(caption.lineHeight)||caption.lineHeight<=0||caption.lineHeight>5||
+               typeof source!=="string"||!source.trim()||typeof caption.text!=="string"||
+               visibleText(caption.text)!==visibleText(source))fail("complexConnector");
+            if(source.length>8192||source.length>captionBudget)fail("textTooLong");
+            // Queue the caption's actual font with the owning shape's font.
+            // The adapter then replans once, not a second Undo transaction.
+            measurer(caption,source);
+            captionBudget-=source.length;
+          }
+          out={kind:"native",caption};
+        }
+      }catch(err){if(!err.fitReason)throw err;out={reason:err.fitReason};}
+      wirePlans.set(a.id,out);return out;
+    }
     for(const id of new Set(ids)){
       let shape=byId.get(id);
       if(shape?.type==="text"&&shape.containerId)shape=byId.get(shape.containerId);
@@ -407,11 +522,11 @@
       const label=actual[0];
       if(label&&groupLocked(label,byId,lockedGroups)){skip("locked");continue;}
       const links=arrows.get(shape.id)||[],advertisedLinks=bound.filter(b=>b.type==="arrow");
-      const supportedArrow=a=>!groupLocked(a,byId,lockedGroups)&&
-        (!labels.has(a.id)||strategy?.allowCaption?.(a,labels.get(a.id),byId,l=>groupLocked(l,byId,lockedGroups),measurer)===true);
-      if(!strategy?.permissiveConnectors){
-        if(advertisedLinks.length!==links.length||!advertisedLinks.every(b=>links.some(a=>a.id===b.id))){skip("incompleteBinding");continue;}
-        if(links.some(a=>!supportedArrow(a)||!properArrow(a))){skip("complexConnector");continue;}
+      if(!permissive){
+        const advertisedIds=new Set(advertisedLinks.map(b=>b.id));
+        if(advertisedIds.size!==advertisedLinks.length||advertisedIds.size!==links.length||links.some(a=>!advertisedIds.has(a.id))){
+          skip("incompleteBinding");continue;
+        }
       }
       const source=label?.originalText;
       if(label){
@@ -436,9 +551,14 @@
         const cs=changed(shape,layouted.shape),ct=!!label&&changed(label,layouted.text);
         if(!cs&&!ct){result.unchanged++;continue;}
         if(cs){
+          if(!permissive){
+            const blocked=links.find(a=>inspectWire(a).reason);
+            if(blocked){skip(inspectWire(blocked).reason);continue;}
+            resizedLabels.set(shape.id,label?.id);
+          }
           patches.set(shape.id,layouted.shape);
           resized.set(shape.id,{...shape,...layouted.shape});
-          for(const a of links)if(supportedArrow(a))affectedArrows.add(a);
+          for(const a of links)if(!inspectWire(a).reason)affectedArrows.add(a);
         }
         if(ct)patches.set(label.id,layouted.text);
         result.changed++;
@@ -455,14 +575,35 @@
       }
       return projected;
     };
-    for(const a of affectedArrows){
-      if(strategy?.isManagedArrow?.(a)){
+    const queue=[...affectedArrows];
+    function rollback(a){
+      // Retract both changed owners, if any, rather than leave a stale tip
+      // or caption. Reproject other links touching the rolled back nodes;
+      // each owner is removed only once and unrelated nodes still fit.
+      for(const id of new Set([a.startBinding?.elementId,a.endBinding?.elementId])){
+        if(!resized.delete(id))continue;
+        projected?.set(id,byId.get(id));
+        patches.delete(id);patches.delete(resizedLabels.get(id));
+        result.changed--;skip("complexConnector");
+        for(const other of arrows.get(id)||[])if(other!==a&&!affectedArrows.has(other)&&!inspectWire(other).reason){
+          affectedArrows.add(other);queue.push(other);
+        }
+      }
+    }
+    for(let i=0;i<queue.length;i++){
+      const a=queue[i],{kind,caption}=inspectWire(a);
+      affectedArrows.delete(a);
+      patches.delete(a.id);if(caption)patches.delete(caption.id);
+      if(!resized.has(a.startBinding?.elementId)&&!resized.has(a.endBinding?.elementId))continue;
+      if(kind==="managed"){
         try{const patch=strategy.repositionManagedArrow(a,byId,resized,projectedMap);if(patch){patches.set(a.id,patch);managed.add(a.id);}}
         catch(err){if(!err.fitReason)throw err;/* The connector stays put; the requested shape still resizes. */}
         continue;
       }
-      if(strategy?.permissiveConnectors&&!properArrow(a)){
-        const out=strategy.repositionManualArrow(a,byId,resized,resizeEndpoint,projectedMap);
+      if(kind==="native"||kind==="manual"){
+        const out=kind==="native"?projectNativeWire(a,projectedMap(),caption)
+          :strategy.repositionManualArrow(a,byId,resized,resizeEndpoint,projectedMap);
+        if(!out&&!permissive){rollback(a);continue;}
         if(out?.wire)patches.set(a.id,out.wire);
         if(out?.caption)patches.set(out.caption.id,out.caption.patch);
         continue;

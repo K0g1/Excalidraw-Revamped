@@ -739,6 +739,22 @@ test('native deselection dismisses a stale tracked ring, while an explicit ring 
   await g.K.run('mark.toggle');g.camera();assert.equal(g.ring().hidden,false);
   graphTab(g.press('Tab'));await g.K.flush();assert.deepEqual(g.v.selectedElementIds,{edge:true});
 });
+test('a delayed native deselection cannot eat a newly queued keyboard-only focus after a canvas click',async()=>{
+  for(const activeTool of ['lasso','selection'])for(const delivery of ['before-key','after-queued-key','after-focus']){
+    const f=fixture(tabBoard(),['a'],{tabHost:true,observe:true,view:{activeTool}});await settled();f.camera();
+    f.input('pointerdown',{target:f.root});
+    f.v.selectedElementIds={}; // native click committed; the bridge notification can wait one frame
+    if(delivery==='before-key')f.camera();
+    const key=f.press('Enter',{altKey:true});assert.equal(key.stopped,true);
+    if(delivery==='after-queued-key')f.camera();
+    await f.K.flush();
+    if(delivery==='after-focus')f.camera();
+    assert.ok(f.log.some(c=>c.type==='focus'),[activeTool,delivery]);
+    assert.equal(f.ring()?.hidden,false,[activeTool,delivery]);
+    assert.deepEqual(f.v.selectedElementIds,{},'keyboard-only focus is not a native selection');
+    f.press('Escape');f.camera();assert.equal(f.ring()?.hidden,true,'Escape still clears the explicit focus');
+  }
+});
 test('native inspector trash is scoped to translated/known Actions controls and deletes only the actual owned arrow in the same undo entry',async()=>{
   for(const ui of ['desktop','compact']){
     const f=fixture([box('a')],['a'],{tabHost:true});await settled();await f.K.run('branch.right');

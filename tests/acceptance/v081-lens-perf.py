@@ -39,7 +39,9 @@ ASSET_PIGMENT = (184, 33, 111)
 
 
 def shape_tap(i):
-    return (60 + i%10*117, 85 + i//10*78)
+    # A first selection opens the native inspector. Keep the complete grid
+    # outside its physical left lane, including the first column on every row.
+    return (252 + i%10*103, 85 + i//10*78)
 
 
 def pigment(i):
@@ -75,7 +77,7 @@ def seed(store):
                       width=33,height=24,backgroundColor='#d2e1f5' if i%2 else '#e1d1fa')
         scene['elements'].append(el)
     picture=rectangle(OBJECTS-2)
-    picture.update(id=IMAGE,x=70,y=511,width=160,height=125,type='image',fileId=FILE,status='saved',scale=[1,1],crop=None)
+    picture.update(id=IMAGE,x=258,y=511,width=160,height=125,type='image',fileId=FILE,status='saved',scale=[1,1],crop=None)
     label=rectangle(OBJECTS-1)
     label.update(id=TEXT,type='text',x=440,y=535,width=182,height=32,text=ORIGINAL,originalText=ORIGINAL,
                  containerId=None,fontFamily=2,fontSize=24,lineHeight=1.15,textAlign='left',verticalAlign='top',autoResize=True)
@@ -250,13 +252,25 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
         if checked()!=want:ax.click('Show selection magnifier','checkbox')
         eventually(lambda:checked()==want,5)
         ax.click('Done','button');assert not visible()
+    def canvas_hit(id):
+        coords=centers[id]
+        hit=page.evaluate("""([x,y])=>{
+          const e=document.elementFromPoint(x,y),rect=e?.getBoundingClientRect();
+          return {hit:e?.matches('canvas.interactive')===true,tag:e?.tagName,
+            className:typeof e?.className==='string'?e.className.slice(0,140):null,
+            rect:rect&&[rect.x,rect.y,rect.width,rect.height]};
+        }""",coords)
+        if not hit['hit']:
+            report['lens']['blockedFixturePoint']={'id':id,'coords':coords,**hit}
+            raise AssertionError(f'Synthetic destination {id} at {coords} is not a real canvas hit: {hit}')
+        return coords
     def tap(id,rgb,enabled):
         if time.monotonic()>deadline:raise AssertionError('The synthetic lens workload exceeded its 145-second interaction budget')
-        coords=centers[id]
+        coords=canvas_hit(id)
         page.evaluate('([id,c,on])=>__qaLensPerf.arm(id,c,on)',[id,rgb,enabled]);page.mouse.click(*coords)
         return page.evaluate('ms=>__qaLensPerf.tap(ms)',MIN_TAP_MS)
     def typing():
-        page.mouse.dblclick(*centers[TEXT]);edit=page.locator('textarea.excalidraw-wysiwyg')
+        page.mouse.dblclick(*canvas_hit(TEXT));edit=page.locator('textarea.excalidraw-wysiwyg')
         edit.wait_for(state='visible',timeout=6500)
         assert edit.count()==1 and edit.input_value()==ORIGINAL
         records=[]
@@ -300,7 +314,7 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
         'operations':{},'phases':{},'graphicsCapabilitiesOnly':gpu(),'traceWarnings':trace_warnings,
         'notes':[
           'One fresh installed profile on one exact ZIP. Order is default ON (cold helper) → OFF → ON (browser cache warm; first helper still new after OFF). Immediate image reselection captures warm helper separately. Fixed order, not a significance test.',
-          'Trusted mouse release to the next rAF with matching actual raster pixels after selection; values include automation scheduling and pixel probe. Not OS/display presentation time. The OFF run has no lens latency.',
+          'Every scheduled shape and text coordinate must hit the actual interactive canvas before trusted input. Trusted mouse release to the next rAF with matching actual raster pixels after selection; values include automation scheduling and pixel probe. Not OS/display presentation time. The OFF run has no lens latency.',
           'Peak memory is a sampled high-water difference from primary-target V8/DOM snapshots every 5 selections. GC snapshots are taken at each named stable state. Out-of-process lens memory is not counted as page heap.',
           'Linux PSS reports complete browser process groups only where smaps_rollup is readable. Process CPU deltas exclude groups whose PIDs change; see inventory. GPU process CPU and capability metadata do not measure hardware GPU load.',
           'rAF and long-task probes only run during interaction samples; quiet CPU periods do not schedule benchmark rAF, tracing, or polling. Trace category devtools.timeline runs equally in the observed interaction phases and counts browser trace events, not GPU/display frames. Durations can overlap across threads.']}

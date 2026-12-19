@@ -12,7 +12,8 @@ function equalPoint(p,q){assert.ok(Math.hypot(p[0]-q[0],p[1]-q[1])<1e-4,`${p} !=
 function wrapLabel(E,a,l){
   const text=E.wrapText(l.originalText,l.fontSize+'px Arial',E.getBoundTextMaxWidth(a,l),env);
   Object.assign(l,{text,...E.measureText(text,l.fontSize+'px Arial',l.lineHeight,env)});
-  Object.assign(l,E.LinearElementEditor.getBoundTextElementPosition(a,l,new Map([[a.id,a],[l.id,l]])));
+  // The fixture may reauthor the same label object; do not reuse the old native position cache.
+  Object.assign(l,E.LinearElementEditor.getBoundTextElementPosition(a,{...l},new Map([[a.id,a],[l.id,l]])));
 }
 function scene(E,metrics,{bend=false,one=false,rotated=false,loop=false,locked=false}={}){
   const a=el('a','rectangle',35,130,160,110),b=el('b','ellipse',560,70,210,140);
@@ -38,14 +39,15 @@ function harness(elements,ids){
   const writes=[],api={getAppState:()=>state,getSceneElements:()=>elements,getSceneElementsIncludingDeleted:()=>elements,
     getFiles:()=>({}),addFiles(){},updateScene:d=>{writes.push(d);elements=d.elements;},onChange:()=>()=>{}};
   const adapter=RevEditorCore.adapter(api,{ownerDocument:doc,querySelector:()=>null},()=>{});
-  return {writes,all:()=>elements,run:direction=>adapter.command({type:'scaleText',ids,direction,mode:'both'})};
+  return {writes,all:()=>elements,run:direction=>adapter.command({type:'scaleText',ids,direction,mode:'both'}),
+    fit:()=>adapter.command({type:'fitText',ids})};
 }
 function assertProjection(E,metrics,result,before,opts){
   const m=index(result),[,,e,l]=result,[,,old,oldLabel]=before;
   assert.deepEqual(e.startBinding,old.startBinding);assert.deepEqual(e.endBinding,old.endBinding);
   assert.deepEqual(e.boundElements,old.boundElements);assert.equal(e.customData,old.customData);
   assert.equal(l.labelPosition,oldLabel.labelPosition);assert.equal(l.originalText,oldLabel.originalText);assert.equal(l.containerId,e.id);
-  assert.notEqual(e.x,old.x);assert.equal(e.points.length,old.points.length);
+  assert.ok(world(e).some((p,i)=>Math.hypot(p[0]-world(old)[i][0],p[1]-world(old)[i][1])>.1));assert.equal(e.points.length,old.points.length);
   const pts=world(e),original=world(old),expected=world(metrics.canonicalRoute(old,m,opts.one?['startBinding']:undefined));
   for(let i=0;i<pts.length;i++)equalPoint(pts[i],i===0||i===pts.length-1&&!opts.one?expected[i]:original[i]);
   const pos=E.LinearElementEditor.getBoundTextElementPosition(e,l,m);
@@ -134,4 +136,108 @@ test('native captioned elbows update without flattening and keep fixed world lan
         assert.equal(h.all()[2],f[2]);assert.equal(h.all()[3],f[3]);assert.equal(h.all()[0].width,200);
       }
     }finally{delete globalThis.document;E.setCustomTextMetricsProvider(undefined);}
+  });
+
+function ownerLabel(E,box,key,source='Short title'){
+  const l={...el(key,'text',0,0,1,1),containerId:box.id,originalText:source,text:source,
+    fontSize:20,fontFamily:2,lineHeight:1.25,textAlign:'center',verticalAlign:'middle',autoResize:true};
+  Object.assign(l,E.measureText(l.text,'20px Arial',l.lineHeight,env));
+  const [w,h]=[l.width,l.height];
+  Object.assign(l,{x:box.x+(box.width-w)/2,y:box.y+(box.height-h)/2,index:'a'+key});
+  box.boundElements.push({type:'text',id:key});return l;
+}
+test('Fit commits the selected source, target or both and the true arrow caption as one reversible native edit',
+  {skip:hasNative?false:'Build the paired native editor dependencies'},async()=>{
+    require(metricFile);const metrics=RevFitMetrics,E=require('../editor-deps/node_modules/@excalidraw/element'),H=require('../editor-deps/node_modules/@excalidraw/history');
+    globalThis.document=doc;E.setCustomTextMetricsProvider(env.textMetrics);
+    try{
+      let reflows=0;
+      const geometry=({x,y,width,height,text})=>[x,y,width,height,text];
+      const options={excludedProperties:new Set(['version','versionNonce']),renderEnvironment:env};
+      for(const [opts,ids] of [
+        [{},['a']],[{},['b']],[{bend:true},['a-text']],[{bend:true},['b']],
+        [{bend:true,one:true},['a']],[{bend:true,rotated:true},['a','b']],[{bend:true,loop:true},['a']],
+        [{},['a','b']]
+      ]){
+        const fixture=scene(E,metrics,opts),[a,b,,caption]=fixture;
+        fixture.push(ownerLabel(E,a,'a-text','Title'),ownerLabel(E,b,'b-text','Tide'));
+        // Fit to the smaller owner lengthens a wire and uses the native
+        // wrapping width, so include deterministic lines with a real reflow.
+        if(!opts.bend){
+          caption.originalText='Bound caption with a center anchor and measured text';
+          wrapLabel(E,fixture[2],caption);
+        }
+        const before=structuredClone(fixture),h=harness(fixture,ids),r=await h.fit();
+        assert.deepEqual(r,{changed:ids.length,skipped:0,unchanged:0,reasons:{}},JSON.stringify({opts,ids}));
+        assert.deepEqual(fixture,before);assert.equal(h.writes.length,1);assert.equal(h.writes[0].captureUpdate,'IMMEDIATELY');
+        const after=h.all(),owner=ids.map(id=>id[0]),newer=cloned(after);
+        assertProjection(E,metrics,after,fixture,opts);
+        if(caption.text!==newer.get(caption.id).text)reflows++;
+        for(const src of [a,b]){
+          const n=newer.get(src.id),l=newer.get(src.id+'-text');
+          assert.deepEqual(n.boundElements,src.boundElements);assert.equal(n.angle,src.angle);
+          assert.equal(l.fontSize,20);assert.equal(l.originalText,src===a?'Title':'Tide');
+          if(owner.includes(src.id)){
+            equalPoint([n.x+n.width/2,n.y+n.height/2],[src.x+src.width/2,src.y+src.height/2]);
+            assert.ok(n.width<src.width-10);
+          }else assert.deepEqual(n,src);
+        }
+        const old=cloned(before),delta=H.ElementsDelta.calculate(old,newer);
+        const [undo]=delta.inverse().applyTo(newer,newer,options),[redo]=delta.applyTo(structuredClone(undo),undo,options);
+        for(const [snapshot,expected] of [[undo,before],[redo,after]]){
+          const edge=snapshot.get('edge'),l=snapshot.get('caption');
+          assert.deepEqual([edge.startBinding,edge.endBinding],[expected[2].startBinding,expected[2].endBinding]);
+          assert.equal(edge.points.length,expected[2].points.length);world(edge).forEach((p,i)=>equalPoint(p,world(expected[2])[i]));
+          assert.equal(l.originalText,expected[3].originalText);assert.equal(l.labelPosition,expected[3].labelPosition);
+          assert.equal(l.text,expected[3].text);
+          assert.deepEqual([l.width,l.height],[expected[3].width,expected[3].height]);
+          // Native History can leave stored arrow-text x/y from its earlier
+          // reflow pass. The real renderer, hit testing and export derive the
+          // visible position from the current points and final caption box.
+          const displayed=E.LinearElementEditor.getBoundTextElementPosition(edge,l,snapshot);
+          equalPoint([displayed.x,displayed.y],[expected[3].x,expected[3].y]);
+          for(const id of ['a','b'])assert.deepEqual(geometry(snapshot.get(id)),geometry(expected.find(e=>e.id===id)));
+        }
+        assert.equal((await h.fit()).unchanged,ids.length);assert.equal(h.writes.length,1,'a second Fit must make no history entry');
+      }
+      assert.ok(reflows>0,'fixture must exercise actual native rewrapping');
+    }finally{delete globalThis.document;E.setCustomTextMetricsProvider(undefined);}
+  });
+
+test('Fit keeps protected and malformed arrows atomic with the owning shape and recomputes dependent connectors',
+  {skip:hasNative?false:'Build native metric dependencies'},async()=>{
+    require(metricFile);const metrics=RevFitMetrics,E=require('../editor-deps/node_modules/@excalidraw/element');
+    globalThis.document=doc;E.setCustomTextMetricsProvider(env.textMetrics);
+    const set=m=>Object.defineProperty(globalThis,'RevFitMetrics',{value:m,configurable:true});
+    try{
+      for(const [reason,damage] of [
+        ['lockedConnector',([,,e])=>e.locked=true],['lockedConnector',([,,,l])=>l.locked=true],
+        ['incompleteBinding',([,b])=>b.boundElements=[]],['incompleteBinding',([,,e])=>e.boundElements=[]],
+        ['complexConnector',([,,e])=>e.angle=.25],['complexConnector',([,,,l])=>l.text='Mismatched caption'],
+        ['complexConnector',([,,e])=>e.startBinding.mode='unexpected']
+      ]){
+        const f=scene(E,metrics);f.push(ownerLabel(E,f[0],'a-text'));damage(f);const h=harness(f,['a']);
+        assert.deepEqual((await h.fit()).reasons,{[reason]:1});assert.equal(h.writes.length,0);assert.equal(h.all(),f);
+      }
+      const f=scene(E,metrics),[a,b]=f,c=el('c','rectangle',1000,126,210,100);
+      const e={...structuredClone(f[2]),id:'fail',x:780,y:176,points:[[0,0],[216,0]],width:216,height:0,
+        boundElements:null,startBinding:{elementId:b.id,mode:'orbit',fixedPoint:[1,.5]},
+        endBinding:{elementId:c.id,mode:'orbit',fixedPoint:[0,.5]}};
+      b.boundElements.push({type:'arrow',id:e.id});c.boundElements.push({type:'arrow',id:e.id});
+      f.push(c,e,ownerLabel(E,a,'a-text'),ownerLabel(E,b,'b-text'),ownerLabel(E,c,'c-text'));
+      // The first projection is allowed, then the second native wire reports
+      // unsupported geometry. Recheck A→B against the restored B geometry.
+      const snapshots=[];
+      set({...metrics,moveBoundArrow(w,map,...args){
+        if(w.id==='fail')throw Error('Projection failed');
+        snapshots.push(map.get('b').width);return metrics.moveBoundArrow(w,map,...args);
+      }});
+      // A second reciprocal caption sends this wire through the native path.
+      const l={...f[3],id:'failing-caption',containerId:e.id};e.boundElements=[{type:'text',id:l.id}];f.push(l);
+      const h=harness(f,['a','b','c']),r=await h.fit();
+      assert.deepEqual(r,{changed:1,skipped:2,unchanged:0,reasons:{complexConnector:2}});
+      assert.equal(snapshots.length,2);assert.ok(snapshots[0]<b.width);assert.equal(snapshots[1],b.width);
+      assert.equal(h.all().find(o=>o.id==='fail'),e);assert.equal(h.all().find(o=>o.id===l.id),l);
+      assertProjection(E,metrics,h.all(),f,{});
+    }finally{set(metrics);delete globalThis.document;E.setCustomTextMetricsProvider(undefined);}
   });

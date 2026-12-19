@@ -24,6 +24,7 @@ import time
 HERE = Path(__file__).resolve().parent
 DIRECTIONS = ("left", "up", "down", "right")
 fit_native_window = True
+diagnose_native_boot = True
 CHROME_EXECUTABLES = (
     "/Chromium.app/Contents/MacOS/Chromium",
     "/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
@@ -33,7 +34,7 @@ INPUT_LIMITS = {"directionSet": list(DIRECTIONS), "requiredControl": "physical H
 STEPS_INCONCLUSIVE = {
     "REFUSED_RUNNER", "NO_GUI_SESSION", "HID_PERMISSION_DENIED", "FOREGROUND_REFUSED",
     "FOREGROUND_LOST_DURING_POST", "HID_CONTROL_UNOBSERVED",
-    "CHORD_DELIVERY_UNOBSERVED", "EDITOR_TAB_NOT_FOCUSED",
+    "CHORD_DELIVERY_UNOBSERVED", "EDITOR_TAB_NOT_FOCUSED", "BROWSER_CONTROL_UNOBSERVED",
 }
 STEPS_FAILED = {"RESERVED_BROWSER_SHORTCUT", "COMMAND_NOT_HANDLED", "CONTROL_WRONG_EFFECT"}
 CONTROL_SCRIPT = """(() => {
@@ -63,7 +64,8 @@ class ProbeError(Exception):
 
 
 def emit(payload):
-    path = PARAM.out / "macos-hid.json"
+    name = "macos-browser-preflight.json" if PARAM.browser_preflight_only else "macos-hid.json"
+    path = PARAM.out / name
     temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     temp.replace(path)
@@ -214,6 +216,12 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
     q = G.Session(page, ax, disk, out, report, store)
     anchor_id = ANCHOR
     report["fixtureSteps"] = []
+    # v07's disk() is backed by the live companion page. Read it while that
+    # page is still open, before enforcing the two-tab browser input barrier.
+    persisted={e['id'] for e in disk()['elements'] if not e.get('isDeleted')}
+    if persisted!={anchor_id}:
+        raise ProbeError("FIXTURE_FAILED", "The deliberately persisted HID anchor is missing or mixed with other shapes.")
+    report["savedFixture"]={"verifiedBeforeClosingCompanion":True,"elementCount":len(persisted)}
     context = page.context
     sentinel = next((p for p in context.pages if p.url == "about:blank"), None)
     if sentinel is None:
@@ -224,7 +232,7 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
     marker = "<!doctype html><title>EXR Mac HID sentinel</title><p>Disposable adjacent Chrome tab</p>"
     sentinel.set_content(marker)
     page.bring_to_front()
-    report["activation"] = probe("activate", "FOREGROUND_VERIFIED", proc=PROC)
+    report["activation"] = probe("browser-activate" if PARAM.browser_preflight_only else "activate", "FOREGROUND_VERIFIED", proc=PROC)
 
     def tabs():
         worker,_ = installed_worker(page.context,installed_manifest,owner=owner)
@@ -274,7 +282,6 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
         step["stage"]="verify-saved-fixture"
         if i==0:
             eventually(lambda:set(q.els())=={anchor_id},8)
-            assert {e["id"] for e in disk()["elements"]}=={anchor_id},"HID did not open the deliberately persisted fixture board"
         elif anchor_id not in q.els():
             raise ProbeError("FIXTURE_FAILED", "The saved directional anchor disappeared between native inputs.")
         # H deliberately enters the Hand tool. Return with a real pointer hit
@@ -316,7 +323,11 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
     baseline = setup_anchor(0)
     editor_id, _ = identify_adjacent(1)
     arm()
-    h = probe("control", "POSTED", proc=PROC)
+    if PARAM.browser_preflight_only:
+        page.keyboard.press("h")
+        h={"source":"Playwright/CDP headed Chrome", "quartzPosting":False}
+    else:
+        h=probe("control", "POSTED", proc=PROC)
     try:
         eventually(lambda: any(e["code"] == "KeyH" and e["trusted"] for e in read_trace())
                    and q.state()["tool"] == "hand", 4)
@@ -326,17 +337,41 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
         "backend": h, "rendererKeyDown": read_trace(),
         "toolAfter": q.state()["tool"], "sameBoard": q.els() == baseline,
         "sameTab": active_id() == editor_id,
-        "foreground": probe("front", "FOREGROUND_VERIFIED", proc=PROC),
+        "foreground": probe("browser-front" if PARAM.browser_preflight_only else "front", "FOREGROUND_VERIFIED", proc=PROC),
     }
     disarm()
     if not any(e == {"code": "KeyH", "trusted": True, "meta": False, "alt": False,
                      "shift": False, "ctrl": False, "repeat": False} for e in control["rendererKeyDown"]):
-        control["status"] = "HID_CONTROL_UNOBSERVED"
-        raise ProbeError(control["status"], "No unmodified, trusted H arrived via Quartz. The tested chords were not posted.")
+        control["status"] = "BROWSER_CONTROL_UNOBSERVED" if PARAM.browser_preflight_only else "HID_CONTROL_UNOBSERVED"
+        source="Playwright/CDP" if PARAM.browser_preflight_only else "Quartz"
+        raise ProbeError(control["status"], f"No unmodified, trusted H arrived via {source}. The tested chords were not posted.")
     control["status"] = "PASS" if control["sameTab"] and control["sameBoard"] and control["toolAfter"] == "hand" else "CONTROL_WRONG_EFFECT"
     if control["status"] != "PASS":
         raise ProbeError(control["status"], "Trusted H did not select the Hand tool while leaving the board and active tab unchanged.")
     emit(report)
+
+    if PARAM.browser_preflight_only:
+        # Browser-observed keyboard controls on the *same actual GUI window*
+        # used in the Quartz lane. These cannot attest OS accelerator priority.
+        CURRENT="browser-shortcut-control"
+        before=setup_anchor(1);arm();q.key("Mod+Enter")
+        eventually(lambda:len(q.els())==len(before)+1,5)
+        ar=read_trace();disarm();added=set(q.els())-set(before)
+        assert len(added)==1 and any(r["code"]=="Enter" and r["meta"] and r["trusted"] and not r["alt"] for r in ar)
+        report["cases"]["browser-new-node"]={"status":"PASS","trustedRendererKeys":ar,"newNodeCount":len(added)}
+        CURRENT="browser-resize-control"
+        reset=setup_anchor(2);width=reset[anchor_id]["width"]
+        arm();q.key("Alt+e");eventually(lambda:abs(q.els()[anchor_id]["width"]-1.25*width)<.1,5)
+        enlarged=q.els()[anchor_id]["width"]
+        q.key("Alt+c");eventually(lambda:abs(q.els()[anchor_id]["width"]-width)<.1,5)
+        trace=read_trace();disarm()
+        assert all(any(r["code"]==code and r["alt"] and r["trusted"] and not r["meta"] for r in trace) for code in ["KeyE","KeyC"])
+        assert active_id()==editor_id,"The actual owned Chrome tab changed during the browser-only control."
+        probe("browser-front","FOREGROUND_VERIFIED",proc=PROC)
+        report["cases"]["browser-proportional-resize"]={"status":"PASS","trustedRendererKeys":trace,"widths":[width,enlarged,q.els()[anchor_id]["width"]]}
+        page.screenshot(path=str(out/"browser-preflight-native-canvas.png"),animations="disabled")
+        passed("Trusted browser controls H, Command+Enter and Option+E/C changed the expected native tools and drawing on the real unmagnified Mac viewport. No Quartz keystrokes in this preflight.")
+        return
 
     for i, direction in enumerate(DIRECTIONS, 1):
         CURRENT = direction
@@ -419,6 +454,8 @@ def main():
     p.add_argument("--version", default="0.8.1")
     p.add_argument("--browser", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--browser-preflight-only",action="store_true",
+                   help="Actual headed Mac viewport and trusted Playwright/CDP controls only; never posts Quartz input or verifies OS accelerators.")
     PARAM = p.parse_args()
     if not runner_ok():
         print("REFUSED_RUNNER: test is restricted to official non-root GitHub-hosted macOS runners; no browser or helper was started.", flush=True)
@@ -434,6 +471,10 @@ def main():
         "contract": INPUT_LIMITS, "cases": {}, "passed": [],
         "manualFollowup": "With the exact candidate in a new Chrome test profile, open two tabs, select one shape, and press each Command+Option+arrow. Record whether a bound arrow was created and selected, the active browser tab changed, or no input was observed. Do not change runner Accessibility settings.",
     }
+    if PARAM.browser_preflight_only:
+        report["input"]="Playwright/CDP on real headed native-sized Chrome; no Quartz posting or hardware assertion"
+        report["contract"]={"controls":["H","Meta+Enter","Alt+E","Alt+C"],"OSAccelClaim":False}
+        report.pop("manualFollowup")
     CURRENT = "artifact"
     emit(report)
     try:
@@ -452,7 +493,7 @@ def main():
             root = Path(d)
             CURRENT = "preflight"
             PROBE = compile_probe(root / "mac-key-probe")
-            report["preflight"] = probe("preflight", "READY")
+            report["preflight"] = probe("browser-preflight" if PARAM.browser_preflight_only else "preflight", "READY")
             emit(report)
             G = load_module("hid_gestures", HERE / "v081-gestures.py")
             ext = root / "extension"
@@ -495,7 +536,8 @@ def main():
                             for extra in context.pages[1:]:
                                 if extra is not start:
                                     extra.close()
-                            context.add_init_script(script=CONTROL_SCRIPT)
+                            control_log=CONTROL_SCRIPT.replace("['KeyH',", "['KeyH', 'Enter', 'KeyE', 'KeyC',") if PARAM.browser_preflight_only else CONTROL_SCRIPT
+                            context.add_init_script(script=control_log)
                             G.w.exercise(context, ext, manifest, report, PARAM.out, True, sys.modules[__name__])
                         finally:
                             browser.close()
@@ -507,7 +549,12 @@ def main():
                         except subprocess.TimeoutExpired:
                             PROC.kill()
                             PROC.wait(timeout=8)
-        report["status"], rc = summary(report)
+        if PARAM.browser_preflight_only:
+            required={"browser-new-node","browser-proportional-resize"}
+            ok=set(report["cases"])==required and all(x["status"]=="PASS" for x in report["cases"].values()) and report.get("positiveControl",{}).get("status")=="PASS"
+            report["status"], rc=("BROWSER_PREFLIGHT_PASS",0) if ok else ("FIXTURE_FAILED",2)
+        else:
+            report["status"], rc = summary(report)
     except ProbeError as e:
         report["status"], report["reason"], report["stage"] = e.status, str(e), CURRENT
         if CURRENT in DIRECTIONS:

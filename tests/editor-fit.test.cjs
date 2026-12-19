@@ -97,7 +97,7 @@ test("unsafe or ambiguous selection skips without modifying any member of that p
  ["missingOriginalText",x=>{delete x[1].originalText;}],["textTooLong",x=>{x[1].originalText="x".repeat(8193);}],
  ["unsupportedMetrics",x=>{x[1].fontSize=0;}],
  ["complexConnector",x=>{x[0].boundElements.push({id:"edge",type:"arrow"});x.push(plain("edge","arrow",{points:[[0,0],[1,5]],elbowed:true,startBinding:{elementId:"shape"}}));}],
- ["complexConnector",x=>{x[0].boundElements.push({id:"edge",type:"arrow"});x.push(plain("edge","arrow",{points:[[0,0],[1,5]],locked:true,startBinding:{elementId:"shape"}}));}],
+ ["lockedConnector",x=>{x[0].boundElements.push({id:"edge",type:"arrow"});x.push(plain("edge","arrow",{points:[[0,0],[1,5]],locked:true,startBinding:{elementId:"shape"}}));}],
  ["incompleteBinding",x=>{x[0].boundElements.push({id:"missingEdge",type:"arrow"});}]
  ]){
   const arr=pair();mk(arr);const r=p(arr);assert.equal(r.patches.size,0,reason);assert.equal(r.result.reasons[reason],1,reason);

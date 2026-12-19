@@ -4,6 +4,15 @@
   "use strict";
   const bounded=(v,lo,hi,f)=>Number.isFinite(v)?Math.min(hi,Math.max(lo,Math.round(v))):f;
   const MAX=1500, RATIO=1.5;
+  const INSET=12, GUTTER=10, MIN_DOCK=96;
+  // Pinned LayerUI styles-panel island / compact container, plus older hosted
+  // Excalidraw's scrollable .App-menu__left. Do not measure a full grid column.
+  const LEFT='[data-viewport-ui-name="stylesPanel"],.selected-shape-actions-container,.App-menu__left,.exc-region-item--pen-mode';
+  const RIGHT='[data-viewport-ui-name="sidebar"]';
+  const FOOT='[data-viewport-ui="bottom"],.App-mobile-menu,.zoom-actions,.undo-redo-buttons,.disable-zen-mode--visible';
+  const TOP='.App-toolbar-container';
+  const CONTROLS=[LEFT,RIGHT,FOOT,TOP].join(',');
+
   function settings(p={}) {
     const max=bounded(p.lensMaxWidth,160,720,420);
     return {enabled:p.lensEnabled!==false,active:p.active===true,opacity:bounded(p.lensOpacity,10,100,92),
@@ -140,15 +149,18 @@
     let caret=null,remote=null,idle=0,frame=0,observer=null,busy=false,closed=false,data=null,previous=null,paint=null,dirty=false;
     let drag=null,width=0,height=0,pendingWidth=null,scene=null,state=null,files=null,lastAsset=null,renderEpoch=0,lastAria="";
     let lastChange=null,indexedScene=null,fallbackIndex=null;
+    let dock=null,dockActive=false,dockDirty=true,dockFrame=0,dockMutation=null;
+    let dockWatching=new Set();
     function getIndex(elements){
       if(!fallbackIndex||indexedScene!==elements){indexedScene=elements;fallbackIndex=new Map(elements.map(e=>[e.id,e]));}
       return fallbackIndex;
     }
-    function releaseScene(){scene=files=lastAsset=lastChange=indexedScene=fallbackIndex=null;}
+    function releaseScene(){scene=state=files=lastAsset=lastChange=indexedScene=fallbackIndex=null;}
 
     const clearBitmap=()=>{if(canvas&&(canvas.width!==1||canvas.height!==1)){canvas.width=canvas.height=1;}paint=null;};
     const releaseRenderer=()=>{if(idle){win.clearTimeout(idle);idle=0;}if(remote){remote.close();remote=null;}};
-    function conceal(immediately=false){
+    function conceal(immediately=false,keepDock=false){
+      if(!keepDock)stopDock();
       if(previous!==null||data)++renderEpoch;previous=null;data=null;dirty=false;clearBitmap();caret?.update(null);
       if(aside)aside.hidden=true;
       if(immediately){releaseRenderer();if(frame){win.cancelAnimationFrame(frame);frame=0;}}
@@ -156,12 +168,87 @@
     }
     function readSurface(){return root.matches?.(".excalidraw")?root:root.querySelector?.(".excalidraw");}
     const available=()=>!closed&&config.enabled&&config.active&&isAllowed()&&(!root.closest?.("[inert]"));
+    function stopDock(){
+      observer?.disconnect();dockMutation?.disconnect();dockMutation=null;
+      if(dockFrame)win.cancelAnimationFrame(dockFrame);
+      dockFrame=0;dockActive=false;dockWatching.clear();dock=null;dockDirty=true;drag=null;
+    }
+    function dirtyDock(){
+      if(!dockActive)return;dockDirty=true;
+      if(!dockFrame)dockFrame=win.requestAnimationFrame(()=>{
+        dockFrame=0;
+        if(!dockActive||!available())return;
+        if(drag&&aside&&!aside.hidden){
+          // An inspector dropdown/mode can appear during resize; keep the
+          // grip out of the new control lane without writing to preferences.
+          place(width);
+          if(width<MIN_DOCK){drag=null;conceal(false,true);}
+        }else check(true);
+      });
+    }
+    function armDockMutation(){
+      if(!dockMutation)return;
+      dockMutation.disconnect();
+      // The desktop layer wrapper is itself replaced by sibling MobileMenu
+      // controls at Excalidraw's native phone breakpoint. Observe structure
+      // from the owning surface and attributes only on chosen controls, not
+      // continuously on every canvas/tool/caret node.
+      dockMutation.observe(surface,{subtree:true,childList:true});
+      for(const n of dockWatching)dockMutation.observe(n,{attributes:true,attributeFilter:['class','hidden','aria-hidden','style']});
+    }
+    function startDock(){
+      if(dockActive)return;
+      dockActive=true;dockDirty=true;observer?.observe(surface);
+      if(!win.MutationObserver)return;
+      const affects=n=>n?.matches?.(CONTROLS)||n?.querySelector?.(CONTROLS);
+      dockMutation=new win.MutationObserver(changes=>{
+        if(changes.some(r=>r.type==='childList'
+          ?[...r.addedNodes,...r.removedNodes].some(affects)
+          :dockWatching.has(r.target)))dirtyDock();
+      });
+      armDockMutation();
+    }
+    function readDock(){
+      const zen=state.zenModeEnabled===true;
+      if(dock&&!dockDirty&&dock.zen===zen)return dock;
+      dockDirty=false;
+      const r=surface.getBoundingClientRect();
+      const w=Math.min(surface.clientWidth,Math.max(0,(win.innerWidth??r.right)-r.left));
+      const h=Math.min(surface.clientHeight,Math.max(0,(win.innerHeight??r.bottom)-r.top));
+      const clipRight=r.left+w,clipBottom=r.top+h,below=Math.max(0,surface.clientHeight-h);
+      const controlSet=new Set(surface.querySelectorAll?.(CONTROLS)||[]);
+      if(controlSet.size!==dockWatching.size||[...controlSet].some(n=>!dockWatching.has(n))){
+        for(const n of dockWatching)if(!controlSet.has(n))observer?.unobserve?.(n);
+        for(const n of controlSet)if(!dockWatching.has(n))observer?.observe(n);
+        dockWatching=controlSet;armDockMutation();
+      }
+      let left=INSET,right=INSET,bottom=64,top=INSET;
+      for(const n of controlSet){
+        if(n.closest('[hidden],[aria-hidden="true"],.transition-left,.transition-bottom,.transition-right'))continue;
+        const c=n.getBoundingClientRect(),style=win.getComputedStyle(n);
+        if(!c.width||!c.height||c.right<=r.left||c.left>=clipRight||c.bottom<=r.top||c.top>=clipBottom||
+           style.display==='none'||style.visibility==='hidden'||style.visibility==='collapse'||style.opacity==='0')continue;
+        if(n.matches(LEFT)&&!zen&&c.left<r.left+w*.55){left=Math.max(left,Math.ceil(c.right-r.left+GUTTER));}
+        if(n.matches(RIGHT)&&c.left>r.left+w*.45)right=Math.max(right,Math.ceil(clipRight-c.left+GUTTER));
+        if(n.matches(FOOT)||n.matches(TOP)&&c.top>r.top+h*.5)bottom=Math.max(bottom,Math.ceil(clipBottom-c.top+GUTTER));
+        else if(n.matches(TOP)&&c.top<r.top+h*.5)top=Math.max(top,Math.ceil(c.bottom-r.top+GUTTER));
+      }
+      // Retain a left lane across native style/label editing and paint
+      // changes. Release it on a new pane/session, breaking Zen, or a real
+      // responsive width change, where the native inspector changes modes.
+      if(dock&&dock.zen===zen&&Math.abs(dock.w-w)<12)left=Math.max(left,dock.left);
+      dock={left,right,bottom,below,top,w,h,zen};return dock;
+    }
     function bounds(){
-      const room=Math.min(surface.clientWidth-24,Math.floor((surface.clientHeight-77)*RATIO));
+      const {left,right,bottom,top,w,h}=readDock();
+      const room=Math.min(w-left-right,Math.floor((h-bottom-top)*RATIO));
       const max=Math.max(0,Math.min(config.max,room));return [Math.min(160,max),max];
     }
     function place(desired){
       const [min,max]=bounds();
+      const left=dock.left+"px",bottom=(dock.bottom+dock.below)+"px";
+      if(aside.style.left!==left)aside.style.left=left;
+      if(aside.style.bottom!==bottom)aside.style.bottom=bottom;
       const nextWidth=Math.floor(Math.min(max,Math.max(min,desired))),nextHeight=Math.round(nextWidth/RATIO);
       if(nextWidth!==width||nextHeight!==height||!aside.style.width){
         width=nextWidth;height=nextHeight;aside.style.width=width+"px";aside.style.height=height+"px";
@@ -199,12 +286,13 @@
         handle.addEventListener("pointermove",e=>{
           if(!e.isTrusted||e.pointerId!==drag?.id)return;
           own(e);const dx=e.clientX-drag.x,dy=(drag.y-e.clientY)*RATIO;
+          if(Math.abs(dx)+Math.abs(dy)>1)drag.moved=true;
           place(drag.width+(edge==="right"?dx:edge==="top"?dy:Math.abs(dx)>=Math.abs(dy)?dx:dy));
         });
         handle.addEventListener("pointerup",e=>{
           if(!e.isTrusted||e.pointerId!==drag?.id)return;
-          own(e);const before=drag.width;drag=null;
-          if(width!==before)commitSize(width);else check(true);
+          own(e);const {width:before,moved}=drag;drag=null;
+          if(moved&&width!==before)commitSize(width);else check(true);
         });
         const cancel=e=>{if(e.pointerId!==drag?.id)return;drag=null;check(true);};
         handle.addEventListener("pointercancel",cancel);handle.addEventListener("lostpointercapture",cancel);
@@ -216,12 +304,12 @@
         commitSize(width);
       });
       if(typeof win.ResizeObserver==="function"){
-        observer=new win.ResizeObserver(()=>{if(!drag&&available())check(true);});observer.observe(surface);
+        observer=new win.ResizeObserver(dirtyDock);
       }
       caret=globalThis.RevMagnifierCaret?.install({root:surface,api,stage:overlay,requestRender:requestCaretRender});
     }
     function unmount(){
-      observer?.disconnect();observer=null;caret?.destroy();caret=null;aside?.remove();
+      stopDock();observer=null;caret?.destroy();caret=null;aside?.remove();
       surface=aside=canvas=stage=overlay=grip=status=null;drag=null;previous=null;paint=null;lastAria="";
     }
     function updateOverlay(){
@@ -251,10 +339,11 @@
         const value=selection(api,scene,state,editing,getIndex);
         if(!value){if(data||aside&&!aside.hidden)conceal();return;}
         if(!aside||node!==surface){mount(node);applyOpacity();}
+        startDock();
         if(idle){win.clearTimeout(idle);idle=0;}
         if(!drag)place(pendingWidth??config.width);
-        if(width<65||height<42){conceal();return;}
-        if(value.tooMany){conceal();aside.hidden=false;display("Too many objects for a live preview");return;}
+        if(width<MIN_DOCK){if(!aside.hidden||data)conceal(false,true);return;}
+        if(value.tooMany){conceal(false,true);aside.hidden=false;display("Too many objects for a live preview");return;}
         const omit=caret?.getEditingId?.()||null,theme=state.theme==="dark"?"dark":"light",dpr=Math.min(2,Math.max(1,win.devicePixelRatio||1));
         const assets=Object.create(null);
         if(value.elements.some(e=>e.type==="image")){const source=files||api.getFiles();
@@ -297,9 +386,9 @@
         const editing=a.editingTextElement||a.editingElement,changing=a.selectedElementsAreBeingDragged||a.isResizing||a.isRotating||a.editingLinearElement||editing;
         if(!changing&&lastChange&&lastChange.elements===elements&&lastChange.ids===a.selectedElementIds&&lastChange.files===f&&
            lastChange.theme===a.theme&&lastChange.dialog===a.openDialog&&lastChange.readonly===a.viewModeEnabled&&
-           lastChange.loading===a.isLoading&&lastChange.dpr===win.devicePixelRatio&&!lastChange.changing)return;
+           lastChange.loading===a.isLoading&&lastChange.zen===a.zenModeEnabled&&lastChange.dpr===win.devicePixelRatio&&!lastChange.changing)return;
         lastChange={elements,ids:a.selectedElementIds,files:f,theme:a.theme,dialog:a.openDialog,readonly:a.viewModeEnabled,
-          loading:a.isLoading,dpr:win.devicePixelRatio,changing:!!changing};
+          loading:a.isLoading,zen:a.zenModeEnabled,dpr:win.devicePixelRatio,changing:!!changing};
         scene=elements;state=a;files=f;check();
       },
       configure(p){

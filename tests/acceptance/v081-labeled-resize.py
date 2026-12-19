@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent installed-browser regression: physical Option+C/E on a saved manual labelled edge.
+"""Independent installed-browser regression: physical Option+C/E and Option+Shift+E on saved labelled edges.
 Use --baseline --version 0.8.0 on the official old ZIP. A baseline can be REPRODUCED,
 NOT_REPRODUCED or BLOCKED; never count a setup failure as a reproduction or a passing fix.
 Same CLI as v081-gestures.py; --hosted uses the real deployed Excalidraw website.
@@ -10,7 +10,12 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 sp=importlib.util.spec_from_file_location('independent_resize_support',HERE/'v081-gestures.py');h=importlib.util.module_from_spec(sp);sys.modules[sp.name]=h;sp.loader.exec_module(h)
 w,N=h.w,h.N; h.TESTS.clear()
-BASE=['resize-manual-source','resize-manual-target']; CUSTOM=['resize-manual-custom-150-source','resize-manual-custom-150-target'];IDS=BASE+CUSTOM
+BASE=['resize-manual-source','resize-manual-target']
+CUSTOM=['resize-manual-custom-150-source','resize-manual-custom-150-target']
+FIT=['fit-manual-source','fit-manual-target']
+IDS=BASE+CUSTOM+FIT
+FIT_KEY='Alt+Shift+E'
+OLD_SKIP='1 skipped. A connected arrow is locked, bent, rotated or labeled. Its layout was left alone.'
 class ProductFailure(AssertionError):pass
 DARK='#183754'; WIRE='#0b7753'; PIGMENT='#aa176f'; BOX='#f6cf83'; END='#a9dce6'
 def fixture():
@@ -29,7 +34,7 @@ def fixture():
     return h.scene(es)
 
 def seed(s):
-    # Observe only three shortcuts in this disposable synthetic tab, before
+    # Observe only the tested shortcuts in this disposable synthetic tab, before
     # the extension's document_idle capture handler can consume them.
     s.context.add_init_script("""(()=>{if(location.hostname!=='excalidraw.com')return;
       const keys=[],moves={n:0};window.__qaResizeInput={keys,moves,early:true};
@@ -57,7 +62,7 @@ MONITOR="""base=>{
     other:[shape(pa),shape(pb),pw.points.map(([x,y])=>[x+pw.x,y+pw.y]),txt(pa),txt(pb),other==='caption'?shape(t):null],start:arr(w.points[0]),end:arr(w.points.at(-1)),points:w.points.map(arr),
     bound:[w.startBinding?.elementId,w.endBinding?.elementId,bound(a),bound(b)],
     anchor:[w.startBinding?.fixedPoint,w.endBinding?.fixedPoint],modes:[w.startBinding?.mode,w.endBinding?.mode],
-    caption:lane==='caption'?{id:t.id,text:t.originalText,box:shape(t),owner:t.containerId,reciprocal:(w.boundElements||[]).some(ref=>ref.type==='text'&&ref.id===t.id)}:null,
+    caption:lane==='caption'?{id:t.id,text:t.originalText,wrapped:t.text,fontSize:t.fontSize,fontFamily:t.fontFamily,position:t.labelPosition??null,box:shape(t),owner:t.containerId,reciprocal:(w.boundElements||[]).some(ref=>ref.type==='text'&&ref.id===t.id)}:null,
     camera:[s.zoom.value,s.scrollX,s.scrollY],pointer:window.__qaResizeInput.moves.n};
   if(!pixels)return q;
   const c=canvas(),r=c.getBoundingClientRect(),ctx=c.getContext('2d'),z=s.zoom.value,dx=c.width/r.width,dy=c.height/r.height;
@@ -98,7 +103,8 @@ def stage(q,lane,side,key,stem):
     v=q.p.evaluate('window.__qaResizeTrace');out=q.p.screenshot(path=q.out/(stem+'.png'),caret='initial',animations='allow')
     assert out[:8]==b'\x89PNG\r\n\x1a\n'
     assert v['start']['pointer']==v['after']['pointer'] and all(x['pointer']==v['start']['pointer'] for x in v['firstChangedFrames']),'Pointer changed before the geometric/visible result was captured'
-    codes={'Alt+e':'KeyE','Alt+c':'KeyC','Mod+z':'KeyZ','Mod+Shift+z':'KeyZ'};assert any(e[0]==codes[key] and (e[1] if key.startswith('Alt') else (e[2] or e[3])) for e in v['keyEvents']),(key,v['keyEvents'])
+    codes={'Alt+e':'KeyE','Alt+c':'KeyC',FIT_KEY:'KeyE','Mod+z':'KeyZ','Mod+Shift+z':'KeyZ'}
+    assert any(e[0]==codes[key] and (e[1] if key.startswith('Alt') else (e[2] or e[3])) and e[4]==('Shift+' in key) for e in v['keyEvents']),(key,v['keyEvents'])
     return v
 
 def exercise_lane(q,lane,side,variant='default'):
@@ -211,6 +217,127 @@ def add_font_controls(q,side):
         q.p.keyboard.insert_text('Tide');q.key('Escape');a.wait_for(state='detached',timeout=5500);t=h.eventually(has,6)
         h.eventually(lambda:disk_obj(q).get(t['id'],{}).get('originalText')=='Tide',14)
 
+def disk_matches(q):
+    ds=disk_obj(q);now=q.els()
+    if set(ds)!=set(now):return False
+    for id in ds:
+        for k in ['x','y','width','height','points','text','originalText','fontSize','fontFamily','containerId','labelPosition','boundElements','startBinding','endBinding']:
+            if ds[id].get(k)!=now[id].get(k):return False
+    return True
+
+def fit_notice(q):
+    rows=q.ax.names(['StaticText','status'])
+    return next((v for v in rows if v.startswith(('Fitted ','Already fits.','1 skipped.'))),'')
+
+def fit_lane(q,lane,side):
+    q.pick(lane+'-'+side);q.paint();q.p.wait_for_timeout(100)
+    base=q.p.evaluate('l=>__qaResize.snap(l)',lane)
+    assert all(base['ink'][x] for x in ['source','target','wire']),('Synthetic native rail is not visible',lane)
+    assert bool(base['ink']['caption'])==(lane=='caption'),('Independent caption ink fixture missing or contaminated',lane)
+    label=base['nodeText'][side]
+    assert label and label['text']=='Tide',('Native shape does not have its own label',lane,label)
+    stem='fit-'+side+'-'+lane
+    q.p.screenshot(path=q.out/(stem+'-before.png'),animations='allow')
+    field='a' if side=='source' else 'b'
+    tr=stage(q,lane,side,FIT_KEY,stem+'-after')
+    states={'initial':base,'fit':tr['after']};traces={'fit':tr};notice=fit_notice(q)
+    fit_happened=abs(tr['after'][field][2]-base[field][2])>1
+    if fit_happened:
+        for name,key in [('undo','Mod+z'),('redo','Mod+Shift+z')]:
+            th=stage(q,lane,side,key,stem+'-'+name);traces[name]=th;states[name]=th['after']
+    return {'states':states,'traces':traces,'notice':notice,'fitHappened':fit_happened}
+
+def fit_errors(row,lane,side,reference=None):
+    """A native geometry transition is necessary, and its first visible body
+    paint, rail endpoint and caption must appear together before pointer input."""
+    begin=row['states']['initial'];f='a' if side=='source' else 'b';other='b' if f=='a' else 'a'
+    end='start' if f=='a' else 'end';far='end' if f=='a' else 'start';edge='r' if f=='a' else 'l';tip='l' if f=='a' else 'r';out=[]
+    def bad(stage,check,value=None):out.append({'stage':stage,'check':check,'actual':value})
+    def border(row):return row[f][0]+(row[f][2] if f=='a' else 0)
+    target=row['states']['fit']
+    if not row['fitHappened'] or target[f][2]>=begin[f][2]-30 or target[f][3]>=begin[f][3]-12:
+        bad('fit','Alt+Shift+E did not shrink the intentionally roomy shape',target[f]);return out
+    if row['notice']!='Fitted 1 shape.':bad('fit','expected honest success announcement, not a skipped caption warning',row['notice'])
+    for name,want in [('fit',target),('undo',begin),('redo',target)]:
+        val=row['states'].get(name)
+        if val is None:bad(name,'missing a real native history transition');continue
+        trace=row['traces'][name]
+        old=trace['start']
+        if not all(close(a,b,.12) for a,b in zip(want[f],val[f])):bad(name,'single Undo/Redo did not restore the exact fitted hull',[want[f],val[f]])
+        if val[other]!=begin[other] or val['other']!=begin['other']:bad(name,'unselected owners or other lane changed')
+        if not all(close(val[f][i]+val[f][i+2]/2,begin[f][i]+begin[f][i+2]/2,.12) for i in [0,1]):bad(name,'selected owner lost its center',val[f])
+        label=val['nodeText'][side];old_label=begin['nodeText'][side]
+        if not label or any(label[k]!=old_label[k] for k in ['id','text','fontSize','fontFamily']):bad(name,'fit changed the owner label identity, logical text or font',label)
+        if not camera_equal(val['camera'],begin['camera']):bad(name,'camera changed during Fit',val['camera'])
+        if val['bound']!=[lane+'-source',lane+'-target',True,True] or val['anchor']!=begin['anchor'] or val['modes']!=begin['modes']:
+            bad(name,'two reciprocal bindings or fixed ports changed',val['bound'])
+        if lane=='caption':
+            actual=val['caption'];original=begin['caption']
+            if not actual or not actual['reciprocal'] or any(actual[k]!=original[k] for k in ['id','owner','text','fontSize','fontFamily','position']):
+                bad(name,'caption lost native ownership, content, styling or manual placement',actual)
+        first=next((v for v in trace['firstChangedFrames'] if v['ink'][side] and
+            abs(v['ink'][side][edge]-old['ink'][side][edge])>12),None)
+        if first is None:bad(name,'the resized native shape never painted in the first four changed frames');continue
+        for where,v in [('first-visible-paint',first),('before-next-pointer',val)]:
+            if not v['ink']['wire'] or not all(v['ink'][x] for x in ['source','target']):
+                bad(name,where+' native ink missing',v['ink']);continue
+            movement=v[end][0]-old[end][0]
+            shown=v['ink']['wire'][tip]-old['ink']['wire'][tip]
+            expected=border(v)-border(old)
+            if abs(movement-expected)>6:bad(name,where+' endpoint did not follow the selected border',[movement,expected])
+            if abs(shown-movement)>3.5:bad(name,where+' wire model and painted tip disagree',[shown,movement])
+            if abs(v[far][0]-begin[far][0])>2:bad(name,where+' stationary owner endpoint lost its attachment',v[far])
+            if lane=='caption':
+                cap=v['ink']['caption'];oldcap=old['ink']['caption']
+                if not cap or not oldcap:bad(name,where+' native caption ink missing');continue
+                mid=sum(v[tip_id][0]-old[tip_id][0] for tip_id in ['start','end'])/2
+                actual=cap['cx']-oldcap['cx']
+                if abs(actual-mid)>3:bad(name,where+' real caption did not move with the arrow',[actual,mid])
+            if reference:
+                plain=reference['states'][name];plain_old=reference['traces'][name]['start']
+                if not close(v[f][2],plain[f][2],.25):bad(name,where+' caption changed owner fit relative to plain control',[v[f][2],plain[f][2]])
+                if not close(movement,plain[end][0]-plain_old[end][0],4):
+                    bad(name,where+' labelled tip differs from equivalent unlabelled control',[v[end][0],plain[end][0]])
+        if name in ['undo','redo']:
+            if any(not close(p[axis],q[axis],.55) for p,q in zip(val['points'],want['points']) for axis in [0,1]):
+                bad(name,'native replay changed a saved endpoint',[val['points'],want['points']])
+            if lane=='caption' and (not val['ink']['caption'] or any(not close(val['ink']['caption'][k],want['ink']['caption'][k],1.5) for k in ['cx','cy'])):
+                bad(name,'native replay did not restore the visible caption',val['ink']['caption'])
+    return out
+
+def one_fit(q,name):
+    side=name.rsplit('-',1)[1];q.prefs()
+    q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint()
+    h.eventually(lambda:ready_scene(q.els()),10);assert ready_scene(disk_obj(q))
+    native_caption_setup(q);add_font_controls(q,side)
+    before=disk_obj(q)
+    assert before['manual-caption']['containerId']=='caption-wire' and not before['caption-wire'].get('customData')
+    q.p.evaluate(MONITOR,None)
+    plain=fit_lane(q,'plain',side);control=fit_errors(plain,'plain',side)
+    labelled=fit_lane(q,'caption',side);fault=fit_errors(labelled,'caption',side,plain if not control else None)
+    h.eventually(lambda:disk_matches(q),14)
+    old_notice=labelled['notice']==OLD_SKIP
+    # A baseline reproduction is specific, not any arbitrary acceptance failure:
+    # unlabelled control succeeds; exact old skip warning; the saved owner,
+    # label and wire did not change and no history replay was driven.
+    state=labelled['states']
+    stable=['a','b','nodeText','points','bound','anchor','modes','caption']
+    unchanged=all(state['initial'][k]==state['fit'][k] for k in stable) and not labelled['traces']['fit']['firstChangedFrames']
+    after=disk_obj(q)
+    caption_ids=['caption-source','caption-target','caption-wire','manual-caption',*(k for k,e in before.items() if e.get('containerId') in ['caption-source','caption-target'])]
+    disk_unchanged=all(before[k]==after[k] for k in caption_ids)
+    reproduced=not control and old_notice and unchanged and disk_unchanged and set(state)=={'initial','fit'}
+    result={'verifiedSavedFixture':True,'captionReauthoredWithNativeWYSIWYGAndReopened':True,'verifiedFinalOPFS':True,
+        'side':side,'expectedScaleFactor':None,'actualSettings':{},'plainControlFailures':control,'labelledFailures':fault,
+        'fitChord':FIT_KEY,'exactOldSkipObserved':old_notice,'oldWarningReadFromNativeAX':old_notice,
+        'baselineCaptionSceneUnchanged':unchanged,'baselineCaptionOPFSUnchanged':disk_unchanged,
+        'singleNativeUndoRedo':{'plain':set(plain['states'])=={'initial','fit','undo','redo'},'caption':set(state)=={'initial','fit','undo','redo'}},
+        'plain':plain,'labelled':labelled}
+    (q.out/(name+'-frames.json')).write_text(json.dumps(result,indent=2,ensure_ascii=False)+'\n')
+    if control:return ('BLOCKED' if h.PARAM.baseline else 'FAIL'),result
+    if h.PARAM.baseline:return ('REPRODUCED' if reproduced else 'NOT_REPRODUCED'),result
+    return ('FAIL' if fault else 'PASS'),result
+
 def one(q,name):
     side=name.rsplit('-',1)[1];q.prefs();q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint()
     custom=name in CUSTOM;factor=1.5 if custom else 1.25;variant='150pct' if custom else 'default'
@@ -226,14 +353,7 @@ def one(q,name):
     plain=exercise_lane(q,'plain',side,variant);control=errors(plain,'plain',side,scale=factor,require_font=custom)
     labelled=exercise_lane(q,'caption',side,variant);fault=errors(labelled,'caption',side,plain,scale=factor,require_font=custom)
     # Snapshot the actual final disk state only after the before-pointer reads.
-    def persisted():
-        ds=disk_obj(q);now=q.els()
-        if set(ds)!=set(now):return False
-        for id in ds:
-            for k in ['x','y','width','height','points','text','originalText','fontSize','fontFamily','containerId','startBinding','endBinding']:
-                if ds[id].get(k)!=now[id].get(k):return False
-        return True
-    h.eventually(persisted,14)
+    h.eventually(lambda:disk_matches(q),14)
     result={'verifiedSavedFixture':True,'captionReauthoredWithNativeWYSIWYGAndReopened':True,'verifiedFinalOPFS':True,'side':side,'expectedScaleFactor':factor,'actualSettings':prefs,'plainControlFailures':control,'labelledFailures':fault,'plain':plain,'labelled':labelled}
     (q.out/(name+'-frames.json')).write_text(json.dumps(result,indent=2,ensure_ascii=False)+'\n')
     if control:return ('BLOCKED' if h.PARAM.baseline else 'FAIL'),result
@@ -243,8 +363,10 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
     store=next(p for p in page.context.pages if p.url.startswith(reference+'workspace-picker.html'));q=h.Session(page,ax,disk,out,report,store);report['platform']=page.evaluate('navigator.platform');report['cases']={}
     for name in h.PARAM.cases:
         try:
-            status,r=one(q,name)
+            status,r=(one_fit if name in FIT else one)(q,name)
             report['cases'][name]={'status':status,'factor':r['expectedScaleFactor'],'settings':r['actualSettings'],'plainControlFailures':r['plainControlFailures'],'labelledFailures':r['labelledFailures'],'frameEvidence':name+'-frames.json','beforePointer':True,'nativeCanvasPixelRead':True,'finalOPFS':True}
+            if name in FIT:report['cases'][name].update(chord=r['fitChord'],exactOldSkipObserved=r['exactOldSkipObserved'],
+              singleNativeUndoRedo=r['singleNativeUndoRedo'],baselineCaptionOPFSUnchanged=r['baselineCaptionOPFSUnchanged'])
         except Exception as exc:
             status='FAIL' if isinstance(exc,ProductFailure) else 'BLOCKED';report['cases'][name]={'status':status,'reason':str(exc)[:800],'where':traceback.format_exc().splitlines()[-7:]}
             try:q.p.screenshot(path=out/('blocked-'+name+'.png'))
@@ -252,15 +374,15 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
         print(status,name,flush=True);h.write(report)
     statuses=[r['status'] for r in report['cases'].values()]
     if 'BLOCKED' in statuses:report['result']='BLOCKED'
-    elif h.PARAM.baseline:report['result']='REPRODUCED' if 'REPRODUCED' in statuses else 'NOT_REPRODUCED'
+    elif h.PARAM.baseline:report['result']='REPRODUCED' if all(s=='REPRODUCED' for s in statuses) else 'NOT_REPRODUCED'
     else:report['result']='PASS' if all(s=='PASS' for s in statuses) else 'FAIL'
-    if report['result'] in ('REPRODUCED','PASS'):passed('Both unlabelled controls and saved manual labelled-arrow observations completed with no uncaught page errors or unexpected fixture requests')
+    if report['result'] in ('REPRODUCED','PASS'):passed('Unlabelled controls and saved labelled-arrow Scale/Fit observations completed without uncaught page errors or unexpected fixture requests')
     h.write(report)
 h.run=run
-h.TESTS.update(dict.fromkeys(IDS,one))
+h.TESTS.update(dict.fromkeys(BASE+CUSTOM,one));h.TESTS.update(dict.fromkeys(FIT,one_fit))
 
 if __name__=='__main__':
-    if '--baseline' in sys.argv and not any(k=='--only' or k.startswith('--only=') or k=='--cases' or k.startswith('--cases=') for k in sys.argv):sys.argv+=['--only',','.join(BASE)]
+    if '--baseline' in sys.argv and not any(k=='--only' or k.startswith('--only=') or k=='--cases' or k.startswith('--cases=') for k in sys.argv):sys.argv+=['--only',','.join(BASE+FIT)]
     rc=h.main()
     if h.PARAM.baseline:
         report=json.loads((h.PARAM.out/'observations.json').read_text());print('Official baseline classification:',report['result'],flush=True);sys.exit(0 if report['result']=='REPRODUCED' else 1)

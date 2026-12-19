@@ -256,6 +256,22 @@ def exercise(ctx, ext, manifest, report, out, installed, scenario=None):
     page = ctx.new_page()
     page.set_default_timeout(9000)
     page.on('pageerror', lambda e: errors.append(str(e)))
+    mac_probe = getattr(scenario,'diagnose_native_boot',False)
+    if mac_probe:
+        boot_report=report.setdefault('nativeBoot',{'stages':[],'syntheticAssets':[],'failedRequests':[],'consoleWarnings':[]})
+        def synthetic_asset(res):
+            u=urlsplit(res.url)
+            if u.scheme=='https' and u.netloc=='excalidraw.com' and len(boot_report['syntheticAssets'])<100:
+                boot_report['syntheticAssets'].append({'path':u.path,'status':res.status,'type':res.headers.get('content-type','')})
+        def failed_asset(req):
+            if len(boot_report['failedRequests'])<30:
+                boot_report['failedRequests'].append({'urlPath':urlsplit(req.url).path,'reason':str(req.failure)[:160]})
+        def console_warning(msg):
+            if msg.type in ('error','warning') and len(boot_report['consoleWarnings'])<30:
+                boot_report['consoleWarnings'].append({'type':msg.type,'message':msg.text[:280]})
+        page.on('response',synthetic_asset);page.on('requestfailed',failed_asset);page.on('console',console_warning)
+        page.on('crash',lambda:boot_report.__setitem__('rendererCrash',True))
+        page.on('close',lambda:boot_report.__setitem__('pageClosed',True))
     key = page.keyboard.press
 
     # A full browser's native window can be smaller than its emulated
@@ -275,6 +291,12 @@ def exercise(ctx, ext, manifest, report, out, installed, scenario=None):
     bounds.update(actual=cdp.send('Browser.getWindowForTarget')['bounds'],after=page.evaluate(dimensions))
     print('Workflow window (inner, outer, screen):',bounds,flush=True)
     cdp.detach()
+    if mac_probe:
+        i_w,i_h,o_w,o_h,s_w,s_h=bounds['after']
+        boot_report['nativeViewport']={'unemulated':page.viewport_size is None,'contentSize':[i_w,i_h],
+            'windowSize':[o_w,o_h],'displaySize':[s_w,s_h]}
+        if page.viewport_size is not None or not (0<i_w<=o_w<=s_w and 0<i_h<=o_h<=s_h):
+            raise AssertionError('Expected the true native headed Mac viewport and a window inside its active display')
 
     trace = """()=>{
       window.qaPointer={moves:0,events:[]};
@@ -294,11 +316,36 @@ def exercise(ctx, ext, manifest, report, out, installed, scenario=None):
 
     def boot():
         page.bring_to_front()
-        page.goto(HOST, wait_until='domcontentloaded')
-        eventually(lambda:page.evaluate('document.hasFocus() && !document.hidden'))
-        page.evaluate(trace)
-        native.await_native(page)
-        page.evaluate("async()=>await fixtureAsk('ready')")
+        if mac_probe:
+            for attempt in (1,2):
+                stage={'try':attempt,'step':'site-document'};boot_report['stages'].append(stage)
+                page.goto(HOST,wait_until='domcontentloaded',timeout=24000)
+                eventually(lambda:page.evaluate('document.hasFocus() && !document.hidden'),7)
+                page.evaluate(trace);stage['step']='wait-native-canvas'
+                try:
+                    page.locator('.excalidraw canvas').first.wait_for(state='visible',timeout=18000)
+                    stage['step']='read-native-api';native.await_native(page)
+                    stage['step']='fixture-port-ready'
+                    ready=page.evaluate("""async()=>Promise.race([fixtureAsk('ready'),
+                        new Promise((_,reject)=>setTimeout(()=>reject(Error('Fixture port did not become ready')),9000))])""")
+                    if not ready.get('available'):raise AssertionError('The actual pinned renderer did not confirm its port was ready')
+                    stage['step']='native-canvas-ready';break
+                except Exception as exc:
+                    stage['exceptionType']=type(exc).__name__;stage['error']=str(exc).split('Call log:')[0][:260]
+                    if not page.is_closed():
+                        try:stage['snapshot']=page.evaluate("""()=>({readyState:document.readyState,hostFixturePort:typeof window.fixtureAsk,
+                          rootChildCount:document.querySelector('#board')?.childElementCount??null,
+                          canvasCount:document.querySelectorAll('.excalidraw canvas').length,
+                          fonts:document.fonts?.status??null,rootBox:document.querySelector('#root')?.getBoundingClientRect().toJSON()??null,
+                          documentScriptCount:document.querySelectorAll('script[type=module]').length})""")
+                        except Exception:pass
+                    if attempt==2 or page.is_closed():raise
+        else:
+            page.goto(HOST, wait_until='domcontentloaded')
+            eventually(lambda:page.evaluate('document.hasFocus() && !document.hidden'))
+            page.evaluate(trace)
+            native.await_native(page)
+            page.evaluate("async()=>await fixtureAsk('ready')")
         if not installed:
             c = ctx.new_cdp_session(page)
             fid = c.send('Page.getFrameTree')['frameTree']['frame']['id']
@@ -667,7 +714,11 @@ def exercise(ctx, ext, manifest, report, out, installed, scenario=None):
                 report['focus'].append({'detached':True})
         print('Page errors:',errors,'Unexpected requests:',outside,'Focus:',report['focus'],flush=True)
         print('Window:',report['window'],'Iframe:',report.get('iframeBox'),'Pointer:',report.get('controls',[])[-1:],flush=True)
-        page.screenshot(path=str(out/'workflow-failure.png'))
+        if mac_probe:
+            try:
+                if not page.is_closed():page.screenshot(path=str(out/'workflow-failure.png'),timeout=5500)
+            except Exception as e:boot_report['screenshotFailure']=type(e).__name__
+        else:page.screenshot(path=str(out/'workflow-failure.png'))
         raise
 
 

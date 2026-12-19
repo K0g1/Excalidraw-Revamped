@@ -69,7 +69,7 @@ One Undo restores the whole action. The shape-and-text command skips locked shap
 
 ### Fit shape to text
 
-If you’re typing, press `Esc` to leave the label editor first. Select a labeled rectangle, ellipse or diamond, then press **`Option + Shift + E`**. You can select the label itself or use keyboard focus or marks. To fit several shapes at once, select them together; one `Command + Z` undoes the whole fit. It changes the shape and the label’s soft wrapping, not the font size, words or line breaks you typed. Free-standing text, arrow labels, sticky notes and locked items are left alone. A shape with a bent, rotated, labeled or locked arrow is also skipped, so fitting a label cannot reroute a carefully placed connector. If a label’s font is still loading, wait and try again.
+If you’re typing, press `Esc` to leave the label editor first. Select a labeled rectangle, ellipse or diamond, then press **`Option + Shift + E`**. You can select the label itself or use keyboard focus or marks. To fit several shapes at once, select them together; one `Command + Z` undoes the whole fit. It changes the shape and the label’s soft wrapping, not the font size, words or line breaks you typed. Free-standing text, arrow labels selected on their own, sticky notes and locked items are left alone. When a connected arrow can follow safely, Fit moves its tips and repositions its label in the same edit. Compatible manual bends stay in place. Fit skips a shape if a connected arrow or its label is locked or the route cannot be adjusted safely. If a label’s font is still loading, wait and try again.
 
 Fitting is manual by default. In **Workspace settings → Fit shape to text**, choose **Fit shapes while editing their labels** to resize as you type.
 

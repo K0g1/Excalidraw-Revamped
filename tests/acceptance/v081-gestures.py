@@ -50,9 +50,38 @@ def board(text=False,edge=False,kind='rectangle'):
 
 def scene(es):return {**blank(),'elements':es}
 
+TAB_FIXTURE='QA Tab isolated'
+CHAIN_RIGHT='QA Link split right'
+CHAIN_RIGHT_PREFIX='second-chain-'
+CHAIN_POSITIONS={'C':(466,482),'D':(344,192),'B':(963,270),'A':(680,276)}
+CHAIN_PRIMARY=tuple(f'QA Link {i}' for i in range(1,6))
+
+def chain_nodes(prefix):
+    return [shape(i+88,prefix+k,*CHAIN_POSITIONS[k],'rectangle',116,66) for i,k in enumerate(('C','D','B','A'))]
+
+def keyboard_fixtures(cases):
+    files=[]
+    if 'tab-fallback-and-escape-focus' in cases:
+        files.append([TAB_FIXTURE,blank()])
+    if 'ordered-click-chain-and-option-k' in cases:
+        files.extend([stem,scene(chain_nodes(f'chain-{i}-'))] for i,stem in enumerate(CHAIN_PRIMARY,1))
+        files.append([CHAIN_RIGHT,scene(chain_nodes(CHAIN_RIGHT_PREFIX))])
+    return files
+
 def seed(store):
     # First render really resumes a pre-existing drawing through workspace RPC.
-    store.evaluate('''async ([path,s])=>{const db=await RevWorkspaceCore.Database.open();try{const m=await RevWorkspaceCore.Manager.open(db),old=await m.read(path);await m.save(path,s,old.revision)}finally{db.db.close()}}''',[w.BOARD,scene(board(True,True))])
+    # Each later keyboard scenario opens its own linked fixture, with saved IDs
+    # already matching the drawing. Replacing all IDs in a linked Plan via the
+    # host API correctly triggers the user's overwrite safeguard.
+    cases=getattr(globals().get('PARAM'), 'cases', ())
+    store.evaluate('''async ([path,s,fixtures])=>{
+      const db=await RevWorkspaceCore.Database.open();
+      try{
+        const m=await RevWorkspaceCore.Manager.open(db),old=await m.read(path);
+        await m.save(path,s,old.revision);
+        for(const [name,drawing] of fixtures)await m.createFile(name,drawing);
+      }finally{db.db.close();}
+    }''',[w.BOARD,scene(board(True,True)),keyboard_fixtures(cases)])
 
 class Session:
     def __init__(self,p,ax,disk,out,report,prefs):self.p=p;self.ax=ax;self.disk=disk;self.out=out;self.report=report;self.store=prefs;self.mod='Meta' if p.evaluate("/Mac/.test(navigator.platform)") else 'Control'
@@ -74,6 +103,39 @@ class Session:
         self.p.evaluate('es=>{const a='+N+';a.updateScene({elements:es,appState:{scrollX:0,scrollY:0,zoom:{value:1},selectedElementIds:{},selectedGroupIds:{},editingGroupId:null},captureUpdate:"NEVER"})}',elements)
         eventually(lambda:set(self.els())=={e['id'] for e in elements},6);self.paint()
         self.click(320,650);self.paint()
+    def saved_or_issue(self):
+        options=('Review replacement','Resolve disk change','Save needs attention','Reconnect folder','Saved locally')
+        seen=set(self.ax.names(['button']))
+        return next((x for x in options if 'Save status: '+x in seen),None)
+    def require_saved(self):
+        status=eventually(self.saved_or_issue,10)
+        assert status=='Saved locally',{'unexpectedSaveGate':status,'nativeIds':list(self.els())}
+    def start_keyboard_fixture(self):
+        self.close_settings()
+        protected=[w.BOARD,'Scratch.excalidraw']
+        before={path:self.disk(path) for path in protected}
+        # Earlier independent in-memory cases deliberately set up whole scenes
+        # on Plan. Resolve only that case's *synthetic* uncommitted replacement
+        # using the real review dialog; never bypass validation or overwrite.
+        status=eventually(self.saved_or_issue,10)
+        if status=='Review replacement':
+            self.ui('Save status: Review replacement')
+            self.field('Replace this whiteboard?','dialog')
+            self.ui('Open disk version')
+            self.field('Save status: Saved locally','button')
+        self.require_saved()
+        assert {path:self.disk(path) for path in protected}==before,'Recovery changed an unrelated disk file'
+        return before,status=='Review replacement'
+    def open_seeded(self,name,ids):
+        # Actual workspace navigation is what associates scene IDs with this
+        # file's reigning revision and resets native history/selection.
+        self.ui(name,'treeitem');self.key('Enter')
+        def opened():
+            tab=self.ax.find(name,'tab',1)
+            picked=any(p.get('name')=='selected' and p.get('value',{}).get('value') is True for p in tab.get('properties',[]))
+            return picked and set(self.els())==set(ids)
+        eventually(opened,12)
+        self.require_saved();self.paint()
     def xy(self,x,y):v=self.state();return v['ox']+(x+v['x'])*v['zoom'],v['oy']+(y+v['y'])*v['zoom']
     def click(self,x,y):self.p.mouse.click(*self.xy(x,y))
     def pick(self,id):
@@ -380,16 +442,14 @@ def protection(q):
 def tab_fallback(q):
     # Do not set focus or selection with JavaScript/CDP here. Click the actual
     # native canvas/shapes (and build one rectangle with the real drawing tool).
-    q.close_settings();q.prefs();trace=[]
-    # Use the pre-seeded empty whiteboard instead of synthetically deleting
-    # every element in the linked Plan. That correctly triggers the app's
-    # replacement protection, but isn't part of this keyboard test.
-    q.ui('Scratch','tab')
-    eventually(lambda:not q.els(),8)
+    q.prefs();trace=[]
+    unrelated,recovered=q.start_keyboard_fixture()
+    q.open_seeded(TAB_FIXTURE,set())
     def fixture(es=None):
         q.click(330,640);q.key('Escape');q.key('Escape');q.key('v')
         q.p.evaluate("""es=>{const a="""+N+""";a.updateScene({...(es?{elements:es}:{}),appState:{
-          scrollX:0,scrollY:0,zoom:{value:1},currentItemBackgroundColor:'transparent'},captureUpdate:"NEVER"})}""",es)
+          scrollX:0,scrollY:0,zoom:{value:1},currentItemBackgroundColor:'transparent',
+          currentItemStrokeColor:'#232323',currentItemStrokeWidth:2,currentItemOpacity:100},captureUpdate:"NEVER"})}""",es)
         q.paint();q.click(330,640);q.paint()
     def remember():
         focused=q.p.evaluate('''()=>{window.__qaTabBefore=document.activeElement;return document.activeElement?.matches('.excalidraw,.excalidraw canvas.interactive')}''')
@@ -398,8 +458,8 @@ def tab_fallback(q):
         remember()
         if escaped:q.key('Escape')   # intentionally no wait/read between Escape and Tab
         q.key(ch)
-        focus=eventually(lambda:q.p.evaluate('''()=>{const f=document.activeElement;if(f===window.__qaTabBefore||f?.closest('.ConvertElementTypePopup'))return null;return {tag:f?.tagName,role:f?.getAttribute('role'),name:f?.getAttribute('aria-label'),shell:f?.id==='exr-shell'}}'''),3)
-        assert not q.p.locator('.ConvertElementTypePopup').count(), 'Unclaimed canvas Tab re-opened upstream conversion instead of traversing focus'
+        focus=eventually(lambda:q.p.evaluate('''()=>{const f=document.activeElement;if(f===window.__qaTabBefore||f?.closest('.ConvertElementTypePopup,.convert-element-type-popup'))return null;return {tag:f?.tagName,role:f?.getAttribute('role'),name:f?.getAttribute('aria-label'),shell:f?.id==='exr-shell'}}'''),3)
+        assert not q.p.locator('.ConvertElementTypePopup,.convert-element-type-popup').count(), 'Unclaimed canvas Tab re-opened upstream conversion instead of traversing focus'
         if escaped:assert q.state()['selected']==[],q.state()
         trace.append({'gesture':ch,'afterEscape':escaped,'actualFocus':focus})
     fixture()
@@ -427,8 +487,11 @@ def tab_fallback(q):
     q.pick(kid);q.key('Enter');field=q.p.locator('textarea.excalidraw-wysiwyg');field.wait_for(timeout=4500);q.p.keyboard.insert_text('native label')
     q.key('Tab');assert field.input_value()=='    native label';q.key('Shift+Tab');assert field.input_value()=='native label'
     q.key('Escape');field.wait_for(state='detached',timeout=4500);q.pick(kid);q.key('Alt+a');eventually(lambda:q.selected(edge['id']),4)
+    q.require_saved()
+    assert {path:q.disk(path) for path in unrelated}==unrelated,'Tab probe touched other linked boards'
     return {'nativeFocusMoves':trace,'actualNewNativeRectangle':True,'transparentInteriorPassedThrough':True,
-            'nativeOutlineSelected':True,'nativeTextareaIndentOutdent':True,'legacyAltFAndA':True}
+            'nativeOutlineSelected':True,'nativeTextareaIndentOutdent':True,'legacyAltFAndA':True,
+            'isolatedLinkedFixture':TAB_FIXTURE,'previousSyntheticReplacementRecovered':recovered,'unrelatedFilesUnchanged':True}
 
 
 @register('ordered-click-chain-and-option-k')
@@ -437,11 +500,11 @@ def ordered_connections(q):
     # encodes any requested directed sequence. No extension selection or
     # connect API is called. Each pick and Alt+K is real browser input.
     from live import is_split_frame
-    positions={'C':(466,482),'D':(344,192),'B':(963,270),'A':(680,276)}
-    def nodes(prefix):
-        return [shape(i+88,prefix+k,*positions[k],'rectangle',116,66) for i,k in enumerate(('C','D','B','A'))]
-    prefix='chain-';iteration=0;other='second-chain-';q.prefs();saved_scratch=q.disk('Scratch.excalidraw')
-    assert not [e for e in saved_scratch['elements'] if not e.get('isDeleted')],'Expected disposable unmodified Scratch board'
+    prefix='chain-';iteration=0;right=CHAIN_RIGHT_PREFIX
+    trace=q.report.setdefault('orderedClickEvidence',[]);q.prefs()
+    unrelated,recovered=q.start_keyboard_fixture()
+    def board_path(pfx):
+        return (CHAIN_RIGHT if pfx==right else CHAIN_PRIMARY[int(pfx.split('-')[1])-1])+'.excalidraw'
     def native(f):return {e['id']:e for e in w.native.native_elements(f) if not e.get('isDeleted')}
     def selected(f):return f.evaluate('()=>{const a='+N+'.getAppState();return Object.keys(a.selectedElementIds).filter(id=>a.selectedElementIds[id])}')
     def pick(k,which,shift=False,f=None,pfx=None):
@@ -453,13 +516,18 @@ def ordered_connections(q):
         finally:
             if shift:q.p.keyboard.up('Shift')
         if which is not None:eventually(lambda:set(selected(f))=={pfx+x for x in which},5)
+        trace.append({'clicked':pfx+k,'shift':shift,'selected':selected(f),'pane':'primary' if f is q.p else 'secondary','file':board_path(pfx)})
     def edges(E):
-        return [(e.get('startBinding',{}).get('elementId'),e.get('endBinding',{}).get('elementId')) for e in E.values() if e['type']=='arrow']
+        return [((e.get('startBinding') or {}).get('elementId'),(e.get('endBinding') or {}).get('elementId')) for e in E.values() if e['type']=='arrow']
     def expect(want,f=None,pfx=None,from_disk=False):
         pfx=pfx or prefix;f=f or q.p;want=[(pfx+a,pfx+b) for a,b in want]
+        actual=[]
         def state():
-            E={e['id']:e for e in q.disk(w.BOARD if pfx==prefix else 'Scratch.excalidraw')['elements'] if not e.get('isDeleted')} if from_disk else native(f)
-            if sorted(edges(E))!=sorted(want):return False
+            E={e['id']:e for e in q.disk(board_path(pfx))['elements'] if not e.get('isDeleted')} if from_disk else native(f)
+            actual[:]=edges(E)
+            if from_disk and q.saved_or_issue() in ('Review replacement','Resolve disk change','Save needs attention','Reconnect folder'):
+                raise RuntimeError('Unexpected save guard on seeded '+board_path(pfx))
+            if sorted(actual,key=str)!=sorted(want,key=str):return False
             for e in E.values():
                 if e['type']!='arrow':continue
                 if e.get('endArrowhead')!='arrow' or e.get('startArrowhead') is not None:return False
@@ -467,13 +535,19 @@ def ordered_connections(q):
                     node=E[e[k]['elementId']]
                     if sum(b['id']==e['id'] and b['type']=='arrow' for b in (node.get('boundElements') or []))!=1:return False
             return True
-        eventually(state,14 if from_disk else 6)
+        try:eventually(state,14 if from_disk else 5)
+        except AssertionError as ex:raise AssertionError({'expectedEdges':want,'actualEdges':actual,'nativeSelection':selected(f),'disk':from_disk,'file':board_path(pfx),'saveStatus':q.saved_or_issue(),'actions':trace[-6:]}) from ex
+        trace.append({'edges':list(actual),'onDisk':from_disk,'pane':'secondary' if pfx==right else 'primary','file':board_path(pfx)})
     def reset():
-        # New IDs per fixture: upstream history ignores low-version replacements
-        # of reused IDs; don't let a previous scenario fake a failed Undo.
+        # New linked file/IDs per scenario, without replacing the saved IDs
+        # under a connected editor or leaking history from the previous test.
         nonlocal prefix,iteration
-        iteration+=1;prefix='chain-'+str(iteration)+'-';q.load(nodes(prefix));expect([])
-    def key():q.key('Alt+k')
+        iteration+=1;prefix='chain-'+str(iteration)+'-'
+        name=CHAIN_PRIMARY[iteration-1]
+        q.open_seeded(name,{prefix+k for k in CHAIN_POSITIONS})
+        trace.append({'linkedFixture':name,'saveStatus':q.saved_or_issue()})
+        expect([]);expect([],from_disk=True)
+    def key():trace.append({'key':'Alt+K'});q.key('Alt+k')
     reset();pick('A','A');pick('B','AB',True);key();expect([('A','B')]);expect([('A','B')],from_disk=True)
     # No stale prefix from a previous completed construction.
     pick('D','D');pick('C','DC',True);key();expect([('A','B'),('D','C')])
@@ -484,21 +558,28 @@ def ordered_connections(q):
     # Remove/reattach B: its new position is the end, not the old position.
     reset();pick('A','A');pick('B','AB',True);pick('C','ABC',True);pick('B','AC',True);pick('B','ACB',True);key();expect([('A','C'),('C','B')])
     reset();pick('A','A');pick('C','AC',True);q.click(335,630);eventually(lambda:not selected(q.p),4);key();q.paint();q.p.wait_for_timeout(160);expect([])
+    # Real marquee can select exactly two eligible nodes but cannot supply a
+    # chronological click order. Option+K must not invent a direction.
+    q.drag((635,239),(1110,367));eventually(lambda:set(selected(q.p))=={prefix+'A',prefix+'B'},5)
+    key();q.paint();q.p.wait_for_timeout(180);expect([]);expect([],from_disk=True)
+    q.click(335,630);eventually(lambda:not selected(q.p),4)
     # Old explicit mark sequence is keyboard-only after its first anchor.
     q.pick(prefix+'A');q.key('Alt+m');q.key('Alt+ArrowRight');q.key('Alt+m');eventually(lambda:set(selected(q.p))=={prefix+'A',prefix+'B'},5);key();expect([('A','B')])
-    expect([('A','B')],from_disk=True);q.ui('Scratch','tab');eventually(lambda:not native(q.p),7);q.load(nodes(other))
-    eventually(lambda:{e['id'] for e in q.disk('Scratch.excalidraw')['elements'] if not e.get('isDeleted')}=={other+k for k in positions},15)
-    q.ui('Plan','tab');eventually(lambda:prefix+'A' in native(q.p),7)
+    expect([('A','B')],from_disk=True);q.require_saved()
+    left_before=q.disk(board_path(prefix))
+    expect([],pfx=right,from_disk=True)
     # Leave an uncommitted pair in the main renderer, then activate the
     # secondary and connect its own independent, different click sequence.
-    pick('D','D');pick('B','DB',True);q.ax.click('Scratch','tab',button='right');q.ui('Open in other pane','menuitem')
+    pick('D','D');pick('B','DB',True);q.ax.click(CHAIN_RIGHT,'treeitem',button='right');q.ui('Open in other pane','menuitem')
     f=eventually(lambda:next((f for f in q.p.frames if is_split_frame(f,q.p,urlsplit(q.store.url).hostname)),None),9)
-    w.native.await_native(f);eventually(lambda:other+'A' in native(f),7)
+    w.native.await_native(f);eventually(lambda:right+'A' in native(f),7)
     f.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:.62},scrollX:-192,scrollY:20},captureUpdate:"NEVER"})');q.paint()
-    pick('A','A',False,f,other);pick('C','AC',True,f,other);pick('B','ACB',True,f,other);key()
-    expect([('A','C'),('C','B')],f,other);expect([('A','C'),('C','B')],f,other,True);expect([('A','B')],from_disk=True)
+    pick('A','A',False,f,right);pick('C','AC',True,f,right);pick('B','ACB',True,f,right);key()
+    expect([('A','C'),('C','B')],f,right);expect([('A','C'),('C','B')],f,right,True);expect([('A','B')],from_disk=True)
+    assert q.disk(board_path(prefix))==left_before,'Right split edit changed the left file'
+    assert {path:q.disk(path) for path in unrelated}==unrelated,'Option+K probe changed Plan or Scratch'
     q.shot('ordered-click-secondary');q.ui('Split view')
-    return {'sourceOrder':['C','D','B','A'],'twoNode':['A→B'],'threeNode':['B→A','A→C'],'singleUndoRedo':True,'oldShiftFirst':['C→A','A→B'],'toggleRetractsAndReappends':['A→C','C→B'],'blankCancels':True,'explicitAltM':['A→B'],'secondaryOnly':['A→C','C→B'],'bothFilesSavedWithCorrectBacklinks':True}
+    return {'sourceOrder':['C','D','B','A'],'twoNode':['A→B'],'threeNode':['B→A','A→C'],'singleUndoRedo':True,'oldShiftFirst':['C→A','A→B'],'toggleRetractsAndReappends':['A→C','C→B'],'blankCancels':True,'explicitAltM':['A→B'],'marqueeDidNotInventOrder':True,'secondaryOnly':['A→C','C→B'],'bothFilesSavedWithCorrectBacklinks':True,'unrelatedFilesUnchanged':True,'previousSyntheticReplacementRecovered':recovered}
 
 
 @register('v080-control-existing-behavior')

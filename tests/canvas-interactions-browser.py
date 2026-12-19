@@ -26,7 +26,7 @@ def run(ext,out,browser,baseline):
         window.ask=(op,value)=>new Promise((ok,no)=>{const id=++i;wait.set(id,[ok,no]);c.port1.postMessage({op,value,id})});
         c.port1.onmessage=e=>{const m=e.data;if(m.id){let [a,b]=wait.get(m.id);wait.delete(m.id);m.ok?a(m.result):b(Error(m.error))}};
         document.querySelector('iframe').contentWindow.postMessage({kind:'excalidraw-revamped:secondary-v1'},'https://reference.test',[c.port2])}""")
-        assert p.evaluate("ask('ready')")['available'];q.await_native(f);f.evaluate('window.qa='+q.NATIVE)
+        assert p.evaluate("ask('ready')")['available'];q.await_native(f);f.evaluate('void(window.qa='+q.NATIVE+')')
         def paint():f.evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
         def cmd(c):return p.evaluate("c=>ask('command',c)",c)
         def pref(mode,guard):

@@ -321,7 +321,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        journey: [pinned-editor, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison, magnifier-resources]
+        journey: [pinned-editor, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison, magnifier-resources, settings-retention]
     env:
       EXR_VERSION: ${{ needs.build.outputs.version }}
       EXR_DIGEST: ${{ needs.build.outputs.digest }}
@@ -351,7 +351,7 @@ jobs:
           echo "EXR_BROWSER=$browser" >> "$GITHUB_ENV"
           echo "EXR_ZIP=$zip" >> "$GITHUB_ENV"
       - name: Fetch the signed-off public v0.8.0 installer without repacking
-        if: matrix.journey == 'v08-upgrade' || matrix.journey == 'labeled-resize' || matrix.journey == 'resource-comparison'
+        if: matrix.journey == 'v08-upgrade' || matrix.journey == 'labeled-resize' || matrix.journey == 'resource-comparison' || matrix.journey == 'settings-retention'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -389,6 +389,11 @@ jobs:
               python3 -m zipfile -e "$EXR_V08_ZIP" "$RUNNER_TEMP/baseline-unpacked"
               "$PY" tests/canvas-interactions-browser.py --baseline --extension "$RUNNER_TEMP/baseline-unpacked" --browser "$EXR_BROWSER" --out "$out/baseline-interactions"
               EXR_UPGRADE_FROM=0.8.0 "$PY" tests/acceptance/v05-upgrade.py
+              ;;
+            settings-retention)
+              node --expose-gc tests/acceptance/v081-studio-retainers.cjs > "$out/closure-gc.json"
+              "$PY" tests/acceptance/v081-retention.py --zip "$EXR_V08_ZIP" --version 0.8.0 --digest "$OLD_DIGEST" --browser "$EXR_BROWSER" --out "$out/retention-baseline"
+              "$PY" tests/acceptance/v081-retention.py "${args[@]}" --controls --out "$out/retention-candidate"
               ;;
             magnifier-resources) "$PY" tests/acceptance/v081-lens-perf.py --installed "${args[@]}" --out "$out/lens-resource" ;;
             resource-comparison)
@@ -449,6 +454,14 @@ jobs:
           "$py" tests/acceptance/v081-gestures.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio" --headed \
             --only directed-label-and-follow,cycle-content-bindings-and-history,both-custom-shortcuts-in-canvas-no-dialog-leak,settings-search-preview-real-shape,tab-fallback-and-escape-focus
           "$py" tests/acceptance/v081-labeled-resize.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio/label-resize" --headed
+      - name: Verify real Mac window, native canvas and browser modifier controls
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          zip="dist/excalidraw-revamped-v$EXR_VERSION.zip"
+          py="$RUNNER_TEMP/studio-mac/bin/python"
+          browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          "$py" tests/acceptance/v081-macos-hid.py --browser-preflight-only --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio/browser-preflight"
       - name: Check real browser accelerators on the runner's GUI only
         if: ${{ !cancelled() }}
         run: |
@@ -466,6 +479,8 @@ jobs:
             ${{ runner.temp }}/mac-studio/*.png
             ${{ runner.temp }}/mac-studio/label-resize/*.json
             ${{ runner.temp }}/mac-studio/label-resize/*.png
+            ${{ runner.temp }}/mac-studio/browser-preflight/*.json
+            ${{ runner.temp }}/mac-studio/browser-preflight/*.png
             ${{ runner.temp }}/mac-studio/hid/*.json
             ${{ runner.temp }}/mac-studio/hid/*.png
           if-no-files-found: error

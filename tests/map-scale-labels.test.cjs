@@ -51,7 +51,7 @@ function editor(els,ids=['a'],lockedMultiSelections={}){
 test.beforeEach(()=>{use(basic);globalThis.document=doc;});
 test.afterEach(()=>{use(native);delete globalThis.document;});
 
-test('Scale follows a certified caption as one edit, not ordinary Fit or legacy geometry',async()=>{
+test('Scale follows a certified organized caption as one edit; strict Fit and legacy have a separate safety policy',async()=>{
   const els=drawing(),[a,,e,l]=els,old=structuredClone(els),h=editor(els);
   assert.equal((await h.run()).changed,1);assert.equal(h.writes.length,1);
   assert.equal(h.writes[0].captureUpdate,'IMMEDIATELY');assert.deepEqual(els,old);
@@ -63,7 +63,7 @@ test('Scale follows a certified caption as one edit, not ordinary Fit or legacy 
   assert.throws(()=>S.legacyPlan(els,[{...a,width:300}],{}),/unsupported/);
   const title={...l,id:'title',containerId:a.id};a.boundElements.push({id:title.id,type:'text'});
   const fit=RevEditorFit.plan([...els,title],['a'],{},RevEditorFit.makeMeasurer(doc));
-  assert.equal(fit.result.reasons.complexConnector,1);assert.equal(fit.patches.size,0);
+  assert.equal(fit.result.reasons.managedConnector,1);assert.equal(fit.patches.size,0);
 });
 test('untrusted, damaged or protected captions and routes stay untouched without vetoing Scale',async()=>{
   for(const breakLink of [

@@ -150,56 +150,6 @@
     if(!isManagedArrow({...stale,customData:delta.customData}))fail("routeCollision");
     return delta;
   }
-  // Elbow route interiors are allowed to recalculate, but a manually fixed
-  // segment must keep its axis and world lane. Native stores those points
-  // relative to the first tip, so raw offsets cannot be compared directly.
-  function fixedLanes(segments,x,y,n){
-    if(segments==null)return [];
-    if(!Array.isArray(segments)||segments.length>n-1)return null;
-    const seen=new Set(),out=[];
-    for(const s of segments){
-      if(!Number.isInteger(s?.index)||s.index<1||s.index>=n||seen.has(s.index)||!xy(s.start)||!xy(s.end))return null;
-      const dx=Math.abs(s.start[0]-s.end[0]),dy=Math.abs(s.start[1]-s.end[1]);
-      if(dx<=EPS&&dy<=EPS||dx>EPS&&dy>EPS)return null;
-      out.push([dx<=EPS?"x":"y",dx<=EPS?x+s.start[0]:y+s.start[1]]);seen.add(s.index);
-    }
-    return out;
-  }
-  function resizeCaptionedWire(a,projected,caption){
-    const {moveBoundArrow}=globalThis.RevFitMetrics||{};
-    if(!moveBoundArrow||(!a.elbowed&&a.fixedSegments?.length)||a.lastCommittedPoint||Math.abs(a.angle||0)>EPS||
-       !Array.isArray(a.points)||a.points.length<2||a.points.length>256||!a.points.every(xy)||
-       ![a.x,a.y,a.width,a.height].every(finite)||Math.hypot(...a.points[0])>EPS)return null;
-    const previousLanes=a.elbowed?fixedLanes(a.fixedSegments,a.x,a.y,a.points.length):[];
-    if(!previousLanes)return null;
-    const bindings=[a.startBinding,a.endBinding].filter(Boolean);
-    if(!bindings.length||bindings.some(b=>!xy(b.fixedPoint)||!["orbit","inside"].includes(b.mode)||!projected.has(b.elementId)))return null;
-    try{
-      // Native drag/resize projects both tips and runs the native wrapping
-      // algorithm. A self-loop's non-elbow path must keep user waypoints
-      // rather than translate them as part of moving its common owner.
-      const {geometry:g,text}=moveBoundArrow(a,projected,caption,null,false);
-      if(!g||!Array.isArray(g.points)||g.points.length<2||g.points.length>256||(!a.elbowed&&g.points.length!==a.points.length)||
-         !g.points.every(xy)||![g.x,g.y,g.width,g.height].every(finite)||g.width<0||g.height<0||
-         !text||![text.x,text.y,text.width,text.height].every(finite)||text.width<0||text.height<0||
-         typeof text.text!=="string"||text.text.replace(/\s/g,"")!==caption.originalText.replace(/\s/g,""))return null;
-      const world=ABS({...a,...g}),before=ABS(a),last=world.length-1,tail=before.at(-1);
-      if((!a.startBinding&&Math.hypot(world[0][0]-before[0][0],world[0][1]-before[0][1])>EPS)||
-         (!a.endBinding&&Math.hypot(world[last][0]-tail[0],world[last][1]-tail[1])>EPS))return null;
-      if(a.elbowed){
-        const lanes=fixedLanes(g.fixedSegments,g.x,g.y,g.points.length);
-        if(!lanes||lanes.length!==previousLanes.length||lanes.some(([axis,p],i)=>axis!==previousLanes[i][0]||Math.abs(p-previousLanes[i][1])>EPS)||
-           world.some(([x,y],i)=>i&&Math.abs(x-world[i-1][0])>EPS&&Math.abs(y-world[i-1][1])>EPS))return null;
-      }else if(world.slice(1,-1).some(([x,y],i)=>Math.hypot(x-before[i+1][0],y-before[i+1][1])>EPS)||
-         world.some((p,i)=>i&&Math.hypot(p[0]-world[i-1][0],p[1]-world[i-1][1])<=EPS))return null;
-      const moved=world.length!==before.length||world.some(([x,y],i)=>Math.hypot(x-before[i][0],y-before[i][1])>EPS);
-      const handles=a.elbowed&&(JSON.stringify(g.fixedSegments)!==JSON.stringify(a.fixedSegments)||
-        g.startIsSpecial!==a.startIsSpecial||g.endIsSpecial!==a.endIsSpecial);
-      const next={x:text.x,y:text.y,width:text.width,height:text.height,text:text.text};
-      const label=Object.keys(next).some(k=>next[k]!==caption[k])?{id:caption.id,patch:next}:null;
-      return moved||handles||label?{wire:moved||handles?g:null,caption:label}:null;
-    }catch{return null;}
-  }
   function repositionManualArrow(a,byId,resized,resizeEndpoint,projectedMap){
     // Uncaptioned polylines keep their existing lightweight path: project
     // only the tips at resized targets and leave manual interior points alone.
@@ -374,25 +324,10 @@
     return Object.assign(resize,{permissiveConnectors:true,isManagedArrow,repositionManualArrow});
   }
   function plan(elements,ids,opts,measurer,lockedGroups){
-    const scale=strategy(options(opts)),captions=new Map(),manual=new Map();
-    let index,manualChars=0;
-    scale.allowCaption=(a,labels,by,locked,measure)=>{
+    const scale=strategy(options(opts)),captions=new Map();
+    let index;
+    scale.allowManagedCaption=a=>{
       const metrics=globalThis.RevFitMetrics;
-      if(!hasRoute(a)){
-        if(manual.has(a.id))return true;
-        const [l]=labels, ref=a.boundElements?.length===1&&a.boundElements[0];
-        if(!metrics?.moveBoundArrow||labels.length!==1||ref?.id!==l.id||ref.type!=="text"||locked(l)||
-           ![l.fontSize,l.lineHeight,l.x,l.y,l.width,l.height].every(finite)||l.fontSize<=0||l.lineHeight<=0||l.lineHeight>5||
-           typeof l.originalText!=="string"||!l.originalText.trim()||l.originalText.length>8192||manualChars+l.originalText.length>40000||
-           typeof l.text!=="string"||l.text.replace(/\s/g,"")!==l.originalText.replace(/\s/g,""))return false;
-        // Require reciprocal ownership at each present endpoint. Rotation
-        // and a genuinely unbound second point are normal native geometry.
-        if([a.startBinding,a.endBinding].some(b=>b&&!(by.get(b.elementId)?.boundElements||[]).some(r=>r.type==="arrow"&&r.id===a.id)))return false;
-        // Register the actual text font with the existing geometry wait,
-        // so a cold font produces one final resize rather than an extra undo.
-        try{measure(l,l.originalText);}catch{return false;}
-        manualChars+=l.originalText.length;manual.set(a.id,l);return true;
-      }
       if(!isManagedArrow(a)||!metrics?.canonicalRoute||!metrics.nativeBounds||!metrics.wrap||!metrics.ink)return false;
       try{
         const {label:l}=(index??=org().bindingIndex(elements,lockedGroups)).inspect(a);
@@ -400,8 +335,6 @@
         captions.set(a.id,{a,l,state:captionState(a,l)});return true;
       }catch{return false;}
     };
-    scale.repositionManualArrow=(a,byId,resized,resizeEndpoint,projectedMap)=>manual.has(a.id)
-      ?resizeCaptionedWire(a,projectedMap(),manual.get(a.id)):repositionManualArrow(a,byId,resized,resizeEndpoint,projectedMap);
     scale.repositionManagedArrow=(a,byId,resized,projectedMap)=>
       reproject(a,byId,resized,captions.has(a.id)?projectedMap():null);
     const out=globalThis.RevEditorFit.plan(elements,ids,null,measurer,lockedGroups,scale);

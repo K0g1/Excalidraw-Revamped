@@ -51,6 +51,8 @@ tests/lens-projection.test.cjs
 editor-deps/selection-lens-native.mjs
 tests/acceptance/v081-lens.py
 tests/acceptance/v081-lens-perf.py
+tests/acceptance/v081-retention.py
+tests/acceptance/v081-studio-retainers.cjs
 tests/acceptance/installed_worker.py
 tests/test_installed_worker.py
 tests/acceptance/v081-visual-session.py

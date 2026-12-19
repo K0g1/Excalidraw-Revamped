@@ -118,20 +118,53 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,*,boot):
         mode(which,target)
     def edit_focused(name):
         position()
-        page.mouse.click(*coords()(567,617))
-        selected([])
-        key('Alt+Enter')
-        page.locator('[data-exr-keyboard-focus]').first.wait_for(state='visible',timeout=2500)
-        selected([])
-        key('Enter')
-        editor=page.locator('textarea.excalidraw-wysiwyg').first
-        editor.wait_for(state='visible',timeout=3000)
-        assert editor.input_value()=='Dawn'
-        key('Escape')
-        editor.wait_for(state='hidden',timeout=2500)
-        key('Alt+x')
-        key('v')
-        mode(name)
+        # This late document listener observes only keys the earlier capture
+        # listeners let through. It never changes focus, selection or a key.
+        # Arm before the click, not between native deselection and Alt+Enter.
+        page.evaluate('''()=>{
+          const c=new AbortController();
+          const snap=()=>{
+            const a='''+api+'''.getAppState(),f=document.activeElement;
+            return {target:f?.tagName||null,canvasFocused:!!f?.matches('.excalidraw,.excalidraw canvas.interactive'),
+              activeTool:a.activeTool?.type,selectedCount:Object.values(a.selectedElementIds||{}).filter(Boolean).length,
+              textEditing:!!a.editingTextElement,pointEditing:!!a.selectedLinearElement?.isEditing,dialog:!!a.openDialog};
+          };
+          const trace=window.__qaLassoFocus={keys:[],snap,stop:()=>c.abort()};
+          document.addEventListener('keydown',e=>{
+            if(e.key==='Enter'&&trace.keys.length<2)trace.keys.push({alt:e.altKey,trusted:e.isTrusted,
+              defaultPreventedAtDocument:e.defaultPrevented,...snap()});
+          },{capture:true,passive:true,signal:c.signal});
+        }''')
+        step='pointer-deselect'
+        try:
+            page.mouse.click(*coords()(567,617))
+            selected([])
+            step='Alt+Enter-ring';key('Alt+Enter')
+            page.locator('[data-exr-keyboard-focus]').first.wait_for(state='visible',timeout=2500)
+            selected([])
+            step='Enter-native-label';key('Enter')
+            editor=page.locator('textarea.excalidraw-wysiwyg').first
+            editor.wait_for(state='visible',timeout=3000)
+            assert editor.input_value()=='Dawn'
+            step='Escape-and-restored-tool';key('Escape')
+            editor.wait_for(state='hidden',timeout=2500)
+            key('Alt+x')
+            key('v')
+            mode(name)
+        except Exception:
+            report['keyboardFocusFailure']={'mode':name,'step':step}
+            try:
+                report['keyboardFocusFailure'].update(page.evaluate('''()=>{
+                  const d=window.__qaLassoFocus,r=document.querySelector('[data-exr-keyboard-focus]');
+                  return {documentCapture:d.keys,nativeState:d.snap(),ring:r?{hidden:r.hidden,painted:!!r.getClientRects().length}:null};
+                }'''))
+            except Exception: # never hide the original installed-test failure
+                pass
+            raise
+        finally:
+            if not page.is_closed():
+                try:page.evaluate('()=>{window.__qaLassoFocus?.stop();delete window.__qaLassoFocus;}')
+                except Exception:pass
     def open_board(tab):
         ax.click(tab,'tab');navigation_idle(ax)
         eventually(lambda:page.evaluate("!document.querySelector('.excalidraw').closest('[inert]')"))

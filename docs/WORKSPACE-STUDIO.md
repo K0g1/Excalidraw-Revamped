@@ -32,7 +32,7 @@ In **Canvas & selection**, choose whether a box must enclose a whole element or 
 
 ## Write and focus
 
-In **Fit shape to text**, choose manual fit, fit while typing, or fit after editing. Use live fit for a box that follows the label as it changes, including when text wraps. Use after-edit fit if you'd rather see no resizing until you're done.
+In **Fit shape to text**, choose manual fit, fit while typing, or fit after editing. Use live fit for a box that follows the label as it changes, including when text wraps. Use after-edit fit if you'd rather defer the extension’s fit until you're done. For a node attached to a labeled arrow, run **Option/Alt + Shift + E** after editing: manual Fit moves the arrow tip and caption with the reshaped node, with one Undo for all three. A locked connection or a route that cannot be updated safely stays put.
 
 Turn on native **Zen mode** with **Option/Alt + Z**. The workspace tab strip moves out of view. Bring the pointer to the top edge to reveal it; move away to hide it again. The strip remains usable with keyboard focus, and reduced-motion preferences turn off the fade.
 

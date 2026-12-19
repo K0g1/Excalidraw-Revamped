@@ -66,6 +66,60 @@ def geom(f):
 
 def same_box(a,b,tol=1.25):return all(abs(a[k]-b[k])<=tol for k in ('x','y','width','height'))
 def side(w):return w['y']+w['height']
+def right(w):return w['x']+w['width']
+INSPECTOR='.excalidraw [data-viewport-ui-name="stylesPanel"], .excalidraw .selected-shape-actions-container, .excalidraw .App-menu__left'
+FOOTER='.excalidraw .zoom-actions, .excalidraw .undo-redo-buttons, .excalidraw [data-viewport-ui="bottom"]'
+def boxes(f,selector):
+    result=[]
+    for item in f.locator(selector).all():
+        # bounding_box() returns top-frame CSS coordinates, including for
+        # controls inside the actual installed split renderer.
+        if item.is_visible():
+            b=item.bounding_box()
+            if b and b['width']>0 and b['height']>0:result.append(b)
+    return result
+
+def disjoint(a,b,tol=1):
+    return right(a)<=b['x']+tol or right(b)<=a['x']+tol or side(a)<=b['y']+tol or side(b)<=a['y']+tol
+
+def dock_geometry(f,box,require_inspector=False):
+    surface=f.locator('.excalidraw').first.bounding_box()
+    assert surface and box['x']>=surface['x']+8 and right(box)<=right(surface)-5 and side(box)<=side(surface)-10,(box,surface)
+    inspector=boxes(f,INSPECTOR);footer=boxes(f,FOOTER)
+    assert (not require_inspector or inspector) and all(disjoint(box,ctrl) for ctrl in inspector+footer),(box,inspector,footer)
+    return {'pane':surface,'inspector':inspector,'footer':footer,'lens':box}
+
+def viewport_measurements(f):
+    # Read the native control footprints rather than the product's calculated
+    # docking state. Native viewport classes assure that the check has crossed
+    # the desktop/mobile boundary it intends to exercise.
+    return f.evaluate("""()=>{
+      const p=document.querySelector('.excalidraw');if(!p)return null;
+      const span=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};};
+      const occupied=sel=>[...p.querySelectorAll(sel)].filter(e=>{
+        const r=e.getBoundingClientRect(),s=getComputedStyle(e);
+        return r.width>0&&r.height>0&&!e.closest('[hidden],[aria-hidden=true]')&&
+          s.visibility==='visible'&&s.display!=='none'&&s.opacity!=='0';
+      }).map(span);
+      return {pane:span(p),viewport:[innerWidth,innerHeight],phone:p.classList.contains('excalidraw--mobile'),
+        phoneBar:occupied('[data-viewport-ui="bottom"]'),
+        footer:occupied('[data-viewport-ui="bottom"],.App-mobile-menu,.zoom-actions,.undo-redo-buttons'),
+        toolbar:occupied('.App-toolbar-container')};
+    }""")
+
+def vertical_safe_width(m):
+    r=m['pane'];view_bottom=min(side(r),m['viewport'][1]);height=view_bottom-r['y']
+    # Regardless of the horizontal dock, its fixed 3:2 rectangle must have
+    # the native toolbar above and a lower margin above the native footer.
+    top=[12];bottom=[64]
+    for box in m['footer']:
+        if box['y']<view_bottom and side(box)>r['y']:
+            bottom.append(math.ceil(view_bottom-box['y']+10))
+    for box in m['toolbar']:
+        if box['y']<view_bottom and side(box)>r['y']:
+            if box['y']>r['y']+height*.5:bottom.append(math.ceil(view_bottom-box['y']+10))
+            else:top.append(math.ceil(side(box)-r['y']+10))
+    return max(0,math.floor((height-max(top)-max(bottom))*1.5))
 def settle(q):q.p.wait_for_timeout(90);q.paint()
 def readbox(q):return q.read_stored(h.PROFILE) or {}
 def setting(q,key,default):return readbox(q).get('settings',{}).get(key,default)
@@ -133,14 +187,35 @@ def art(q):
             tiles=[ink_bounds(im,c) for c in PIGMENTS];assert all(tiles),tiles
             centers=[((v[0]+v[2])/2,(v[1]+v[3])/2) for v in tiles];assert centers[0][0]<centers[1][0] and centers[0][1]<centers[2][1] and centers[2][0]<centers[3][0],centers
             records[id]['fourImageQuadrants']=centers
-    r=q.p.locator('.excalidraw').first.bounding_box();z=q.p.locator('.excalidraw .zoom-actions').first.bounding_box()
-    assert r['x']<=ref['x'] and ref['x']-r['x']<30 and ref['x']+ref['width']<=r['x']+r['width']+1 and z and side(ref)<=z['y']+1,(r,z,ref)
+    docking=dock_geometry(q.p,ref);r=docking['pane'];z=q.p.locator('.excalidraw .zoom-actions').first.bounding_box()
+    assert z and side(ref)<=z['y']+1,(r,z,ref)
     assert read_disk(q,'Scratch.excalidraw')==unrelated
     q.p.mouse.click(*world(q.p,278,535));eventually(lambda:not visible(q.p),5)
     a=app_state(q.p);fac=.45;vp=[a['w']/(2*fac)-675,a['h']/(2*fac)-390]
     q.p.evaluate('([factor,sx,sy])=>'+N+'.updateScene({appState:{zoom:{value:factor},scrollX:sx,scrollY:sy},captureUpdate:"NEVER"})',[fac,*vp]);q.paint();small=camera(q.p)
     assert abs(small[0]-fac)<.001;choose(q,ROOT);ink,_img,b=wait_color(q,ROOT,ROOT_FILL);assert same_box(ref,b) and ink[-1]>100;assert_cam(small,camera(q.p));pix_snapshot(q,'lens-context-zoomed-out')
     return {'fixedBox':ref,'nativeEditor':r,'nativeZoomControls':z,'assets':records,'viewUnchanged':True,'unrelatedFileUnchanged':True,'noneHidesLens':True,'fixedBoxAt45PercentZoom':b}
+
+@h.register('lens-native-inspector-remains-accessible')
+def inspector_dock(q):
+    camera_setup(q);choose(q,ROOT);_,_,ref=wait_color(q,ROOT,ROOT_FILL)
+    observed=dock_geometry(q.p,ref,require_inspector=True)
+    assert ref['x']>=max(right(b) for b in observed['inspector'])+5,(ref,observed['inspector'])
+    # The selected shape's actual native opacity slider was under the R4
+    # preview. Use trusted pointer input on its real visible browser box.
+    slider=q.p.locator(', '.join(s+' input[type="range"][data-testid="opacity"]' for s in INSPECTOR.split(', '))).first
+    slider.wait_for(state='visible',timeout=5000)
+    b=slider.bounding_box();assert b and disjoint(ref,b)
+    x=b['x']+b['width']*.34;y=b['y']+b['height']*.5
+    assert slider.evaluate('(e,[x,y])=>document.elementFromPoint(x,y)===e',[x,y]),(x,y,b)
+    pose=camera(q.p);original=elements(q.p)[ROOT]['opacity']
+    q.p.mouse.click(x,y);eventually(lambda:elements(q.p)[ROOT]['opacity']!=original,5)
+    changed=elements(q.p)[ROOT]['opacity'];assert changed<original
+    assert same_box(ref,geom(q.p));assert_cam(pose,camera(q.p));dock_geometry(q.p,geom(q.p),True)
+    pix_snapshot(q,'lens-docked-next-to-native-controls')
+    q.p.locator('.excalidraw').first.focus();q.key('Mod+z');eventually(lambda:elements(q.p)[ROOT]['opacity']==original,5)
+    return {**observed,'reachableOpacitySlider':b,'nativeOpacityBeforeClick':original,'nativeOpacityAfterClick':changed,
+            'noCameraChange':True,'lensUnchangedWithStyleEdit':True}
 
 @h.register('lens-multiselect-and-temporary-viewport-clamp')
 def multi(q):
@@ -158,14 +233,49 @@ def multi(q):
     q.settings();q.ui('Selection magnifier');q.set_text('Magnifier width (px)',390,'spinbutton');q.ui('Done');choose(q,ROOT);full=geom(q.p);assert abs(full['width']-390)<2,full
     saved=readbox(q).get('settings',{}).get('lensWidth');assert saved==390
     orig=q.p.viewport_size
+    measured=q.report.setdefault('lensClampGeometry',{})
     try:
-        q.p.set_viewport_size({'width':580,'height':235});settle(q);compact=geom(q.p)
-        assert 70<compact['width']<full['width']-50 and abs(compact['width']/compact['height']-1.5)<.03,(compact,full)
-        assert setting(q,'lensWidth',260)==390,'Viewport-only clamp overwrote intentional width'
+        # Isolate actual height pressure without flipping into the mobile
+        # native editor. The original 580×235 case did both at once.
+        q.p.set_viewport_size({'width':orig['width'],'height':345});settle(q)
+        desktop=eventually(lambda:(v if (v:=viewport_measurements(q.p)) and not v['phone'] and v['pane']['width']>1000 else None),5)
+        measured['shortDesktop']={'native':desktop,'verticalSafeWidth':vertical_safe_width(desktop)}
+        pix_snapshot(q,'lens-short-desktop-geometry')
+        compact=geom(q.p);measured['shortDesktop']['lens']=compact
+        assert 95<compact['width']<full['width']-50 and abs(compact['width']/compact['height']-1.5)<.03,(compact,full,desktop)
+        assert abs(compact['width']-min(full['width'],vertical_safe_width(desktop)))<=3,(compact,desktop)
+        assert app_state(q.p)['sel']==[ROOT] and setting(q,'lensWidth',260)==390
+        dock_geometry(q.p,compact)
+        # Reproduce R5's original viewport on purpose. The native mobile
+        # footer, not a race or a permissive visibility branch, decides if
+        # there is enough measured space for a usable projection.
+        q.p.set_viewport_size({'width':580,'height':235});settle(q)
+        phone=eventually(lambda:(v if (v:=viewport_measurements(q.p)) and v['phone'] and v['phoneBar'] else None),5)
+        phone_max=min(vertical_safe_width(phone),max(0,math.floor(min(right(phone['pane']),580)-phone['pane']['x']-24)))
+        measured['phone']={'native':phone,'safeWidth':phone_max,'expectedVisible':phone_max>=96}
+        pix_snapshot(q,'lens-phone-geometry')
+        eventually(lambda:visible(q.p)==(phone_max>=96),5)
+        if phone_max>=96:
+            mobile=geom(q.p);measured['phone']['lens']=mobile
+            assert 95<=mobile['width']<=phone_max+2 and abs(mobile['width']/mobile['height']-1.5)<.03,(mobile,phone)
+            dock_geometry(q.p,mobile)
+        assert app_state(q.p)['sel']==[ROOT] and setting(q,'lensWidth',260)==390
+        # The existing 64px bottom clearance and 12px upper clearance
+        # guarantee no usable 96px lens in this intentionally tiny viewport.
+        q.p.set_viewport_size({'width':410,'height':155});settle(q)
+        tiny=eventually(lambda:(v if (v:=viewport_measurements(q.p)) and v['phone'] and v['viewport']==[410,155] else None),5)
+        measured['tiny']={'native':tiny,'verticalSafeWidth':vertical_safe_width(tiny),'expectedVisible':False}
+        pix_snapshot(q,'lens-tiny-withdrawn')
+        assert measured['tiny']['verticalSafeWidth']<96,tiny
+        eventually(lambda:not visible(q.p),5)
+        assert app_state(q.p)['sel']==[ROOT] and setting(q,'lensWidth',260)==390
     finally:q.p.set_viewport_size(orig);settle(q)
-    assert abs(geom(q.p)['width']-390)<2 and read_disk(q,'Scratch.excalidraw')==other
+    recovered=geom(q.p);measured['restoredDesktop']={'lens':recovered}
+    assert same_box(recovered,full) and setting(q,'lensWidth',260)==390 and read_disk(q,'Scratch.excalidraw')==other
+    assert_cam(cam,camera(q.p))
     q.settings();q.ui('Selection magnifier');q.set_text('Magnifier width (px)',260,'spinbutton');q.ui('Done')
-    return {'selectedPigmentBounds':group,'groupPreservedBox':frame,'beforeViewportClamp':full,'compactPixels':compact,'savedWidthSurvived':390,'unrelatedFileUnchanged':True}
+    return {'selectedPigmentBounds':group,'groupPreservedBox':frame,'beforeViewportClamp':full,'compactPixels':compact,
+            'phoneAndTinyGeometry':measured,'savedWidthSurvived':390,'unrelatedFileUnchanged':True}
 
 @h.register('lens-settings-drag-persistence')
 def resize(q):
@@ -358,9 +468,14 @@ def recentre(f,id):
 def split(q):
     camera_setup(q);choose(q,ROOT);wait_color(q,ROOT,ROOT_FILL);original_left=read_disk(q,w.BOARD);original_right=read_disk(q,'Scratch.excalidraw')
     q.ax.click('Scratch','tab',button='right');q.ui('Open in other pane','menuitem')
-    f=eventually(lambda:next((f for f in q.p.frames if f is not q.p.main_frame and url_path(f.url)=='/editor-pane.html' and '#' not in f.url),None),9);w.native.await_native(f);eventually(lambda:SECOND in elements(f),8)
+    ext=h.urlsplit(q.store.url);expected=f'{ext.scheme}://{ext.netloc}/editor-pane.html'
+    def real_split():
+        q.p.wait_for_timeout(25)  # pump Playwright's sync OOPIF events
+        return next((f for f in q.p.frames if f.parent_frame is q.p.main_frame and f.url==expected and not f.is_detached()),None)
+    f=eventually(real_split,20);w.native.await_native(f);eventually(lambda:SECOND in elements(f),8)
     recentre(q.p,ROOT);recentre(f,SECOND);left=camera(q.p);right=camera(f);choose(q,SECOND,f);eventually(lambda:not visible(q.p),5)
     b=geom(f);fb=f.frame_element().bounding_box();assert b['x']>=fb['x'] and b['x']+b['width']<=fb['x']+fb['width']+1
+    dock_geometry(f,b)
     def pink():
         im,bb=box_image(q,f);pink=ink_bounds(im,'#e5acd2');return pink and not ink_bounds(im,ROOT_FILL)
     assert eventually(pink,7);pix_snapshot(q,'lens-active-right-pane');choose(q,ROOT);eventually(lambda:not visible(f),6);wait_color(q,ROOT,ROOT_FILL)

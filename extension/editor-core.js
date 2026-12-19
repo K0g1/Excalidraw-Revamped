@@ -684,7 +684,7 @@
           session.font===label.fontFamily&&session.size===label.fontSize&&session.lineHeight===label.lineHeight;
         const strategy=restore?Object.assign(()=>({shape:{x:session.x,y:session.y,width:session.width,height:session.height},
           text:task.text===session.original?session.labelSize:{}}),{allowEmptyText:true}):null;
-        const plan=fit.plan(scene,[box.id],typingOpts.settings,measure,a.lockedMultiSelections,strategy,anchor);
+        const plan=fit.plan(scene,[box.id],typingOpts.settings,measure,a.lockedMultiSelections,strategy,anchor,true);
         const waiting=!final&&measure.waitForFonts();
         if(waiting&&!task.waiting){task.waiting=true;void waiting.then(()=>{if(typingEdit===task&&task.text===label.originalText)applyTyping();});}
         if(plan.patches.size){

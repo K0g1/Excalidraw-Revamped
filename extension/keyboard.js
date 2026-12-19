@@ -494,10 +494,14 @@
       s.loadedScene=generation;
     }
     // Keep focus through a text/point editor's temporary selection changes.
-    // A keyboard unmark has an intentional empty selection once; a later
-    // ordinary native deselect should still clear an abandoned ring.
+    // A native deselect only invalidates navigation still owned by that
+    // selection. A pointerdown may already have cleared it; its later view
+    // notification must not cancel an explicit keyboard-only focus queued
+    // by the user between the pointerdown and that notification.
     if(!selection(v).length&&!v.editing&&!s.view?.editing){
-      if(!s.unmarking&&selection(s.view).length){clearNavigation(p,s);if(owner)owner.nav=s.nav;}
+      if(!s.unmarking&&(s.focusTracksSelection||s.marks.length||s.selectMode)&&selection(s.view).length){
+        clearNavigation(p,s);if(owner)owner.nav=s.nav;
+      }
       s.unmarking=false;
     }
     return s.view=v;
@@ -740,7 +744,9 @@
     unsupportedGeometry:'The shape’s dimensions cannot be fitted safely.',locked:'A selected shape, label or group is locked.',
     incompleteBinding:'A label or connector has an incomplete binding; its shape was left alone.',noBoundText:'The shape has no bound label. Double-click inside the shape to add one.',
     emptyText:'The bound label is empty.',missingOriginalText:'The original label text is unavailable; its existing line breaks were left alone.',
-    complexConnector:'A connected arrow is locked, bent, rotated or labeled. Its layout was left alone.',
+    lockedConnector:'A connected arrow or its label is locked. Unlock it before fitting the shape.',
+    managedConnector:'Fit to text can’t safely update this organized connection. The shape was left unchanged.',
+    complexConnector:'A connected arrow can’t be repositioned safely. The shape was left unchanged.',
     roundedTextEdge:'The label would cross a rounded corner. Center the label or use square corners, then try again.',
     textTooLong:'The text exceeds the fit limit. Try fewer or shorter labels.',unsupportedFont:'The label uses a font that cannot be measured safely.',
     fontLoading:'The label’s font has not loaded yet. Let it load, then try again.',

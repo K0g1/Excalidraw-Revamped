@@ -127,12 +127,32 @@
     return {box,paint(t){for(const [k,v] of Object.entries(t))box.style.setProperty("--sw-"+k,v);}};
   }
 
+
+  function previewDiamond(x,y,dw,dh,w,h,rounded){
+    // Use the pinned native getDiamondPoints offsets, then project its
+    // proportional corner radius (one quarter of each half-diagonal).
+    const cx=x+dw*(Math.floor(w/2)+1)/w,cy=y+dh*(Math.floor(h/2)+1)/h,right=x+dw,bottom=y+dh;
+    if(!rounded)return ["polygon",{points:[cx,y,right,cy,cx,bottom,x,cy].join(" ")}];
+    const rx=(cx-x)/4,ry=(cy-y)/4;
+    const d=[
+      `M ${cx+rx} ${y+ry} L ${right-rx} ${cy-ry} C ${right} ${cy} ${right} ${cy} ${right-rx} ${cy+ry}`,
+      `L ${cx+rx} ${bottom-ry} C ${cx} ${bottom} ${cx} ${bottom} ${cx-rx} ${bottom-ry}`,
+      `L ${x+rx} ${cy+ry} C ${x} ${cy} ${x} ${cy} ${x+rx} ${cy-ry}`,
+      `L ${cx-rx} ${y+ry} C ${cx} ${y} ${cx} ${y} ${cx+rx} ${y+ry} Z`,
+    ].join(" ");
+    return ["path",{d}];
+  }
+
   // This schematic uses the shape's style and a separate sample connector.
   // No CSS rule here affects the actual canvas.
   function shapePreview(node,K) {
     const box=node("figure","shape-stage"),svg=svgNode("svg",{viewBox:"0 0 318 100",role:"img","aria-label":"Default shape preview"}),cap=node("figcaption");
     box.append(svg,cap);
+    const keys=["defaultShapeType","defaultWidth","defaultHeight","defaultFontSize","defaultFontFamily","defaultStrokeColor",
+      "defaultFillColor","defaultRoughness","defaultStrokeWidth","defaultArrowWidth","defaultStrokeStyle","defaultOpacity","defaultFillStyle","defaultRounded"];
+    let painted;
     function paint(p){
+      if(painted&&keys.every(key=>p[key]===painted[key]))return;
       const type=p.defaultShapeType||"rectangle",isText=type==="text",w=p.defaultWidth||180;
       const fontSize=p.defaultFontSize||20,fontFamily=p.defaultFontFamily||5;
       const h=isText?fontSize*K.shapeTextLineHeight(fontFamily):p.defaultHeight||80;
@@ -140,14 +160,18 @@
       const stroke=p.defaultStrokeColor||"#1b1b1f",fill=p.defaultFillColor||"transparent",rough=p.defaultRoughness??1;
       const sw=(p.defaultStrokeWidth||2)*scale,aw=(p.defaultArrowWidth||2)*scale;
       const dash=p.defaultStrokeStyle==="dashed"?"8 5":p.defaultStrokeStyle==="dotted"?"1 4":"none",g=svgNode("g",{opacity:(p.defaultOpacity??100)/100});
-      svg.replaceChildren();const defs=svgNode("defs",{}),pat=svgNode("pattern",{id:"exr-preview-hatch",width:7,height:7,patternUnits:"userSpaceOnUse"});
       const style=p.defaultFillStyle||"hachure";
-      if(fill!=="transparent"){pat.append(svgNode("path",{d:style==="zigzag"?"M-2 7 2 1 5 6 9 0":style==="cross-hatch"?"m-2 2 7-7m-7 14L9-2m-2 11 2-2M-2 5l4 4m-4-11L9 9m-4-11 4 4":"m-2 2 7-7m-7 14L9-2m-2 11 2-2",stroke:fill,fill:"none","stroke-width":1.6}));defs.append(pat);}
-      svg.append(defs,g);
+      const hatch=!isText&&fill!=="transparent"&&style!=="solid";
+      if(hatch){
+        const defs=svgNode("defs",{}),pat=svgNode("pattern",{id:"exr-preview-hatch",width:7,height:7,patternUnits:"userSpaceOnUse"});
+        pat.append(svgNode("path",{d:style==="zigzag"?"M-2 7 2 1 5 6 9 0":style==="cross-hatch"?"m-2 2 7-7m-7 14L9-2m-2 11 2-2M-2 5l4 4m-4-11L9 9m-4-11 4 4":"m-2 2 7-7m-7 14L9-2m-2 11 2-2",stroke:fill,fill:"none","stroke-width":1.6}));
+        defs.append(pat);svg.replaceChildren(defs,g);
+      }else svg.replaceChildren(g);
       if(!isText){
         const props={stroke,fill:fill==="transparent"?"none":style==="solid"?fill:"url(#exr-preview-hatch)","stroke-width":sw,"stroke-dasharray":dash,"stroke-linejoin":"round","stroke-linecap":"round"};
-        const tag=type==="ellipse"?"ellipse":type==="diamond"?"polygon":"rect";
-        const geo=type==="ellipse"?{cx:x+dw/2,cy:y+dh/2,rx:dw/2,ry:dh/2}:type==="diamond"?{points:[x+dw/2,y,x+dw,y+dh/2,x+dw/2,y+dh,x,y+dh/2].join(" ")}:{x,y,width:dw,height:dh,rx:p.defaultRounded?Math.min(dw,dh,28)/4:0};
+        const [tag,geo]=type==="ellipse"?["ellipse",{cx:x+dw/2,cy:y+dh/2,rx:dw/2,ry:dh/2}]
+          :type==="diamond"?previewDiamond(x,y,dw,dh,w,h,p.defaultRounded)
+          :["rect",{x,y,width:dw,height:dh,rx:p.defaultRounded?Math.min(w,h,128)*scale/4:0}]; // Native adaptive radius: at most 32 scene pixels.
         g.append(svgNode(tag,{...geo,...props}));
         if(rough>0)g.append(svgNode(tag,{...geo,stroke,fill:"none","stroke-width":sw*.52,"stroke-dasharray":dash,transform:"translate("+(.8*rough)+" "+(-.7*rough)+") rotate("+(.4*rough)+" "+(x+dw/2)+" 50)",opacity:.65}));
       }
@@ -159,6 +183,7 @@
       svg.append(svgNode("path",{class:"preview-connector",d:"M"+start+" 50H266M"+head+" "+(50-rise)+" 266 50 "+head+" "+(50+rise),
         fill:"none",stroke:"#1b1b1f",opacity:1,"stroke-width":aw,"stroke-linecap":"round","stroke-linejoin":"round","stroke-dasharray":"none"}));
       cap.textContent=(isText?w+" px wide · Auto height":w+" × "+h+" px")+" · "+fontSize+" px type · "+(p.defaultArrowWidth||2)+" px connector";
+      painted=p;
     }
     return {box,paint};
   }
@@ -179,8 +204,8 @@
     const version=globalThis.chrome?.runtime?.getManifest?.()?.version;
     const ver=node("div","studio-version");ver.append(node("span","","Excalidraw Revamped"));
     if(version)ver.append(node("small","","v"+version));rail.append(ver);
-    footer.append(feedback,btn("Done",()=>end(true),{cls:"primary"}));frame.append(rail,main,footer);card.append(frame,close);
-    let currentId="", keyView=false, pendingScroll=0, currentTheme=appearance?.get(), filterKeyView, activeRecording=null;
+    footer.append(feedback,btn("Done",()=>end(true),{cls:"primary"}));frame.append(rail,main,footer);
+    let currentId="", keyView=false, pendingScroll=0, currentTheme=appearance?.get(), keyEditor, commandIndex, activeRecording=null;
     const say=s=>{feedback.textContent=String(s||"").slice(0,300);};
     const active=()=>card.isConnected;
     function setNav(id){
@@ -241,7 +266,7 @@
       return i;
     }
     function apply(patch){const result=K.configure(patch);say(result.ok?"":result.error);sync();}
-    const sync=()=>{const p=K.prefs();for(const fn of syncers)fn(p);};
+    const sync=()=>{const p=K.prefs();commandIndex=undefined;for(const fn of syncers)fn(p);};
     const syncTheme=v=>{if(!v)return;currentTheme=v;for(const fn of appearanceSync)fn(v);};
     card.addEventListener("exr-prefs-state",sync);
     card.addEventListener("exr-theme-state",()=>syncTheme(appearance?.get()));
@@ -328,6 +353,7 @@
         for(const [k,chip] of chips)chip.style.backgroundColor=tones[k];
         captionTitle.textContent=A.choices.find(c=>c[0]===v.palette)?.[1]||"Palette";
         captionMode.textContent=dark?"Dark":"Light";
+        return tones;
       }
       let panelState;
       function panels(){
@@ -347,10 +373,13 @@
       appearanceSync.push(v=>{
         const dark=!advanced.hidden?editMode==="dark":sh.host.dataset.theme==="dark",uiDark=sh.host.dataset.theme==="dark";
         selectBox.value=v.palette;customRow.classList.toggle("conditional-off",v.palette!=="custom");if(!search.value||v.palette!=="custom")customRow.hidden=v.palette!=="custom";custom.paint(v.accent);
-        native.checked=v.nativeControls!==false;paintSample(v,dark);
-        for(const [m,b] of Object.entries(modes))b.setAttribute("aria-pressed",String(m===editMode));
-        reset.disabled=!Object.keys(v.edits?.[v.palette]?.[editMode]||{}).length;
-        const tones=A.swatch(v,editMode==="dark");for(const [k,c] of Object.entries(fields))c.paint(v.edits?.[v.palette]?.[editMode]?.[k]||tones[k]);
+        native.checked=v.nativeControls!==false;const tones=paintSample(v,dark);
+        if(!advanced.hidden){
+          for(const [m,b] of Object.entries(modes))b.setAttribute("aria-pressed",String(m===editMode));
+          const values=v.edits?.[v.palette]?.[editMode];
+          reset.disabled=!Object.keys(values||{}).length;
+          for(const [k,c] of Object.entries(fields))c.paint(values?.[k]||tones[k]);
+        }
         if(!gallery.hidden)for(const [id,{b,swatches}] of cards){b.setAttribute("aria-pressed",String(id===v.palette));{const t=A.swatch({...v,palette:id},uiDark);for(const [i,k] of ["canvas","selected","accent","strong"].entries())swatches[i].style.backgroundColor=t[k];}}
       });
       searchHooks.push(panels);panels();
@@ -439,79 +468,83 @@
     const opener=btn("Customize shortcuts",()=>jump("keys"),{icon:"keys"});
     block(keysGroup,opener,"remap bind alternate command shortcuts primary keyboard");
     const keySuggestions=node("div","key-suggestions");keysGroup.content.append(keySuggestions);
-    const keyPane=node("div","studio-key-editor"),filter=node("input");
-    filter.type="search";filter.autocomplete="off";filter.maxLength=160;filter.placeholder="Find a command";filter.setAttribute("aria-label","Find a command");
-    const recordTools=node("div","key-assignment"),typed=node("input");
-    typed.type="text";typed.maxLength=72;typed.placeholder="e.g. Mod+Shift+P";typed.setAttribute("aria-label","Type a shortcut");
-    const recMessage=node("span","field-note");recordTools.append(recMessage,typed);
-    const commit=raw=>{
-      const rec=activeRecording;if(!rec)return;const result=K.bind(rec.id,raw,rec.slot);
-      if(!result.ok){say(result.error);recMessage.textContent=result.error;return;}
-      say(raw?"Assigned "+K.display(raw)+" to "+rec.label+".":"Shortcut cleared.");paintCommands();filter.focus({preventScroll:true});
-    };
-    recordTools.append(btn("Assign",()=>commit(typed.value.trim())),btn("Clear",()=>commit("")),btn("Cancel recording",()=>{paintCommands();filter.focus();say("");}));
-    typed.addEventListener("keydown",e=>{if(e.isTrusted&&e.key==="Enter"){e.preventDefault();commit(typed.value.trim());}});
-    const keyList=node("div","studio-commands"),legend=node("div","key-columns");legend.append(node("span","","Command"),node("span","","Primary"),node("span","","Alternate"));
-    keyPane.append(filter,recordTools,legend,keyList);keysGroup.content.append(keyPane);keyPane.hidden=true;recordTools.hidden=true;
-    const commandList=q=>{
+    function commandList(q){
       const terms=q.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-      return K.commands().filter(r=>{
-        const s=[r.label,r.category,r.binding,r.secondaryBinding,K.display(r.binding),K.display(r.secondaryBinding),r.limitation].join(" ").toLocaleLowerCase();return terms.every(t=>s.includes(t));
-      });
-    };
-    function paintCommands(){
-      activeRecording=null;recordTools.hidden=true;keyList.replaceChildren();const rows=commandList(filter.value);
-      const categories=new Map();
-      for(const r of rows){if(!categories.has(r.category))categories.set(r.category,[]);categories.get(r.category).push(r);}
-      for(const [cat,list] of categories){keyList.append(node("h3","section",cat));
-        for(const r of list){
-          const line=node("div","command"),label=node("span","grow",r.label);line.append(label);
-          if(!r.remappable){
-            label.append(node("small","browser-managed",r.limitation||"Use the editor’s existing shortcut."));
-            line.append(node("kbd","managed",K.display(r.binding)),node("span","locked-alternate","—"));
-          }else{
-            for(const slot of [0,1]){
-              const value=(slot?r.secondaryBinding:r.binding)||"",def=(slot?r.defaultSecondaryBinding:r.defaultBinding)||"";
-              const cell=node("div","key-cell"),key=node("kbd","",value?K.display(value):"Add");
-              const button=node("button","key-record");button.type="button";button.setAttribute("aria-label",(slot?"Remap alternate ":"Remap ")+r.label);
-              button.append(key);cell.append(button);
-              if(value!==def){
-                const b=btn("Reset "+(slot?"alternate ":"")+r.label,()=>{
-                  const res=K.reset(r.id,slot);say(res.ok?"Default restored.":res.error);paintCommands();
-                  const target=[...keyList.querySelectorAll("button")].find(el=>el.getAttribute("aria-label")===button.getAttribute("aria-label"));(target||filter).focus({preventScroll:true});
-                },{short:true,icon:"back",cls:"key-reset"});cell.append(b);
-              }
-              button.addEventListener("click",e=>{
-                if(!e.isTrusted)return;
-                if(activeRecording?.key)activeRecording.key.textContent=activeRecording.value?K.display(activeRecording.value):"Add";
-                activeRecording={id:r.id,label:r.label,slot,button,key,value};typed.value=value;recordTools.hidden=false;key.textContent="Press keys…";
-                recMessage.textContent=(slot?"Alternate":"Primary")+" shortcut for "+r.label; say("Press the keys, or Tab to type a shortcut. Escape cancels.");
-                button.focus({preventScroll:true});
-              });line.append(cell);
-            }
-          }
-          keyList.append(line);
-        }
-      }
-      if(!rows.length)keyList.append(node("div","empty","No matching commands."));
+      commandIndex??=K.commands().map(r=>[r,[r.label,r.category,r.binding,r.secondaryBinding,
+        K.display(r.binding),K.display(r.secondaryBinding),r.limitation].join(" ").toLocaleLowerCase()]);
+      return commandIndex.filter(([,text])=>terms.every(t=>text.includes(t))).map(([row])=>row);
     }
-    filter.addEventListener("input",e=>{if(e.isTrusted){say("");paintCommands();}});
-    keyPane.addEventListener("keydown",e=>{
-      if(!e.isTrusted||!activeRecording)return;
-      if(e.key==="Escape"){
-        e.preventDefault();e.stopPropagation();const b=activeRecording.button;activeRecording.key.textContent=activeRecording.value?K.display(activeRecording.value):"Add";
-        activeRecording=null;recordTools.hidden=true;say("No change.");b.focus();return;
+    function ensureKeyEditor(){
+      if(keyEditor)return keyEditor;
+      const keyPane=node("div","studio-key-editor"),filter=node("input");
+      filter.type="search";filter.autocomplete="off";filter.maxLength=160;filter.placeholder="Find a command";filter.setAttribute("aria-label","Find a command");
+      const recordTools=node("div","key-assignment"),typed=node("input");
+      typed.type="text";typed.maxLength=72;typed.placeholder="e.g. Mod+Shift+P";typed.setAttribute("aria-label","Type a shortcut");
+      const recMessage=node("span","field-note");recordTools.append(recMessage,typed);
+      const commit=raw=>{
+        const rec=activeRecording;if(!rec)return;const result=K.bind(rec.id,raw,rec.slot);
+        if(!result.ok){say(result.error);recMessage.textContent=result.error;return;}
+        say(raw?"Assigned "+K.display(raw)+" to "+rec.label+".":"Shortcut cleared.");commandIndex=undefined;paintCommands();filter.focus({preventScroll:true});
+      };
+      recordTools.append(btn("Assign",()=>commit(typed.value.trim())),btn("Clear",()=>commit("")),btn("Cancel recording",()=>{paintCommands();filter.focus();say("");}));
+      typed.addEventListener("keydown",e=>{if(e.isTrusted&&e.key==="Enter"){e.preventDefault();commit(typed.value.trim());}});
+      const keyList=node("div","studio-commands"),legend=node("div","key-columns");legend.append(node("span","","Command"),node("span","","Primary"),node("span","","Alternate"));
+      keyPane.append(filter,recordTools,legend,keyList);keysGroup.content.append(keyPane);recordTools.hidden=true;
+      function paintCommands(){
+        activeRecording=null;recordTools.hidden=true;keyList.replaceChildren();const rows=commandList(filter.value);
+        const categories=new Map();
+        for(const r of rows){if(!categories.has(r.category))categories.set(r.category,[]);categories.get(r.category).push(r);}
+        for(const [cat,list] of categories){keyList.append(node("h3","section",cat));
+          for(const r of list){
+            const line=node("div","command"),label=node("span","grow",r.label);line.append(label);
+            if(!r.remappable){
+              label.append(node("small","browser-managed",r.limitation||"Use the editor’s existing shortcut."));
+              line.append(node("kbd","managed",K.display(r.binding)),node("span","locked-alternate","—"));
+            }else{
+              for(const slot of [0,1]){
+                const value=(slot?r.secondaryBinding:r.binding)||"",def=(slot?r.defaultSecondaryBinding:r.defaultBinding)||"";
+                const cell=node("div","key-cell"),key=node("kbd","",value?K.display(value):"Add");
+                const button=node("button","key-record");button.type="button";button.setAttribute("aria-label",(slot?"Remap alternate ":"Remap ")+r.label);
+                button.append(key);cell.append(button);
+                if(value!==def){
+                  const b=btn("Reset "+(slot?"alternate ":"")+r.label,()=>{
+                    const res=K.reset(r.id,slot);say(res.ok?"Default restored.":res.error);commandIndex=undefined;paintCommands();
+                    const target=[...keyList.querySelectorAll("button")].find(el=>el.getAttribute("aria-label")===button.getAttribute("aria-label"));(target||filter).focus({preventScroll:true});
+                  },{short:true,icon:"back",cls:"key-reset"});cell.append(b);
+                }
+                button.addEventListener("click",e=>{
+                  if(!e.isTrusted)return;
+                  if(activeRecording?.key)activeRecording.key.textContent=activeRecording.value?K.display(activeRecording.value):"Add";
+                  activeRecording={id:r.id,label:r.label,slot,button,key,value};typed.value=value;recordTools.hidden=false;key.textContent="Press keys…";
+                  recMessage.textContent=(slot?"Alternate":"Primary")+" shortcut for "+r.label; say("Press the keys, or Tab to type a shortcut. Escape cancels.");
+                  button.focus({preventScroll:true});
+                });line.append(cell);
+              }
+            }
+            keyList.append(line);
+          }
+        }
+        if(!rows.length)keyList.append(node("div","empty","No matching commands."));
       }
-      if(sh.activeElement!==activeRecording.button)return;
-      e.preventDefault();e.stopPropagation();
-      if(e.key==="Tab"){typed.focus();return;}
-      const chord=K.chord(e);if(chord)commit(chord);
-    },true);
-    const reset=btn("Restore all defaults",async()=>{
-      const ok=await choice("Restore defaults?","Reset shortcuts, shape defaults, selection behavior, movement, and text-fit settings? Your themes, paper and drawings will stay unchanged.",[["Cancel",false],["Restore defaults",true,"primary"]]);
-      if(ok)K.reset();return again("keys");
-    });
-    keyPane.append(reset);
+      filter.addEventListener("input",e=>{if(e.isTrusted){say("");paintCommands();}});
+      keyPane.addEventListener("keydown",e=>{
+        if(!e.isTrusted||!activeRecording)return;
+        if(e.key==="Escape"){
+          e.preventDefault();e.stopPropagation();const b=activeRecording.button;activeRecording.key.textContent=activeRecording.value?K.display(activeRecording.value):"Add";
+          activeRecording=null;recordTools.hidden=true;say("No change.");b.focus();return;
+        }
+        if(sh.activeElement!==activeRecording.button)return;
+        e.preventDefault();e.stopPropagation();
+        if(e.key==="Tab"){typed.focus();return;}
+        const chord=K.chord(e);if(chord)commit(chord);
+      },true);
+      const reset=btn("Restore all defaults",async()=>{
+        const ok=await choice("Restore defaults?","Reset shortcuts, shape defaults, selection behavior, movement, and text-fit settings? Your themes, paper and drawings will stay unchanged.",[["Cancel",false],["Restore defaults",true,"primary"]]);
+        if(ok)K.reset();return again("keys");
+      });
+      keyPane.append(reset);
+      return keyEditor={pane:keyPane,filter,paint:paintCommands,clear:()=>keyList.replaceChildren()};
+    }
     const backup=section("backup","Transfer settings between installations. Boards, files, directory access, components and workspace history are never included.");
     row(backup,"Extension version"+(version?" · "+version:""),btn("Extension updates",openUpdates,{icon:"down"}),{labeled:false,keywords:"current version releases check updates"});
     const gates=new Map();
@@ -575,15 +608,18 @@
     bar.append(btn("Export settings",exportLocal,{icon:"download"}),btn("Import settings",()=>file.click(),{icon:"folder"}),file);
     block(backup,bar,"backup transfer file json export settings import settings download upload");
     backup.content.append(pending);main.append(empty);empty.hidden=true;
-    function jump(id,focus=true){
+    function jump(id,focus=true,keyQuery=""){
       if(!sections.has(id))id="appearance";
-      if(keyView&&id!=="keys")keyList.replaceChildren();
-      keyView=id==="keys";activeRecording=null;search.value="";filter.value="";
+      if(keyView&&id!=="keys")keyEditor.clear();
+      keyView=id==="keys";activeRecording=null;search.value="";
       for(const {el} of blocks)el.hidden=el.classList.contains("conditional-off");
       for(const group of sections.values())group.wrap.hidden=keyView&&group.id!=="keys";
-      keySuggestions.replaceChildren();opener.hidden=keyView;keyPane.hidden=!keyView;empty.hidden=true;
-      if(keyView){paintCommands();main.scrollTop=0;setNav(id);if(focus)filter.focus({preventScroll:true});}
-      else {
+      keySuggestions.replaceChildren();opener.hidden=keyView;empty.hidden=true;
+      if(keyView){
+        const {pane,filter,paint}=ensureKeyEditor();pane.hidden=false;filter.value=keyQuery;
+        paint();main.scrollTop=0;setNav(id);if(focus)filter.focus({preventScroll:true});
+      }else{
+        if(keyEditor)keyEditor.pane.hidden=true;
         searchHooks.forEach(fn=>fn());
         const g=sections.get(id);main.scrollTop+=g.wrap.getBoundingClientRect().top-main.getBoundingClientRect().top-18;
         setNav(id);if(focus)g.title.focus({preventScroll:true});
@@ -591,8 +627,9 @@
     }
     function findAll(){
       const q=search.value.trim().toLowerCase(),terms=q.split(/\s+/).filter(Boolean);if(!q){jump(currentId==="keys"?"appearance":currentId,false);return;}
-      if(keyView)keyList.replaceChildren();
-      activeRecording=null;keyView=false;keyPane.hidden=true;empty.hidden=true;keySuggestions.replaceChildren();main.scrollTop=0;
+      if(keyView)keyEditor.clear();
+      activeRecording=null;keyView=false;if(keyEditor)keyEditor.pane.hidden=true;
+      empty.hidden=true;keySuggestions.replaceChildren();main.scrollTop=0;
       searchHooks.forEach(fn=>fn());const counts=new Map();
       for(const b of blocks){
         const title=b.group.meta[1].toLowerCase(),text=(b.keywords+" "+b.el.textContent+" "+title).toLowerCase();
@@ -603,9 +640,9 @@
       const matching=commandList(q);
       if(matching.length){
         counts.set(keysGroup,1);
-        const link=btn("View "+matching.length+" matching shortcut"+(matching.length===1?"":"s"),()=>{jump("keys",false);filter.value=q;paintCommands();filter.focus();},{icon:"keys"});
+        const link=btn("View "+matching.length+" matching shortcut"+(matching.length===1?"":"s"),()=>jump("keys",true,q),{icon:"keys"});
         keySuggestions.append(link);
-        for(const r of matching.slice(0,4))keySuggestions.append(btn(r.label,()=>{jump("keys",false);filter.value=r.label;paintCommands();filter.focus();},{cls:"key-result"}));
+        for(const r of matching.slice(0,4))keySuggestions.append(btn(r.label,()=>jump("keys",true,r.label),{cls:"key-result"}));
       }
       for(const group of sections.values())group.wrap.hidden=!counts.has(group);
       empty.hidden=!!counts.size;setNav("");
@@ -621,7 +658,9 @@
     search.addEventListener("input",e=>{if(e.isTrusted){say("");findAll();}});
     card.addEventListener("keydown",e=>{
       if(!e.isTrusted||activeRecording)return;
-      if((e.metaKey||e.ctrlKey)&&!e.altKey&&e.key?.toLowerCase()==="f"){e.preventDefault();(keyView?filter:search).focus();(keyView?filter:search).select();}
+      if((e.metaKey||e.ctrlKey)&&!e.altKey&&e.key?.toLowerCase()==="f"){
+        const target=keyView?keyEditor.filter:search;e.preventDefault();target.focus();target.select();
+      }
       if(e.key==="Escape"&&sh.activeElement===search&&search.value){e.preventDefault();search.value="";findAll();}
       if(e.key==="Enter"&&sh.activeElement===search&&search.value){
         e.preventDefault();const first=main.querySelector("section:not([hidden]) .studio-section-body > :not([hidden])");
@@ -641,8 +680,10 @@
         if(current)setNav(current.id);
       });
     },{passive:true});
-    sync();jump(initial,false);
-    if(initial==="keys"){search.removeAttribute("autofocus");filter.setAttribute("autofocus","");if(query){filter.value=query;paintCommands();}}
+    // Initialize off-tree, then attach a complete frame. Jump still uses the
+    // browser's real geometry, so order, scrolling and focus do not change.
+    sync();card.append(frame,close);jump(initial,false,query);
+    if(initial==="keys"){search.removeAttribute("autofocus");keyEditor.filter.setAttribute("autofocus","");}
   }
   Object.defineProperty(globalThis,"RevSettingsStudio",{value:Object.freeze({render,transfer})});
 })();

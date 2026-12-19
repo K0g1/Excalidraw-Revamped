@@ -3,13 +3,13 @@ const test=require("node:test"),assert=require("node:assert/strict"),vm=require(
 const T=require("../extension/settings-studio.js"),A=require("../extension/appearance.js"),P=require("../extension/editor-paper.js"),UI=require("../extension/paper-settings.js");
 const code=fs.readFileSync(path.join(__dirname,"../extension/keyboard.js"),"utf8");
 const copy=v=>JSON.parse(JSON.stringify(v));
-async function keyboard(legacy,editor) {
+async function keyboard(legacy,editor,appCommands=[]) {
   const db={privateWorkspace:"/home/private/Patient One.excalidraw",components:"do not transfer"};
   if(legacy)db["exr.keyboard.v1"]=legacy;
   const writes=[],env={RevEditor:editor,document:{addEventListener(){}},navigator:{platform:"Linux"},crypto:require("node:crypto").webcrypto,
     structuredClone,performance,setTimeout,clearTimeout,console,addEventListener(){},dispatchEvent(){},CustomEvent:class{},
     chrome:{storage:{local:{get:async k=>({[k]:db[k]}),set:async updates=>{writes.push(updates);Object.assign(db,updates);}},onChanged:{addListener(){}}}}};
-  env.parent=env;vm.runInNewContext(code,env);env.RevKeyboard.init();await new Promise(r=>setImmediate(r));return {K:env.RevKeyboard,db,writes};
+  env.parent=env;vm.runInNewContext(code,env);env.RevKeyboard.init({appCommands});await new Promise(r=>setImmediate(r));return {K:env.RevKeyboard,db,writes};
 }
 test("all transfer scopes are independent and preserve omitted settings, keyboard slots and themes",async()=>{
   const {K,db,writes}=await keyboard();assert.equal(K.profileState(),"ready");
@@ -58,26 +58,43 @@ test("reject malformed, over-limit and future files; bounded scope never admits 
   }
   assert.equal(writes.length,0);assert.throws(()=>T.prepare(doc,[],deps));
 });
-test("a mixed file can be reviewed and its theme imported without resolving unselected shortcuts against receiver defaults",async()=>{
-  const source=await keyboard(),receiver=await keyboard(),K=receiver.K;
-  const chord="Alt+Shift+ArrowRight";
+test("an authentic mixed export can be reviewed without resolving unselected shortcuts against installed workspace defaults",async()=>{
+  // Model the real installed workspace commands missing from bare K.init().
+  // Read those definitions defensively, so this fixture tracks the host.
+  const app=fs.readFileSync(path.join(__dirname,"../extension/app.js"),"utf8");
+  const appCommands=[...app.matchAll(/\[\s*"(app\.(?:next|prev|tabLeft|tabRight))",\s*"([^"]+)",\s*"([^"]+)"/g)]
+    .map(([,id,label,defaultBinding])=>({id,label,defaultBinding,category:"Workspace"}));
+  assert.equal(appCommands.length,4);
+  const source=await keyboard(undefined,undefined,appCommands),receiver=await keyboard(undefined,undefined,appCommands),K=receiver.K;
+  const chord="Shift+ArrowRight",alt="Alt+Shift",owners=appCommands.map(cmd=>[cmd.id,cmd.defaultBinding]);
+  assert.equal(source.K.configure({coarseModifier:alt}).ok,false,"the tab defaults really occupy the four alternate arrows");
+  for(const [id,key] of owners){
+    assert.equal(source.K.commands().find(r=>r.id===id).binding,key);
+    assert.ok(source.K.bind(id,"").ok);
+  }
+  assert.ok(source.K.configure({coarseModifier:alt}).ok);
   assert.ok(source.K.bind("create.right",chord,1).ok);
-  assert.ok(K.configure({coarseModifier:"Alt+Shift",defaultWidth:301}).ok);
+  assert.ok(K.configure({defaultWidth:301,resizeStep:43}).ok);
   await K.flushProfile();
-  const doc=T.parse(JSON.stringify(T.make(["shortcuts","themes"],{keyboard:source.K.exportProfile(),appearance:{...A.defaults,palette:"blueprint"}})));
+  const sourceValue={keyboard:source.K.exportProfile(),appearance:{...A.defaults,palette:"petal"}};
+  const doc=T.parse(JSON.stringify(T.make(["shortcuts","themes"],sourceValue)));
   const deps={K,A,P,paperKey:UI.key},prior=copy(receiver.db),n=receiver.writes.length;
+  const reread=T.prepare(doc,["shortcuts","themes"],{...deps,K:source.K});
+  assert.equal(reread[K.profileKey].secondaryOverrides["create.right"],chord,"the export is valid for the originating profile");
   assert.equal(T.inspect(doc,deps).shortcuts.secondaryOverrides["create.right"],chord);
   assert.throws(()=>T.prepare(doc,["shortcuts","themes"],deps),/Shortcut conflict/);
   assert.deepEqual(copy(receiver.db),prior);assert.equal(receiver.writes.length,n);
   const applied=T.prepare(doc,["themes"],deps);
-  assert.deepEqual(applied,{[A.key]:{...A.defaults,palette:"blueprint"}});
+  assert.deepEqual(applied,{[A.key]:{...A.defaults,palette:"petal"}});
   Object.assign(receiver.db,applied);
   assert.deepEqual(copy(receiver.db[K.profileKey]),prior[K.profileKey]);
-  assert.ok(K.configure({coarseModifier:"Shift"}).ok); // a later receiver edit allows only the selected shortcut to apply
+  assert.deepEqual([K.prefs().coarseModifier,K.prefs().resizeStep],["Shift",43]);
+  for(const [id] of owners)assert.ok(K.bind(id,"").ok);
+  assert.ok(K.configure({coarseModifier:alt}).ok); // a later receiver edit resolves the conflict
   const next=T.prepare(doc,["shortcuts"],deps);
   assert.deepEqual(Object.keys(next),[K.profileKey]);
   assert.equal(next[K.profileKey].secondaryOverrides["create.right"],chord);
-  assert.equal(next[K.profileKey].settings.defaultWidth,301);
+  assert.deepEqual([next[K.profileKey].settings.defaultWidth,next[K.profileKey].settings.resizeStep],[301,43]);
 });
 test("0.8.0 selections can be exported without an install migration write and preserve the two legacy color decisions",async()=>{
   const legacy={settings:{branchInheritFill:false,branchInheritSize:false,fitPaddingEm:1.25},overrides:{"focus.forward":"F7"}};
@@ -160,8 +177,13 @@ test("shell rendering unit: every keyboard preference has a reachable control; d
     out.push(cmd);if(cmd.type==="patch"){elements.push(...cmd.elements);v.selectedElementIds=Object.fromEntries(cmd.selectedIds.map(id=>[id,true]));}return true;
   }};
   const {K}=await keyboard(undefined,editor),root={host:{dataset:{theme:"light"}}},doc={};
+  let indexed=0,swatches=0,keyRecords=0;
+  const uiK={...K,commands(){indexed++;return K.commands();}};
+  const uiA={...A,swatch(...v){swatches++;return A.swatch(...v);}};
   class El{
-    constructor(tag){this.tag=tag;this.className="";this._text="";this.children=[];this.attrs={};this.listeners={};this.dataset={};this.style={setProperty(){}};this.hidden=false;this.value="";this.scrollTop=0;this.ownerDocument=doc;}
+    constructor(tag){this.tag=tag;this._cls="";this._text="";this.children=[];this.attrs={};this.listeners={};this.dataset={};this.style={setProperty(){}};this.hidden=false;this.value="";this.scrollTop=0;this.ownerDocument=doc;}
+    get className(){return this._cls;}
+    set className(value){if(value==="key-record"&&this._cls!==value)keyRecords++;this._cls=value;}
     get classList(){const self=this;return {contains:v=>self.className.split(" ").includes(v),add:v=>{if(!self.classList.contains(v))self.className+=" "+v;},remove:v=>{self.className=self.className.split(" ").filter(c=>c!==v).join(" ");},toggle:(v,yes)=>yes?self.classList.add(v):self.classList.remove(v)};}
     get textContent(){return this._text+this.children.map(e=>e.textContent).join("");} set textContent(v){this._text=String(v);this.children=[];}
     append(...nodes){for(const e of nodes){e.remove();e.parent=this;this.children.push(e);}}
@@ -188,17 +210,22 @@ test("shell rendering unit: every keyboard preference has a reachable control; d
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../extension/settings-studio.js"),"utf8"),env);
   root.querySelector=()=>null;
   const paper=UI.connect(storage,root,()=>[],()=>true);
-  env.RevSettingsStudio.render({card,end(){},node,btn,ico:t=>node("svg"),K,A,appearance,P,paper,sh:root,fitTiming:p=>p.autoFitTyping?"autoFitTyping":p.autoFitAfterEdit?"autoFitAfterEdit":"manualFit",openUpdates(){},choice(){},storage,again(){}});
+  env.RevSettingsStudio.render({card,end(){},node,btn,ico:t=>node("svg"),K:uiK,A:uiA,appearance,P,paper,sh:root,fitTiming:p=>p.autoFitTyping?"autoFitTyping":p.autoFitAfterEdit?"autoFitAfterEdit":"manualFit",openUpdates(){},choice(){},storage,again(){}});
   const find=(name,visible=true)=>card.all.find(n=>n.getAttribute("aria-label")===name&&(!visible||n.visible));
   const byId=id=>card.all.find(n=>n.id===id);
   for(const k of Object.keys(K.prefs()))assert.ok(byId(k==="holdDelay"?"exr-hold-delay":"exr-pref-"+k),"missing UI for "+k);
   assert.equal(card.all.filter(n=>n.classList.contains("theme-card")).length,0);
-  assert.ok(!find("Panel surface hex",false));assert.equal(card.all.filter(n=>n.classList.contains("key-record")).length,0);
+  assert.ok(!find("Panel surface hex",false));assert.equal(keyRecords,0);
+  assert.ok(!find("Find a command",false),"the closed shortcuts editor has not been built");
+  assert.equal(swatches,1,"initial Appearance renders only the visible palette");
+  assert.equal(indexed,0,"an open without a search does not index shortcut commands");
   const search=find("Search settings");search.value="panel surface hex";await search.fire("input");assert.ok(find("Panel surface hex"));
+  assert.equal(swatches,2,"the advanced controls use the same swatch as the selected preview mode");
   search.value="magnifier opacity";await search.fire("input");assert.ok(find("Magnifier opacity (%)"));
   search.value="option+e";await search.fire("input");
   const scale=find("Scale up (%)"),reciprocal=byId("exr-pref-scalingPercent-note");
   assert.ok(scale?.visible);assert.equal(scale.value,125);assert.equal(scale.step,"any");
+  assert.equal(indexed,1,"successive searches reuse the command names until bindings change");
   assert.equal(scale.getAttribute("aria-describedby"),reciprocal.id);
   assert.match(reciprocal.textContent,/^Scale down to 80% of current size\./);
   scale.value=150.25;scale.valueAsNumber=150.25;scale.validity={valid:true};await scale.fire("input");
@@ -211,11 +238,19 @@ test("shell rendering unit: every keyboard preference has a reachable control; d
   search.value="";await search.fire("input");await find("Browse 25 themes").fire("click");
   assert.equal(card.all.filter(n=>n.classList.contains("theme-card")&&n.visible).length,25);
   await find("Use Juniper fog theme").fire("click");await appearance.flush();assert.equal(appearance.get().palette,"juniper");
-  await find("Keyboard shortcuts").fire("click");const filter=find("Find a command");filter.value="Add a shape right";await filter.fire("input");
+  search.value="Add a shape right";await search.fire("input");
+  const createdBefore=keyRecords;
+  await find("Add a shape right").fire("click");const filter=find("Find a command");
+  assert.equal(root.activeElement,filter);assert.equal(filter.value,"Add a shape right");
+  assert.equal(keyRecords-createdBefore,card.all.filter(n=>n.classList.contains("key-record")).length,"build only the requested matches");
   await find("Remap alternate Add a shape right").fire("click");const assign=find("Type a shortcut");assign.value="Alt+Shift+F8";await find("Assign").fire("click");
   const bound=K.commands().find(c=>c.id==="create.right");assert.equal(bound.binding,"Mod+Enter");assert.equal(bound.secondaryBinding,"Alt+Shift+F8");
+  search.value=K.display(bound.secondaryBinding);await search.fire("input");assert.ok(find("Add a shape right"),"live search sees the newly assigned shortcut");
+  await find("Keyboard shortcuts").fire("click");assert.equal(root.activeElement,filter);assert.equal(filter.value,"");
   await find("Default shape").fire("click");assert.equal(card.all.filter(n=>n.classList.contains("key-record")).length,0);
+  const unchangedNode=find("Default shape preview").querySelector("g");
   const togg=byId("exr-pref-branchInheritFill");togg.checked=false;await togg.fire("change");assert.equal(K.prefs().branchInheritFill,false);assert.equal(K.prefs().branchInheritFillStyle,true);
+  assert.equal(find("Default shape preview").querySelector("g"),unchangedNode,"preferences unrelated to the template do not rebuild the preview");
   assert.ok(K.configure({defaultWidth:156,defaultHeight:64,defaultStrokeColor:"#94194b",defaultStrokeStyle:"dashed",defaultOpacity:17,defaultArrowWidth:5,defaultRoughness:0}).ok);
   await card.fire("exr-prefs-state");await K.run("create.right");await K.run("branchArrow.right");
   const preview=find("Default shape preview"),arrow=preview.all.find(el=>el.getAttribute("class")==="preview-connector"),
@@ -233,6 +268,30 @@ test("shell rendering unit: every keyboard preference has a reachable control; d
   assert.match(preview.parent.querySelector("figcaption").textContent,/156 px wide · Auto height · 30 px type/);
   type.value="rectangle";await type.fire("change");assert.equal(byId("exr-pref-defaultHeight").value,444);
   assert.ok(!byId("exr-pref-defaultHeight-note").visible);
+  // The schematic preserves the native roundness algorithms, at preview scale.
+  assert.ok(K.configure({defaultShapeType:"diamond",defaultWidth:181,defaultHeight:79,defaultRounded:true,defaultFillColor:"#ec94a4",defaultFillStyle:"solid"}).ok);
+  await card.fire("exr-prefs-state");await K.run("create.right");
+  assert.deepEqual({...out.filter(c=>c.type==="patch").at(-1).elements[0].roundness},{type:2});
+  const diamondCurve=preview.querySelector("g").querySelector("path"),pathData=diamondCurve.getAttribute("d");
+  assert.equal((pathData.match(/C /g)||[]).length,4,"all four tips use the native proportional cubic curves");
+  assert.equal(diamondCurve.getAttribute("fill"),"#ec94a4");
+  const scalePreview=Math.min(156/181,70/79),dw=181*scalePreview,dh=79*scalePreview;
+  const x=24+(154-dw)/2,y=(100-dh)/2,cx=x+91*scalePreview,cy=y+40*scalePreview;
+  const [mx,my,lx,ly]=pathData.match(/-?[\d.]+/g).slice(0,4).map(Number);
+  assert.ok(Math.abs(mx-(cx+(cx-x)/4))<1e-9&&Math.abs(my-(y+(cy-y)/4))<1e-9);
+  assert.ok(Math.abs(lx-(x+dw-(cx-x)/4))<1e-9&&Math.abs(ly-(cy-(cy-y)/4))<1e-9);
+  const corner=find("Rounded corners");corner.checked=false;await corner.fire("change");
+  await K.run("create.right");assert.equal(out.filter(c=>c.type==="patch").at(-1).elements[0].roundness,null);
+  const sharp=preview.querySelector("g").querySelector("polygon");
+  assert.deepEqual(sharp.getAttribute("points").split(" ").map(Number),[cx,y,x+dw,cy,cx,y+dh,x,cy]);
+  assert.equal(preview.querySelector("g").querySelector("path"),null);
+  type.value="rectangle";await type.fire("change");
+  assert.equal(preview.querySelector("rect").getAttribute("rx"),"0");
+  corner.checked=true;await corner.fire("change");await K.run("create.right");
+  assert.equal(out.filter(c=>c.type==="patch").at(-1).elements[0].roundness.type,3);
+  assert.equal(Number(preview.querySelector("rect").getAttribute("rx")),79*scalePreview/4);
+  assert.ok(K.configure({defaultWidth:240,defaultHeight:160}).ok);await card.fire("exr-prefs-state");
+  assert.equal(Number(preview.querySelector("rect").getAttribute("rx")),32*Math.min(156/240,70/160),"native rectangle corner cap scales with the rest of the preview");
   await find("Selection magnifier").fire("click");
   const show=find("Show selection magnifier"),width=find("Magnifier width (px)"),max=find("Magnifier maximum width (px)");
   assert.ok(show.checked);assert.equal(width.value,260);show.checked=false;await show.fire("change");

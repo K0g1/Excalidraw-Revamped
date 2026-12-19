@@ -45,7 +45,8 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot):
         for _ in range(vals.index(value)):
             page.keyboard.press("ArrowDown")
         page.keyboard.press("Tab")
-        assert exact(name,"combobox","return this.value")==value,(name,value)
+        actual=exact(name,"combobox","return this.value")
+        assert actual==value,(name,value,actual)
     def upload(doc):
         # Paths take Chromium's browser-driven file-input path, not the
         # FilePayload helper that synthesizes an untrusted script event.
@@ -78,7 +79,12 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot):
        ("extension updates","Extension updates","button"),("import settings","Import settings","button")
     ]
     for q,name,role in cases:search(q);ax.find(name,role)
-    search("Add a shape right");ax.find("Add a shape right","button")
+    search("Add a shape right");ax.click("Add a shape right","button")
+    assert exact("Find a command","searchbox","return [this.value,this.getRootNode().activeElement===this]")==["Add a shape right",True]
+    ax.find("Remap Add a shape right","button");ax.find("Remap alternate Add a shape right","button")
+    assert "Remap Connect marks or Shift-clicked shapes" not in ax.names(["button"])
+    ax.click("Remap alternate Add a shape right","button");page.keyboard.press("Escape")
+    assert exact("Remap alternate Add a shape right","button","return this.textContent")=="Add"
     search("nonmatching cottage umbrella 12345");ax.find("No matching settings.","StaticText")
     page.keyboard.press("Escape");ax.find("Workspace settings","dialog")
     ax.click("Appearance","button");ax.click("Browse 25 themes","button");ax.click("Use Blueprint theme","button")
@@ -121,16 +127,25 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot):
     eventually(lambda:palette()=="blueprint" and native_accent()==classic);ax.click("Done","button")
     ax=boot();assert palette()=="blueprint" and native_accent()==classic
     passed("A themes-only export omits commands, preferences and all workspace data; theme import requires a second action, survives reload and leaves the drawing unchanged")
-    open_settings();ax.click("Movement","button");choose("Coarse adjustment modifier","Alt+Shift")
+    open_settings();ax.click("Movement","button")
+    assert exact("Coarse adjustment modifier","combobox","return this.value")=="Shift"
+    set_text("Resize increment (px)","43","spinbutton")
+    def movement_unchanged():
+        assert exact("Coarse adjustment modifier","combobox","return this.value")=="Shift"
+        assert exact("Resize increment (px)","spinbutton","return this.valueAsNumber")==43
+    movement_unchanged()
+    # Valid shortcut-only export from a source that freed all four Alt+Shift
+    # workspace arrows and moved its coarse modifier there. It can then assign
+    # Shift+Right to shape creation. The receiver keeps its own coarse Shift.
+    released_tabs=dict.fromkeys(("app.next","app.prev","app.tabLeft","app.tabRight"),"")
     mixed={**doc,"sections":{"themes":{**doc["sections"]["themes"],"palette":"petal"},
-        "shortcuts":{"overrides":{},"secondaryOverrides":{"create.right":"Alt+Shift+ArrowRight"}}}}
+        "shortcuts":{"overrides":released_tabs,"secondaryOverrides":{"create.right":"Shift+ArrowRight"}}}}
     ax.click("Import & export","button");upload(mixed);assert palette()=="blueprint"
     ax.click("Apply imported settings","button");ax.find("Shortcut conflict:","StaticText",contains=True)
-    assert palette()=="blueprint"
-    assert exact("Coarse adjustment modifier","combobox","return this.value")=="Alt+Shift"
+    assert palette()=="blueprint";movement_unchanged()
     ax.click("Include key assignments","checkbox");ax.click("Apply imported settings","button")
     eventually(lambda:palette()=="petal")
-    assert exact("Coarse adjustment modifier","combobox","return this.value")=="Alt+Shift"
+    movement_unchanged()
     ax.click("Keyboard shortcuts","button");ax.click("Find a command","searchbox");page.keyboard.insert_text("Add a shape right")
     assert exact("Remap alternate Add a shape right","button","return this.textContent")=="Add"
     ax.click("Done","button")
@@ -152,8 +167,18 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot):
     assert preview[0]=="Text" and "180 px wide · Auto height" in preview[1],preview
     assert exact("Height (px)","spinbutton","return this.value")=="80"
     shot("03-text-preview-auto-height")
-    choose("Shape type","rectangle");ax.click("Done","button")
-    passed("Connector preview uses its own neutral solid stroke and opacity alongside the edited shape; text preview labels automatic height without discarding the saved shape height")
+    choose("Shape type","diamond")
+    outline="const g=this.querySelector('g');return [g.querySelector('path')?.getAttribute('d')?.match(/C /g)?.length||0,g.querySelector('polygon')?.points.numberOfItems||0,+(g.querySelector('rect')?.getAttribute('rx')||0)];"
+    assert exact("Default shape preview","image",outline)==[4,0,0]
+    ax.click("Rounded corners","checkbox")
+    assert exact("Default shape preview","image",outline)==[0,4,0]
+    choose("Shape type","rectangle")
+    assert exact("Default shape preview","image",outline)==[0,0,0]
+    ax.click("Rounded corners","checkbox")
+    rx=exact("Default shape preview","image",outline)
+    assert rx[:2]==[0,0] and abs(rx[2]-20*min(156/180,70/80))<.001,rx
+    ax.click("Done","button")
+    passed("Shape preview matches the neutral connector, text auto height and native rounded-versus-sharp template geometry without changing saved dimensions")
     open_settings();ax.click("Selection magnifier","button")
     assert exact("Show selection magnifier","checkbox","return this.checked") is True
     set_text("Magnifier opacity (%)","67","spinbutton")
