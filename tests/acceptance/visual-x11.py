@@ -28,6 +28,15 @@ MARKERS = (
     ((121, 35, 250), (19, 179, 78), (201, 160, 5)),
 )
 MARK_SIZE = (18, 9)
+CORNERS = (
+    ((17, 181, 229), (237, 39, 95), (97, 214, 20)),
+    ((217, 83, 165), (28, 201, 94), (134, 55, 13)),
+    ((50, 23, 191), (209, 112, 25), (20, 169, 146)),
+    ((191, 23, 92), (46, 90, 207), (81, 211, 33)),
+)
+EDGE_INSET = 3  # CSS px from every emitted corner to the witness patch
+MAX_TRIM = 16  # Never silently recrop a substantially obscured fixture.
+EDGE_MATCH = .97
 
 
 class NativeInputBlocked(RuntimeError):
@@ -105,11 +114,80 @@ def origin_for(view, desktop, markers):
     return x, y
 
 
-def agreement(a, b):
-    required(a.size == b.size, "native-viewport-shape-mismatch")
-    points = [(x, y) for y in range(4, a.height, 9) for x in range(4, a.width, 11)]
+def pixel_agreement(a, b, points):
+    points = list(points)
     return sum(max(abs(p-q) for p, q in zip(a.getpixel(xy), b.getpixel(xy))) <= 5
                for xy in points) / len(points)
+
+
+def agreement(a, b):
+    required(a.size == b.size, "native-viewport-shape-mismatch")
+    return pixel_agreement(a, b, ((x, y) for y in range(4, a.height, 9) for x in range(4, a.width, 11)))
+
+
+def edge_agreement(view, frame, rect, *, middle=False):
+    """Check the four separate edge strips, not a whole-image average."""
+    l, t, r, b = rect
+    w, h = r-l, b-t
+    required(w >= 50 and h >= 50, "native-certified-crop-too-small")
+    x = range(l+w//6 if middle else l, r-w//6 if middle else r, 2)
+    y = range(t+h//6 if middle else t, b-h//6 if middle else b, 2)
+    return {
+        "top": pixel_agreement(view, frame, ((xx, yy) for xx in x for yy in range(t, t+4))),
+        "right": pixel_agreement(view, frame, ((xx, yy) for yy in y for xx in range(r-4, r))),
+        "bottom": pixel_agreement(view, frame, ((xx, yy) for xx in x for yy in range(b-4, b))),
+        "left": pixel_agreement(view, frame, ((xx, yy) for yy in y for xx in range(l, l+4))),
+    }
+
+
+def measured_crop(view, frame):
+    """Find the first stable 4px edge band on each side, close to the real edge."""
+    required(view.size == frame.size, "native-viewport-shape-mismatch")
+    w, h = view.size
+    candidates = [
+        ("top", lambda n: (0, n, w, h)),
+        ("right", lambda n: (0, 0, w-n, h)),
+        ("bottom", lambda n: (0, 0, w, h-n)),
+        ("left", lambda n: (n, 0, w, h)),
+    ]
+    insets = {}
+    for side, candidate in candidates:
+        for n in range(MAX_TRIM+1):
+            if edge_agreement(view, frame, candidate(n), middle=True)[side] >= EDGE_MATCH:
+                insets[side] = n
+                break
+        required(side in insets, "native-edge-strip-obscured")
+    rect = insets["left"], insets["top"], w-insets["right"], h-insets["bottom"]
+    checked_edges(view, frame, rect)
+    return rect
+
+
+def checked_edges(view, frame, rect):
+    scores = edge_agreement(view, frame, rect)
+    required(min(scores.values()) >= EDGE_MATCH, "native-viewport-edge-strip-mismatch")
+    return {k: round(v, 5) for k, v in scores.items()}
+
+
+def corner_locations(rect):
+    l, t, r, b = rect
+    w, h = MARK_SIZE
+    i = EDGE_INSET
+    return [(l+i, t+i), (r-i-w, t+i), (r-i-w, b-i-h), (l+i, b-i-h)]
+
+
+def verify_corners(view, frame, rect):
+    w, h = MARK_SIZE
+    for (x, y), colors in zip(corner_locations(rect), CORNERS, strict=True):
+        tile = view.crop((x, y, x+w, y+h))
+        required(tuple(tile.getpixel((3+6*i, h//2)) for i in range(3)) == colors,
+                 "native-viewport-corner-witness-not-rendered")
+        required(frame.crop((x, y, x+w, y+h)).tobytes() == tile.tobytes(),
+                 "native-viewport-corner-witness-clipped")
+
+
+def describe_crop(rect):
+    l, t, r, b = rect
+    return {"x": l, "y": t, "width": r-l, "height": b-t}
 
 
 def x11_env(home, display, auth):
@@ -123,7 +201,7 @@ class Desktop:
         self.work, self.browser, self.profile = Path(work), Path(browser).resolve(), Path(profile).resolve()
         self.procs = []
         self.owner = None
-        self.origin = self.frame = self.size = None
+        self.origin = self.frame = self.size = self.certified = None
 
     def command(self, executable, *argv, text=True):
         return subprocess.run((executable, *map(str, argv)), env=self.env, stdin=subprocess.DEVNULL,
@@ -224,7 +302,8 @@ class Desktop:
     def guard(self, page=None, frame=True):
         now = self.frame_now()
         if frame:
-            required(now == self.frame and self.origin is not None, "native-window-geometry-changed")
+            required(now == self.frame and self.origin is not None and self.certified is not None,
+                     "native-window-geometry-changed")
         if page is not None:
             actual = page.evaluate("()=>[innerWidth,innerHeight,devicePixelRatio,document.visibilityState,document.hasFocus()]")
             required(actual == [*self.size, 1, "visible", True], "native-viewport-focus-or-dimensions-changed")
@@ -245,7 +324,7 @@ class Desktop:
     def paint(page):
         page.evaluate("()=>Promise.race([new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok))),new Promise(ok=>setTimeout(ok,500))])")
 
-    def calibrate(self, page, size):
+    def bind_window(self, page):
         if self.owner is None:
             stop = time.monotonic() + 5
             while True:
@@ -255,15 +334,49 @@ class Desktop:
                 except (OSError, subprocess.SubprocessError, NativeInputBlocked):
                     required(time.monotonic() < stop, "cannot-identify-exact-foreground-browser")
                     page.wait_for_timeout(70)
+        self.frame_now()
+
+    def size_physical_viewport(self, ctx, page, size):
+        # No Emulation.setDeviceMetricsOverride in this lane. Resize the real
+        # owned browser window using a measured content-vs-outer difference.
+        # This is setup, not a replay action, and never posts keyboard/mouse.
+        self.bind_window(page)
         self.size = tuple(size)
-        self.guard(page, frame=False)
-        frame = self.frame_now()
         w, h = self.size
-        locations = [(11, 14), (w-37, 29), (w-54, h-28)]
-        # The marker elements are QA-only, pointer-transparent, and removed
-        # before any input or exported screenshot. Three points reject scale,
-        # translations from unrelated windows, clipping and stale recordings.
+        c = ctx.new_cdp_session(page)
+        adjusted = 0
+        try:
+            original = c.send("Browser.getWindowForTarget")
+            window = original["windowId"]
+            required(original["bounds"]["windowState"] == "normal", "native-window-not-normal")
+            for _ in range(4):
+                self.frame_now()
+                aw, ah, scale = page.evaluate("()=>[innerWidth,innerHeight,devicePixelRatio]")
+                required(scale == 1, "native-browser-dpr-not-one")
+                if (aw, ah) == self.size:
+                    self.guard(page, frame=False)
+                    return {"physicalViewport": [aw, ah], "viewportEmulation": False, "outerBoundsAdjustments": adjusted}
+                bounds = c.send("Browser.getWindowBounds", {"windowId": window})["bounds"]
+                nw, nh = bounds["width"]+w-aw, bounds["height"]+h-ah
+                required(bounds["windowState"] == "normal" and w <= nw <= SCREEN[0] and h <= nh <= SCREEN[1],
+                         "native-measured-window-bounds-outside-private-display")
+                self.frame_now()
+                c.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"width": nw, "height": nh}})
+                adjusted += 1
+                # Allow the WM configuration and web compositor to catch up
+                # before reading the actual (unemulated) content area again.
+                for _ in range(12):
+                    actual = page.evaluate("()=>[innerWidth,innerHeight]")
+                    if actual == [w, h]:
+                        break
+                    page.wait_for_timeout(80)
+            raise NativeInputBlocked("native-physical-viewport-could-not-be-sized")
+        finally:
+            c.detach()
+
+    def set_witnesses(self, page, locations, palette):
         page.evaluate("""([loc,palette,id])=>{
+          document.getElementById(id)?.remove();
           const parent=document.createElement('div');parent.id=id;
           parent.style.cssText='position:fixed;inset:0;margin:0;padding:0;pointer-events:none;z-index:2147483647';
           loc.forEach(([x,y],i)=>{
@@ -274,29 +387,60 @@ class Desktop:
             parent.append(m);
           });
           document.documentElement.append(parent);
-        }""", [locations, MARKERS, "exr-x11-private-calibration"])
+        }""", [locations, palette, "exr-x11-private-calibration"])
+        self.paint(page)
+
+    def calibrate(self, page, size):
+        self.bind_window(page)
+        self.size = tuple(size)
+        self.guard(page, frame=False)
+        frame = self.frame_now()
+        w, h = self.size
+        locations = [(35, 35), (w-53, 41), (w-61, h-46)]
+        # Three unique inner anchors fix the real origin. Then certify all four
+        # edge bands and put exact color witnesses 3px inside the emitted
+        # corners. Chrome compositor shadows/borders cannot pass as page pixels.
         try:
-            self.paint(page)
+            self.set_witnesses(page, locations, MARKERS)
             view, root = self.view_frame(page), self.root_frame()
-            required(view.size == self.size, "native-emulation-is-not-one-to-one")
+            required(view.size == self.size, "native-screenshot-size-differs-from-physical-viewport")
             self.origin = origin_for(view, root, locations)
             x, y = self.origin
-            score = agreement(view, root.crop((x, y, x+w, y+h)))
+            box = (x, y, x+w, y+h)
+            physical = root.crop(box)
+            rect = measured_crop(view, physical)
+            self.set_witnesses(page, corner_locations(rect), CORNERS)
+            revised, rroot = self.view_frame(page), self.root_frame()
+            checked = rroot.crop(box)
+            verify_corners(revised, checked, rect)
+            edges = checked_edges(revised, checked, rect)
+            score = agreement(revised.crop(rect), checked.crop(rect))
             required(score >= .95, "native-calibration-pixels-diverge")
-            self.frame = frame
+            self.frame, self.certified = frame, rect
             self.guard(page)
             return {"threeUniqueMarkers": True, "unitScale": True, "viewport": list(self.size),
-                    "desktop": list(SCREEN), "sampleAgreement": round(score, 5)}
+                    "desktop": list(SCREEN), "sampleAgreement": round(score, 5),
+                    "viewportCrop": describe_crop(rect), "edgeBandAgreement": edges,
+                    "fourCornerWitnesses": True, "cornerWitnessInset": EDGE_INSET}
         finally:
             page.evaluate("()=>document.getElementById('exr-x11-private-calibration')?.remove()")
             self.paint(page)
 
     def at(self, x, y):
-        w, h = self.size
-        required(type(x) is int and type(y) is int and 0 <= x < w and 0 <= y < h,
+        l, t, r, b = self.certified
+        required(type(x) is int and type(y) is int and l <= x < r and t <= y < b,
                  "native-pointer-outside-verified-viewport")
         ox, oy = self.origin
         return ox+x, oy+y
+
+    def verify_plan_points(self, batches):
+        # Fail before any review input, not halfway through replay. Coordinates
+        # remain viewport CSS px; the crop origin is published in the receipt.
+        for batch in batches:
+            for action in batch["actions"]:
+                for x, y in (("x", "y"), ("to_x", "to_y")):
+                    if x in action:
+                        self.at(action[x], action[y])
 
     def input(self, *cmd):
         self.guard()
@@ -326,10 +470,10 @@ class Desktop:
             if op == "move":
                 pos = self.pointer()
                 ox, oy = self.origin
-                w, h = self.size
+                l, t, r, b = self.certified
                 px, py = int(pos.get("X", "-1"))-ox, int(pos.get("Y", "-1"))-oy
                 steps = action.get("steps", 1)
-                if pos.get("SCREEN") == "0" and 0 <= px < w and 0 <= py < h:
+                if pos.get("SCREEN") == "0" and l <= px < r and t <= py < b:
                     for step in range(1, steps):
                         self.point(round(px+(x-px)*step/steps), round(py+(y-py)*step/steps))
                         time.sleep(.01)
@@ -390,9 +534,13 @@ for(const t of ['pointermove','pointerdown','pointerup','keydown','keyup'])
         view, root = self.view_frame(page), self.root_frame()
         x, y = self.origin
         w, h = self.size
-        shot = root.crop((x, y, x+w, y+h))
-        score = agreement(shot, view)
+        physical = root.crop((x, y, x+w, y+h))
+        rect = self.certified
+        edges = checked_edges(view, physical, rect)
+        shot = physical.crop(rect)
+        score = agreement(shot, view.crop(rect))
         self.guard(page)
         required(score >= .95, "native-viewport-disagrees-with-page-screenshot")
         shot.save(target, format="PNG")
-        return {"captureTransport": "X11 root crop", "sampleAgreement": round(score, 5)}
+        return {"captureTransport": "X11 root crop", "sampleAgreement": round(score, 5),
+                "viewportCrop": describe_crop(rect), "edgeBandAgreement": edges}

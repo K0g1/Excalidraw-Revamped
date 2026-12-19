@@ -88,10 +88,64 @@ class TransportTests(unittest.TestCase):
         desk = X11.Desktop("/dev/null", "/usr/bin/false", "/dev/null")
         desk.guard, desk.input = mock.Mock(), mock.Mock()
         desk.size, desk.origin = (110, 85), (20, 31)
+        desk.certified = (0, 0, 110, 85)
         desk.point = mock.Mock(side_effect=[None, X11.NativeInputBlocked("native-window-geometry-changed")])
         with self.assertRaisesRegex(X11.NativeInputBlocked, "geometry"):
             desk.execute(object(), {"op":"drag", "x": 4, "y": 5, "to_x": 20, "to_y": 20}, V.key_chord)
         self.assertEqual(desk.input.call_args_list, [mock.call("mousedown", "1"), mock.call("mouseup", "1")])
+
+    def test_dense_edge_bands_find_and_remove_thin_browser_chrome(self):
+        view = Image.new("RGB", (150, 93), (248, 249, 252))
+        clipped = view.copy()
+        clipped.paste((100, 120, 160), (0, 0, 150, 5))
+        clipped.paste((0, 0, 0), (0, 81, 150, 93))
+        clipped.paste((40, 60, 70), (148, 0, 150, 93))
+        self.assertGreater(X11.agreement(view, view.copy()), .97)
+        with self.assertRaisesRegex(X11.NativeInputBlocked, "edge-strip-mismatch"):
+            X11.checked_edges(view, clipped, (0, 0, 150, 93))
+        self.assertEqual(X11.measured_crop(view, clipped), (0, 5, 148, 81))
+        self.assertEqual(X11.checked_edges(view, clipped, (0, 5, 148, 81)),
+                         {"top": 1.0, "right": 1.0, "bottom": 1.0, "left": 1.0})
+        clipped.paste((0, 0, 0), (0, 62, 150, 93))
+        with self.assertRaisesRegex(X11.NativeInputBlocked, "edge-strip-obscured"):
+            X11.measured_crop(view, clipped)
+
+    def test_every_corner_is_proven_three_pixels_inside_what_we_export(self):
+        rect = (2, 6, 146, 83)
+        view = Image.new("RGB", (150, 93), (251, 251, 252))
+        loc = X11.corner_locations(rect)
+        self.assertEqual(loc, [(5, 9), (125, 9), (125, 71), (5, 71)])
+        for (x, y), colors in zip(loc, X11.CORNERS, strict=True):
+            for i,color in enumerate(colors):
+                view.paste(color, (x+i*6, y, x+(i+1)*6, y+9))
+        X11.verify_corners(view, view.copy(), rect)
+        for x,y in loc:
+            shifted = view.copy()
+            shifted.putpixel((x,y), (0, 0, 0))
+            with self.assertRaisesRegex(X11.NativeInputBlocked, "corner-witness-clipped"):
+                X11.verify_corners(view, shifted, rect)
+
+    def test_native_window_size_uses_measured_viewport_delta_not_chrome_offsets(self):
+        desk = X11.Desktop("/dev/null", "/usr/bin/false", "/dev/null")
+        desk.bind_window, desk.frame_now, desk.guard = mock.Mock(), mock.Mock(), mock.Mock()
+        page, ctx, c = mock.MagicMock(), mock.MagicMock(), mock.MagicMock()
+        ctx.new_cdp_session.return_value = c
+        page.evaluate.side_effect = [[1800,1168,1], [1500,930], [1500,930,1]]
+        bounds = {"windowState":"normal","width":1880,"height":1220}
+        c.send.side_effect = [{"windowId":11,"bounds":bounds}, {"bounds":bounds}, {}]
+        actual = desk.size_physical_viewport(ctx, page, (1500,930))
+        self.assertEqual(actual, {"physicalViewport":[1500,930],"viewportEmulation":False,"outerBoundsAdjustments":1})
+        c.send.assert_called_with("Browser.setWindowBounds", {"windowId":11,"bounds":{"width":1580,"height":982}})
+        desk.guard.assert_called_once_with(page, frame=False)
+        c.detach.assert_called_once()
+
+    def test_uncertified_plan_edges_never_become_native_click_targets(self):
+        desk = X11.Desktop("/dev/null", "/usr/bin/false", "/dev/null")
+        desk.origin, desk.certified = (41, 57), (2, 6, 148, 81)
+        desk.verify_plan_points([{"actions":[{"op":"click","x":90,"y":24}]}])
+        self.assertEqual(desk.at(90,24),(131,81))
+        with self.assertRaisesRegex(X11.NativeInputBlocked, "outside-verified-viewport"):
+            desk.verify_plan_points([{"actions":[{"op":"drag","x":90,"y":24,"to_x":96,"to_y":82}]}])
 
     def test_calibration_proves_desktop_origin_not_chrome_bar_guesses(self):
         view = Image.new("RGB", (120, 88), (240, 237, 230))

@@ -9,7 +9,9 @@ profile and replays that prefix before applying the new batch. No profile,
 downloads, arbitrary script, URL, selector, or file input is part of this API.
 Use "move" to hover (including over the Zen reveal strip), "click" with
 "modifiers": ["Shift"] for native multiselect, and "key" with lowercase letters,
-"Shift+a" or "Space" to type via the actual keyboard.
+"Shift+a" or "Space" to type via the actual keyboard. Native X11 screenshots
+contain only the certified viewport crop: add viewportCrop.x/y from the
+receipt to image-relative click coordinates before entering them in this plan.
 """
 import argparse
 import base64
@@ -272,14 +274,22 @@ def inspect(args, plan, out, report):
             flags.extend(["--ozone-platform=x11", "--force-device-scale-factor=1",
                           "--window-size=1880,1220", "--window-position=12,12"])
         report["stage"] = "disposable_browser"
+        viewport = {"no_viewport": True} if desktop else {
+            "viewport": {"width": SIZE[0], "height": SIZE[1]}, "screen": {"width": 1920, "height": 1200},
+        }
         ctx = pw.chromium.launch_persistent_context(
             work / "profile", executable_path=args.browser, headless=not bool(desktop), args=flags, env=env,
             ignore_default_args=["--disable-extensions"], accept_downloads=False,
             locale="en-US", timezone_id="UTC", color_scheme="light", reduced_motion="reduce",
-            viewport={"width": SIZE[0], "height": SIZE[1]}, screen={"width": 1920, "height": 1200},
+            **viewport,
         )
         try:
             report["installIsolation"] = verify_launch_profile(ctx, work / "profile", ext)
+            if desktop:
+                report["stage"] = "size_owned_native_viewport"
+                launch_page = ctx.pages[0]
+                launch_page.bring_to_front()
+                report["nativeFraming"] = desktop.size_physical_viewport(ctx, launch_page, SIZE)
             installed_manifest = json.loads((ext / "manifest.json").read_text(encoding="utf-8"))
             _, reference = installed_worker(ctx, installed_manifest, timeout=22000)
             owner = urlsplit(reference).hostname
@@ -382,6 +392,7 @@ def inspect(args, plan, out, report):
                 if page.url != HOST or len(ctx.pages) != 1:
                     raise RuntimeError("The native preflight did not restore the fixture tab.")
                 calibration = desktop.calibrate(page, SIZE)
+                desktop.verify_plan_points(plan["profiles"][lane])
                 report["nativeInput"] = {"headed": True, "privateXvfb": True, "reviewUsedPlaywrightInput": False,
                                          "exactForegroundChrome": True, "positiveControl": positive,
                                          "calibration": calibration, "completedActions": 0}
@@ -395,7 +406,8 @@ def inspect(args, plan, out, report):
                 else:
                     page.screenshot(path=target, animations="disabled")
                     shot_receipt = {}
-                report["captures"].append({"image": target.name, "after": after, "viewport": page.viewport_size,
+                viewport_size = {"width": SIZE[0], "height": SIZE[1]} if desktop else page.viewport_size
+                report["captures"].append({"image": target.name, "after": after, "viewport": viewport_size,
                                            "sha256": digest(target), **shot_receipt})
                 (out / "observations.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
