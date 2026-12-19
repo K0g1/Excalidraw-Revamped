@@ -6,7 +6,77 @@
     "sha256": "55b4a20f33fffd320f1264531794486fa1ba94ca71eaebb5c43d2659bff7a19c"
   },
   "profiles": {
-    "fresh": [],
-    "upgraded": []
+    "fresh": [
+      {
+        "id": "r10-split-menu-proof",
+        "after": "initial",
+        "actions": [
+          {
+            "op": "click",
+            "x": 198,
+            "y": 21
+          },
+          {
+            "op": "click",
+            "x": 83,
+            "y": 209,
+            "button": "right"
+          }
+        ]
+      },
+      {
+        "id": "r10-stock-pdf-display",
+        "after": "r10-split-menu-proof",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Escape"
+          },
+          {
+            "op": "click",
+            "x": 93,
+            "y": 240,
+            "count": 2
+          }
+        ]
+      }
+    ],
+    "upgraded": [
+      {
+        "id": "r10-upgrade-lens-proof",
+        "after": "initial",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Alt+Shift+u"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 725,
+            "y": 395
+          },
+          {
+            "op": "move",
+            "x": 930,
+            "y": 245,
+            "steps": 8
+          }
+        ]
+      },
+      {
+        "id": "r10-settings-discovery",
+        "after": "r10-upgrade-lens-proof",
+        "actions": [
+          {
+            "op": "click",
+            "x": 1478,
+            "y": 21
+          }
+        ]
+      }
+    ]
   }
 }
