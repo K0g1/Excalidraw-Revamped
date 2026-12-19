@@ -1,8 +1,1 @@
-{
-  "schema": 1,
-  "candidate": null,
-  "profiles": {
-    "fresh": [],
-    "upgraded": []
-  }
-}
+{"schema":1,"candidate":{"run_id":50434135458,"revision":"6be9f703e93753b57808c6cba71a08421fe644f1","sha256":"55b4a20f33fffd320f1264531794486fa1ba94ca71eaebb5c43d2659bff7a19c"},"profiles":{"fresh":[],"upgraded":[]}}
