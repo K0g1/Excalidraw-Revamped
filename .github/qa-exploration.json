@@ -79,6 +79,50 @@
             "op": "screenshot"
           }
         ]
+      },
+      {
+        "id": "lens-midline-insertion",
+        "after": "green-note-live",
+        "actions": [
+          {
+            "op": "click",
+            "x": 404,
+            "y": 797
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "b"
+          },
+          {
+            "op": "key",
+            "key": "l"
+          },
+          {
+            "op": "key",
+            "key": "u"
+          },
+          {
+            "op": "key",
+            "key": "e"
+          },
+          {
+            "op": "key",
+            "key": "Space"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Escape"
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
       }
     ],
     "upgraded": [
@@ -112,6 +156,35 @@
           {
             "op": "key",
             "key": "Alt+k"
+          }
+        ]
+      },
+      {
+        "id": "upgrade-undo-and-settings",
+        "after": "upgrade-ordered-link",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Mod+z"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Mod+Shift+z"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Mod+z"
+          },
+          {
+            "op": "click",
+            "x": 1478,
+            "y": 21
           }
         ]
       }
