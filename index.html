@@ -52,6 +52,7 @@
     <symbol id="exhibit-pdf" viewBox="0 0 24 24"><path d="M3 6h12a2 2 0 0 1 2 2v13 M7 3v13a2 2 0 0 0 2 2h12 M16 3h5v5m0-5-9 9"/></symbol>
     <symbol id="exhibit-organize" viewBox="0 0 24 24"><path d="M12 2v20 M3 5h5v5H3zm13 0h5v5h-5zM3 14h5v5H3zm13 0h5v5h-5Z"/></symbol>
     <symbol id="exhibit-connections" viewBox="0 0 24 24"><path d="M3 4h5v5H3zm13 11h5v5h-5z M8 6.5h8q2.5 0 2.5 2.5v3m-3-3 3 3 3-3 M5.5 12v3q0 2.5 2.5 2.5h5"/></symbol>
+    <symbol id="exhibit-studio" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16m4-11h5m-5 5h5"/><circle cx="15" cy="9" r="1.5"/><circle cx="17" cy="14" r="1.5"/></symbol>
     <symbol id="exhibit-fit" viewBox="0 0 24 24"><path d="M2 5V2h4m12 0h4v3m0 14v3h-4M6 22H2v-3 M7 10V7h10v3M12 7v10m-3 0h6"/></symbol>
     <symbol id="star" viewBox="0 0 60 60"><path d="M4 31C24 27 26 25 30 2c4 23 6 25 27 29C38 34 34 37 30 57 26 37 23 35 4 31Z"/></symbol>
   </svg>
@@ -89,11 +90,11 @@
         </div>
         <div class="frame hero" id="what" tabindex="-1">
           <div class="copy">
-            <a class="eyebrow release" href="https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.7.0"><svg class="ic" aria-hidden="true"><use href="#chrome"/></svg>Chrome extension <span>v0.7.0 beta</span></a>
+            <a class="eyebrow release" href="https://github.com/K0g1/Excalidraw-Revamped/releases"><svg class="ic" aria-hidden="true"><use href="#chrome"/></svg>Chrome extension <span>v0.8.1</span></a>
             <h1 id="title">Excalidraw<br><em><span>Revamped</span><svg viewBox="0 0 495 60" aria-hidden="true"><path d="M3 47C108 14 384 -1 474 19C383 11 215 25 132 43"/><path d="M439 9l21-7m7 34q7 0 15 5"/></svg></em></h1>
             <p>Build mind maps from your keyboard. Clip figures from PDFs. Save drawings straight to a local folder.</p>
             <div class="actions">
-              <a class="button primary" href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.7.0/excalidraw-revamped-v0.7.0.zip"><svg class="ic" aria-hidden="true"><use href="#save"/></svg>Download ZIP</a>
+              <a class="button primary" href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.8.1/excalidraw-revamped-v0.8.1.zip"><svg class="ic" aria-hidden="true"><use href="#save"/></svg>Get the extension</a>
               <noscript><a class="ink-link" href="#install">How to install</a></noscript>
               <a class="ink-link install-link js" href="#/s/install">How to install <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></a>
             </div>
@@ -137,7 +138,7 @@
           <div class="eyebrow section-index"><i>01</i> Workspace</div>
           <div class="gallery-top">
             <h2 id="gallery-title">Inside the <em>editor.</em></h2>
-            <p>Select a screenshot to enlarge it. <a href="#/docs/releases/v0-7-0-beta">What’s new in v0.7.0? <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></a></p>
+            <p>Select a screenshot to enlarge it. <a href="#/docs/releases/workspace-studio">What’s new in v0.8.1? <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></a></p>
           </div>
           <div class="gallery-layout">
             <div class="viewer">
@@ -145,13 +146,14 @@
                 <div class="proof-stack">
                   <div class="imprint" aria-hidden="true"></div>
                   <button class="capture" aria-label="Enlarge screenshot" aria-haspopup="dialog">
-                    <img id="shot" src="./assets/images/sky-light.png" loading="lazy" width="1440" height="880" alt="A night sky board in the local file explorer">
+                    <img id="shot" src="./assets/images/studio-default.png" loading="lazy" width="1550" height="940" alt="Workspace Studio with its live default-shape preview">
                     <span><svg class="ic" aria-hidden="true"><use href="#wide"/></svg></span>
                   </button>
                   <div class="compare" hidden>
                     <img width="1440" height="880" alt="">
                     <i aria-hidden="true"><svg class="ic"><use href="#swap"/></svg></i>
-                    <input type="range" min="0" max="100" value="50" aria-label="Show more of the before image">
+                    <input type="range" min="0" max="100" value="50" aria-label="Show more of the before image" aria-describedby="compare-description">
+                    <span id="compare-description" class="sr"></span>
                   </div>
                 </div>
                 <span class="camera-version" aria-hidden="true"></span>
@@ -195,7 +197,7 @@
           <div class="play-layout">
             <div class="play-copy">
               <h2 id="practice-title">Try the <em>keys.</em></h2>
-              <p>Tap a key to build a constellation, or select the board to use your own keyboard.</p>
+              <p>Tap a key to build a constellation, or select the board to use your own keyboard. This sample uses the alternate Follow keys so Tab still moves between page controls.</p>
               <div class="key-preferences">
                 <div class="seg platforms" aria-label="Keyboard platform" role="group">
                   <button data-os="win" aria-pressed="true">Windows</button><button data-os="mac" aria-pressed="false">Mac</button>
@@ -247,7 +249,7 @@
           <div class="install-layout">
             <div class="kit">
               <h2 id="setup-title">Unpack <em>Revamped.</em></h2>
-              <a class="pack" aria-label="Download the v0.7.0 extension ZIP" title="Download the extension ZIP" href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.7.0/excalidraw-revamped-v0.7.0.zip">
+              <a class="pack" aria-label="Download the v0.8.1 extension ZIP" title="Download the installable extension ZIP" href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.8.1/excalidraw-revamped-v0.8.1.zip">
                 <span class="tangerine" aria-hidden="true"></span>
                 <svg class="packing-orbit" viewBox="0 0 700 560" aria-hidden="true">
                   <g transform="rotate(-17 350 280)">
@@ -269,12 +271,12 @@
             <div class="instructions">
               <p>For desktop Chrome 120 or later. Your school or workplace may block unpacked extensions.</p>
               <ol>
-                <li><h3>Download the extension ZIP.</h3><p>Unzip it in a permanent folder. Skip GitHub’s source archives. <a href="https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.7.0">Release notes and checksum</a></p></li>
+                <li><h3>Download the extension ZIP.</h3><p><a href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.8.1/excalidraw-revamped-v0.8.1.zip"><code>excalidraw-revamped-v0.8.1.zip</code></a>. Unzip it in a permanent folder. Skip GitHub’s source archives. <a href="https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.8.1">Release notes and checksum</a></p></li>
                 <li><h3>Load it in Chrome.</h3><p>Open <noscript><code>chrome://extensions</code></noscript><button class="copy-url js" title="Copy Chrome extensions address">chrome://extensions<svg class="ic" aria-hidden="true"><use href="#copy"/></svg></button> and turn on <strong>Developer mode</strong>. Click <strong>Load unpacked</strong> and choose the folder containing <code>manifest.json</code>.</p><span id="copied" role="status"></span></li>
                 <li><h3>Choose a workspace.</h3><p>Open or reload <a href="https://excalidraw.com/">excalidraw.com</a>. Select <strong>Choose folder</strong> and pick an empty folder or a copy of your drawings. Keep the <strong>Workspace access</strong> tab open while you draw.</p></li>
               </ol>
               <div class="actions">
-                <a class="button dark" href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.7.0/excalidraw-revamped-v0.7.0.zip"><svg class="ic" aria-hidden="true"><use href="#save"/></svg>Download v0.7.0</a>
+                <a class="button dark" href="https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.8.1/excalidraw-revamped-v0.8.1.zip"><svg class="ic" aria-hidden="true"><use href="#save"/></svg>Get v0.8.1</a>
                 <a class="ink-link js" href="#/docs/updates">Updating? <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></a>
               </div>
             </div>

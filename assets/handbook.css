@@ -38,8 +38,8 @@
 .leaf article h2,.notes h2 {margin-block:1.75em .56em;font-size:clamp(1.85rem,2.6vw,2.85rem);letter-spacing:-.036em;line-height:1.15}
 .leaf article h3 {font-size:1.36em;letter-spacing:-.025em;line-height:1.27;margin-block:1.52em .5em}
 .leaf h2,.leaf h3 {scroll-margin-top:26px}
-.leaf .anchor {text-decoration:none;padding-left:.22em;display:inline-block;font:420 .68em var(--mono);opacity:.45;vertical-align:.12em}
-.leaf .anchor:hover,.leaf .anchor:focus-visible {opacity:1}
+.leaf .anchor {text-decoration:none;padding-left:.22em;display:inline-block;font:420 .68em var(--mono);color:#604a9e;vertical-align:.12em}
+.leaf .anchor:hover,.leaf .anchor:focus-visible {color:#5134c5;text-decoration:underline}
 .leaf strong {font-weight:610}
 .leaf article a,.notes a {color:#5134c5}
 .leaf li {margin:8px 0;padding-left:.25em}

@@ -1,11 +1,15 @@
-// Handbook for the v0.7.0 beta. Static, author-controlled Markdown only.
+// Handbook for v0.8.1. Static, author-controlled Markdown only.
 // Edit the article by route; do not pass URL or visitor inputs into Markdown rendering.
 export const articles = Object.freeze({
   overview: `# Introduction
 
 **Keep your boards in a folder, not a pile of browser tabs.** Excalidraw Revamped is a Manifest V3 Chrome extension that adds a **local file explorer** and **keyboard-first navigation** to [excalidraw.com](https://excalidraw.com/). Your drawings stay ordinary \`.excalidraw\` files, so you can open any of them in the original editor — with or without this extension.
 
-> [What's new in v0.7.0](#/docs/releases) · [Download the beta](#/s/install). Revamped is an independent project. It isn't affiliated with Excalidraw or Blankpaper, and it doesn't unlock paid Excalidraw features.
+> [What's new in v0.8.1](#/docs/releases/workspace-studio) · [Download the beta](#/s/install). Revamped is an independent project. It isn't affiliated with Excalidraw or Blankpaper, and it doesn't unlock paid Excalidraw features.
+
+## Workspace Studio
+
+Open the searchable settings sidebar, preview your default shape, and change the look of the workspace without recoloring your drawing. Choose a new branch's outline, fill, type size and line width independently. [Make it yours →](#/docs/appearance)
 
 ## What changes
 
@@ -46,7 +50,7 @@ Revamped needs **desktop Chrome 120 or later**. Safari, Firefox and mobile Chrom
 
 ## Install
 
-1. Download [excalidraw-revamped-v0.7.0.zip](https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.7.0/excalidraw-revamped-v0.7.0.zip). Skip GitHub's *Source code* archive. Check the ZIP against the [release checksum](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.7.0) and unzip it somewhere permanent.
+1. Download [excalidraw-revamped-v0.8.1.zip](https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.8.1/excalidraw-revamped-v0.8.1.zip). Skip GitHub's *Source code* archive. Check the ZIP against the [release checksum](https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.8.1/SHA256SUMS.txt) and unzip it somewhere permanent.
 2. Open \`chrome://extensions\` in desktop Chrome. Turn on **Developer mode**, select **Load unpacked**, and choose the extracted folder that directly contains \`manifest.json\`.
 3. Open or reload [excalidraw.com](https://excalidraw.com/). Select **Choose folder** and start with an empty folder or a copy of your drawings. Keep the **Workspace access** tab open while drawing. Prefer to look first? Select **Continue without a folder**.
 
@@ -75,7 +79,7 @@ This verifies bytes, not repository identity — obtain both files from a releas
 2. Download the install ZIP, not the source archive. Extract it elsewhere first, then **replace the contents of the same installed extension directory**. There should still be a \`manifest.json\` immediately inside it — not inside a second version-named folder. Change the extension files, not your workspace.
 3. On \`chrome://extensions\`, click **Reload** on the existing Revamped card. Reopen the drawing site. If the status says **Reconnect folder**, use **Workspace folders → Reconnect folder** and approve access to the **same** folder. Chrome can reset the temporary grant on reload even though your workspace, settings and files are untouched.
 
-Inside the app, **Settings → Extension updates** helps you compare a published GitHub tag with your installed version. There is no background GitHub check, and an unpacked copy cannot install a ZIP by itself. [Update details →](#/docs/updates)
+Inside the app, **Settings → Import & export → Extension updates** helps you compare a published GitHub tag with your installed version. There is no background GitHub check, and an unpacked copy cannot install a ZIP by itself. [Update details →](#/docs/updates)
 
 ## Roll back
 
@@ -152,7 +156,13 @@ Right-click a folder in **Files** or press \`Shift + F10\` on it. Choose **Searc
 
 Search skips hidden entries, recovery drafts, trash, system folders, deleted elements and attachments. Ordinary folders named *Drafts*, *Backups* or *Attachments* can still contain searchable boards. To find text in a PDF, use [Find in the PDF viewer](#/docs/pdf/search-the-whole-pdf).
 
-If you see **Partial results**, try a smaller folder or a more specific phrase. The search shows up to 150 matching elements and skips files over 32 MiB. Reconnect if access changed, and search again if a result has gone stale. [Full search limits](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/BOARD-SEARCH.md)
+If you see **Partial results**, try a smaller folder or a more specific phrase. The search shows up to 150 matching elements and skips files over 32 MiB. Reconnect if access changed, and search again if a result has gone stale. [Full search limits](https://github.com/K0g1/Excalidraw-Revamped/blob/main/docs/BOARD-SEARCH.md)
+
+## Sort, pin and style folders
+
+Use **Sort files** beside **Search files** to choose separate orders for folders and files, then select **Apply**. Right-click a folder or focus it and press \`Shift + F10\`. Choose **Pin folder** to keep it above unpinned folders, or **Customize folder…** to change its icon, icon color or row highlight. **Pinned folders** collects shortcuts to folders, even when their parent is collapsed. Styles and pins do not rename or move files.
+
+For a custom order, drop a folder on the **top or bottom edge of a sibling** and look for **Reorder**. With a folder focused and the filename search cleared, \`Alt + ↑\` / \`Alt + ↓\` does the same. A drop on the **middle of another folder** can move files on disk. Read the **From** and **Into** paths before confirming **Move**. Hidden entries and unrelated file types can block the move; a Mac folder can contain a hidden \`.DS_Store\` even when Finder shows it as empty. [Move and recovery details](https://github.com/K0g1/Excalidraw-Revamped/blob/main/docs/USER-GUIDE.md#move-a-folder-on-disk)
 
 ## Organize boards without a mouse
 
@@ -160,7 +170,7 @@ If you see **Partial results**, try a smaller folder or a more specific phrase. 
 | :--- | :--- |
 | Create a board or nested folder | In **Files**, select the destination folder. Open **New…** and choose **New whiteboard** or **New folder**. The name dialog handles the \`.excalidraw\` suffix for boards. |
 | Navigate the tree | With **Files** focused, use \`↑\` / \`↓\` to move and \`←\` / \`→\` to collapse or expand. \`Enter\` opens the selected board or folder. \`Home\` and \`End\` jump to the first or last item. |
-| Act on several files | \`Shift + ↑\` / \`Shift + ↓\` extends a range; \`Space\` toggles a row. Open the context menu with \`Shift + F10\` (or right-click). Choose **Duplicate**, **Move to folder**, or the trash action. You can also drag selected rows onto a folder. |
+| Act on several files | \`Shift + ↑\` / \`Shift + ↓\` extends a range; \`Space\` toggles a row. Open the context menu with \`Shift + F10\` (or right-click). Choose **Duplicate**, **Move to…**, or **Move to trash**. For folders, review the destination before confirming. |
 | Rename or find an item | Right-click a file, folder or board tab and choose **Rename**. \`F2\` opens Rename for the focused tree item. Type in **Search files**, or use **Refresh files** after reorganizing outside Chrome. |
 | Keep something handy | Use the row's context menu to **Add to favorites** or **Use as template**. Open **Templates** to make a new board from a marked file. **Recent** lists boards you've opened. |
 | Change workspaces | In **Workspace folders**, choose **Add workspace folder** or a previously connected folder. Each folder remembers its own tabs and layout. |
@@ -238,7 +248,7 @@ Revamped ignores AltGr input and input-method composition rather than treating t
 
 1. Focus a board and press \`Ctrl + Enter\` to create a shape. Press \`Enter\` to edit its label. Finish editing with \`Esc\` or \`Ctrl + Enter\`.
 2. Press \`Ctrl + →\` to add a **connected** shape on the right. Use \`Ctrl + Enter\` for a separate shape without an arrow.
-3. Press \`Alt + Enter\` to focus the first visible element. \`Alt + N\` and \`Alt + P\` move through the drawing. \`Alt + F\` follows an outgoing connection through the arrow to its destination; \`Alt + A\` follows it back.
+3. Press \`Alt + Enter\` to focus the first visible element. \`Alt + N\` and \`Alt + P\` move through the drawing. \`Tab\` follows an outgoing connection through the arrow to its destination; \`Shift + Tab\` follows it back. The old Option/Alt + F and Option/Alt + A defaults remain alternates.
 4. To connect two existing shapes, focus the first and press \`Alt + M\`. Focus and mark the second the same way, then press \`Alt + K\`. The arrow points from the first mark to the second.
 5. To connect a chain with the mouse, use the Selection tool. Click the first shape, then Shift-click each next shape in order and press \`Alt + K\`. Selecting A, C, B makes **A → C → B**.
 
@@ -250,7 +260,7 @@ Revamped ignores AltGr input and input-method composition rather than treating t
 | :--- | :--- |
 | Focus the first visible element | \`Alt + Enter\` |
 | Focus the next / previous element | \`Alt + N\` / \`Alt + P\` |
-| Follow the outgoing / incoming connection | \`Alt + F\` / \`Alt + A\` |
+| Follow the outgoing / incoming connection | \`Tab\` / \`Shift + Tab\` |
 | Follow the diagram up / right / down / left | \`Alt + ↑\` / \`Alt + →\` / \`Alt + ↓\` / \`Alt + ←\` |
 | Next / previous unconnected element or branch | \`Alt + G\` / \`Alt + B\` |
 | Next part of a group | \`F8\` |
@@ -265,15 +275,16 @@ Navigation is animated by default; turn off **Animate navigation** in Settings f
 | :--- | :--- |
 | Add a separate shape on the right | \`Ctrl + Enter\` |
 | Add a connected shape up / right / down / left | \`Ctrl + ↑\` / \`Ctrl + →\` / \`Ctrl + ↓\` / \`Ctrl + ←\` |
+| Add a connected shape and select its arrow | \`Ctrl + Alt + ↑\` / \`Ctrl + Alt + →\` / \`Ctrl + Alt + ↓\` / \`Ctrl + Alt + ←\` |
 | Mark or unmark the focused element | \`Alt + M\` |
 | Add elements to the selection while navigating | \`Alt + Shift + M\` |
 | Connect marks or Shift-clicked shapes | \`Alt + K\` |
 | Delete the focused element | \`Alt + Backspace\` |
-| Open or cycle the shape / connector type switcher | \`Tab\` |
+| Open or cycle the shape / connector type switcher | Backtick (grave accent) |
 | Organize a mind map | \`Alt + Shift + O\` |
 | Optimize connections | \`Alt + Shift + K\` |
 | Paste outline as mind map | \`Alt + Shift + V\` |
-| Insert shape into arrow | \`Alt + Shift + I\` |
+| Insert shape into arrow | \`Alt + Shift + J\` |
 
 ### Connect shapes in a chosen order
 
@@ -300,11 +311,13 @@ Use up to 120 points, 12 levels and 12,000 characters per outline. Keep each lab
 
 ## Insert shape into arrow
 
-Select one straight, unlabeled, one-way arrow attached at both ends. Press \`Alt + Shift + I\`, type the step's name and choose **Insert shape** or press \`Enter\`. For example, add *Review* to *Draft → Publish* to get *Draft → Review → Publish*. The two links keep the arrow's style and direction. One Undo restores the original connection.
+Select one straight, unlabeled, one-way arrow attached at both ends. Press \`Alt + Shift + J\`, type the step's name and choose **Insert shape** or press \`Enter\`. For example, add *Review* to *Draft → Publish* to get *Draft → Review → Publish*. The two links keep the arrow's style and direction. One Undo restores the original connection.
+
+The old \`Alt + Shift + I\` now cycles ten fills on shapes. It still opens Insert on a single selected arrow if both shortcuts are still at their defaults.
 
 Connect unlocked, unrotated rectangles, ellipses, diamonds or text headings outside groups and frames. Locked, bent, elbowed, labeled or obstructed arrows stay unchanged. If the new step won't fit, shorten its label or move the endpoints farther apart. Use one line of up to 120 characters.
 
-Both tools support boards with up to 12,000 native elements, including bound labels. [Outline examples, arrow limits and Undo](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/CANVAS-TOOLS.md)
+Both tools support boards with up to 12,000 native elements, including bound labels. [Outline examples, arrow limits and Undo](https://github.com/K0g1/Excalidraw-Revamped/blob/main/docs/CANVAS-TOOLS.md)
 
 ## Move a selection
 
@@ -319,6 +332,7 @@ Label size, font and alignment apply to text or a shape's bound label. Changes r
 | Action | Keys |
 | :--- | :--- |
 | Cycle stroke colour / fill colour | \`Alt + O\` / \`Alt + I\` |
+| Cycle fill colour (10 colours) | \`Alt + Shift + I\` |
 | Cycle stroke width / fill pattern | \`Alt + W\` / \`Alt + L\` |
 | Cycle sketch style / opacity | \`Alt + D\` / \`Alt + T\` |
 | Cycle label size / font / alignment | \`Alt + U\` / \`Alt + Y\` / \`Alt + J\` |
@@ -334,9 +348,9 @@ Label size, font and alignment apply to text or a shape's bound label. Changes r
 
 The library manager can rename or remove a saved component without deleting copies already on boards. Import accepts local standard \`.excalidrawlib\` version 1 or 2 files up to 5 MB and 200 items. Items with images or external embeds are skipped; no external URLs are loaded. Imported components go to this browser's extension storage and never change the active board.
 
-## Customize every key
+## Customize shortcuts
 
-Go to **Settings → Customize shortcuts** and search for a command. Activate its current binding, press the replacement combination, then read the conflict message if another command uses it. \`Esc\` cancels recording. You can also type a chord, clear it or reset a single binding. **Restore all defaults** resets shortcuts, movement settings and text fitting together.
+Go to **Settings → Keyboard shortcuts** and search for a command. Use the primary or alternate slot to assign up to two shortcuts to the same action. Activate its current binding, press the replacement combination, then read the conflict message if another command uses it. \`Esc\` cancels recording. You can also type a chord, clear it or reset a single binding. **Restore all defaults** resets shortcuts and workspace behavior, including the shape template, magnifier, movement and text fit. Themes, canvas paper and drawings stay unchanged.
 
 Some commands are marked **native only** — the image picker and the clipboard actions (cut, copy, paste, copy/paste appearance, copy as PNG, paste unformatted). These need a trusted browser gesture, so Revamped can't rebind them or call them from its palette. The extension doesn't request clipboard access.
 
@@ -383,9 +397,9 @@ For example: leave an explicit line break between a title and its subtitle, then
 
 Fit works on **rectangles, diamonds and ellipses** with a bound label. You can select the container, the bound label, or several labeled shapes at once. It keeps the center, angle, font size and explicit line breaks. Padding is a layout target: left-, right-, top- or bottom-aligned labels keep Excalidraw's own inset on the anchored edge.
 
-It will not touch a loose text object, an image, a sticky note, an arrow label or a locked shape. A complex or locked connector can also keep its attached shape from being resized, and if a label anchored in a rounded corner would touch the outline, Fit may leave that shape unchanged. To fit it, center the text on one axis or switch to sharp corners. Skipping a shape leaves it and its label alone.
+It will not touch a loose text object, an image, a sticky note, an arrow label or a locked shape. The manual Fit command updates an attached arrow with a caption as part of the same Undo. A locked connector or an unsafe route can still keep its shape unchanged. For a connection routed by Organize or Optimize, Fit checks the new path and caption against nearby ink before updating it. The automatic typing modes do not reflow connector captions. If a label anchored in a rounded corner would touch the outline, Fit may leave that shape unchanged. To fit it, center the text on one axis or switch to sharp corners. Skipping a shape leaves it and its label alone.
 
-> If you'd already assigned \`Alt + Shift + E\` to something else, that assignment wins after an upgrade. Search **Fit shape to text** in the palette (\`Ctrl + K\`), or assign a free chord in **Customize shortcuts**.
+> If you'd already assigned \`Alt + Shift + E\` to something else, that assignment wins after an upgrade. Search **Fit shape to text** in the palette (\`Ctrl + K\`), or assign a free chord in **Settings → Keyboard shortcuts**.
 
 ## Resize shape and label together
 
@@ -393,23 +407,25 @@ Select a rectangle, full ellipse or diamond — or its bound label — and press
 
 | Action | Keys |
 | :--- | :--- |
-| Enlarge shape **and text** (to 125%) | \`Alt + E\` |
-| Shrink shape **and text** (to 80%) | \`Alt + C\` |
+| Enlarge shape **and text** (125% by default) | \`Alt + E\` |
+| Shrink shape **and text** (80% by default) | \`Alt + C\` |
 | Enlarge shape only | \`Alt + ]\` |
 | Shrink shape only | \`Alt + [\` |
+
+Change **Settings → Movement → Scale up (%)** to set the grow step. Shrink uses its exact inverse. With 150% selected, a 100 px side grows to 150 px and shrinks back to 100 px unless a size limit intervenes. This percentage is independent of **Resize increment (px)**.
 
 Each selected shape keeps its center and rotation. The label is measured in its original font and rewrapped to the new space. The command doesn't change the wording, alignments or line breaks you typed. Unlabeled shapes can scale too.
 
 \`Alt + ]\` and \`Alt + [\` are the original resize commands: they change the longer side of the selection by **Resize increment (px)** — 20 px by default. A group scales around its shared center; standalone text, lines and images still resize as before. A bound label normally keeps its font size, so use **Fit shape to text** if the resized container needs more room.
 
-One Undo restores the whole action. The shape-and-text command skips locked elements, sticky notes, ellipse arcs and broken bindings. A manual bend or locked arrow doesn't block this resize. The attached tip can follow the shape while manual waypoints stay where you put them. The resize leaves locked connectors and unsafe paths alone. Native Undo or Redo can recalculate attached arrow tips. All four commands work from the palette and keep your custom bindings after the upgrade.
+One Undo restores the whole action. The shape-and-text command skips locked elements, sticky notes, ellipse arcs and broken bindings. An eligible connected arrow moves its tip and caption with the resized shape, without a follow-up drag. Manual waypoints and fixed elbow lanes stay where you put them. Locked connectors, locked captions and unsafe paths are left alone. Native Undo or Redo can recalculate attached arrow tips. All four commands work from the palette and keep your custom bindings after the upgrade.
 `,
 
   organize: `# Organize a mind map
 
 Open a local whiteboard and click **Organize**, or press \`Alt + Shift + O\`. Run **Optimize Connections** (\`Alt + Shift + K\`) to shorten eligible arrows without moving their shapes. Both commands can be remapped.
 
-Everything is computed **in your browser**, deterministically — the same unchanged diagram and selection produce the same result on the next click.
+The planner runs **in your browser**. No upload, account or online model is needed.
 
 ## Choose what moves
 
@@ -419,27 +435,27 @@ Everything is computed **in your browser**, deterministically — the same uncha
 
 ## How the layout is chosen
 
-Eligible boxes are fitted to their existing label font using your **Fit shape to text** settings. The most connected, central topics carry more weight, with outgoing connections and text size used to separate otherwise similar topics. A link between two large headings can carry up to four times the usual weight. Pairing a heading with a small note does not earn the same boost. A large empty rectangle doesn't outrank a well-connected heading just because it takes up more space.
+Eligible boxes fit their labels using your **Fit shape to text** settings without changing font size. The planner gives more weight to connections between large headings. A heavier arrow can emphasize a link between smaller notes. Outline weights, the number of neighbors and a topic’s place in the map can also influence the arrangement.
 
 The planner compares several arrangements, including branches laid out like **spokes** and layouts where connected boxes **pull together** while nearby labels **push apart**. It measures the space between box *edges*, not between centers. It favors clear straight arrows, but can bend a selected connector to avoid a fixed object. A long chain can wrap into reading rows rather than forcing you to pan across dozens of screens.
 
 **Undo** restores the whole change in one step. Organize doesn't change the zoom — use **Fit the drawing** (\`Shift + 1\`) if a branch moved offscreen.
 
-> In the [Field Atlas example](#/s/screens/organize), the number of crossings fell from eight to one and 16 of 17 links stayed straight. [Verification notes](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.6.0/docs/VERIFICATION.md) explain the test and its limits.
+[Compare the archived Field Atlas screenshots](#/s/screens/organize) to see one example. Some graphs need crossings even with more space. [Current layout guide](https://github.com/K0g1/Excalidraw-Revamped/blob/main/docs/ORGANIZE.md)
 
 ## Shorten arrows without moving shapes
 
-Select **Optimize Connections** in the toolbar or press \`Alt + Shift + K\`. Choose one arrow to adjust it, select shapes to include their attached arrows, or clear the selection to optimize the active board. The command can remove manual bends and reattach endpoints to the same shapes if the new path is shorter and clear. Locked, labeled and elbowed arrows stay as they are. Undo restores the previous routes.
+Select **Optimize Connections** in the toolbar or press \`Alt + Shift + K\`. Choose one arrow to adjust it, select shapes to include their attached arrows, or clear the selection to optimize the active board. The command can remove manual bends and reattach endpoints to the same shapes if the new path is shorter and clear. Ordinary labeled arrows keep their editable caption; its position on the shortened path is checked for clearance. Locked or unsupported elbow routes stay as they are. Undo restores the previous routes.
 
 ## What stays put
 
-Locked, grouped, framed, rotated and unsupported objects stay where they are. Images and freehand work act as obstacles. A shape with a locked, labeled, elbowed or partly unbound connector is held in place rather than breaking the connection. An explicitly fixed interior arrow anchor stays fixed. Fonts, source text, colors, stacking order and selection are preserved.
+Locked, grouped, framed, rotated and unsupported objects stay where they are. Connected images and PDF crops can move without resizing or changing their source. Loose images and freehand work act as obstacles. A locked, elbowed, partly unbound or malformed connector can pin a topic. A locked caption or a caption over an arrow tip can also pin its node. An explicitly fixed interior arrow anchor stays fixed. Fonts, source text, colors, stacking order and selection are preserved.
 
 Before committing, the editor checks native drawn strokes and arrowheads — including sketch curves. If a line would hit an unrelated item, Organize tries a wider layout. **If no safe result fits, nothing changes.** Some graphs can't be drawn without crossings, and some partial selections can't move without disrupting an unselected waypoint. Try selecting that connector as well, or leave more room around the selection.
 
 ## Limits
 
-Each run supports up to **512 nodes**, **1,024 related arrows**, **600 other obstacles** and **12,000 native scene records**. The planner has a bounded search budget.
+Each Organize run supports up to **1,536 nodes**, **4,608 related arrows**, **6,000 other obstacles** and **12,000 native scene records**. The planner can reach its work limit before those caps. Select a smaller section if needed.
 
 ## Scaling after the fact
 
@@ -468,7 +484,7 @@ Scroll across page breaks. The page number follows your position. Type a page nu
 - **While drawing**, press \`Alt + Page Down\` for the next slide or \`Alt + Page Up\` for the previous one. Your selection and keyboard focus stay on the drawing. Plain Page Up and Page Down still pan the canvas.
 - **While reading the PDF**, use \`Page Down\` and \`Page Up\` on their own.
 
-On compact Mac keyboards, hold Option with Fn and ↑ or ↓ to turn slides from the canvas. If your system takes the shortcut, search for **PDF page** in **Settings → Customize shortcuts**. Existing assignments take priority.
+On compact Mac keyboards, hold Option with Fn and ↑ or ↓ to turn slides from the canvas. If your system takes the shortcut, search for **PDF page** in **Settings → Keyboard shortcuts**. Existing assignments take priority.
 
 ## Search the whole PDF
 
@@ -477,7 +493,7 @@ On compact Mac keyboards, hold Option with Fn and ↑ or ↓ to turn slides from
 3. Press \`Enter\` or click **↓** for the next match. Press \`Shift + Enter\` or click **↑** for the previous one. After the last match, the next one takes you back to the first.
 4. Press \`Esc\` in the field to clear the search. Choose **Canvas** to return to your notes.
 
-Find reads embedded text locally. It ignores case and can match across line breaks on the same page. Scans need a text layer. The viewer doesn't run OCR. Columns or unusual fonts can affect phrase matching and highlighting. Check the skipped-page count for unreadable or oversized pages. [Search limits](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/PDF-SEARCH.md)
+Find reads embedded text locally. It ignores case and can match across line breaks on the same page. Scans need a text layer. The viewer doesn't run OCR. Columns or unusual fonts can affect phrase matching and highlighting. Check the skipped-page count for unreadable or oversized pages. [Search limits](https://github.com/K0g1/Excalidraw-Revamped/blob/main/docs/PDF-SEARCH.md)
 
 ## Jump to PDF source
 
@@ -485,7 +501,7 @@ Select one original crop on its workspace board. Click **Jump to PDF source** on
 
 The link belongs to the original board and workspace in this Chrome profile. The PNG stays in the drawing, even if the link stops working. Crops made before v0.7.0, pasted or duplicated images, copies of the board and images added without a workspace file don't have source links.
 
-Use Revamped to rename the board, PDF or parent folder. Moving files outside Revamped can break the link. If the source or image contents change, the jump stops rather than opening an unrelated page. Reconnect the folder if needed, or open the PDF yourself and make a new crop. [How crop links work](https://github.com/K0g1/Excalidraw-Revamped/blob/v0.7.0/docs/CROP-SOURCE.md)
+Use Revamped to rename the board, PDF or parent folder. Moving files outside Revamped can break the link. If the source or image contents change, the jump stops rather than opening an unrelated page. Reconnect the folder if needed, or open the PDF yourself and make a new crop. [How crop links work](https://github.com/K0g1/Excalidraw-Revamped/blob/main/docs/CROP-SOURCE.md)
 
 ## Drop a file into a folder
 
@@ -539,25 +555,39 @@ Exports run locally with the bundled Excalidraw renderer. Links are not active i
 - For larger drawings, use **Export a copy** to retain the full original.
 `,
 
-  appearance: `# Interface colors
+  appearance: `# Workspace Studio
 
-Open **Settings → Appearance → Interface palette**. Choose **Classic violet** for Excalidraw's original colors, or try **Ocean blue**, **Evergreen**, **Terracotta** or **Graphite**. The change takes effect immediately — there is no Save button.
+Use the settings sidebar to jump straight to a category, or search for a control by name.
 
-[Compare the light and dark editor screenshots in the gallery.](#/s/screens/files)
+## Interface themes
 
-## Custom accent
+In **Settings → Appearance**, choose **Browse 25 themes** or use **Interface palette**. Blueprint uses cool blue surfaces; Potter’s kiln uses warm clay tones; Silver gelatin is deliberately neutral.
 
-Choose **Custom accent**, then click the color well or enter a six-digit hex code such as \`#187F78\` and press \`Tab\`. Revamped uses lighter and darker versions of your accent for selected items, text and buttons so that even a very pale or very dark accent stays readable. The custom value is remembered when you switch to another palette.
+Use **Edit theme colors** to adjust light and dark panel surfaces, text, accents, borders and highlight colors separately. Turn off **Theme native editor controls** to leave the native toolbar and menus in their original colors. Drawings, embedded images and exports keep their colors.
 
-## What it does — and doesn't — touch
+## Shape defaults and branches
 
-The palette follows Excalidraw's light or dark mode. It colors:
+Under **Default shape**, try another outline, fill, stroke width, font, shape size or outgoing arrow width. Watch the preview, then create a new shape with Command/Ctrl + Enter. Under **Connected shapes**, choose which properties the branch copies from its parent. Leaving source stroke on but source fill off keeps the parent’s outline color and uses your default fill.
 
-- the workspace,
-- the editor controls in both panes,
-- and Revamped's own panels.
+## Selection and focus
 
-It does **not** change a shape, recolor the drawing background, tint a PDF page, or alter the colors in exported files. A change applies across open workspaces in this Chrome profile; it doesn't travel with a board. Choose **Classic violet** to go back without changing any other setting.
+In **Canvas & selection**, use a fully enclosing selection box or select elements that touch the box. Turn on **Protect connections when moving shapes** to drag a connected shape without pulling the far end of its arrow free. Arrows remain selectable for label or style changes.
+
+**Canvas paper**, in **Settings → Canvas & selection**, adds graph lines or dots that follow pan and zoom. The screen backdrop is independent from the drawing’s saved background. Neither the paper nor the display-only color appears in exports. Excalidraw’s own grid takes priority.
+
+In native **Zen mode**, move the pointer to the top edge to reveal the workspace tabs. The tabs stay available to the keyboard. Reduced-motion preferences disable the fade.
+
+## Read small objects without zooming
+
+Select part of a drawing. The **selection magnifier** fits its shapes, arrows and labels into a fixed-aspect frame inside the active canvas. Edit a label to see live text and its insertion point, then click the magnified text to move the real cursor. Drag the top or right edge or the top-right handle to resize. **Settings → Selection magnifier** controls opacity, preferred width and maximum width. A narrow pane may temporarily shrink the frame without changing your saved width. It starts enabled, hides when nothing is selected and stays out of drawing exports.
+
+## Transfer settings
+
+Open **Settings → Import & export**. Choose which sections to include: **Workspace preferences**, **Key assignments** or **Themes and custom colors**. Choose **Export settings** to save a settings file.
+
+On another installation, choose **Import settings**, select the file, then use **Apply imported settings** to confirm. You can import only the theme and keep your existing shortcuts. Settings files never include boards, tabs, workspace paths or file permissions.
+
+[Workspace Studio guide on GitHub](https://github.com/K0g1/Excalidraw-Revamped/blob/main/docs/WORKSPACE-STUDIO.md)
 `,
 
   privacy: `# Privacy & permissions
@@ -613,7 +643,7 @@ Close open boards, resolve any unsaved edits, and follow the [uninstall steps](#
 
 ## Check GitHub releases
 
-1. In the workspace, open **Settings → Extension updates**. You can also click the Excalidraw Revamped icon in Chrome's Extensions menu.
+1. In the workspace, open **Settings → Import & export → Extension updates**. You can also click the Excalidraw Revamped icon in Chrome's Extensions menu.
 2. To compare the whole release list at once, choose **Enable release-list checks**. This optional Chrome permission is off by default. Click **Open GitHub releases** and sign in to GitHub if asked. The list includes beta prereleases.
 3. Once the list has loaded, click the extension icon. It finds the highest published numeric tag it can verify **on that page**, skipping drafts. It doesn't follow pagination, scan release notes or download anything. You can revoke the permission with **Turn off release-list checks**.
 
@@ -628,9 +658,9 @@ The extension only compares tags in this repository's numeric format, such as \`
 ## Update the unpacked extension
 
 1. **Save first.** Resolve any save warnings, export a copy if needed, and close your Excalidraw and workspace-access tabs.
-2. Download [excalidraw-revamped-v0.7.0.zip](https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.7.0/excalidraw-revamped-v0.7.0.zip) and [check the download](#/docs/install/check-the-download). Skip GitHub's “Source code” archives.
+2. Download [excalidraw-revamped-v0.8.1.zip](https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.8.1/excalidraw-revamped-v0.8.1.zip) and [check the download](#/docs/install/check-the-download). Skip GitHub's “Source code” archives.
 3. Extract to a temporary folder. Replace the **extension files** in the same directory Chrome already loads. \`manifest.json\` must remain at its root. Leave your drawing folders untouched. Keeping the same directory, profile and extension ID preserves existing storage — do **not** uninstall or load a second copy from a different path.
-4. Open \`chrome://extensions\`, find **Excalidraw Revamped**, click **Reload**, and reopen Excalidraw. In **Settings → Extension updates**, verify the **Installed version** — not just the version printed on the ZIP.
+4. Open \`chrome://extensions\`, find **Excalidraw Revamped**, click **Reload**, and reopen Excalidraw. In **Settings → Import & export → Extension updates**, verify the **Installed version** — not just the version printed on the ZIP.
 
 A downloaded GitHub ZIP can't install itself over an unpacked Chrome extension on a personal Mac or Windows PC. Opening the release page is not an installation.
 
@@ -687,13 +717,13 @@ The packager enumerates runtime files under \`extension/\` in a fixed order, sto
 
 ## Live acceptance
 
-The project's browser suite runs against a **temporary profile and an empty temporary folder** — never your normal Chrome profile, existing drawings or a live collaboration room. It loads the unpacked contents of the actual ZIP into headed Chromium and opens the production website. Evidence must distinguish a real pass, a fixture-only result and an unavailable check; skipped, blocked or missing cases do not pass.
+The browser suite uses **temporary profiles and disposable workspaces**, never your Chrome profile or drawings. Installed checks load the actual extension ZIP. The pinned-editor lane uses a packaged editor on a synthetic board; the hosted-editor lane exercises live Excalidraw. The reports distinguish a browser pass from a component check and from blocked or skipped coverage.
 
 The **Validate extension** workflow runs on \`main\` and \`candidate/**\` branches with read-only repository access. Its artifacts contain only allowlisted JSON, screenshots and a checksum — no browser profiles, traces, network captures or credentials.
 
 ### Upgrade contract
 
-Check the separate **Exact ZIP** job as well as the aggregate result for the same candidate. It checks same-ID upgrades from v0.4.0, v0.5.0 and v0.6.0.
+Check the artifact digest and the actual same-ID upgrade receipts for the release you want to verify. The Workspace Studio upgrade lane uses the original v0.8.0 ZIP to check existing boards, preferences and shortcuts.
 
 \`fit-upgrade\` downloads the actual published v0.1.0 ZIP and checks its pinned SHA-256. It loads the old unpacked folder, creates disposable workspace state and draws against real disk files, replaces only the extension files at the *same absolute path*, and reloads. A fresh profile, a fixture initialized directly in a new version, a different extension ID or a changed old archive is not an upgrade pass.
 
@@ -716,6 +746,26 @@ The distribution includes \`editor-vendor/THIRD-PARTY-NOTICES.txt\` and separate
   releases: `# Release notes
 
 For the install ZIP and checksum, use [GitHub Releases](https://github.com/K0g1/Excalidraw-Revamped/releases). Skip the *Source code* archives.
+
+## Workspace Studio
+
+**v0.8.1.** Choose which part of a new branch to write first. Command/Ctrl + arrow selects the new shape; hold Option/Alt as well to select the new arrow. Press Enter to write the relationship, Esc to finish and Tab to follow the arrow to its new shape. Shift + Tab walks back. Backtick cycles rectangle → text → oval → diamond.
+
+- Connect existing shapes: click the first node without Shift, Shift-click the next nodes, then press Option/Alt + K. Starting with Shift and explicit Option/Alt + M marks still work.
+- Read and edit the selected label without zooming in. [Selection magnifier](#/docs/appearance/read-small-objects-without-zooming)
+- Choose from 25 interface themes, tune individual colors, or transfer your choices. [Workspace Studio](#/docs/appearance)
+- Configure a default shape and its outgoing arrow, control each inherited branch property, and assign an alternate shortcut.
+- Choose edge-touching box selection and protect connections from incidental drags. Live label fitting keeps a stable anchor while you type. Zen mode now tucks the workspace tabs away.
+- Set the proportional resize step in **Movement → Scale up (%)**. Option/Alt + E enlarges the shape and text; Option/Alt + C uses the inverse factor. The original defaults are 125% and 80%.
+- Option/Alt + Shift + E fits a shape attached to a labeled arrow. Its endpoint and caption update immediately; a genuinely locked or unsafe route is left alone.
+- Option/Alt + E and C now update labeled arrow endpoints and text in the same step as the attached shape. One Undo restores them together.
+- Deleting a keyboard-created child also removes the arrow generated for it. Manually created arrows aren't designated branch connectors.
+
+[v0.8.1 release notes, ZIP and checksum](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.8.1)
+
+## v0.8.0: arrange your workspace
+
+Organize and Optimize keep eligible arrow labels and connected images. Switch between box and lasso selection. Set up continuous graph or dot paper; pin, color and reorder folders in the explorer. Option/Alt + Shift + I cycles an expanded fill palette. [Read v0.8.0 notes](https://github.com/K0g1/Excalidraw-Revamped/releases/tag/v0.8.0)
 
 ## v0.7.0 beta
 
@@ -777,6 +827,6 @@ The ZIP was 21,331,582 bytes with SHA-256 \`94ba3b6ee72f2be35f060b7308adbc0c9a76
 
 ## What the tests do not claim
 
-Verification used headed Chromium on Linux. It is **not** native macOS or Windows certification, and software-rendered cloud frame times don't establish performance on a particular laptop display. Hosted-site compatibility is tested against the live production site at the time of the run — it can drift. Each release's notes keep unknowns visible rather than claiming coverage.
+Check the individual receipts for the browser, platform and version exercised. Linux Chromium is **not** native macOS or Windows certification, and cloud frame times do not establish performance on a particular laptop display. A hosted-editor pass describes the live site at the time it was tested; later site changes can affect extension compatibility.
 `,
 });

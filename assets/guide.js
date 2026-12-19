@@ -20,8 +20,13 @@ const pages = groups.flatMap(([group, slugs]) => slugs.map(slug => ({
 })));
 const icon = name => `<svg class="ic" aria-hidden="true"><use href="#${name}"/></svg>`;
 const slugify = title => title.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"");
+const sectionID = (page, title) => {
+  const id = slugify(title) || "section";
+  // Preserve old shared links after renaming the heading.
+  return page === "keyboard" && id === "customize-shortcuts" ? "customize-every-key" : id;
+};
 const keyNames = {Ctrl:"⌘",Command:"⌘",Alt:"⌥",Option:"⌥",Shift:"⇧",Enter:"↩",Return:"↩",Backspace:"⌫",Delete:"⌦","Forward Delete":"⌦"};
-const glyph = k => platform() === "mac" ? keyNames[k] || k : k;
+const glyph = k => k === "Backtick" ? "`" : platform() === "mac" ? keyNames[k] || k : k;
 const bothPlatforms = `<div class="seg platforms" role="group" aria-label="Keyboard platform"><button data-os="win">Windows</button><button data-os="mac">Mac</button></div>`;
 const searchPrompt = `<button class="book-search">${icon("search")} Search <kbd>Ctrl K</kbd></button>`;
 
@@ -65,7 +70,7 @@ function sectionLinks(slug) {
   let list = "";
   $$("article h2, article h3", book).forEach(heading => {
     const name = heading.textContent;
-    let id = slugify(name) || "section";
+    let id = sectionID(slug, name);
     if (heading.id) id = heading.id;
     let suffix = 1, candidate = id;
     while (ids.has(candidate)) candidate = id + "-" + suffix++;
@@ -91,7 +96,7 @@ function chapters(active) {
 function index() {
   return `<div class="frame docs-index">
     <div class="book-heading">
-      <div><div class="eyebrow section-index"><i>v0.7.0</i> Documentation</div>
+      <div><div class="eyebrow section-index"><i>v0.8.1</i> Documentation</div>
         <h1>The <em>handbook.</em></h1>
         <p>Set up your workspace, learn the keys or recover a drawing.</p>
         ${searchPrompt}
@@ -153,7 +158,7 @@ window.addEventListener("keyboard-change",()=>{
 
 // Shortcut map: a modifier layer and an independent, searchable reference.
 const rows = [
-  ["Esc","1","2","3","4","5","6","7","8","9","0","-","=","Backspace"],
+  ["Esc","Backtick","1","2","3","4","5","6","7","8","9","0","-","=","Backspace"],
   ["Tab",..."QWERTYUIOP","[","]"],
   [..."ASDFGHJKL","'","Enter"],
   [..."ZXCVBNM",",",".","/","↑"],
@@ -193,7 +198,7 @@ function keyPage() {
     <div class="key-summary" role="status"></div>
     <div id="commands-list"></div>
     <h2 id="customize">Customize keys</h2>
-    <p>In the extension, open <strong>Settings → Customize shortcuts</strong>. Choose a command to record, type or clear its binding. Press <kbd>Esc</kbd> to cancel. Native-only commands stay with the browser or editor.</p>
+    <p>In the extension, open <strong>Settings → Keyboard shortcuts</strong>. Choose a primary or alternate slot to record, type or clear its binding. Press <kbd>Esc</kbd> to cancel. Native-only commands stay with the browser or editor.</p>
     <p>Some system shortcuts never reach the canvas. Check the <a href="#/docs/keyboard/customize-every-key">shortcut guide</a> if a command doesn’t run.</p>`;
 }
 function formatChord(keys) {
@@ -268,7 +273,7 @@ for (const page of pages) {
   for (const chapter of sections) {
     const [title,...text] = chapter.split("\n");
     searchDocs.push({title, group:page.title, body:text.join(" "), rank:1,
-      href:"#/docs/"+page.slug+"/"+slugify(title)});
+      href:"#/docs/"+page.slug+"/"+sectionID(page.slug,title)});
   }
 }
 function normalize(s) {

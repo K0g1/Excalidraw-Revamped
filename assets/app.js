@@ -1,3 +1,4 @@
+import { exhibits } from "./exhibits.js";
 import { mount as mountStory } from "./story/story.js";
 import { studio } from "./studio/studio.js";
 
@@ -143,52 +144,6 @@ document.addEventListener("click", e => {
 setPlatform(platform);
 
 
-// The gallery uses real captures. Animation clips are loaded only on request.
-const exhibits = [
-  {
-    id:"files", name:"Local files", article:"explorer/search-inside-boards", link:"Search your boards", version:"0.7.0",
-    detail:"Pick a folder for your .excalidraw files. Revamped saves changes there and can find text across your boards.",
-    views:[["Light", "sky-light", "Night sky board with the Sky journal file explorer"],
-           ["Dark", "sky-dark", "The same Night sky board in the dark editor"],
-           ["Search", "sky-search", "A search for Saturn finds two drawings in the Sky journal workspace"]]
-  },
-  {
-    id:"outline", name:"Outline to map", article:"keyboard/paste-outline-as-mind-map", link:"Paste an outline", version:"0.7.0",
-    detail:"Paste a list with indented lines. Each line becomes an editable shape, with arrows connecting it to its parent.",
-    views:[["Outline","outline-text","A ten-line outline of the Moon, planets and stars in the paste dialog"],
-           ["Map","outline-map","The ten headings connected on the Stargazing board"]]
-  },
-  {
-    id:"split", name:"Split boards", article:"explorer/work-side-by-side", link:"Work side by side",
-    detail:"Drag a tab or a file to either side of your board. Keep the big picture open while you draw the details on a second canvas.",
-    views:[["Two boards","pair-light","Night sky and Moon phases open in two independent editors"]]
-  },
-  {
-    id:"pdf", name:"PDF clippings", article:"pdf", link:"Clip a figure",
-    detail:"Open a PDF beside your board. Draw a box around a figure, adjust its corners and drag the selection onto the canvas as a PNG.",
-    views:[["Light", "split-light", "A Saturn diagram clipped from the PDF at right into a board on the left"],
-           ["Dark", "split-dark", "The PDF and board side by side in the dark editor"]],
-    clip:["pdf-story", "A cropped Saturn diagram moves from the PDF to the canvas."]
-  },
-  {
-    id:"organize", name:"Organize a map", article:"organize", link:"Layout and limits",
-    detail:"Give connected headings more room. Organize rearranges the selection or the connected maps on your board. One Undo puts everything back.",
-    views:[["Before","scrambled-board","Scattered Field Atlas topics with several crossing arrows"],
-           ["After","organized-board","Field Atlas branches grouped by topic after Organize"]]
-  },
-  {
-    id:"connections", name:"Optimize connections", article:"organize/shorten-arrows-without-moving-shapes", link:"Shorten a route",
-    detail:"Keep the boxes where you put them. Optimize Connections looks for shorter, clear paths between their edges, leaving blocked routes alone.",
-    views:[["Before","angled-links","An arrow connects two offset boxes on a steep diagonal"],
-           ["After","optimized-links","The same two boxes connected by a short vertical arrow"]]
-  },
-  {
-    id:"fit", name:"Fit labels", article:"fit", link:"Fit and resize",
-    detail:"Fit a box around its label without changing the font size. Turn on live fitting to let the box grow while you type.",
-    views:[["Settings","editor-settings","The setting to fit shapes while editing labels"]],
-    clip:["keys", "Ctrl + Right adds a connected shape. Alt + Shift + E fits its label."]
-  }
-];
 const topicList = $(".topics");
 const shot = $("#shot");
 const versions = $("#versions");
@@ -225,10 +180,11 @@ function drawShot(animate) {
   if (comparing) {
     const before = exhibit.views[0];
     $("img", compare).src = "./assets/images/" + before[1] + ".png";
+    $("#compare-description").textContent = "Before: " + before[2] + ". After: " + alt + ".";
     moveDivider();
   }
   $(".camera-version").textContent = "v" + (exhibit.version || "0.6.0");
-  $("#counter").textContent = "0" + (current+1) + " / 0" + exhibits.length;
+  $("#counter").textContent = String(current+1).padStart(2,"0")+" / "+String(exhibits.length).padStart(2,"0");
   $(".light-table").dataset.exhibit = exhibit.id;
   $("#gallery-status").textContent = exhibit.name + ". " + (comparing ? "Before and after. Move the slider to compare." : shot.alt);
   capture.setAttribute("aria-label", clipOn ? "Stop clip" : "Enlarge screenshot: " + exhibit.name + ", " + label);

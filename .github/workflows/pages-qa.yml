@@ -1,0 +1,52 @@
+name: Check Revamped Studio website
+on:
+  push:
+    branches: [gh-pages, 'candidate/pages-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pages:
+    name: Responsive site and handbook
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check all handbook routes, gallery assets and v0.8.1 shortcut metadata
+        run: node .github/qa/studio-site.mjs
+      - name: Install test browser
+        run: |
+          python3 -m venv "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/py/bin/pip" install --disable-pip-version-check playwright==1.56.0
+          "$RUNNER_TEMP/py/bin/python" -m playwright install --with-deps chromium
+      - name: Check the exact staged site
+        run: '"$RUNNER_TEMP/py/bin/python" .github/qa/studio-pages.py --site . --out "$RUNNER_TEMP/pages-qa/staged"'
+      - name: Check the deployed GitHub Pages site
+        if: github.ref_name == 'gh-pages'
+        run: |
+          set -euo pipefail
+          url=https://k0g1.github.io/Excalidraw-Revamped/
+          # Wait for Pages to serve the same HTML we just tested, not its old release.
+          sha=$(sha256sum index.html | cut -d' ' -f1)
+          for attempt in $(seq 1 50); do
+            observed=$(curl -fsSL --max-time 12 "$url?publication=$GITHUB_SHA" | sha256sum | cut -d' ' -f1)
+            if [[ "$observed" == "$sha" ]]; then break; fi
+            sleep 6
+          done
+          test "$sha" = "$observed"
+          base=https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.8.1
+          mkdir "$RUNNER_TEMP/public-download"
+          cd "$RUNNER_TEMP/public-download"
+          curl -fsSLO --retry 2 "$base/excalidraw-revamped-v0.8.1.zip"
+          curl -fsSLO --retry 2 "$base/SHA256SUMS.txt"
+          sha256sum -c SHA256SUMS.txt
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/py/bin/python" .github/qa/studio-pages.py --url "$url" --out "$RUNNER_TEMP/pages-qa/public"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: pages-qa-${{ github.sha }}
+          path: ${{ runner.temp }}/pages-qa/
+          retention-days: 5
