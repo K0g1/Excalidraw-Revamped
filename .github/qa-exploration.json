@@ -6,7 +6,143 @@
     "sha256": "430cbcfa240815a42ba4f53e5e384b00c115df6b4ff5af7f0a2e45e6a3c0580b"
   },
   "profiles": {
-    "fresh": [],
-    "upgraded": []
+    "fresh": [
+      {
+        "id": "r8-idle-target",
+        "after": "initial",
+        "actions": [
+          {
+            "op": "click",
+            "x": 725,
+            "y": 392
+          },
+          {
+            "op": "move",
+            "x": 925,
+            "y": 240,
+            "steps": 12
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      },
+      {
+        "id": "r8-caret-switch",
+        "after": "r8-idle-target",
+        "actions": [
+          {
+            "op": "click",
+            "x": 622,
+            "y": 774
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "f"
+          },
+          {
+            "op": "key",
+            "key": "r"
+          },
+          {
+            "op": "key",
+            "key": "o"
+          },
+          {
+            "op": "key",
+            "key": "m"
+          },
+          {
+            "op": "key",
+            "key": "Space"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 196,
+            "y": 21
+          },
+          {
+            "op": "move",
+            "x": 900,
+            "y": 220,
+            "steps": 12
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 95,
+            "y": 21
+          },
+          {
+            "op": "move",
+            "x": 900,
+            "y": 220,
+            "steps": 12
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      }
+    ],
+    "upgraded": [
+      {
+        "id": "r8-upgraded-native-route",
+        "after": "initial",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Alt+Shift+u"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 719,
+            "y": 393
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      }
+    ]
   }
 }
