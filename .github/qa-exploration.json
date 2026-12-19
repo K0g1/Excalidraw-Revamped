@@ -8,7 +8,7 @@
   "profiles": {
     "fresh": [
       {
-        "id": "r10-split-menu-proof",
+        "id": "r10-right-pane-discovery",
         "after": "initial",
         "actions": [
           {
@@ -21,29 +21,27 @@
             "x": 83,
             "y": 209,
             "button": "right"
-          }
-        ]
-      },
-      {
-        "id": "r10-stock-pdf-display",
-        "after": "r10-split-menu-proof",
-        "actions": [
-          {
-            "op": "key",
-            "key": "Escape"
           },
           {
             "op": "click",
-            "x": 93,
-            "y": 240,
-            "count": 2
+            "x": 174,
+            "y": 290
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "screenshot"
           }
         ]
       }
     ],
     "upgraded": [
       {
-        "id": "r10-upgrade-lens-proof",
+        "id": "r10-rendered-lens-discovery",
         "after": "initial",
         "actions": [
           {
@@ -63,17 +61,79 @@
             "x": 930,
             "y": 245,
             "steps": 8
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "screenshot"
           }
         ]
       },
       {
-        "id": "r10-settings-discovery",
-        "after": "r10-upgrade-lens-proof",
+        "id": "r10-native-zen-toggle",
+        "after": "r10-rendered-lens-discovery",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Alt+z"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Alt+z"
+          }
+        ]
+      },
+      {
+        "id": "r10-real-theme-gallery",
+        "after": "r10-native-zen-toggle",
         "actions": [
           {
             "op": "click",
             "x": 1478,
             "y": 21
+          },
+          {
+            "op": "click",
+            "x": 597,
+            "y": 462
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      },
+      {
+        "id": "r10-rendered-pdf-discovery",
+        "after": "r10-real-theme-gallery",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Escape"
+          },
+          {
+            "op": "click",
+            "x": 93,
+            "y": 240,
+            "count": 2
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "screenshot"
           }
         ]
       }
