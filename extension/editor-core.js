@@ -511,7 +511,11 @@
     const editable=()=>{if(closed||!canEdit()||api.getAppState().viewModeEnabled)fail("This board is read-only or no longer available.");};
     const active=()=>{if(closed||!canEdit())fail("Editor unavailable on this page.");};
     const picks=orderedPicks(api,root,()=>!closed&&!suppress&&canEdit(),e=>{
-      interruptGlide();
+      // Camera motion stops for any physical key. A queued graph route
+      // must survive modifiers and the next registered shortcut regardless
+      // of whether this capture listener or RevKeyboard was installed first.
+      if(!e||e.type==='pointerdown')interruptRoute();
+      else interruptGlide();
       if(e)outlineGesture(e);
     });
     const interactions=globalThis.RevEditorInteractions?.attach(api,root,()=>!closed&&!suppress&&canEdit(),(ids,dx,dy)=>{
@@ -527,15 +531,16 @@
     // Focus navigation runs in the native renderer's own RAF, without sending
     // a viewport update over the bridge (and waiting for a reply) every frame.
     const clock=root.ownerDocument?.defaultView||globalThis, motionMedia=clock.matchMedia?.('(prefers-reduced-motion: reduce)');
-    let glide=null, inputGeneration=0;
+    let glide=null,inputGeneration=0,routeInputGeneration=0;
     const panOff=[];
     function stopGlide(){if(glide?.raf)clock.cancelAnimationFrame(glide.raf);glide=null;}
     function interruptGlide(){++inputGeneration;stopGlide();}
+    function interruptRoute(){++routeInputGeneration;interruptGlide();}
     function watch(target,event,fn,opts){if(target?.addEventListener){target.addEventListener(event,fn,opts);panOff.push(()=>target.removeEventListener(event,fn,opts));}}
-    const directInput=e=>{if(e.isTrusted)interruptGlide();};
+    const directInput=e=>{if(e.isTrusted)interruptRoute();};
     watch(clock,"wheel",directInput,{capture:true,passive:true});
-    watch(clock,"pagehide",interruptGlide,true);
-    watch(root.ownerDocument,"visibilitychange",()=>{if(root.ownerDocument.hidden)interruptGlide();},true);
+    watch(clock,"pagehide",interruptRoute,true);
+    watch(root.ownerDocument,"visibilitychange",()=>{if(root.ownerDocument.hidden)interruptRoute();},true);
     watch(motionMedia,"change",e=>{if(e.matches)interruptGlide();});
     const nativeEditing=a=>!!(a.editingTextElement||a.editingElement||a.editingLinearElement?.isEditing||
       a.selectedLinearElement?.isEditing||a.openDialog||a.activeEmbeddable?.state==="active"||
@@ -545,7 +550,7 @@
     // the last acknowledged hop. Tokens convey permission to recheck, never
     // element data or authority to change native selection.
     const tabPlans=new Map();
-    const tabSafe=a=>!closed&&!suppress&&canEdit()&&!nativeEditing(a)&&!resizeBusy(a);
+    const tabCanvas=a=>!closed&&!suppress&&canEdit()&&!nativeEditing(a)&&!root.closest?.('[inert]');
     function tabTarget(by,id,dir,previous){
       const get=id=>{const el=by.get(id);return el&&!el.isDeleted&&!el.containerId?el:null;},node=get(id);
       if(!node)return null;
@@ -565,33 +570,77 @@
       for(const id of by.keys())if(arrows.has(id))return id;
       return null;
     }
+    function tabPlan(token){
+      const p=tabPlans.get(token);
+      return p?.generation===sceneGeneration&&p.input===routeInputGeneration&&clock.performance.now()<=p.until?p:null;
+    }
+    const tabGraph=a=>tabCanvas(a)&&!resizeBusy(a)&&['selection','lasso'].includes(a.activeTool?.type||'selection');
+    const sameTabSelection=(before,actual,a)=>before&&before.length===actual.length&&before.every(id=>a.selectedElementIds?.[id]);
+    function priorTabSelection(base){
+      // A queued press may be ahead of every native commit, or after a
+      // commit whose ACK still travels back. Compare to the last real
+      // selection in the chain, not just a projected destination.
+      for(let p=base,n=0;p&&n<16;p=tabPlan(p.prior),n++){
+        if(p.after)return p.after;
+        if(p.prior===null)return p.ids;
+      }
+      return null;
+    }
+    const tabIndex=()=>api.getSceneElementsMapIncludingDeleted?.()||new Map(elementsNow().map(n=>[n.id,n]));
     watch(root,"exr-keyboard-tab-route-v1",e=>{
       if(!e.cancelable||typeof e.detail!=='string'||e.detail.length>8500||
         e.target!==root&&!root.contains?.(e.target))return;
-      let request;try{request=JSON.parse(e.detail);}catch{return;}
-      if(!Array.isArray(request)||request.length!==7)return;
-      const [dir,focused,generation,previous,token,prior,confirm]=request,a=api.getAppState();
-      if(!['in','out','ready'].includes(dir)||![focused,previous,token,prior,confirm].every(x=>x===null||validId(x))||!tabSafe(a))return;
-      if(dir==='ready'){e.preventDefault();return;}
-      if(generation!==null&&generation!==sceneGeneration||!['selection','lasso'].includes(a.activeTool?.type||'selection'))return;
-      const by=api.getSceneElementsMapIncludingDeleted?.()||new Map(elementsNow().map(n=>[n.id,n]));
-      const selected=focused||trueKeys(a.selectedElementIds)[0];
-      const valid=key=>{const p=tabPlans.get(key);return p?.generation===sceneGeneration&&p.input===inputGeneration?p:null;};
-      if(confirm!==null){
-        const plan=valid(token);
-        if(plan&&plan.from===selected&&plan.dir===dir&&plan.to===confirm&&tabTarget(by,selected,dir,previous)===confirm)e.preventDefault();
-        return;
-      }
-      const base=valid(prior);
-      if(prior!==null&&!base)return;
-      const from=base?base.to:selected,to=tabTarget(by,from,dir,base?base.from:previous);
+      let payload;try{payload=JSON.parse(e.detail);}catch{return;}
+      if(!Array.isArray(payload)||payload.length!==6)return;
+      const [dir,focused,generation,previous,token,prior]=payload;
+      if(!['in','out','ready','cancel'].includes(dir)||![focused,previous,token,prior].every(x=>x===null||validId(x)))return;
+      // Shortcut ownership/remaps are known in the isolated renderer. The
+      // same input turn can revoke a proof even if its port request is queued.
+      if(dir==='cancel'){if(tabPlan(token))interruptRoute();return;}
+      const a=api.getAppState();
+      // Busy Canvas Tab must not reach the upstream type converter even
+      // though no graph hop may execute during an active move or resize.
+      if(dir==='ready'){if(tabCanvas(a))e.preventDefault();return;}
+      if(generation!==null&&generation!==sceneGeneration||!tabGraph(a))return;
+      const base=tabPlan(prior),depth=(base?.depth||0)+1;
+      if(prior!==null&&!base||depth>16||token!==null&&tabPlans.has(token))return;
+      const ids=trueKeys(a.selectedElementIds);
+      if(base&&!sameTabSelection(priorTabSelection(base),ids,a))return;
+      const from=base?base.to:focused||ids[0],prev=base?base.from:previous,to=tabTarget(tabIndex(),from,dir,prev);
       if(!to)return;
       if(token!==null){
         if(tabPlans.size>=48)tabPlans.delete(tabPlans.keys().next().value);
-        tabPlans.set(token,{from,to,dir,generation:sceneGeneration,input:inputGeneration});
+        tabPlans.set(token,{from,to,dir,prev,focused,prior,depth,ids:base?null:ids,
+          generation:sceneGeneration,input:routeInputGeneration,until:clock.performance.now()+5000});
       }
       e.preventDefault();
     });
+    function followRoute(c){
+      const canceled={committed:false};
+      const plan=validId(c.token)?tabPlan(c.token):null;
+      if(!plan||plan.used||c.expectedSceneGeneration!==undefined&&c.expectedSceneGeneration!==sceneGeneration||
+        c.from!==plan.from||c.to!==plan.to||c.dir!==plan.dir||c.focused!==null&&c.focused!==plan.from)return canceled;
+      plan.used=true;
+      const a=api.getAppState(),prior=plan.prior===null?null:tabPlan(plan.prior);
+      const before=prior?.after||plan.ids,actual=trueKeys(a.selectedElementIds);
+      // A projected step cannot commit after its predecessor lost the race.
+      // Check the entire native selection, including when the same ID is
+      // still first or the keyboard is maintaining a separate focus ring.
+      if(!tabGraph(a)||!sameTabSelection(before,actual,a)||
+        (c.focused||actual[0])!==plan.from||plan.prior===null&&c.focused!==plan.focused)return canceled;
+      const by=tabIndex();
+      if(tabTarget(by,plan.from,plan.dir,plan.prev)!==plan.to)return canceled;
+      const next=c.ids;
+      // Only the routed target and existing selection may enter the result.
+      // No geometry, history entry or arbitrary native selection is writable.
+      if(next!==null){
+        if(a.viewModeEnabled||!Array.isArray(next)||next.length>1024||!next.includes(plan.to)||
+          new Set(next).size!==next.length||next.some(id=>!validId(id)||id!==plan.to&&!a.selectedElementIds?.[id]))return canceled;
+        api.updateScene({appState:{selectedElementIds:selection(next),selectedGroupIds:{},editingGroupId:null},captureUpdate:"NEVER"});
+      }
+      plan.after=next===null?actual:[...next];
+      return {committed:true};
+    }
     // Attach the configured font to a new native label only on the actual
     // edit gesture. Empty nodes stay empty and export without phantom labels;
     // double-click/Enter work after save and reopen, without changing global
@@ -699,7 +748,11 @@
       const links=box.boundElements||[];
       if(!Array.isArray(links))return;
       const needsRef=live&&!links.some(b=>b?.type==="text");
-      const related=fit.typingScene?.(old,box,label,index)||old;
+      // The native close notification runs before its history capture. Only
+      // that boundary may extend after-edit to a captioned connector, not
+      // live input or the late fallback of older hosts without a close hook.
+      const connected=final&&typingOpts.afterEdit&&captureUpdate==="EVENTUALLY";
+      const related=fit.typingScene?.(old,box,label,index,connected)||old;
       const scene=needsRef?related.map(e=>e===box?{...box,boundElements:[...links,{id:label.id,type:"text"}]}:e):related;
       try{
         const session=task.start;
@@ -712,15 +765,22 @@
           session.font===label.fontFamily&&session.size===label.fontSize&&session.lineHeight===label.lineHeight;
         const strategy=restore?Object.assign(()=>({shape:{x:session.x,y:session.y,width:session.width,height:session.height},
           text:task.text===session.original?session.labelSize:{}}),{allowEmptyText:true}):null;
-        const plan=fit.plan(scene,[box.id],typingOpts.settings,measure,a.lockedMultiSelections,strategy,anchor,true);
+        const scale=globalThis.RevEditorScale,org=globalThis.RevEditorOrganize;
+        const routed=connected&&scale?.verifyFitRoutesNow&&scene.some(e=>e.type==="arrow"&&
+          (e.startBinding?.elementId===box.id||e.endBinding?.elementId===box.id)&&org?.hasManagedRoute(e));
+        // Organized routes need their full scene for their ink/obstacle
+        // certificate. The same synchronous verifier has a fixed submit budget.
+        const plan=routed?scale.fitPlan(old,[box.id],typingOpts.settings,measure,a.lockedMultiSelections,anchor)
+          :fit.plan(scene,[box.id],typingOpts.settings,measure,a.lockedMultiSelections,strategy,anchor,!connected);
+        if(plan.managed.size&&!scale.verifyFitRoutesNow(old,plan,measure))return;
         const waiting=!final&&measure.waitForFonts();
         if(waiting&&!task.waiting){task.waiting=true;void waiting.then(()=>{if(typingEdit===task&&task.text===label.originalText)applyTyping();});}
         if(plan.patches.size){
           const next=plan.patches.get(box.id);
           if(session&&next)session.expected={x:next.x,y:next.y,width:next.width};
-          api.updateScene({elements:old.map(e=>plan.patches.has(e.id)?bump(e,plan.patches.get(e.id)):e),captureUpdate});
+          geometryCommit(old,plan,captureUpdate);
         }
-      }catch{/* Incomplete labels, unsupported host geometry or cold fonts remain native. */}
+      }catch{/* Incomplete labels, unsafe routes or cold fonts remain native. */}
     }
     function typingInput(ev){
       if(!typingOpts||!ev.isTrusted||ev.isComposing||!ev.target?.matches?.("textarea.excalidraw-wysiwyg"))return;
@@ -1189,14 +1249,14 @@
       });
     });
     if(typeof offHistory==="function")panOff.push(offHistory);
-    function geometryCommit(els,{patches,result,managed}) {
+    function geometryCommit(els,{patches,result,managed},captureUpdate="IMMEDIATELY") {
       // One native history transaction; no-op and excluded actions make no entries.
       if(patches.size){
         const next=els.map(e=>patches.has(e.id)?bump(e,patches.get(e.id)):e);
         if(managed?.size&&offHistory)for(let i=0;i<els.length;i++)if(managed.has(els[i].id)){
           rememberRoute(els[i]);rememberRoute(next[i]);
         }
-        api.updateScene({elements:next,captureUpdate:"IMMEDIATELY"});
+        api.updateScene({elements:next,captureUpdate});
       }
       return result;
     }
@@ -1392,6 +1452,7 @@
     }
     function command(c) {
       if(!dict(c)||typeof c.type!=="string")fail("Invalid editor command.");
+      if(c.type==="followRoute")return followRoute(c);
       if(c.expectedSceneGeneration!==undefined&&c.expectedSceneGeneration!==sceneGeneration)
         fail("The drawing changed before the command finished.");
       if(c.type==="selectionLens"){

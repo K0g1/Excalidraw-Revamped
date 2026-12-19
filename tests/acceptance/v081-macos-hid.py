@@ -31,6 +31,7 @@ DIRECTIONS = ("left", "up", "down", "right")
 CONTROL_ALTERNATES = {f"branchArrow.{d}": f"Mod+Ctrl+Arrow{d.title()}" for d in DIRECTIONS}
 OLD080_SHA = "74db9cc42b1ead6b0116d5e82b8dad9c47863cafde8e65fc8670282e1dead4f5"
 REFERENCE_R8_SHA = "430cbcfa240815a42ba4f53e5e384b00c115df6b4ff5af7f0a2e45e6a3c0580b"
+LEGACY_W_VIRTUAL_KEY = 0x0D
 OLD_CUSTOM = {
     "focus.first": ("Focus the first visible element", "Alt+Shift+U"),
     "create.right": ("Add a shape right", "Alt+Shift+W"),
@@ -268,6 +269,12 @@ def install_control_alternates(q, sentinel):
     return {"viaInstalledSettingsTypedAlternate": True, "shippedPrimaryBindingsUnchanged": True,
             "durableAlternateOverrides": stored["secondaryOverrides"], "effectiveRows": effective}
 
+def exact_keycap(displayed, *accepted):
+    # Known presentation variants only. Matching substrings could accept an
+    # extra modifier, the wrong physical letter, or an unrelated visible label.
+    return isinstance(displayed,str) and tuple(displayed.split()) in accepted
+
+
 def migrate_old_profile(q, reference, disk, report, navigation_idle):
     from live import eventually
     from installed_worker import IDENTITY, warm_owned_posix_worker, verify_launch_profile
@@ -344,26 +351,30 @@ def migrate_old_profile(q, reference, disk, report, navigation_idle):
     current=q.read_stored(G.PROFILE)
     if current.get("overrides")!=expected or current.get("secondaryOverrides"):
         raise ProbeError("FIXTURE_FAILED","The upgrade lost explicit old bindings or wrote an alternate into the profile.")
-    # Observe the visible, effective old keys and new defaults. Read only:
-    # do not assign a branch binding in the upgrade or fresh release lanes.
+    legacy.update(upgradedExtensionId=owner,sameOwnedBrowserAndProfile=True,persistedOriginalBoardUnchanged=True,
+                  explicitlyRetainedBindings=expected)
+    # Observe real keycaps on the effective Settings rows. Read only: do not
+    # assign a branch binding in either release lane.
     q.settings();q.ui("Keyboard shortcuts");q.ui("Find a command","searchbox");p.keyboard.insert_text("and select its arrow")
-    effective={}
+    def keycap(label):
+        return G.node_value(q,"Remap "+label,"button",
+            "const k=this.querySelector('kbd');return k&&k.getClientRects().length?k.textContent.trim():null")
+    effective=legacy["readOnlyObservedNewDefaults"]={}
     for direction in DIRECTIONS:
         label="Add a connected shape "+direction+" and select its arrow"
-        actual=G.node_value(q,"Remap "+label,"button","return this.textContent.trim()")
+        actual=effective[direction]=keycap(label)
         glyph={"left":"←","right":"→","up":"↑","down":"↓"}[direction]
-        if "⌘" not in actual or glyph not in actual or not ("Ctrl" in actual or "⌃" in actual) or "⌥" in actual:
-            raise ProbeError("FIXTURE_FAILED",f"The upgraded {direction} command did not expose the new default.")
-        effective[direction]=actual
+        if not exact_keycap(actual,("⌘","⌃",glyph),("⌘","Ctrl",glyph)):
+            raise ProbeError("FIXTURE_FAILED",f"The upgraded {direction} keycap did not expose Command+Control: {actual!r}.")
+    q.shot("upgraded-new-defaults")
+    retained=legacy["readOnlyObservedRetainedBindings"]={}
     for ident,(label,raw) in OLD_CUSTOM.items():
         q.ui("Find a command","searchbox");q.key("Mod+a");p.keyboard.insert_text(label)
-        actual=G.node_value(q,"Remap "+label,"button","return this.textContent.trim()")
-        if not all(c in actual for c in ["⌥","⇧",raw[-1]]):
-            raise ProbeError("FIXTURE_FAILED","The previous custom shortcut is missing from the new effective settings.")
-    q.shot("upgraded-defaults-and-retained-custom")
+        actual=retained[ident]=keycap(label)
+        if not exact_keycap(actual,("⌥","Shift",raw[-1]),("⌥","⇧",raw[-1])):
+            raise ProbeError("FIXTURE_FAILED",f"The retained custom keycap for {ident} did not show {raw}: {actual!r}.")
+        q.shot("upgraded-retained-"+ident.replace(".","-"))
     q.ui("Done");q.paint()
-    legacy.update(upgradedExtensionId=owner,sameOwnedBrowserAndProfile=True,persistedOriginalBoardUnchanged=True,
-                  explicitlyRetainedBindings=expected,readOnlyObservedNewDefaults=effective)
     emit(report)
 
 
@@ -661,20 +672,48 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
     if PARAM.upgrade_from_080:
         CURRENT="verify-retained-custom-action"
         old=setup_anchor(5);editor_id,_=identify_adjacent(0)
+        legacy=report["sameProfileUpgrade"]
+        action=legacy["retainedBindingActualAction"]={"chord":"Alt+Shift+W","transport":"Quartz cghidEventTap",
+            "authoritativeTabsBefore":tabs(),"status":"UNVERIFIED"}
         arm()
-        q.key("Alt+Shift+w")  # browser-observed legacy binding, separate from Quartz directions
         try:
-            changed=eventually(lambda:q.els() if len(q.els())>len(old) else None,6)
-            born=[v for k,v in changed.items() if k not in old]
-            observed=read_trace()
-            if len(born)!=1 or born[0]["type"]!="rectangle" or active_id()!=editor_id or not any(
-                e=={"code":"KeyW","trusted":True,"meta":False,"alt":True,"shift":True,"ctrl":False,"repeat":False} for e in observed
-            ):
-                raise ProbeError("COMMAND_NOT_HANDLED","The preserved custom Add a shape right binding did not create exactly one native node.")
-            report["sameProfileUpgrade"]["retainedBindingActualAction"]={"chord":"Alt+Shift+W","transport":"headed Chromium trusted CDP, not Quartz","newShape":True,"sameActiveTab":True}
-            emit(report)
+            action["backend"]=posted=probe("legacy-option-shift-w","POSTED",proc=PROC)
+            if posted.get("virtualKey")!=LEGACY_W_VIRTUAL_KEY or posted.get("modifiers")!=["Option","Shift"]:
+                raise ProbeError("PROBE_LAUNCH_FAILED","Quartz did not attest the one retained W shortcut allowlisted for this arm.")
+            until=time.monotonic()+4.2
+            while time.monotonic()<until and active_id()==editor_id and set(q.els())==set(old):
+                page.wait_for_timeout(65)
+            page.wait_for_timeout(125)
+            action["rendererKeyDown"]=observed=read_trace()
+            action["authoritativeTabsAfter"]=tabs()
+            action["sameActiveTab"]=action["authoritativeTabsAfter"]==action["authoritativeTabsBefore"]
+            action["ownsChromeAfter"]=probe("front","FOREGROUND_VERIFIED",proc=PROC)["exactExecutableAndPID"]
+            after=q.els();born=[v for k,v in after.items() if k not in old];native_pick=q.state()["selected"]
+            delivered=observed==[{"code":"KeyW","trusted":True,"meta":False,"alt":True,
+                                  "shift":True,"ctrl":False,"repeat":False}]
+            action.update(trustedPhysicalW=delivered,previousSceneIntact=all(after.get(k)==e for k,e in old.items()),
+                newElementTypes=[e.get("type") for e in born],nativeSelection=native_pick)
+            child=born[0] if len(born)==1 else {}
+            anchor=old[anchor_id]
+            action["oneSelectedUnconnectedNodeToTheRight"]=(child.get("type")=="rectangle"
+                and child["x"]>anchor["x"]+anchor["width"] and not child.get("boundElements")
+                and native_pick==[child["id"]])
+            stored=sentinel.evaluate("async k=>(await chrome.storage.local.get(k))[k]??null",G.PROFILE)
+            action["samePersistedOverrides"]=bool(stored and stored.get("overrides")==legacy["explicitlyRetainedBindings"]
+                                                     and not stored.get("secondaryOverrides"))
+            if not delivered and not born and action["sameActiveTab"]:
+                raise ProbeError("CHORD_DELIVERY_UNOBSERVED","The physical retained W chord did not reach the renderer.")
+            if not all(action[k] for k in ("sameActiveTab","ownsChromeAfter","trustedPhysicalW","previousSceneIntact",
+                                          "oneSelectedUnconnectedNodeToTheRight","samePersistedOverrides")):
+                raise ProbeError("COMMAND_NOT_HANDLED","The retained physical W chord did not create one selected unconnected native node to the right in the same tab.")
+            action["status"]="PASS"
+            q.shot("upgraded-retained-physical-w")
+        except ProbeError as e:
+            action.update(status=e.status,reason=str(e))
+            raise
         finally:
             disarm()
+            emit(report)
     CURRENT = "finish"
     passed("Installed fixture remained in two disposable Chrome tabs with no external fixture requests; per-direction HID results are reported separately")
 
@@ -692,7 +731,7 @@ def summary(report):
     if states & STEPS_FAILED:
         return "COMMAND_NOT_HANDLED", 1
     if set(rows)==set(DIRECTIONS) and states=={"PASS"} and positive:
-        if PARAM.upgrade_from_080 and not report.get("sameProfileUpgrade",{}).get("retainedBindingActualAction"):
+        if PARAM.upgrade_from_080 and report.get("sameProfileUpgrade",{}).get("retainedBindingActualAction",{}).get("status")!="PASS":
             return "FIXTURE_FAILED",2
         return "PASS", 0
     if states & STEPS_INCONCLUSIVE:

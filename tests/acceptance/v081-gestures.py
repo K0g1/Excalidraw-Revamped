@@ -61,6 +61,17 @@ CHAIN_PRIMARY=tuple(f'QA Link {i}' for i in range(1,6))
 def chain_nodes(prefix):
     return [shape(i+88,prefix+k,*CHAIN_POSITIONS[k],'rectangle',116,66) for i,k in enumerate(('C','D','B','A'))]
 
+# Each real pane opens a distinct linked file. A diamond-shaped graph probes
+# ambiguous incoming and outgoing traversal, not just a deterministic chain.
+NAV_FILES={'left':'QA Route left','right':'QA Route right'}
+def nav_graph(side):
+    p='route-'+side+'-'
+    def n(i,k,x,y):return shape(i,p+k,x,y,'rectangle',100,60)
+    a=n(300,'A',10,60);b=n(301,'B',450,60);c=n(302,'C',10,290);d=n(303,'D',450,-150)
+    es=[a,b,c,d,arrow(a,b,p+'AB'),arrow(c,b,p+'CB'),arrow(a,d,p+'AD')]
+    for i,e in enumerate(es):e.update(index='a'+str(i),versionNonce=701+i,seed=811+i)
+    return scene(es)
+
 def keyboard_fixtures(cases):
     files=[]
     if 'tab-fallback-and-escape-focus' in cases:
@@ -68,6 +79,8 @@ def keyboard_fixtures(cases):
     if 'ordered-click-chain-and-option-k' in cases:
         files.extend([stem,scene(chain_nodes(f'chain-{i}-'))] for i,stem in enumerate(CHAIN_PRIMARY,1))
         files.append([CHAIN_RIGHT,scene(chain_nodes(CHAIN_RIGHT_PREFIX))])
+    if 'real-split-fast-graph-navigation' in cases:
+        files.extend([name,nav_graph(side)] for side,name in NAV_FILES.items())
     return files
 
 def seed(store):
@@ -135,7 +148,11 @@ class Session:
             self.ui('Open disk version')
             self.field('Save status: Saved locally','button')
         self.require_saved()
-        assert {path:self.disk(path) for path in protected}==before,'Recovery changed an unrelated disk file'
+        after={path:self.disk(path) for path in protected}
+        changed=[path for path in protected if after[path]!=before[path]]
+        self.report.setdefault('keyboardFixturePreparation',[]).append({
+            'initialStatus':status,'openedDiskVersion':status=='Review replacement','changedFiles':changed})
+        assert after==before,{'protectedDiskFilesChanged':changed,'initialSaveStatus':status}
         return before,status=='Review replacement'
     def open_seeded(self,name,ids):
         # Actual workspace navigation is what associates scene IDs with this
@@ -385,11 +402,40 @@ def preview(q):
                 return {key:saved.get(key) for key in expected}
             eventually(lambda:stored_selects()==expected,5)
             native['storedSettings']=stored_selects();native['stage']='complete'
+    plan=q.field('Plan','tab')
+    assert any(x.get('name')=='selected' and x.get('value',{}).get('value') is True for x in plan.get('properties',[]))
     q.pick('map-root');q.key('Mod+Enter')
     els=eventually(lambda:q.els() if len(q.els())>2 else None,6);kid=next(e for id,e in els.items() if id not in ('map-root','manual-peer'))
-    assert (kid['type'],kid['width'],kid['height'],kid['backgroundColor'],kid['strokeColor'],kid['fillStyle'])==('diamond',218,96,'#f3da92','#3f4572','solid'),kid
-    q.key('Mod+ArrowRight');edge=eventually(lambda:next((v for v in q.els().values() if v['type']=='arrow'),None),5);assert edge['strokeWidth']==5
-    q.shot('configured-shape-on-canvas');return {'emptySearch':True,'queryFoundCheckbox':True,'previewFoundInAX':True,'createdDimensions':[218,96],'fill':'#f3da92','stroke':'#3f4572','newArrowWidth':5}
+    def style(e):return tuple(e.get(k) for k in ('type','width','height','backgroundColor','strokeColor','fillStyle'))
+    assert set(els)=={'map-root','manual-peer',kid['id']}
+    assert style(kid)==('diamond',218,96,'#f3da92','#3f4572','solid'),kid
+    eventually(lambda:q.selected(kid['id']),4)
+    q.key('Mod+ArrowRight');edge=eventually(lambda:next((v for v in q.els().values() if v['type']=='arrow'),None),5)
+    origin=kid['id'];target=(edge.get('endBinding') or {}).get('elementId');wire=edge['id']
+    expected=set(els)|{wire,target}
+    assert target and len(expected)==5,edge
+    def graph_matches(elements):
+        if set(elements)!=expected:return False
+        source,dest,connector=(elements[i] for i in (origin,target,wire))
+        return (style(source)==style(kid) and dest['type']=='diamond' and connector['type']=='arrow'
+            and connector.get('endArrowhead')=='arrow' and connector.get('strokeWidth')==5
+            and all((connector.get(binding) or {}).get('elementId')==node['id']
+                    and sum(b.get('id')==wire and b.get('type')=='arrow' for b in (node.get('boundElements') or []))==1
+                    for binding,node in (('startBinding',source),('endBinding',dest))))
+    eventually(lambda:graph_matches(q.els()),5)
+    receipt=q.report['configuredShapeSave']={'board':w.BOARD,'sourceId':origin,'targetId':target,
+        'connectorId':wire,'nativeReciprocalGraph':True}
+    def persisted():
+        saved={e['id']:e for e in q.disk(w.BOARD)['elements'] if not e.get('isDeleted')}
+        receipt.update(observedDiskIds=sorted(saved),visibleSaveStatus=q.saved_or_issue())
+        return graph_matches(saved) and receipt['visibleSaveStatus']=='Saved locally'
+    # Do not put a genuine pending Plan write across the next journey's disk
+    # protection baseline. Verify the exact native action reached OPFS first.
+    eventually(persisted,14);q.require_saved()
+    receipt['persistedReciprocalGraph']=True
+    q.shot('configured-shape-on-canvas')
+    return {'emptySearch':True,'queryFoundCheckbox':True,'previewFoundInAX':True,'createdDimensions':[218,96],
+        'fill':'#f3da92','stroke':'#3f4572','newArrowWidth':5,'nativeAndSavedConnectorGraph':True}
 
 @register('both-custom-shortcuts-in-canvas-no-dialog-leak')
 def shortcuts(q):
@@ -642,8 +688,8 @@ def ordered_connections(q):
     # Z-order/creation is C,D,B,A; spatial x order is D,C,A,B. Neither
     # encodes any requested directed sequence. No extension selection or
     # connect API is called. Each pick and Alt+K is real browser input.
-    from live import is_split_frame
-    prefix='chain-';iteration=0;right=CHAIN_RIGHT_PREFIX
+    from live import is_split_frame,TrustedFrameCanvasPointer
+    prefix='chain-';iteration=0;right=CHAIN_RIGHT_PREFIX;right_pointer=None
     trace=q.report.setdefault('orderedClickEvidence',[]);q.prefs()
     unrelated,recovered=q.start_keyboard_fixture()
     def board_path(pfx):
@@ -652,14 +698,22 @@ def ordered_connections(q):
     def selected(f):return f.evaluate('()=>{const a='+N+'.getAppState();return Object.keys(a.selectedElementIds).filter(id=>a.selectedElementIds[id])}')
     def pick(k,which,shift=False,f=None,pfx=None):
         pfx=pfx or prefix;f=f or q.p;e=native(f)[pfx+k]
-        point=f.evaluate('([x,y])=>{const a='+N+'.getAppState();return [a.offsetLeft+(x+a.scrollX)*a.zoom.value,a.offsetTop+(y+a.scrollY)*a.zoom.value]}',[e['x']+e['width']*.36,e['y']+e['height']*.38])
-        if f is not q.p:fr=f.frame_element().bounding_box();point=[point[0]+fr['x'],point[1]+fr['y']]
-        if shift:q.p.keyboard.down('Shift')
-        try:q.p.mouse.click(*point)
-        finally:
-            if shift:q.p.keyboard.up('Shift')
-        if which is not None:eventually(lambda:set(selected(f))=={pfx+x for x in which},5)
-        trace.append({'clicked':pfx+k,'shift':shift,'selected':selected(f),'pane':'primary' if f is q.p else 'secondary','file':board_path(pfx)})
+        def point():
+            return f.evaluate('([x,y])=>{const a='+N+'.getAppState();return [a.offsetLeft+(x+a.scrollX)*a.zoom.value,a.offsetTop+(y+a.scrollY)*a.zoom.value]}',[e['x']+e['width']*.36,e['y']+e['height']*.38])
+        row={'attempted':pfx+k,'shift':shift,'pane':'primary' if f is q.p else 'secondary','file':board_path(pfx)}
+        trace.append(row)
+        if f is q.p:
+            if shift:q.p.keyboard.down('Shift')
+            try:q.p.mouse.click(*point())
+            finally:
+                if shift:q.p.keyboard.up('Shift')
+        else:
+            right_pointer.click(point,shift=shift,receipt=row.setdefault('framePointer',{}))
+        row['clicked']=pfx+k
+        def selection_reached():
+            row['selected']=selected(f)
+            return which is None or set(row['selected'])=={pfx+x for x in which}
+        eventually(selection_reached,5)
     def edges(E):
         return [((e.get('startBinding') or {}).get('elementId'),(e.get('endBinding') or {}).get('elementId')) for e in E.values() if e['type']=='arrow']
     def expect(want,f=None,pfx=None,from_disk=False):
@@ -727,12 +781,108 @@ def ordered_connections(q):
     eventually(lambda:set(native(f))==right_ids,8)
     trace.append({'rightNativeSceneReady':sorted(right_ids)})
     f.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:.62},scrollX:-192,scrollY:20},captureUpdate:"NEVER"})');q.paint()
+    right_pointer=TrustedFrameCanvasPointer(q.p,f)
     pick('A','A',False,f,right);pick('C','AC',True,f,right);pick('B','ACB',True,f,right);key()
     expect([('A','C'),('C','B')],f,right);expect([('A','C'),('C','B')],f,right,True);expect([('A','B')],from_disk=True)
     assert q.disk(board_path(prefix))==left_before,'Right split edit changed the left file'
     assert {path:q.disk(path) for path in unrelated}==unrelated,'Option+K probe changed Plan or Scratch'
     q.shot('ordered-click-secondary');q.ui('Split view')
     return {'sourceOrder':['C','D','B','A'],'twoNode':['A→B'],'threeNode':['B→A','A→C'],'singleUndoRedo':True,'oldShiftFirst':['C→A','A→B'],'toggleRetractsAndReappends':['A→C','C→B'],'blankCancels':True,'explicitAltM':['A→B'],'marqueeDidNotInventOrder':True,'secondaryOnly':['A→C','C→B'],'bothFilesSavedWithCorrectBacklinks':True,'unrelatedFilesUnchanged':True,'previousSyntheticReplacementRecovered':recovered}
+
+
+@register('real-split-fast-graph-navigation')
+def split_traversal(q):
+    # A real split has a second Window, real editable renderer, and a different
+    # order of listener registration. No follow/select test hook or synthetic
+    # DOM keyboard event is used in either editor.
+    from live import is_split_frame, TrustedFrameCanvasPointer
+    q.prefs();protected,_=q.start_keyboard_fixture()
+    refs={s:{e['id'] for e in nav_graph(s)['elements']} for s in NAV_FILES}
+    q.open_seeded(NAV_FILES['left'],refs['left']);ext_id=urlsplit(q.store.url).hostname
+    q.ax.click(NAV_FILES['right'],'treeitem',button='right')
+    with q.p.expect_event('framenavigated',predicate=lambda f:is_split_frame(f,q.p,ext_id),timeout=20000) as entering:
+        q.ui('Open in other pane','menuitem')
+    right=entering.value;w.native.await_native(right);panes={'left':q.p,'right':right}
+    obs=q.report.setdefault('actualSplitGraphNavigation',{'secondaryURLPath':urlsplit(right.url).path})
+    right_pointer=TrustedFrameCanvasPointer(q.p,right)
+    def ids(f):return {e['id'] for e in w.native.native_elements(f) if not e.get('isDeleted')}
+    def sel(f):return f.evaluate('()=>{const d='+N+'.getAppState().selectedElementIds;return Object.keys(d).filter(k=>d[k])}')
+    def id_(side,k):return 'route-'+side+'-'+k
+    def pick(side,k):
+        f=panes[side];eid=id_(side,k)
+        # Stage the known synthetic graph's camera only, placing the desired
+        # target at a pixel not covered by browser chrome or an inspector.
+        pt=f.evaluate('''id=>{
+          const api='''+N+''',s=api.getAppState(),e=api.getSceneElements().find(v=>v.id===id);
+          const c=document.querySelector('.excalidraw canvas.interactive')||document.querySelector('.excalidraw canvas');
+          const r=c.getBoundingClientRect();let p;
+          for(const y of [.43,.56,.36,.67]){for(const x of [.67,.53,.79,.43]){
+            const px=r.left+r.width*x,py=r.top+r.height*y,over=document.elementFromPoint(px,py);
+            if(over?.tagName==='CANVAS'&&over.closest('.excalidraw')){p=[px,py];break;}}if(p)break;}
+          if(!p||!e)throw Error('No real canvas hit for '+id);
+          let x=e.x+e.width*.39,y=e.y+e.height*.43;
+          if(e.type==='arrow'){const end=e.points.at(-1);x=e.x+end[0]*.42;y=e.y+end[1]*.42;}
+          const z=.76;api.updateScene({appState:{zoom:{value:z},scrollX:(p[0]-s.offsetLeft)/z-x,scrollY:(p[1]-s.offsetTop)/z-y},captureUpdate:'NEVER'});
+          return p;
+        }''',eid)
+        f.evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
+        assert f.evaluate("p=>document.elementFromPoint(...p)?.tagName",pt)=='CANVAS',(side,k,pt)
+        if side=='right':
+            def native_point():
+                return f.evaluate('''id=>{const api='''+N+''',s=api.getAppState(),e=api.getSceneElements().find(v=>v.id===id);
+                  let x=e.x+e.width*.39,y=e.y+e.height*.43;
+                  if(e.type==='arrow'){const end=e.points.at(-1);x=e.x+end[0]*.42;y=e.y+end[1]*.42;}
+                  return [s.offsetLeft+(x+s.scrollX)*s.zoom.value,s.offsetTop+(y+s.scrollY)*s.zoom.value];
+                }''',eid)
+            receipt={'node':eid};obs.setdefault('trustedRightPicks',[]).append(receipt)
+            right_pointer.click(native_point,receipt=receipt)
+        else:q.p.mouse.click(*pt)
+        eventually(lambda:sel(f)==[eid],5)
+    def emit(k):
+        # Trust real physical modifier-down/up events. Deliberately release
+        # Shift/Option between strokes, not just while a chord is held.
+        mods=k.split('+')[:-1]
+        for mod in mods:q.p.keyboard.down(mod)
+        try:q.p.keyboard.press(k.split('+')[-1])
+        finally:
+            for mod in reversed(mods):q.p.keyboard.up(mod)
+    def route(side,label,start,keys,want,waits=()):
+        f=panes[side];peer=panes['right' if side=='left' else 'left']
+        pick(side,start);peer_before=sel(peer)
+        row={'stage':label,'start':start,'realKeys':keys,'expected':want,'intermediateWaits':list(waits)}
+        obs.setdefault(side,[]).append(row)
+        for i,k in enumerate(keys):
+            emit(k)
+            if i<len(waits):eventually(lambda:sel(f)==[id_(side,waits[i])],5)
+        def end():
+            row['nativeSelection']=sel(f)
+            return row['nativeSelection']==[id_(side,want)]
+        assert eventually(end,6),row
+        assert sel(peer)==peer_before,(side,label,peer_before,sel(peer))
+    def persistent(side):
+        return {e['id']:(e['type'],e['x'],e['y'],e.get('startBinding'),e.get('endBinding'))
+                for e in q.disk(NAV_FILES[side]+'.excalidraw')['elements'] if not e.get('isDeleted')}
+    try:
+        for side,f in panes.items():eventually(lambda:ids(f)==refs[side],10)
+        before={s:persistent(s) for s in panes}
+        for side in ('right','left'):
+            route(side,'rapid literal outgoing','C',['Tab','Tab'],'B')
+            route(side,'physically separate Shift+Tabs','D',['Shift+Tab','Shift+Tab'],'A')
+            route(side,'separate Option/Alt aliases','C',['Alt+f','Alt+f'],'B')
+            route(side,'clicked incoming, user-paced','AB',['Tab','Shift+Tab'],'CB',('B','CB'))
+            route(side,'same incoming, rapid','AB',['Tab','Shift+Tab'],'CB')
+            route(side,'clicked outgoing, reversed rapid','AB',['Shift+Tab','Tab'],'AD')
+        q.prefs(secondary={'focus.forward':'Alt+Shift+J','focus.back':'Alt+Shift+U'})
+        for side in ('right','left'):
+            route(side,'custom to literal outgoing','C',['Alt+Shift+j','Tab'],'B')
+            route(side,'custom to literal incoming','D',['Alt+Shift+u','Shift+Tab'],'A')
+        assert all(persistent(s)==before[s] for s in panes),'Navigation rewrote geometry or graph bindings'
+        assert {path:q.disk(path) for path in protected}==protected,'Navigation changed an unrelated board'
+        q.shot('rapid-navigation-in-two-live-editors')
+        return {'twoRealEditors':True,'twoDistinctFiles':True,'unchangedDrawingGeometry':True,'selections':obs}
+    finally:
+        q.prefs()
+        if not right.is_detached():q.ui('Split view')
 
 
 @register('v080-control-existing-behavior')

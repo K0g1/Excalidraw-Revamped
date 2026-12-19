@@ -7,7 +7,7 @@ Open **Settings** on the workspace bar. Search by what you want to change, or ch
 1. Press **Command + Enter** on Mac or **Ctrl + Enter** on Windows/Linux to make a separate shape.
 2. With the shape selected, hold **Command + Control** on Mac or **Ctrl + Alt** on Windows/Linux and press **↑, →, ↓ or ←**. A new shape appears in that direction and the **arrow** is selected. Use **Command/Ctrl + arrow** to select the new **shape** instead.
 3. Press **Enter** to write on the arrow, then **Esc** to finish. **Tab** follows the arrow to its destination. Press **Enter** again to label the destination.
-4. Press **Shift + Tab** to walk back. The shortcut follows one element at a time: shape → connecting arrow → next shape. The old **Option/Alt + F** and **Option/Alt + A** remain alternate defaults unless you reassigned them.
+4. Press **Shift + Tab** to walk back. Tap either key again to move another step: shape → connecting arrow → next shape. If there’s no connection in that direction, Tab moves keyboard focus normally. **Option/Alt + F** and **Option/Alt + A** remain alternate defaults unless you reassigned them.
 5. To remove the newly created branch, select the child and use **Delete** or **Backspace**. Revamped removes the arrow it created for that child. Drawing an arrow yourself doesn't make it a disposable branch connector; deleting the child does not also delete that manually created arrow.
 
 On Mac, Chrome can use **Command + Option + ←/→** to switch browser tabs. Use **Control** instead of Option for this shortcut.
@@ -34,7 +34,9 @@ In **Canvas & selection**, choose whether a box must enclose a whole element or 
 
 ## Write and focus
 
-In **Fit shape to text**, choose manual fit, fit while typing, or fit after editing. Use live fit for a box that follows the label as it changes, including when text wraps. Use after-edit fit if you'd rather defer the extension’s fit until you're done. For a node attached to a labeled arrow, run **Option/Alt + Shift + E** after editing: manual Fit moves the arrow tip and caption with the reshaped node, with one Undo for all three. A locked connection or a route that cannot be updated safely stays put.
+In **Settings → Fit shape to text**, choose **Fit shapes after editing their labels** instead of live fitting. The box fits when you finish changing its label. With an ordinary attached arrow, its tip and existing caption follow the box automatically. You don’t need to press a Fit shortcut or nudge the shape.
+
+Manual fitting is still the default. Use **Option/Alt + Shift + E** to fit on demand in any mode. Locked shapes, arrows and captions stay protected, as do routes that cannot be updated safely.
 
 Turn on native **Zen mode** with **Option/Alt + Z**. The workspace tab strip moves out of view. Bring the pointer to the top edge to reveal it; move away to hide it again. The strip remains usable with keyboard focus, and reduced-motion preferences turn off the fade.
 

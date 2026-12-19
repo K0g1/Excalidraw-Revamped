@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent installed-browser regression: physical Option+C/E and Option+Shift+E on saved labelled edges.
+"""Independent installed-browser regression: proportional/explicit Fit and native after-edit Fit with saved labelled edges.
 Use --baseline --version 0.8.0 on the official old ZIP. A baseline can be REPRODUCED,
 NOT_REPRODUCED or BLOCKED; never count a setup failure as a reproduction or a passing fix.
 Same CLI as v081-gestures.py; --hosted uses the real deployed Excalidraw website.
@@ -7,6 +7,7 @@ Only synthetic drawings. No product resize function is called or monkeypatched.
 """
 import importlib.util,json,math,sys,time,traceback
 from pathlib import Path
+from urllib.parse import urlsplit
 HERE=Path(__file__).resolve().parent
 sp=importlib.util.spec_from_file_location('independent_resize_support',HERE/'v081-gestures.py');h=importlib.util.module_from_spec(sp);sys.modules[sp.name]=h;sp.loader.exec_module(h)
 w,N=h.w,h.N; h.TESTS.clear()
@@ -14,7 +15,15 @@ BASE=['resize-manual-source','resize-manual-target']
 CUSTOM=['resize-manual-custom-150-source','resize-manual-custom-150-target']
 FIT=['fit-manual-source','fit-manual-target']
 MANAGED=['fit-optimized-source','fit-optimized-target']
-IDS=BASE+CUSTOM+FIT+MANAGED
+STOCK_AFTER='fit-after-edit-click-shrink-target'
+AFTER={
+    'fit-after-edit-escape-grow-source': ('source','Escape',True,'after','main'),
+    STOCK_AFTER: ('target','click-away',False,'after','main'),
+    'fit-after-edit-off-control-source': ('source','Escape',False,'off','main'),
+    'fit-after-edit-managed-escape-source': ('source','Escape',False,'after','managed'),
+    'fit-after-edit-split-enter-target': ('target','Mod+Enter',False,'after','split'),
+}
+IDS=BASE+CUSTOM+FIT+MANAGED+list(AFTER)
 FIT_KEY='Alt+Shift+E'
 OLD_SKIP='1 skipped. A connected arrow is locked, bent, rotated or labeled. Its layout was left alone.'
 class ProductFailure(AssertionError):pass
@@ -24,6 +33,12 @@ def fixture(case=None):
     for i,(name,cy) in enumerate([('plain',270),('caption',540)]):
         a=h.shape(33+i,name+'-source',320,cy-52,'rectangle',240,104);b=h.shape(43+i,name+'-target',906,cy-48,'ellipse',180,96)
         a.update(strokeColor=DARK,backgroundColor=BOX,strokeWidth=2);b.update(strokeColor=DARK,backgroundColor=END,strokeWidth=2)
+        if case in AFTER and AFTER[case][2]:
+            # Same center, short starting label. Native typing may grow
+            # height, but widening for this phrase is the after-edit feature.
+            node=a if AFTER[case][0]=='source' else b
+            narrow=110 if node is a else 132
+            node['x']+=(node['width']-narrow)/2;node['width']=narrow
         edge=h.arrow(a,b,name+'-wire');edge.update(strokeColor=WIRE,strokeWidth=3,roughness=0)
         es.extend([a,b,edge])
         if name=='caption':
@@ -42,14 +57,15 @@ def fit_board_path(case):
 def seed(s):
     # Observe only the tested shortcuts in this disposable synthetic tab, before
     # the extension's document_idle capture handler can consume them.
-    s.context.add_init_script("""(()=>{if(location.hostname!=='excalidraw.com')return;
+    s.context.add_init_script("""(()=>{const split=location.protocol==='chrome-extension:'&&location.pathname==='/editor-pane.html'&&!location.hash;
+      if(location.hostname!=='excalidraw.com'&&!split)return;
       const keys=[],moves={n:0};window.__qaResizeInput={keys,moves,early:true};
       for(const t of ['pointermove','pointerdown','pointerup'])window.addEventListener(t,e=>{if(e.isTrusted)moves.n++},{capture:true,passive:true});
-      window.addEventListener('keydown',e=>{if(e.isTrusted&&['KeyE','KeyC','KeyZ','KeyK'].includes(e.code)&&(e.altKey||e.ctrlKey||e.metaKey))keys.push([e.code,e.altKey,e.ctrlKey,e.metaKey,e.shiftKey])},{capture:true,passive:true});})()""")
+      window.addEventListener('keydown',e=>{if(e.isTrusted&&(['Escape','Enter'].includes(e.key)||['KeyE','KeyC','KeyZ','KeyK'].includes(e.code)&&(e.altKey||e.ctrlKey||e.metaKey)))keys.push([e.code,e.altKey,e.ctrlKey,e.metaKey,e.shiftKey])},{capture:true,passive:true});})()""")
     # Separate saved boards prevent the manual Fit cases from leaving the
     # organized cases already fitted. The witness distinguishes their native
     # scenes even when both have the same synthetic arrow/shape IDs.
-    boards=[[fit_board_title(case),fixture(case)] for case in h.PARAM.cases if case in FIT+MANAGED]
+    boards=[[fit_board_title(case),fixture(case)] for case in h.PARAM.cases if case in FIT+MANAGED or case in AFTER]
     s.evaluate('''async ([path,scene,boards])=>{const d=await RevWorkspaceCore.Database.open();try{
       const m=await RevWorkspaceCore.Manager.open(d),old=await m.read(path);await m.save(path,scene,old.revision);
       for(const [name,drawing] of boards)await m.createFile(name,drawing);
@@ -78,7 +94,8 @@ MONITOR="""base=>{
     anchor:[w.startBinding?.fixedPoint,w.endBinding?.fixedPoint],modes:[w.startBinding?.mode,w.endBinding?.mode],
     managedStamp:w.customData?.revampedMindMapRouteV1??null,
     caption:lane==='caption'?{id:t.id,text:t.originalText,wrapped:t.text,fontSize:t.fontSize,fontFamily:t.fontFamily,position:t.labelPosition??null,box:shape(t),owner:t.containerId,reciprocal:(w.boundElements||[]).some(ref=>ref.type==='text'&&ref.id===t.id)}:null,
-    camera:[s.zoom.value,s.scrollX,s.scrollY],pointer:window.__qaResizeInput.moves.n};
+    camera:[s.zoom.value,s.scrollX,s.scrollY],pointer:window.__qaResizeInput.moves.n,
+    editing:!!(s.editingTextElement||s.editingElement||document.querySelector('textarea.excalidraw-wysiwyg'))};
   if(!pixels)return q;
   const c=canvas(),r=c.getBoundingClientRect(),ctx=c.getContext('2d'),z=s.zoom.value,dx=c.width/r.width,dy=c.height/r.height;
   const screen=(wx,wy)=>[(wx+s.scrollX)*z+s.offsetLeft,(wy+s.scrollY)*z+s.offsetTop], cy=lane==='plain'?270:540;
@@ -102,7 +119,20 @@ MONITOR="""base=>{
      requestAnimationFrame(frame);}
    requestAnimationFrame(frame);
  }
- window.__qaResize={snap,arm};return base;
+ function armClose(lane){
+   const trace={start:snap(lane),firstClosedFrames:[],done:false,keyCount:window.__qaResizeInput.keys.length};
+   const start=performance.now();window.__qaResizeClose=trace;
+   function frame(){
+     if(window.__qaResizeClose!==trace)return;
+     if(!snap(lane,false).editing)trace.firstClosedFrames.push(snap(lane));
+     if(trace.firstClosedFrames.length>=4||performance.now()-start>1600){
+       trace.done=true;trace.after=snap(lane);trace.keyEvents=window.__qaResizeInput.keys.slice(trace.keyCount);return;
+     }
+     requestAnimationFrame(frame);
+   }
+   requestAnimationFrame(frame);
+ }
+ window.__qaResize={snap,arm,armClose};return base;
 }"""
 
 def perf(q):return q.p.evaluate('performance.now()')
@@ -396,6 +426,161 @@ def one_fit(q,name):
     if h.PARAM.baseline:return ('REPRODUCED' if reproduced else 'NOT_REPRODUCED'),result
     return ('FAIL' if fault else 'PASS'),result
 
+def after_snap(surface,lane):
+    return surface.evaluate('l=>__qaResize.snap(l)',lane)
+
+def after_paint(surface):
+    surface.evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
+
+def after_xy(surface,q,x,y):
+    local=surface.evaluate('([x,y])=>{const s='+N+'.getAppState();return [s.offsetLeft+(x+s.scrollX)*s.zoom.value,s.offsetTop+(y+s.scrollY)*s.zoom.value]}',[x,y])
+    if surface is q.p:return local
+    bounding=surface.frame_element().bounding_box()
+    return [local[0]+bounding['x'],local[1]+bounding['y']]
+
+def after_lane(q,surface,case,lane,side,close_key,grow):
+    rid=lane+'-'+side
+    owner=surface.evaluate('id=>'+N+'.getSceneElements().find(e=>e.id===id)',rid)
+    q.p.mouse.click(*after_xy(surface,q,owner['x']+owner['width']*.38,owner['y']+owner['height']*.43))
+    surface.wait_for_function('id=>'+N+'.getAppState().selectedElementIds[id]===true',arg=rid,timeout=6000)
+    after_paint(surface)
+    initial=after_snap(surface,lane)
+    assert initial['nodeText'][side]['text']=='Tide' and not initial['editing']
+    assert initial['ink']['wire'] and initial['ink'][side],('Fixture rail not visible',initial)
+    if lane=='caption':assert initial['ink']['caption'],initial
+    q.key('Enter')
+    area=surface.locator('textarea.excalidraw-wysiwyg')
+    area.wait_for(timeout=5500);assert area.input_value()=='Tide'
+    title='Fresh rain brings salt into the bay and the reeds use each drop' if grow else 'Bay'
+    q.key('Mod+a');q.p.keyboard.insert_text(title);assert area.input_value()==title
+    if close_key=='click-away':
+        # Position the pointer before measuring. Only the submit click may
+        # arrive between the typing snapshot and closed native paint.
+        q.p.mouse.move(*after_xy(surface,q,1088,670))
+    after_paint(surface)
+    surface.evaluate('l=>__qaResize.armClose(l)',lane)
+    if close_key=='click-away':q.p.mouse.down();q.p.mouse.up()
+    else:q.key(close_key)
+    surface.wait_for_function('window.__qaResizeClose.done',timeout=4500)
+    trace=surface.evaluate('window.__qaResizeClose')
+    count=2 if close_key=='click-away' else 0
+    assert trace['after']['pointer']==trace['start']['pointer']+count,('Extra pointer input before observation',trace)
+    assert all(trace['start']['pointer']<=v['pointer']<=trace['after']['pointer'] for v in trace['firstClosedFrames'])
+    assert not trace['after']['editing'] and trace['firstClosedFrames'],('Native textarea did not submit',trace)
+    if close_key=='Escape':assert any(e[0]=='Escape' for e in trace['keyEvents']),trace['keyEvents']
+    if close_key=='Mod+Enter':assert any(e[0]=='Enter' and (e[2] or e[3]) for e in trace['keyEvents']),trace['keyEvents']
+    assert trace['after']['nodeText'][side]['text']==title,('Native text was not submitted',trace['after'])
+    q.p.screenshot(path=q.out/(case+'-'+lane+'-submit.png'),animations='allow')
+    states={'initial':initial,'after':trace['after']}
+    for epoch,key,text in [('undo','Mod+z','Tide'),('redo','Mod+Shift+z',title)]:
+        q.key(key);after_paint(surface)
+        states[epoch]=after_snap(surface,lane)
+        # Detect the unwanted case where native Undo only reverts the fit.
+        if states[epoch]['nodeText'][side]['text']!=text:break
+    return {'states':states,'trace':trace,'newText':title,'close':close_key}
+
+def after_errors(result,lane,side,grow,enabled):
+    states=result['states'];before=states['initial'];after=states['after'];trace=result['trace']
+    f='a' if side=='source' else 'b';other='b' if f=='a' else 'a'
+    tip='start' if f=='a' else 'end';far='end' if f=='a' else 'start'
+    body_edge='r' if f=='a' else 'l';wire_edge='l' if f=='a' else 'r'
+    faults=[]
+    def bad(check,actual=None):faults.append({'check':check,'actual':actual})
+    def border(v):return v[f][0]+(v[f][2] if f=='a' else 0)
+    def near_point(x,y,t=.6):return all(close(m,n,t) for m,n in zip(x,y))
+    delta=after[f][2]-before[f][2]
+    if abs(trace['start'][f][2]-before[f][2])>.2:bad('Width changed while typing; after-edit is separate',trace['start'][f])
+    if enabled and not (delta>24 if grow else delta<-28):bad('No expected Fit at the real textarea close',delta)
+    if not enabled and (abs(delta)>.2 or not near_point(after[tip],before[tip])):bad('Fit happened in the no-fit control',after)
+    if enabled:
+        first=next((s for s in trace['firstClosedFrames'] if s['ink'][side] and
+            abs(s['ink'][side][body_edge]-before['ink'][side][body_edge])>8),None)
+        if first is None:bad('No fitted body painted in the first four textarea-closed frames')
+        for where,v in ([('first visible paint',first)] if first else [])+[('before next pointer',after)]:
+            offset=v[tip][0]-before[tip][0];want=border(v)-border(before)
+            if abs(offset-want)>6 or not near_point(v[far],before[far],2):bad(where+' tips did not follow their original owners',[v[tip],v[far],want])
+            if not v['ink']['wire'] or abs(v['ink']['wire'][wire_edge]-before['ink']['wire'][wire_edge]-offset)>4.5:
+                bad(where+' wire pixels did not follow the new native endpoint',v['ink']['wire'])
+            if lane=='caption':
+                cap=v['ink']['caption'];mid=sum(v[k][0]-before[k][0] for k in ['start','end'])/2
+                if not cap or abs(cap['cx']-before['ink']['caption']['cx']-mid)>4.5:
+                    bad(where+' caption pixels did not follow native midpoint',[cap,mid])
+    for name,want in [('after',after),('undo',before),('redo',after)]:
+        v=states.get(name)
+        if not v:bad('Missing native '+name);continue
+        text='Tide' if name=='undo' else result['newText']
+        if v['nodeText'][side]['text']!=text:bad(name+' did not include the native title text',v['nodeText'][side])
+        if v['bound']!=before['bound'] or v['anchor']!=before['anchor'] or v['modes']!=before['modes']:
+            bad(name+' disturbed reciprocal bindings or original ports',v['bound'])
+        if v[other]!=before[other] or v['other']!=before['other']:bad(name+' changed an unrelated shape or rail')
+        if not near_point(v[f],want[f],.2) or len(v['points'])!=len(want['points']) or any(
+            not near_point(x,y) for x,y in zip(v['points'],want['points'])):bad(name+' did not restore hull and wire in one history step',v)
+        if lane=='caption':
+            cap=v['caption'];expected=before['caption']
+            if not cap or not cap['reciprocal'] or any(cap[k]!=expected[k] for k in ['id','owner','text','fontFamily','fontSize','position']):
+                bad(name+' changed the caption content, ownership or typography',cap)
+            painted=v['ink']['caption'];target=want['ink']['caption']
+            if not painted or not target or any(not close(painted[k],target[k],2.3) for k in ['cx','cy']):
+                bad(name+' did not restore visible caption bounds',painted)
+        if before['managedStamp'] and (not v['managedStamp'] or v['managedStamp']!=want['managedStamp']):
+            bad(name+' lost certified route provenance')
+    if before['managedStamp'] and enabled and after['managedStamp']==before['managedStamp']:bad('The moved route stamp did not refresh')
+    return faults
+
+def after_edit(q,case):
+    side,method,grow,mode,location=AFTER[case]
+    expected={e['id'] for e in fixture(case)['elements']}
+    q.prefs({'autoFitAfterEdit':False,'autoFitTyping':False,'lensEnabled':False})
+    q._qa_fit_case=case;q.open_seeded(fit_board_title(case),expected)
+    q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint()
+    native_caption_setup(q);add_font_controls(q,side)
+    if location=='managed':optimize_caption_setup(q)
+    assert ready_scene(disk_obj(q),case)
+    q.prefs({'autoFitAfterEdit':mode=='after','autoFitTyping':False,'lensEnabled':False,'fitPaddingEm':.8})
+    prefs=q.read_stored(h.PROFILE)['settings']
+    assert prefs['autoFitAfterEdit']==(mode=='after') and not prefs['autoFitTyping']
+    surface=q.p;unrelated=None
+    if location=='split':
+        q.ui('Plan','tab');h.eventually(lambda:'pixel-size-witness' in q.els(),8)
+        unrelated=q.disk(w.BOARD)
+        q.ax.click(fit_board_title(case),'treeitem',button='right');q.ui('Open in other pane','menuitem')
+        ext=urlsplit(q.store.url).hostname
+        surface=h.eventually(lambda:next((f for f in q.p.frames if h.is_split_frame(f,q.p,ext)),None),9)
+        w.native.await_native(surface)
+        surface.wait_for_function('id=>'+N+'.getSceneElements().some(e=>e.id===id)',arg=case+'-witness',timeout=9000)
+        surface.evaluate('()=>{const a='+N+';const s=a.getAppState(),z=Math.min(.60,(s.width-48)/950);a.updateScene({appState:{zoom:{value:z},scrollX:s.width/2/z-710,scrollY:s.height/2/z-450},captureUpdate:"NEVER"})}')
+        after_paint(surface)
+    try:
+        surface.evaluate(MONITOR,None)
+        raw={}
+        lanes=['plain','caption'] if case==STOCK_AFTER else ['caption']
+        for lane in lanes:
+            raw[lane]=after_lane(q,surface,case,lane,side,method,grow)
+            (q.out/(case+'-observed.json')).write_text(json.dumps(raw,indent=2,ensure_ascii=False)+'\n')
+        control=after_errors(raw['plain'],'plain',side,grow,True) if 'plain' in raw else []
+        labelled=after_errors(raw['caption'],'caption',side,grow,mode=='after' and not h.PARAM.baseline)
+        if location=='split':
+            assert q.disk(w.BOARD)==unrelated,'Right-tile fit changed the left board'
+            def persisted():
+                saved=disk_obj(q);visible={e['id']:e for e in w.native.native_elements(surface)}
+                return set(saved)==set(visible) and all(
+                    saved[k].get(field)==visible[k].get(field) for k in saved for field in
+                    ['x','y','width','height','points','originalText','text','startBinding','endBinding','boundElements','customData'])
+            h.eventually(persisted,14)
+        else:h.eventually(lambda:disk_matches(q),14)
+        if control:status='BLOCKED' if h.PARAM.baseline else 'FAIL'
+        elif h.PARAM.baseline:status='NOT_REPRODUCED' if labelled else 'REPRODUCED'
+        else:status='FAIL' if labelled else 'PASS'
+        return status,{'fixturePath':fit_board_path(case),'surface':location,'side':side,'closeMethod':method,'afterEdit':mode=='after',
+            'liveFit':False,'plainControlFailures':control,'labelledFailures':labelled,'firstClosedFrames':len(raw['caption']['trace']['firstClosedFrames']),
+            'oneUndoRedo':set(raw['caption']['states'])=={'initial','after','undo','redo'},'finalOPFS':True,
+            'leftFileUnchanged':unrelated is not None and q.disk(w.BOARD)==unrelated,'frameEvidence':case+'-observed.json'}
+    finally:
+        if location=='split':
+            q.ui('Split view')
+            q._qa_fit_case=None
+
+
 def one(q,name):
     if getattr(q,'_qa_fit_case',None):
         q.ui('Plan','tab');h.eventually(lambda:ready_scene(q.els()),8);q._qa_fit_case=None
@@ -424,6 +609,10 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
     q._qa_native_caption_boards=set()
     for name in h.PARAM.cases:
         try:
+            if name in AFTER:
+                status,evidence=after_edit(q,name)
+                report['cases'][name]={'status':status,**evidence}
+                print(status,name,flush=True);h.write(report);continue
             status,r=(one_fit if name in FIT+MANAGED else one)(q,name)
             report['cases'][name]={'status':status,'factor':r['expectedScaleFactor'],'settings':r['actualSettings'],'plainControlFailures':r['plainControlFailures'],'labelledFailures':r['labelledFailures'],'frameEvidence':name+'-frames.json','beforePointer':True,'nativeCanvasPixelRead':True,'finalOPFS':True}
             if name in FIT+MANAGED:report['cases'][name].update(chord=r['fitChord'],fixturePath=r['fixturePath'],exactOldSkipObserved=r['exactOldSkipObserved'],genuineOptimizeProvenance=r['genuineOptimizeProvenance'],
@@ -440,12 +629,12 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
     if report['result'] in ('REPRODUCED','PASS'):passed('Unlabelled controls and saved labelled-arrow Scale/Fit observations completed without uncaught page errors or unexpected fixture requests')
     h.write(report)
 h.run=run
-h.TESTS.update(dict.fromkeys(BASE+CUSTOM,one));h.TESTS.update(dict.fromkeys(FIT+MANAGED,one_fit))
+h.TESTS.update(dict.fromkeys(BASE+CUSTOM,one));h.TESTS.update(dict.fromkeys(FIT+MANAGED,one_fit));h.TESTS.update(dict.fromkeys(AFTER,after_edit))
 
 if __name__=='__main__':
     if not any(k=='--only' or k.startswith('--only=') or k=='--cases' or k.startswith('--cases=') for k in sys.argv):
         # The managed cases need a clean fixture with real Optimize provenance.
-        sys.argv+=['--only',','.join(BASE+FIT if '--baseline' in sys.argv else IDS)]
+        sys.argv+=['--only',','.join(BASE+FIT+[STOCK_AFTER] if '--baseline' in sys.argv else IDS)]
     rc=h.main()
     if h.PARAM.baseline:
         report=json.loads((h.PARAM.out/'observations.json').read_text());print('Official baseline classification:',report['result'],flush=True);sys.exit(0 if report['result']=='REPRODUCED' else 1)

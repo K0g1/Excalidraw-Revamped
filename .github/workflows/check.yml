@@ -324,7 +324,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        journey: [pinned-editor, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison, magnifier-resources, settings-retention, magnifier-typing-balance, magnifier-detached-attribution]
+        journey: [pinned-editor, route-commit, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison, magnifier-resources, settings-retention, magnifier-typing-balance, magnifier-detached-attribution]
     env:
       EXR_VERSION: ${{ needs.build.outputs.version }}
       EXR_DIGEST: ${{ needs.build.outputs.digest }}
@@ -453,6 +453,7 @@ jobs:
               "$PY" tests/v081-keyboard-nodes-browser.py --extension "$RUNNER_TEMP/studio-unpacked" --browser "$EXR_BROWSER" --out "$out/nodes"
               "$PY" tests/canvas-interactions-browser.py --extension "$RUNNER_TEMP/studio-unpacked" --browser "$EXR_BROWSER" --out "$out/interactions"
               ;;
+            route-commit) "$PY" tests/acceptance/v081-route-commit.py "${args[@]}" --out "$out/route-commit" ;;
             selection-lens) "$PY" tests/acceptance/v081-lens.py "${args[@]}" --out "$out/lens" ;;
             hosted-selection-lens) "$PY" tests/acceptance/v081-lens.py "${args[@]}" --hosted --out "$out/hosted-lens" ;;
             hosted-editor) "$PY" tests/acceptance/v081-gestures.py "${args[@]}" --hosted --out "$out/hosted" ;;
@@ -479,7 +480,7 @@ jobs:
               "$PY" tests/acceptance/v081-retention.py "${args[@]}" --controls --expect-bounded-settings --out "$out/retention-candidate"
               ;;
             magnifier-resources) "$PY" tests/acceptance/v081-lens-perf.py --installed "${args[@]}" --out "$out/lens-resource" ;;
-            magnifier-detached-attribution) "$PY" tests/acceptance/v081-lens-detached-attribution.py "${args[@]}" --out "$out/lens-attribution" ;;
+            magnifier-detached-attribution) "$PY" tests/acceptance/v081-lens-detached-attribution.py "${args[@]}" --long-resources --out "$out/lens-attribution" ;;
             magnifier-typing-balance)
               fixture=tests/acceptance/v081-lens-typing-balance.py
               current_status=0 previous_status=null comparison=current-only
@@ -557,7 +558,7 @@ jobs:
           "$py" -m playwright install chromium
           browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
           "$py" tests/acceptance/v081-gestures.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio" --headed --mac-native-boot \
-            --only directed-label-and-follow,cycle-content-bindings-and-history,both-custom-shortcuts-in-canvas-no-dialog-leak,settings-search-preview-real-shape,tab-fallback-and-escape-focus
+            --only directed-label-and-follow,cycle-content-bindings-and-history,both-custom-shortcuts-in-canvas-no-dialog-leak,settings-search-preview-real-shape,tab-fallback-and-escape-focus,real-split-fast-graph-navigation
       - name: Validate connected captions and proportional resize in the headed Mac fixture
         if: ${{ !cancelled() }}
         run: |

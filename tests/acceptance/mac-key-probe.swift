@@ -46,6 +46,7 @@ if args == ["preflight"] {
 // chords only: no general key encoder, timing, modifier argument, mouse or loop.
 let keys: [String: CGKeyCode] = [
     "control": 0x04, "left": 0x7b, "right": 0x7c, "down": 0x7d, "up": 0x7e,
+    "legacy-option-shift-w": 0x0d,
     "command-control-left": 0x7b, "command-control-right": 0x7c,
     "command-control-down": 0x7d, "command-control-up": 0x7e,
 ]
@@ -102,6 +103,8 @@ let modifiers: [String]
 switch action {
 case "control":
     flags = []; modifiers = []
+case "legacy-option-shift-w":
+    flags = [.maskAlternate, .maskShift]; modifiers = ["Option", "Shift"]
 case "command-control-left", "command-control-right", "command-control-up", "command-control-down":
     flags = [.maskCommand, .maskControl]; modifiers = ["Command", "Control"]
 default:

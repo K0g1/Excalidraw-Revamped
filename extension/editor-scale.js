@@ -198,16 +198,33 @@
       }
     }catch(err){guard();if(!drop)throw err;for(const id of captions.keys())drop(id);}
   }
+  function fixedFitRoutes(elements,managed){
+    // The edited stroke, both heads, caption mask, and actual owner hulls must
+    // all clear. Unpatched organized wires and their captions are fixed
+    // witnesses too: a growing box may not move into their reserved ink.
+    const fixed=new Set(managed);
+    for(const a of elements)if(!a.isDeleted&&isManagedArrow(a)&&a.boundElements?.length)fixed.add(a.id);
+    return fixed;
+  }
   async function verifyFitRoutes(elements,plan,guard,doc){
     if(!org()?.verifyRoutes)throw Error("The editor cannot verify the organized route. Nothing was changed.");
     if(plan.captions.size)await stageCaptions(plan.captions,plan.patches,guard,null,doc);
     guard(true);
-    // The edited stroke, both heads, caption mask, and actual owner hulls must
-    // all clear. Unpatched organized wires and their captions are fixed
-    // witnesses too: a growing box may not move into their reserved ink.
-    const fixed=new Set(plan.managed);
-    for(const a of elements)if(!a.isDeleted&&isManagedArrow(a)&&a.boundElements?.length)fixed.add(a.id);
-    await org().verifyRoutes(elements,plan.patches,plan.managed,guard,fixed);
+    await org().verifyRoutes(elements,plan.patches,plan.managed,guard,fixedFitRoutes(elements,plan.managed));
+  }
+  function verifyFitRoutesNow(elements,plan,measure){
+    const router=org(),deadline=performance.now()+32;
+    if(!router?.verifyRoutesNow||elements.length>router.MAX_SCENE)return false;
+    let characters=0;
+    for(const [id,{a,l}] of plan.captions){
+      characters+=l.originalText.length;
+      if(performance.now()>=deadline||characters>40000)return false;
+      // Cold fonts stay with the native edit. No delayed geometry write.
+      measure(l,l.originalText);
+      const at=router.projectArrowLabel({...a,...plan.patches.get(id)},l,router.arrowLabelProfile(l));
+      if(didMove(l,at)||l.text!==at.text)plan.patches.set(l.id,at);
+    }
+    return router.verifyRoutesNow(elements,plan.patches,plan.managed,fixedFitRoutes(elements,plan.managed),deadline);
   }
   async function verifyRoutes(elements,plan,guard){
     if(!plan.permissiveConnectors){
@@ -337,7 +354,7 @@
     }
     return Object.assign(resize,{permissiveConnectors:true,repositionManualArrow});
   }
-  function planWithRoutes(elements,ids,opts,measurer,lockedGroups,shapeStrategy=null){
+  function planWithRoutes(elements,ids,opts,measurer,lockedGroups,shapeStrategy=null,editStart=null){
     const captions=new Map(),strict=!shapeStrategy;
     let index;
     const routes={
@@ -363,12 +380,12 @@
         return reproject(a,byId,resized,strict||captions.has(a.id)?projectedMap():null,strict);
       }
     };
-    const out=globalThis.RevEditorFit.plan(elements,ids,opts,measurer,lockedGroups,shapeStrategy,null,false,routes);
+    const out=globalThis.RevEditorFit.plan(elements,ids,opts,measurer,lockedGroups,shapeStrategy,editStart,false,routes);
     for(const id of captions.keys())if(!out.managed.has(id))captions.delete(id);
     return {...out,captions,lockedGroups};
   }
   const plan=(elements,ids,opts,measure,locks)=>planWithRoutes(elements,ids,null,measure,locks,strategy(options(opts)));
-  const fitPlan=(elements,ids,opts,measure,locks)=>planWithRoutes(elements,ids,opts,measure,locks);
+  const fitPlan=(elements,ids,opts,measure,locks,editStart)=>planWithRoutes(elements,ids,opts,measure,locks,null,editStart);
   Object.defineProperty(globalThis,"RevEditorScale",{value:Object.freeze({options,plan,fitPlan,legacyPlan,requiresVerification,
-    verifyRoutes,verifyFitRoutes}),configurable:true});
+    verifyRoutes,verifyFitRoutes,verifyFitRoutesNow}),configurable:true});
 })();

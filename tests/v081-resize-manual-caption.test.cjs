@@ -12,8 +12,10 @@ function equalPoint(p,q){assert.ok(Math.hypot(p[0]-q[0],p[1]-q[1])<1e-4,`${p} !=
 function wrapLabel(E,a,l){
   const text=E.wrapText(l.originalText,l.fontSize+'px Arial',E.getBoundTextMaxWidth(a,l),env);
   Object.assign(l,{text,...E.measureText(text,l.fontSize+'px Arial',l.lineHeight,env)});
-  // The fixture may reauthor the same label object; do not reuse the old native position cache.
-  Object.assign(l,E.LinearElementEditor.getBoundTextElementPosition(a,{...l},new Map([[a.id,a],[l.id,l]])));
+  // A fixture may reauthor the same route and caption objects. Give the
+  // native path-length and label-position caches fresh identities.
+  const current={...a};
+  Object.assign(l,E.LinearElementEditor.getBoundTextElementPosition(current,{...l},new Map([[a.id,current],[l.id,l]])));
 }
 function scene(E,metrics,{bend=false,one=false,rotated=false,loop=false,locked=false}={}){
   const a=el('a','rectangle',35,130,160,110),b=el('b','ellipse',560,70,210,140);
@@ -240,4 +242,130 @@ test('Fit keeps protected and malformed arrows atomic with the owning shape and 
       assert.equal(h.all().find(o=>o.id==='fail'),e);assert.equal(h.all().find(o=>o.id===l.id),l);
       assertProjection(E,metrics,h.all(),f,{});
     }finally{set(metrics);delete globalThis.document;E.setCustomTextMetricsProvider(undefined);}
+  });
+
+// Use the same ordering as the pinned WYSIWYG submit: native text update,
+// scheduleCapture, observe the text editor's close, then Store.commit.
+function submittedFrame(E,H,fixture,ownerId,source,{mode='after',settings={},beforeClose=()=>{}}={}){
+  globalThis.cancelAnimationFrame??=clearTimeout;
+  let rows=structuredClone(fixture);
+  const state={selectedElementIds:{[ownerId]:true},activeTool:{type:'selection'}};
+  const by=()=>index(rows),store=new H.Store({scene:{getElementsMapIncludingDeleted:by},state});
+  const durable=[],writes=[],listeners=new Map(),states=new Map();
+  store.onDurableIncrementEmitter.on(e=>durable.push(e.delta));
+  store.scheduleAction('NEVER');store.commit(by(),state);
+  const root={ownerDocument:doc,querySelector:()=>null,addEventListener(key,fn){
+    if(!listeners.has(key))listeners.set(key,[]);listeners.get(key).push(fn);
+  },removeEventListener(){}};
+  const api={getAppState:()=>state,getSceneElements:()=>rows,getSceneElementsIncludingDeleted:()=>rows,
+    getSceneElementsMapIncludingDeleted:by,getFiles:()=>({}),addFiles(){},onChange:()=>()=>{},
+    onStateChange(k,f){states.set(k,f);return ()=>states.delete(k);},
+    updateScene(update){writes.push(update);store.scheduleMicroAction({action:update.captureUpdate,elements:update.elements});rows=update.elements;}};
+  const adapter=RevEditorCore.adapter(api,root,()=>{});
+  adapter.command({type:'typingFitPrefs',enabled:mode!=='manual',afterEdit:mode==='after',settings});
+  const title=by().get(ownerId+'-text'),input={value:title.originalText,matches:q=>q==='textarea.excalidraw-wysiwyg'};
+  state.editingTextElement=title;
+  const event=()=>({isTrusted:true,target:input});
+  const fire=k=>listeners.get(k)?.forEach(fn=>fn(event()));
+  fire('focusin');fire('beforeinput');input.value=source;
+  const nativeScene=new E.Scene(by(),{skipValidation:true});
+  nativeScene.mutateElement(title,{text:source,originalText:source});
+  E.redrawTextBoundingBox(title,by().get(ownerId),nativeScene,env);
+  fire('input');
+  const during=structuredClone(rows),typedWrites=writes.length;
+  beforeClose(rows);const preFit=rows;
+  store.scheduleCapture();state.editingTextElement=null;
+  const ended=states.get('editingTextElement');
+  ended(null);store.commit(by(),state);ended(null);store.commit(by(),state);
+  adapter.close();
+  return {during,preFit,typedWrites,writes,durable,rows};
+}
+function replayClose(E,H,h,before){
+  assert.equal(h.durable.length,1,'text and enclosing fit share the one native durable delta');
+  assert.equal(h.typedWrites,0,'after-edit must not write while the native textarea is active');
+  assert.equal(h.writes.length,1);assert.equal(h.writes[0].captureUpdate,'EVENTUALLY');
+  const opt={excludedProperties:new Set(['version','versionNonce']),renderEnvironment:env},cur=cloned(h.rows);
+  const d=h.durable[0].elements,[undo]=d.inverse().applyTo(cur,cur,opt),[redo]=d.applyTo(structuredClone(undo),undo,opt);
+  for(const [m,f] of [[undo,before],[redo,h.rows]]){
+    const edge=m.get('edge'),label=m.get('caption'),want=index(f);
+    assert.deepEqual([edge.startBinding,edge.endBinding],[want.get('edge').startBinding,want.get('edge').endBinding]);
+    assert.equal(edge.points.length,want.get('edge').points.length);
+    world(edge).forEach((p,i)=>equalPoint(p,world(want.get('edge'))[i]));
+    const pos=E.LinearElementEditor.getBoundTextElementPosition(edge,label,m),t=want.get('caption');
+    equalPoint([pos.x,pos.y],[t.x,t.y]);assert.equal(label.text,t.text);assert.equal(label.originalText,t.originalText);
+    for(const id of ['a','b','a-text','b-text'])if(want.has(id)){
+      const now=m.get(id),old=want.get(id);
+      assert.equal(now.originalText,old.originalText);
+      for(const k of ['x','y','width','height'])assert.ok(Math.abs(now[k]-old[k])<.015,[id,k,now[k],old[k]]);
+    }
+    if(want.get('edge').customData?.revampedMindMapRouteV1)assert.ok(RevEditorOrganize.isManagedRoute(edge));
+  }
+}
+test('native submit folds an attached caption and both tips into the text Undo/Redo, also on a large scene',
+  {skip:hasNative?false:'Build the paired native editor dependencies'},()=>{
+    require(metricFile);const E=require('../editor-deps/node_modules/@excalidraw/element'),H=require('../editor-deps/node_modules/@excalidraw/history');
+    globalThis.document=doc;E.setCustomTextMetricsProvider(env.textMetrics);
+    try{
+      for(const [owner,grow,bend,large] of [['a',true,false,false],['b',false,false,false],['a',false,true,true]]){
+        const f=scene(E,RevFitMetrics,{bend}),i=owner==='a'?0:1;
+        if(grow)f[i]={...f[i],width:96,version:f[i].version+1};
+        const box=f[i];
+        Object.assign(f[2],RevFitMetrics.canonicalRoute({...f[2]},index(f)));
+        wrapLabel(E,f[2],f[3]);
+        const t=ownerLabel(E,box,owner+'-text','Tide');f.push(t);
+        E.redrawTextBoundingBox(t,box,new E.Scene(index(f),{skipValidation:true}),env);
+        if(large)for(let i=0;i<300;i++)f.push({...el('detached-'+i,'rectangle',70*i,900,40,30),index:null});
+        if(large)E.syncInvalidIndices(f);
+        const source=grow?'Fresh rain brings salt into the bay and the plants use each drop.':'Bay';
+        const h=submittedFrame(E,H,f,owner,source),a=index(h.rows).get(owner);
+        assert.equal(h.during.find(e=>e.id===owner).width,box.width);
+        assert.ok(grow?a.width>box.width+15:a.width<box.width-15,[owner,grow,box.width,a.width]);
+        assertProjection(E,RevFitMetrics,h.rows,h.preFit,{bend});
+        if(large)assert.deepEqual(h.rows.slice(-300),f.slice(-300));
+        replayClose(E,H,h,f);
+      }
+    }finally{delete globalThis.document;E.setCustomTextMetricsProvider(undefined);}
+  });
+
+test('native submit separates after-edit from live/off and leaves locked/malformed connections alone',
+  {skip:hasNative?false:'Build the paired native editor dependencies'},()=>{
+    require(metricFile);const E=require('../editor-deps/node_modules/@excalidraw/element'),H=require('../editor-deps/node_modules/@excalidraw/history');
+    globalThis.document=doc;E.setCustomTextMetricsProvider(env.textMetrics);
+    try{
+      for(const [mode,protect] of [
+        ['manual',()=>{}],['live',()=>{}],['after',([,,wire])=>wire.locked=true],
+        ['after',([,,,caption])=>caption.locked=true],['after',([,target])=>target.boundElements=[]],
+      ]){
+        const f=scene(E,RevFitMetrics,{bend:true});f.push(ownerLabel(E,f[0],'a-text','Tide'));
+        protect(f);const h=submittedFrame(E,H,f,'a','Bay',{mode});
+        assert.equal(h.writes.length,0);assert.equal(h.durable.length,1);assert.equal(h.rows[0].width,f[0].width);
+        assert.deepEqual([h.rows[2],h.rows[3]],[f[2],f[3]]);assert.equal(h.rows[4].originalText,'Bay');
+      }
+    }finally{delete globalThis.document;E.setCustomTextMetricsProvider(undefined);}
+  });
+
+test('organized caption securely fits before native capture, with the same clearance gate and no timeout write',
+  {skip:hasNative?false:'Build the paired native editor dependencies'},()=>{
+    require(metricFile);const E=require('../editor-deps/node_modules/@excalidraw/element'),H=require('../editor-deps/node_modules/@excalidraw/history');
+    globalThis.document=doc;E.setCustomTextMetricsProvider(env.textMetrics);
+    try{
+      const f=scene(E,RevFitMetrics);
+      f[0]={...f[0],x:35,y:130,width:200,height:110,version:2};
+      f[1]={...f[1],x:700,y:130,width:200,height:110,type:'rectangle',version:2};
+      const [a,b,e,l]=f,org=RevEditorOrganize;
+      e.startBinding.fixedPoint=[1,.5];e.endBinding.fixedPoint=[0,.5];
+      Object.assign(e,{x:240.5,y:185.011,width:454,height:0,points:[[0,0],[454,0]]});
+      Object.assign(e,RevFitMetrics.canonicalRoute({...e},index(f)));
+      e.customData=org.stampRoute(e);
+      l.originalText='via the tide';wrapLabel(E,e,l);
+      f.push(ownerLabel(E,a,'a-text','Tide'));
+      const h=submittedFrame(E,H,f,'a','Bay');assert.ok(h.rows[0].width<f[0].width-30);replayClose(E,H,h,f);
+      const obstacle=el('block','rectangle',396,177,6,3);
+      const blocked=submittedFrame(E,H,[...f,obstacle],'a','Bay');
+      assert.equal(blocked.durable.length,1);assert.equal(blocked.writes.length,0);
+      assert.deepEqual(blocked.rows[2],f[2]);
+      // An expired budget cannot commit a partial route/label pair.
+      const cold=org.verifyRoutesNow(f,new Map(),[e.id],[e.id],performance.now()-1);
+      assert.equal(cold,false);
+    }finally{delete globalThis.document;E.setCustomTextMetricsProvider(undefined);}
   });

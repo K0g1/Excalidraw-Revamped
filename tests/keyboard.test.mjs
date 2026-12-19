@@ -21,18 +21,33 @@ function fixture(elements=[],selected=[], extra={}){
   querySelector:()=>null,addEventListener(k,h){if(!nativeListeners.has(k))nativeListeners.set(k,new Set());nativeListeners.get(k).add(h);},
   removeEventListener(k,h){nativeListeners.get(k)?.delete(h);}},fakeNode=()=>({style:{},setAttribute(){},dataset:{},remove(){},focus(){},matches:()=>false});
   const canvasDocument={body:{append(el){if('exrKeyboardFocus' in el.dataset)ring=el;}},activeElement:root,querySelector(s){if(s==='.excalidraw, [data-exr-editor], canvas'||s==='.excalidraw, [data-exr-editor]')return root;return null;},addEventListener(){},removeEventListener(){},createElement:fakeNode};
+  const addWindow=(k,h)=>{if(!listeners.has(k))listeners.set(k,[]);listeners.get(k).push(h);};
+  const removeWindow=(k,h)=>{const row=listeners.get(k),at=row?.indexOf(h);if(at>=0)row.splice(at,1);};
+  const schedule=cb=>{const id=++seq;raf.set(id,cb);return id;};
+  const nativeWindow={addEventListener:addWindow,removeEventListener:removeWindow,performance:{now:()=>now},
+    requestAnimationFrame:schedule,cancelAnimationFrame:id=>raf.delete(id)};
+  if(extra.captureOrder)root.ownerDocument={defaultView:nativeWindow,addEventListener:addWindow,removeEventListener:removeWindow,hidden:false};
   const v={cameraToken:null,sceneGeneration:0,scrollX:0,scrollY:0,zoom:1,width:900,height:600,offsetLeft:0,offsetTop:0,selectedElementIds:Object.fromEntries(selected.map(id=>[id,true])),...extra.view};
   const data=new Map(elements.map(e=>[e.id,e])),changes=new Set(),updates=[];
   const bridgeApi={getAppState:()=>v,getSceneElements:()=>[...data.values()],getSceneElementsMapIncludingDeleted:()=>data,getFiles:()=>({}),onChange(){},addFiles(){},updateScene(u){updates.push(u);for(const e of u.elements||[])data.set(e.id,e);Object.assign(v,u.appState);}};
-  const nativeBridge=extra.tabHost?RevEditorCore.adapter(bridgeApi,root,()=>{}):null;
+  const attachNative=()=>RevEditorCore.adapter(bridgeApi,root,()=>{});
+  let nativeBridge=extra.tabHost&&extra.captureOrder!=='keyboard-first'?attachNative():null;
   const editor={getView:async()=>({...v}),getElements:async()=>{fullReads++;return [...data.values()].filter(x=>!x.isDeleted);},
     getScene:async()=>({elements:[...data.values()],files:{}}),onView(fn){onView=fn;return ()=>{onView=null;};},
-    async command(p,c){log.push(structuredClone(c));if(['connectMarks','createBranch','remove','cycleFill','cycleNode','prepareLabel','deleteOwned'].includes(c.type)){
+    async command(p,c){
+      if(c.type==='followRoute'){
+        const result=nativeBridge.command(c);
+        // Record the actual successful native selection, not attempted commands.
+        if(result.committed&&c.ids!==null){log.push({type:'select',ids:[...c.ids],routeCommit:true});onView?.({pane:p,view:{...v}});}
+        return result;
+      }
+      log.push(structuredClone(c));if(['connectMarks','createBranch','remove','cycleFill','cycleNode','prepareLabel','deleteOwned'].includes(c.type)){
       return (nativeBridge||RevEditorCore.adapter(bridgeApi,{querySelector:()=>null},()=>{})).command(c);}
       if(c.type==='focusGeometry'){const e=data.get(c.id);return e&&!e.isDeleted?{x:e.x,y:e.y,width:e.width,height:e.height,angle:e.angle||0}:null;}if(c.type==='scaleText'){
       const q=ctx.RevEditorScale.plan([...data.values()],c.ids,c,()=>{throw Error('unexpected text metrics in unlabelled fixture');});
       for(const [id,patch] of q.patches)data.set(id,{...data.get(id),...patch});return q.result;}
       if(c.type==='patch'||c.type==='legacyScale')for(const e of c.elements)data.set(e.id,e);
+      if(c.type==='select'&&extra.captureOrder){const result=nativeBridge.command(c);onView?.({pane:p,view:{...v}});return result;}
       if(c.type==='select'||c.selectedIds)v.selectedElementIds=Object.fromEntries((c.ids||c.selectedIds).map(id=>[id,true]));
       if(c.type==='translate'&&(c.dx||c.dy))for(const id of c.ids){const e=data.get(id);if(e)data.set(id,{...e,x:e.x+c.dx,y:e.y+c.dy});}
       if(c.type==='viewport')Object.assign(v,c);onView?.({pane:p,view:{...v}});return true;}};
@@ -40,20 +55,21 @@ function fixture(elements=[],selected=[], extra={}){
   const ctx=createContext({structuredClone,crypto:webcrypto,Map,Set,navigator:{platform:extra.mac?'MacIntel':'Linux x86_64'},RevEditor:editor,
     performance:{now:()=>now},document:canvasDocument,setTimeout,clearTimeout,console,Promise,
     CustomEvent:class{constructor(type,opts){Object.assign(this,opts,{type});}preventDefault(){if(this.cancelable)this.defaultPrevented=true;}},KeyboardEvent:class{constructor(type,opt){Object.assign(this,opt,{type,isTrusted:false});}},
-    addEventListener(k,f){if(!listeners.has(k))listeners.set(k,[]);listeners.get(k).push(f);},removeEventListener(){},dispatchEvent(){},
-    requestAnimationFrame(f){const id=++seq;raf.set(id,f);return id;},cancelAnimationFrame(id){raf.delete(id);},matchMedia:()=>({matches:false}),
+    addEventListener:addWindow,removeEventListener:removeWindow,dispatchEvent(){},
+    requestAnimationFrame:schedule,cancelAnimationFrame(id){raf.delete(id);},matchMedia:()=>({matches:false}),
     chrome:{storage:{local:{get:async k=>({[k]:database[k]}),set:async r=>{for(const [k,n] of Object.entries(r)){const oldValue=database[k];database[k]=structuredClone(n);for(const h of changes)h({[k]:{oldValue,newValue:n}},'local');}}},
       onChanged:{addListener:f=>changes.add(f),removeListener:f=>changes.delete(f)}}}});
   ctx.parent=ctx;for(const src of scaleCode)runInContext(src,ctx);runInContext(code,ctx);const K=ctx.RevKeyboard;
   K.init({getPane:()=> extra.pane||'primary',isActive:()=>true,notify:m=>notices.push(m),onAppCommand:i=>appLog.push(i),appCommands:extra.app||[]});
+  if(extra.tabHost&&extra.captureOrder==='keyboard-first')nativeBridge=attachNative();
   function input(type,eventProps){
-    const e={key:'',code:'',isTrusted:true,...(extra.tabHost?{target:root}:{}),getModifierState:()=>false,composedPath:()=>[root],preventDefault(){this.defaultPrevented=true;},stopImmediatePropagation(){this.stopped=true;},...eventProps};
-    for(const l of listeners.get(type)||[])l(e);return e;
+    const e={type,key:'',code:'',isTrusted:true,...(extra.tabHost?{target:root}:{}),getModifierState:()=>false,composedPath:()=>[root],preventDefault(){this.defaultPrevented=true;},stopImmediatePropagation(){this.stopped=true;},...eventProps};
+    for(const l of listeners.get(type)||[]){l(e);if(e.stopped)break;}return e;
   }
   function press(key,opts={}){const e=input('keydown',{key,code:key.length===1?'Key'+key.toUpperCase():key,...opts});return e;}
   function up(key){return input('keyup',{code:key,key});}
   async function frame(ms=16){now+=ms;const f=[...raf.values()];raf.clear();for(const cb of f)cb(now);await new Promise(r=>setImmediate(r));}
-  return {K,ctx,v,data,log,updates,notices,press,up,frame,appLog,root,database,input,ring:()=>ring,fullReads:()=>fullReads,sceneChange:()=>onChange?.('primary'),camera:()=>onView?.({pane:extra.pane||'primary',view:{...v}})};
+  return {K,ctx,v,data,log,updates,notices,press,up,frame,appLog,root,nativeWindow,database,input,ring:()=>ring,fullReads:()=>fullReads,sceneChange:()=>onChange?.('primary'),camera:()=>onView?.({pane:extra.pane||'primary',view:{...v}})};
 }
 test('public command inventory and recorded Blankpaper keys, including ten styles',()=>{
   const {K}=fixture(),a=K.commands(),find=id=>a.find(x=>x.id===id)?.binding;
@@ -770,6 +786,137 @@ test('canvas Tab and Shift+Tab yield to browser focus at isolated and terminal n
 });
 const hopKey=(f,key,extra={})=>key==='back'?f.press('Tab',{shiftKey:true,...extra}):
   key==='a'||key==='f'?f.press(key,{altKey:true,...extra}):f.press('Tab',extra);
+const captureOrders=[['primary','keyboard-first'],['secondary','adapter-first']];
+function physicalHop(f,key){
+  const modifier=key==='back'?'Shift':key==='a'||key==='f'?'Alt':null;
+  const mods=modifier==='Shift'?{shiftKey:true}:modifier==='Alt'?{altKey:true}:{};
+  if(modifier)assert.notEqual(f.press(modifier,{code:modifier+'Left',...mods}).stopped,true);
+  const event=key==='F9'?f.press(key):hopKey(f,key);
+  f.up(key==='a'||key==='f'?'Key'+key.toUpperCase():key==='F9'?key:'Tab');
+  if(modifier)assert.notEqual(f.up(modifier+'Left').stopped,true);
+  return event;
+}
+test('native capture graph: physical modifiers, aliases and remaps in both real listener orders',async()=>{
+  for(const [pane,captureOrder] of captureOrders)for(const [start,keys,ids] of [
+    ['a',['tab','tab'],['edge','b']],['b',['back','back'],['edge','a']],
+    ['a',['f','tab'],['edge','b']],['b',['a','back'],['edge','a']],
+    ['a',['tab','a'],['edge','a']],['b',['back','f'],['edge','b']],
+    ['b',['F9','a'],['edge','a']],['a',['tab','F9'],['edge','a']],
+  ]){
+    const f=fixture(tabBoard(),[start],{tabHost:true,pane,captureOrder});f.camera();await settled();
+    if(keys.includes('F9'))assert.equal(f.K.bind('focus.back','F9').ok,true);
+    for(const key of keys)graphTab(physicalHop(f,key));
+    await f.K.flush();
+    assert.deepEqual(f.log.filter(c=>c.type==='select').map(c=>c.ids[0]),ids,[pane,keys]);
+    assert.deepEqual(f.v.selectedElementIds,{[ids.at(-1)]:true});
+    assert.ok(f.updates.every(u=>u.captureUpdate==='NEVER'&&!Object.hasOwn(u,'elements')));
+  }
+});
+
+test('native capture graph: fresh pointer edges use the same real history fast or serial at incoming and outgoing forks',async()=>{
+  for(const [pane,captureOrder] of captureOrders)for(const incoming of [true,false])for(const rapid of [true,false]){
+    const [a,edge,b]=tabBoard(),alt=box('other-edge',100,150,{type:'arrow',points:[[0,0],[100,50]],index:'a2'});
+    const c=box('other-node',280,150,{boundElements:[{type:'arrow',id:alt.id}]});edge.index='a1';
+    if(!incoming){edge.startBinding={elementId:b.id};edge.endBinding={elementId:a.id};}
+    alt.startBinding={elementId:incoming?c.id:b.id};alt.endBinding={elementId:incoming?b.id:c.id};
+    b.boundElements.push({type:'arrow',id:alt.id});
+    const f=fixture([a,edge,b,alt,c],[],{tabHost:true,pane,captureOrder});f.camera();await settled();
+    f.input('pointerdown',{button:0,isPrimary:true,pointerType:'mouse'});
+    f.v.selectedElementIds={edge:true};f.camera(); // actual selection result of the native pointer, no keyboard ring
+    const keys=incoming?['tab','back','back','tab','tab']:['back','tab','tab','back','back'];
+    for(const key of keys){graphTab(physicalHop(f,key));if(!rapid)await f.K.flush();}
+    await f.K.flush();
+    assert.deepEqual(f.log.filter(x=>x.type==='select').map(x=>x.ids[0]),['b','other-edge','other-node','other-edge','b'],[pane,incoming,rapid]);
+    assert.deepEqual(f.v.selectedElementIds,{b:true});
+    assert.deepEqual([...f.data.keys()],['a','edge','b','other-edge','other-node']);
+    assert.ok(f.updates.every(u=>u.captureUpdate==='NEVER'&&!u.elements));
+  }
+});
+
+test('native capture graph: actual input, scene change or different native selection invalidates outstanding proof',async()=>{
+  for(const [pane,captureOrder] of captureOrders)for(const operation of ['pointer','wheel','blur','pagehide','visibility','foreign','native-shortcut','different-selection','additional-selection','board','program-command']){
+    const f=fixture(tabBoard(),['a'],{tabHost:true,pane,captureOrder});f.camera();await settled();
+    let entered,release,other;
+    const arriving=new Promise(r=>entered=r),ready=new Promise(r=>release=r);
+    const getView=f.ctx.RevEditor.getView;
+    f.ctx.RevEditor.getView=async(...args)=>{entered();await ready;return getView(...args);};
+    graphTab(physicalHop(f,'tab'));await arriving;
+    switch(operation){
+      case 'pointer': f.input('pointerdown',{button:0,isPrimary:true,pointerType:'mouse'});break;
+      case 'wheel': f.input('wheel');break;
+      case 'blur': f.input('blur',{target:f.nativeWindow});break;
+      case 'pagehide': f.input('pagehide');break;
+      case 'visibility': f.root.ownerDocument.hidden=true;f.input('visibilitychange');break;
+      case 'foreign': assert.notEqual(f.press('F24').stopped,true);break;
+      case 'native-shortcut': assert.notEqual(f.press('a',{ctrlKey:true}).stopped,true);break;
+      case 'different-selection': f.v.selectedElementIds={solo:true};f.camera();break;
+      case 'additional-selection': f.v.selectedElementIds={a:true,solo:true};f.camera();break;
+      case 'board': f.v.sceneGeneration=1;f.camera();break;
+      case 'program-command': other=f.K.run('focus.clear');break;
+    }
+    release();await other;await f.K.flush();
+    assert.equal(f.log.filter(c=>c.type==='select').length,0,[pane,operation]);
+  }
+});
+
+test('native capture graph: busy canvas does not leak to the upstream converter or claim browser Tab',async()=>{
+  for(const [pane,captureOrder] of captureOrders)for(const [state,key] of [
+    [{isResizing:true},'tab'],[{isRotating:true},'back'],[{selectedElementsAreBeingDragged:true},'tab'],
+  ]){
+    const f=fixture(tabBoard(),[key==='back'?'b':'a'],{tabHost:true,pane,captureOrder});f.camera();await settled();
+    Object.assign(f.v,state);
+    freeTab(physicalHop(f,key));
+    await f.K.flush();assert.equal(f.log.filter(c=>c.type==='select').length,0);
+    Object.keys(state).forEach(k=>f.v[k]=false);
+    graphTab(physicalHop(f,key));await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{edge:true});
+  }
+});
+
+test('atomic graph commit: delayed port cannot override a later trusted pointer or Escape',async()=>{
+  for(const [pane,captureOrder] of captureOrders)for(const interrupt of ['pointer','escape','wheel','blur','selection']){
+    const f=fixture(tabBoard(),['a'],{tabHost:true,pane,captureOrder});f.camera();await settled();
+    let entered,release;
+    const held=new Promise(r=>entered=r),gate=new Promise(r=>release=r);
+    const command=f.ctx.RevEditor.command;
+    f.ctx.RevEditor.command=async(p,c)=>{
+      if(['select','followRoute'].includes(c.type)&&c.ids?.[0]==='edge'){entered();await gate;}
+      return command(p,c);
+    };
+    const before=structuredClone([...f.data.values()]);
+    graphTab(physicalHop(f,'tab'));await held;
+    graphTab(physicalHop(f,'tab')); // pending first hop still projects through the arrow
+    try{
+      if(interrupt==='pointer'){f.input('pointerdown',{button:0,isPrimary:true,pointerType:'mouse'});f.v.selectedElementIds={solo:true};}
+      if(interrupt==='escape'){assert.notEqual(f.press('Escape').stopped,true);f.v.selectedElementIds={};}
+      if(interrupt==='wheel')f.input('wheel');
+      if(interrupt==='blur')f.input('blur',{target:f.nativeWindow});
+      if(interrupt==='selection')f.v.selectedElementIds={a:true,solo:true};
+      f.camera();
+    }finally{release();}
+    const selected={...f.v.selectedElementIds};
+    await f.K.flush();
+    assert.deepEqual(f.v.selectedElementIds,selected,[pane,interrupt]);
+    assert.deepEqual([...f.data.values()],before,'Navigation cannot change board bytes');
+    assert.ok(!f.ring()||f.ring().hidden,'No stale focus ring is drawn');
+  }
+});
+
+test('atomic graph commit: rejected selection leaves no speculative focus for the next command',async()=>{
+  for(const [pane,captureOrder] of captureOrders){
+    const f=fixture(tabBoard(),['a'],{tabHost:true,pane,captureOrder});f.camera();await settled();
+    const command=f.ctx.RevEditor.command;
+    f.ctx.RevEditor.command=async(p,c)=>{
+      if(['select','followRoute'].includes(c.type)&&c.ids?.[0]==='edge')throw Error('Interrupted before native commit.');
+      return command(p,c);
+    };
+    const before=f.data.get('edge').strokeColor;
+    graphTab(physicalHop(f,'tab'));await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{a:true});
+    await f.K.run('style.strokeColor');
+    assert.equal(f.data.get('edge').strokeColor,before,'An uncommitted edge is not the target of a later edit.');
+    assert.ok(f.data.get('a').strokeColor,'The actual selected shape receives the later edit.');
+  }
+});
+
 test('rapid graph key: accepts reverse after native selection commits but before the prior Tab acknowledgement',async()=>{
   for(const pane of ['primary','secondary']){
     const f=fixture(tabBoard(),['edge'],{pane,tabHost:true});f.camera();await settled();
@@ -778,7 +925,7 @@ test('rapid graph key: accepts reverse after native selection commits but before
     const command=f.ctx.RevEditor.command;
     f.ctx.RevEditor.command=async(p,c)=>{
       const result=await command(p,c);
-      if(c.type==='select'&&c.ids[0]==='b'){entered();await gate;}
+      if(c.type==='followRoute'&&c.ids?.[0]==='b'){entered();await gate;}
       return result;
     };
     try{
@@ -908,7 +1055,7 @@ test('rapid graph key: Escape while a committed hop still awaits acknowledgement
   const command=f.ctx.RevEditor.command;
   f.ctx.RevEditor.command=async(p,c)=>{
     const result=await command(p,c);
-    if(c.type==='select'){entered();await ready;}
+    if(c.type==='followRoute'){entered();await ready;}
     return result;
   };
   try{

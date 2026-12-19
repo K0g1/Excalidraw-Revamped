@@ -92,7 +92,7 @@ Try the [two fill shortcuts](docs/USER-GUIDE.md#change-a-shapes-fill) together. 
 
 Already have an outline? Open [**Paste outline as mind map**](docs/CANVAS-TOOLS.md#paste-outline-as-mind-map), paste one point per line and indent each child. Choose **Create map** to turn the list into editable shapes and arrows. To add a missing step, select a straight, unlabeled one-way arrow between two shapes and choose **Insert shape into arrow**. One Undo reverses either action.
 
-In **Workspace settings → Fit shape to text**, choose whether a shape fits its label manually, as you type or when you finish a changed label. Manual fitting is the default. **Option/Alt + Shift + E** also fits a shape attached to a labeled arrow: the arrow tip and caption move with the shape in the same undoable edit.
+In **Workspace settings → Fit shape to text**, manual fitting is the default. To fit on commit, choose **Fit shapes after editing their labels** instead of live fitting. Finish a changed shape label and its box fits automatically. If an ordinary attached arrow has its own caption, the arrow tip and existing caption move with the box. No extra shortcut or nudge is needed.
 
 [Windows shortcuts](docs/SHORTCUTS-WINDOWS.md) · [Mac shortcuts](docs/SHORTCUTS-MAC.md) · [Fit settings](docs/USER-GUIDE.md#fit-a-shape-to-its-text) · [Keyboard coverage and limits](docs/keyboard-coverage.csv)
 

@@ -71,6 +71,7 @@ tests/lens-session.test.cjs
 scripts/compare-v081-performance.py
 tests/v081-resize-manual-caption.test.cjs
 tests/acceptance/v081-gestures.py
+tests/acceptance/v081-route-commit.py
 tests/acceptance/v081-native-interactions.cjs
 tests/acceptance/v081-perf.py
 tests/acceptance/v081-studio.py

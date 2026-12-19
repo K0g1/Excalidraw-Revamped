@@ -399,15 +399,27 @@
     if(modal&&modal.getClientRects().length&&!modal.closest('[hidden],[inert],[aria-hidden="true"]'))return false;
     return true;
   }
-  function probeRoute(surface,dir,focusId,generation,previous=null,token=null,prior=null,confirm=null){
-    const detail=JSON.stringify([dir,focusId,generation,previous,token,prior,confirm]);
+  function probeRoute(surface,dir,focusId,generation,previous=null,token=null,prior=null){
+    const detail=JSON.stringify([dir,focusId,generation,previous,token,prior]);
     return !surface.dispatchEvent(new CustomEvent(TAB_ROUTE,{bubbles:true,cancelable:true,detail}));
   }
+  function cancelFollow(s){
+    const pending=s.tabPending;if(!pending)return;
+    s.followFence=(s.followFence||0)+1;s.tabPending=null;
+    probeRoute(pending.surface,'cancel',null,s.loadedScene??null,null,pending.token);
+  }
+  const followCurrent=(s,c)=>!c||c.nav===(s.nav||0)&&c.fence===(s.followFence||0);
   function keyDown(e){
-    if(!canHandle(e))return;
-    const k=chord(e);if(!k)return;
-    const r=keyMap.get(k),p=pane(),s=state(p),editing=!!(s.view?.editing||s.view?.editingElementId);
+    if(!e?.isTrusted)return;
+    const k=chord(e);if(!k)return; // A bare physical modifier is not a new action.
+    const r=keyMap.get(k),p=pane(),s=state(p),allowed=canHandle(e);
     const tab=k==='Tab'||k==='Shift+Tab',route=tabRouteCommands.has(r?.id),escape=r?.id==='native.escape'&&k==='Escape';
+    // Only the shortcut owner knows remaps and aliases. Cancel on a real
+    // unrelated key, while a literal Tab that simply yields to browser focus
+    // must not discard an already accepted hop at the end of the route.
+    if((!route||!allowed)&&(!tab||r&&!route))cancelFollow(s);
+    if(!allowed)return;
+    const editing=!!(s.view?.editing||s.view?.editingElementId);
     const surface=(tab||route||escape)?e.target?.closest?.('.excalidraw,[data-exr-editor]'):null;
     const generation=s.loadedScene??null;
     // Do not hand unclaimed canvas Tab to upstream's old type converter.
@@ -444,7 +456,7 @@
         const nativeStart=editing&&!pending,focusId=nativeStart||s.focusTracksSelection?null:s.focus;
         const depth=(pending?.depth||0)+1,token=e.repeat?null:uid();
         const available=depth<=16&&probeRoute(surface,dir,focusId,generation,s.previous,token,pending?.token??null);
-        if(available){if(token)tabContext={token,dir,depth,nav:s.nav||0,nativeStart,surface};}
+        if(available){if(token)tabContext={token,dir,depth,nav:s.nav||0,fence:s.followFence||0,nativeStart,surface};}
         else if(tab){browserTab();return;}
         else if(editing||pending||!canvasReady())return; // preserve the unqueued alias fallback on the live canvas
       }
@@ -461,9 +473,12 @@
     const insertOnArrow=r.id===extendedFill&&k===r.defaultBinding&&[r,byId.get('insertStep')].every(
       row=>row.binding===row.defaultBinding&&!Object.hasOwn(overrides,row.id));
     if(tabContext)s.tabPending=tabContext;
-    run(r.id,p,insertOnArrow,tabContext).catch(err=>notice(err.message||String(err))).finally(()=>{
+    const finish=(accepted,error)=>{
+      if(tabContext&&!accepted&&followCurrent(s,tabContext))cancelFollow(s);
       if(tabContext&&s.tabPending===tabContext)s.tabPending=null;
-    });
+      if(error)notice(error.message||String(error));
+    };
+    run(r.id,p,insertOnArrow,tabContext).then(result=>finish(result),error=>finish(false,error));
   }
   function keyUp(e){
     if(!e.isTrusted)return;
@@ -595,7 +610,7 @@
   // The focus rectangle is presentation only. Marked IDs, not the rectangle,
   // become Excalidraw's selection. User drawing data never lives in the overlay.
   function clearNavigation(p,s=state(p)){
-    s.nav=(s.nav||0)+1;s.tabPending=null;s.unmarking=false;s.marks=[];s.selectMode=false;
+    cancelFollow(s);s.nav=(s.nav||0)+1;s.unmarking=false;s.marks=[];s.selectMode=false;
     clearRing(p);
   }
   function clearRing(p){
@@ -657,13 +672,23 @@
     void cmd(p,{type:'animateViewport',...token,inputGeneration:v.inputGeneration,target:e.id,duration,centered})
       .catch(()=>{if(s.glide===token)s.glide=null;});
   }
-  async function focus(p,e,{select=false,ensure=true,centered=false,tracksSelection=select}={}){
+  async function focus(p,e,{select=false,ensure=true,centered=false,tracksSelection=select,from=null,route=null,focused=null}={}){
     assertEpoch(p);if(!e)return false;const s=state(p);
-    if(activeRun?.p===p&&activeRun.nav!==(s.nav||0))return false;if(s.focus!==e.id){s.previous=s.focus;s.focusSerial=(s.focusSerial||0)+1;}
-    s.focus=e.id;s.focusTracksSelection=tracksSelection;s.box=bounds(e);
-    if(s.selectMode&&!s.marks.includes(e.id))s.marks.push(e.id);
-    if(s.selectMode||select){await cmd(p,{type:'select',ids:s.selectMode?s.marks:[e.id]});}
-    assertEpoch(p);if(activeRun?.p===p&&activeRun.nav!==(s.nav||0))return false;
+    const current=()=>activeRun?.p!==p||activeRun.nav===(s.nav||0)&&followCurrent(s,activeRun.tabContext);
+    if(!current())return false;
+    const marks=s.selectMode&&!s.marks.includes(e.id)?[...s.marks,e.id]:s.marks;
+    const ids=s.selectMode?marks:select?[e.id]:null;
+    if(route){
+      const result=await cmd(p,{type:'followRoute',token:route.token,dir:route.dir,from,to:e.id,focused,ids});
+      // Selection and proof are committed together in the native renderer.
+      // An undelivered, revoked or failed hop never becomes a local edit target.
+      if(result?.committed!==true||!current())return false;
+    }
+    if(from||s.focus!==e.id)s.previous=from||s.focus;
+    if(s.focus!==e.id)s.focusSerial=(s.focusSerial||0)+1;
+    s.focus=e.id;s.focusTracksSelection=tracksSelection;s.box=bounds(e);s.marks=marks;
+    if(!route&&ids){await cmd(p,{type:'select',ids});}
+    assertEpoch(p);if(!current())return false;
     drawRing(p);if(ensure)viewportTo(p,s,e,centered);return true;
   }
   function make(type,x,y,width,height,template={},v={}){
@@ -776,12 +801,14 @@
     const r=byId.get(id);if(!r)return Promise.reject(Error('Unknown command.'));
     if(r.remappable===false){notice(r.limitation||'Use the displayed Chrome shortcut.');return Promise.resolve(false);}
     if(id!=='convert')closeType();
+    const s=state(p);
+    if(!tabContext&&!tabRouteCommands.has(id))cancelFollow(s);
     finishMotion();held.clear();
     // A workspace command may open a palette and call run() itself. It must
     // not await that nested call while holding the serialized canvas queue.
     if(!base.some(e=>e.id===id))return Promise.resolve().then(()=>options.onAppCommand?.(id,{pane:p}));
-    const s=state(p),epoch=s.boardEpoch||0,nav=s.nav||0;const task=busy.catch(()=>{}).then(async()=>{
-      if(epoch!==(s.boardEpoch||0)||tabContext&&tabContext.nav!==(s.nav||0))return false;activeRun={p,epoch,nav};
+    const epoch=s.boardEpoch||0,nav=s.nav||0;const task=busy.catch(()=>{}).then(async()=>{
+      if(epoch!==(s.boardEpoch||0)||!followCurrent(s,tabContext))return false;activeRun={p,epoch,nav,tabContext};
       try{return await perform(r,p,insertOnArrow,tabContext);}catch(e){if(e instanceof ChangedDrawing)return false;throw e;}finally{activeRun=null;}});busy=task.catch(()=>{});return task;
   }
   async function perform(r,p,insertOnArrow,tabContext){
@@ -913,7 +940,7 @@
     if(id==='components.import')return importLibrary();
     const els=await sceneEls(p,id.startsWith('focus.')||id.startsWith('walk.')),by=new Map(els.map(x=>[x.id,x]));
     s.marks=s.marks.filter(x=>by.has(x));if(!by.has(s.focus)){s.focus=null;s.box=null;}
-    if(tabContext&&tabContext.nav!==(s.nav||0))return false;
+    if(!followCurrent(s,tabContext))return false;
     const focusId=tabContext&&(tabContext.nativeStart||s.focusTracksSelection)?null:s.focus;
     const current=by.get(focusId)||by.get(selection(v)[0]), targets=selectedTargets(els,s,v),all=drawingOrder(els);
     const [kind,arg]=id.split('.');
@@ -978,8 +1005,7 @@
     if(id==='focus.forward'||id==='focus.back'){
       if(!current)return tabContext?false:focus(p,all[0]);const adj=adjacency(els),candidates=(adj.get(current.id)||[]).filter(x=>x.act===(id==='focus.forward'?'out':'in'));
       const n=candidates.find(x=>x.id!==s.previous)||candidates[0];
-      if(tabContext&&(!n||!probeRoute(tabContext.surface,tabContext.dir,focusId,s.loadedScene??null,s.previous,tabContext.token,null,n.id)))return false;
-      return focus(p,by.get(n?.id),{select:!s.marks.length&&!v.viewModeEnabled});
+      return focus(p,by.get(n?.id),{select:!s.marks.length&&!v.viewModeEnabled,from:current.id,route:tabContext,focused:focusId});
     }
     if(kind==='walk'){if(!current)return focus(p,all.find(e=>visible(e,v))||all[0],{select:true});const n=directional(els,current,arg);return focus(p,n,{select:!s.marks.length});}
     if(id==='mark.toggle'){

@@ -124,6 +124,10 @@
       stopped("Could not measure an arrow label safely. Nothing was changed.");
     return {text:m.text,width:m.width,height:m.height};
   }
+  function arrowLabelProfile(l){
+    const min=11*l.fontSize,wide=wrapCaption(l,Infinity),narrow=wide.width<=min?wide:wrapCaption(l,min);
+    return {min,wide,narrow,width:Math.max(wide.width,narrow.width),height:Math.max(wide.height,narrow.height)};
+  }
   async function prepareArrowLabels(labels,doc,guard){
     const profiles=new Map(),pending=[];let total=0;
     for(const l of labels){
@@ -147,8 +151,7 @@
           if(!pass&&err.fitReason==="fontLoading")continue;
           stopped("An arrow label font is not ready. Nothing was changed. Try again once it has loaded.");
         }
-        const min=11*l.fontSize,wide=wrapCaption(l,Infinity),narrow=wide.width<=min?wide:wrapCaption(l,min);
-        profiles.set(l.id,{min,wide,narrow,width:Math.max(wide.width,narrow.width),height:Math.max(wide.height,narrow.height)});
+        profiles.set(l.id,arrowLabelProfile(l));
       }
       if(profiles.size===pending.length)break;
       await measure.waitForFonts();guard();
@@ -652,17 +655,17 @@
       large.forEach(check);return out;
     };
   }
-  async function verifyRoutes(elements,patches,ids,guard=()=>{},fixedIds=[],{includeUnpatchedManaged=true,rejectEdge=null,reserveOriginals=false}={}){
+  function* verifyRouteSteps(elements,patches,ids,fixedIds,{includeUnpatchedManaged=true,rejectEdge=null,reserveOriginals=false}={}){
     const want=new Set(ids||[]),fixed=new Set(fixedIds);
     const map=new Map(),changedNodes=new Set();for(const e of elements)if(!e.isDeleted){const d=patches.get(e.id),v=d?{...e,...d}:e;map.set(e.id,v);
       if(d&&e.type!=="arrow"&&(["x","y","width","height","angle"].some(k=>own(d,k)&&!near(e[k],v[k]))))changedNodes.add(e.id);}
     if(!want.size&&(!changedNodes.size||!fixed.size&&(!includeUnpatchedManaged||![...map.values()].some(isManagedRoute))))return true;
     const native=globalThis.RevFitMetrics?.ink;if(!native)stopped("The native stroke verifier is unavailable. Nothing was changed.");
-    const boxes=[];let checked=0,t=performance.now();const safeYield=async()=>{if(performance.now()-t>12){await pause();guard();t=performance.now();}};
+    const boxes=[];let checked=0;
     for(const e of map.values()){
       if(e.type==="arrow")continue;
       const b=inkBox(e,map,want.has(e.containerId));b.owner=e.type==="text"?e.containerId:null;boxes.push(b);
-      if((boxes.length&31)===0)await safeYield();
+      if((boxes.length&31)===0)yield;
     }
     const projected=boxes.filter(b=>want.has(b.owner)&&map.get(b.owner)?.type==="arrow");
     if(reserveOriginals&&rejectEdge){
@@ -674,12 +677,12 @@
         const a=original.get(id),l=original.get(a.boundElements?.[0]?.id);
         if(l)boxes.push({...arrowTextBox(a,l),owner:id,previous:true});
         wires.push(wireEnvelope(a));
-        if((wires.length&31)===0)await safeYield();
+        if((wires.length&31)===0)yield;
       }
       const oldWires=geometryIndex(wires);
       for(const b of projected){
         if(oldWires(b).some(w=>w.id!==b.owner))rejectEdge(b.owner);
-        if((++checked&31)===0)await safeYield();
+        if((++checked&31)===0)yield;
       }
     }
     const query=geometryIndex(boxes);let captions,changes;
@@ -701,7 +704,7 @@
       if(a?.type!=="arrow"||b.previous)continue;
       const inspect=want.has(a.id)?query:fixed.has(a.id)?changedQuery:null;
       if(!inspect)continue;
-      if((++checked&31)===0)await safeYield();
+      if((++checked&31)===0)yield;
       const hit=inspect(b).find(o=>o.id!==b.id);
       if(hit)conflict(a,hit,true);
       else if(want.has(a.id)&&!labelTipsClear(a,b))conflict(a,b,true);
@@ -709,7 +712,7 @@
     let operations=0;
     edges: for(const e of map.values()){
       if(e.type!=="arrow")continue;
-      if((++checked&63)===0)await safeYield();
+      if((++checked&63)===0)yield;
       const all=want.has(e.id),monitor=!all&&changedNodes.size&&(fixed.has(e.id)||includeUnpatchedManaged&&isManagedRoute(e));
       if(!all&&!monitor&&!projected.length)continue;
       if(all||monitor){
@@ -741,6 +744,7 @@
         let prev=null,filled=null;
         for(const op of d.ops){
           if(++operations>900000)stopped("This map exceeds the native stroke verification budget.");
+          if((operations&511)===0)yield;
           if(!Array.isArray(op.data)||op.data.some(x=>!n(x)))stopped("Invalid native ink path.");
           const pts=[];for(let i=0;i<op.data.length;i+=2)pts.push([e.x+op.data[i],e.y+op.data[i+1]]);
           if(!pts.length||!pts.every(xy))stopped("Invalid native ink vertex.");
@@ -756,12 +760,27 @@
         }
         if(filled)for(const b of filter(filled))if(!exempt(b)){conflict(e,b);if(all)continue edges;}
       }
-      await safeYield();
+      yield;
     }
-    guard();return true;
+    return true;
   }
 
-  const surface=Object.freeze({inventory,prepare,finish,finishAsync,MAX_SCENE,bindingIndex,arrowLabelPosition,prepareArrowLabels,projectArrowLabel,arrowTextBox,labelPadding,labelTipsClear,hasManagedRoute,isManagedRoute,stampRoute,verifyRoutes,inkRetryClearance});
+  function verifyRoutes(elements,patches,ids,guard=()=>{},fixedIds=[],options){
+    return runAsync(verifyRouteSteps(elements,patches,ids,fixedIds,options),guard);
+  }
+  // Text submission is already inside a native history transaction. Share
+  // the exact ink checker, but decline a long verification rather than yield
+  // and come back later with a second undo item.
+  function verifyRoutesNow(elements,patches,ids,fixedIds,deadline){
+    const steps=verifyRouteSteps(elements,patches,ids,fixedIds);
+    while(performance.now()<deadline){
+      const next=steps.next();
+      if(next.done)return next.value&&performance.now()<deadline;
+    }
+    return false;
+  }
+
+  const surface=Object.freeze({inventory,prepare,finish,finishAsync,MAX_SCENE,bindingIndex,arrowLabelPosition,arrowLabelProfile,prepareArrowLabels,projectArrowLabel,arrowTextBox,labelPadding,labelTipsClear,hasManagedRoute,isManagedRoute,stampRoute,verifyRoutes,verifyRoutesNow,inkRetryClearance});
   Object.defineProperty(globalThis,"RevEditorOrganize",{value:surface,configurable:true});
   if(typeof module!=="undefined"&&module.exports)module.exports=surface;
 })();

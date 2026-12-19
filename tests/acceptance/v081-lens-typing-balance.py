@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 import time
 
-from live import blank, eventually, rectangle
+from live import TrustedFrameCanvasPointer, blank, eventually, rectangle
 
 HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('lens_typing_fixture',HERE/'v081-lens-perf.py')
@@ -134,7 +134,7 @@ def picked_scene(frame):
 
 
 def test_pane(page,frame):
-    def point(key):
+    def point(key,*,screen=True):
         x,y=frame.evaluate("""id=>{
           const a="""+N+""",s=a.getAppState(),e=a.getSceneElements().find(v=>v.id===id);
           const [x,y]=[s.offsetLeft+(e.x+e.width/2+s.scrollX)*s.zoom.value,s.offsetTop+(e.y+e.height/2+s.scrollY)*s.zoom.value];
@@ -142,7 +142,7 @@ def test_pane(page,frame):
           if(!found?.matches('canvas.interactive'))throw Error('Trusted point intercepted for '+id+' by '+(found?.tagName||'nothing'));
           return [x,y];
         }""",key)
-        if frame is not page:
+        if screen and frame is not page:
             b=frame.frame_element().bounding_box()
             return x+b['x'],y+b['y']
         return x,y
@@ -170,6 +170,8 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
                  'Settings, image/warmup and correctness wait are outside measured typing. Edit-open, typing and commit stages are distinct; tracing/GC absent in timed regions.',
                  'Browser rAF/read-only scheduling and renderer/CDP CPU. These do not measure panel scan-out or physical GPU utilization. Single-run distributions include scheduling noise.']}
     data=report['lensTypingBalance'];points={k:test_pane(page,p) for k,p in panes.items()}
+    right_pointer=TrustedFrameCanvasPointer(page,secondary)
+    data['secondaryThumbnailInput']=[]
     listeners={}
     def sample_cpu():
         if not browser_cdp:return {}
@@ -201,9 +203,16 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
                 if k in start_cpu and set(g['pids'])==set(start_cpu[k]['pids'])},
             'frameIntervalsMs':raw['framesMs'],'longTasksMs':raw['longTasksMs']}
     def consume(frame,key,enabled=None):
-        coords=points[key](IMAGE)
         frame.evaluate('([id,rgb,on])=>__qaLensPerf.arm(id,rgb,on)',[IMAGE,list(perf.ASSET_PIGMENT),bool(enabled)])
-        page.mouse.click(*coords)
+        if key=='secondary':
+            row={'block':data['blocks'][-1]['block'] if data['blocks'] else 0,'enabled':enabled}
+            data['secondaryThumbnailInput'].append(row)
+            # A frame-local DOM hit does not prove the parent compositor
+            # routes input to this OOPIF after Settings releases inert.
+            # This warm-up runs outside the timed typing/commit stages.
+            right_pointer.click(lambda:points[key](IMAGE,screen=False),receipt=row)
+        else:
+            page.mouse.click(*points[key](IMAGE))
         if enabled is not None:return frame.evaluate('()=>__qaLensPerf.tap(0)')
         frame.wait_for_function(f'__qaLensPerf.active().includes({IMAGE!r})')
     def open_text(frame,key,target,expected):
@@ -326,6 +335,8 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
         data['onDiskImageSha256']=images[0]
         passed('Counterbalanced installed lens typing: 32 native edit sessions, two panes, real 2MP thumbnails, verified live caret, same native glyph styles and stable OPFS')
     finally:
+        if not secondary.is_detached():
+            secondary.evaluate('()=>window.qaOwnedCanvasInput?.abort.abort()')
         for key,frame in listeners.items():frame.evaluate('()=>{__qaLensPerf?.dispose();qaBalanceDone?.()}')
         for c in contexts.values():c.detach()
         if browser_cdp:browser_cdp.detach()

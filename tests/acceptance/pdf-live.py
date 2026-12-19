@@ -232,8 +232,37 @@ class Driver:
         self.case('native_split_renders_local_chart',openchart)
         def mark():
             f=self.f;a=info_area(f);start,end=(.18,.19),(.70,.68)
-            f.evaluate("""()=>{window.qaGestureProof={down:0,up:0,drag:0};for(const [k,v] of [['pointerdown','down'],['pointerup','up'],['dragstart','drag']])document.addEventListener(k,e=>{if(e.isTrusted)window.qaGestureProof[v]++},{capture:true,passive:true});}""")
-            mousepull(pg,rectpoint(a,*start),rectpoint(a,*end));s0=selection(f)
+            f.evaluate("""()=>{const q=window.qaGestureProof={down:0,up:0,drag:0,hover:null};
+              for(const [k,v] of [['pointerdown','down'],['pointerup','up'],['dragstart','drag']])document.addEventListener(k,e=>{
+                if(e.isTrusted){q[v]++;q['last'+v]={target:e.target.tagName,page:e.target.closest('.pdfPage')?.dataset.page||null,buttons:e.buttons}}
+              },{capture:true,passive:true});
+              document.addEventListener('pointermove',e=>{
+                if(!e.isTrusted||e.buttons)return;
+                const r=document.getElementById('surface')?.getBoundingClientRect();
+                q.hover={x:r?(e.clientX-r.left)/r.width:null,y:r?(e.clientY-r.top)/r.height:null,
+                  onSurface:!!e.target.closest('#surface'),page:e.target.closest('.pdfPage')?.dataset.page||null};
+              },{capture:true,passive:true});
+            }""")
+            # Renderer pixels may exist before Chromium routes real desktop
+            # pointer input into a newly opened cross-process PDF frame. Verify
+            # a zero-buttons hover at the exact first target, not just a frame
+            # screenshot. The crop itself is attempted exactly once.
+            deadline=time.monotonic()+4;hover=None
+            while time.monotonic()<deadline:
+                a=info_area(f);sx,sy=rectpoint(a,*start)
+                pg.mouse.move(sx+2,sy+1);pg.mouse.move(sx,sy)
+                hover=f.evaluate('window.qaGestureProof.hover')
+                if hover and hover['onSurface'] and hover['page']=='1' and near([hover['x'],hover['y']],start,.006):break
+                pg.wait_for_timeout(35)
+            else:raise AssertionError({'PDFPointerNotOnFirstPage':hover,'surface':a})
+            self.r.runtime['markInput']={'phase':'first visible bitmap hover','normalizedStart':start,'hover':hover}
+            self.r.flush()
+            mousepull(pg,rectpoint(a,*start),rectpoint(a,*end))
+            proof=f.evaluate('window.qaGestureProof')
+            self.r.runtime['markInput'].update(phase='after single real crop drag',trusted=proof,cropVisible=f.locator('#selection').is_visible())
+            self.r.flush()
+            assert proof['down']==1 and proof['up']==1,('PDF drag did not reach the page',proof)
+            s0=selection(f)
             assert near(s0,[.18,.19,.52,.49]),s0
             pg.mouse.move(*native_target(pg));pg.wait_for_timeout(180);assert near(s0,selection(f))
             # Four distinct handles each move the two expected boundaries only.

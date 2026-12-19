@@ -407,9 +407,10 @@
   // The typing hot path has ONE box. A scan is still necessary to detect a
   // broken arrow/label pointing at the box without a reciprocal reference, but
   // never build full-board adjacency maps for thousands of unrelated nodes on
-  // every keystroke. Opposite endpoints aren't resized. Include every actual
-  // affected wire/label and its frame ancestry for the same safety checks.
-  function typingScene(elements,box,label,index) {
+  // every keystroke. Include every affected wire/label and its frame ancestry.
+  // Final native caption projection also needs the opposite owners, but
+  // those owners never enter the resize selection.
+  function typingScene(elements,box,label,index,withEndpoints=false) {
     if(!index||elements.length<256||!Array.isArray(box.boundElements||[]))return elements;
     const wires=new Set((box.boundElements||[]).filter(b=>b?.type==="arrow").map(b=>b.id));
     const relevant=new Map([[box.id,box],[label.id,label]]);
@@ -419,6 +420,10 @@
         e.type==="text"&&(e.containerId===box.id||wires.has(e.containerId)))relevant.set(e.id,e);
     }
     for(const e of relevant.values()){
+      if(withEndpoints&&e.type==="arrow")for(const id of [e.startBinding?.elementId,e.endBinding?.elementId]){
+        const owner=id&&!relevant.has(id)&&index.get(id);
+        if(owner&&!owner.isDeleted)relevant.set(id,owner);
+      }
       const frame=e.frameId&&!relevant.has(e.frameId)&&index.get(e.frameId);
       if(frame&&!frame.isDeleted)relevant.set(frame.id,frame);
     }
