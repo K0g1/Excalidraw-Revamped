@@ -267,7 +267,7 @@ Revamped ignores AltGr input and input-method composition rather than treating t
 | Open properties of the target | \`Alt + Q\` |
 | Clear the focus ring | \`Alt + X\` |
 
-Navigation is animated by default; turn off **Animate navigation** in Settings for instant jumps. Reduced-motion preferences are respected.
+Tap Tab or Shift + Tab several times to move through a chain, one step per press. If there is no connection in that direction, the key moves browser focus normally. Turn off **Animate navigation** in Settings for instant jumps. Reduced-motion preferences are respected.
 
 ## Create and connect
 
@@ -379,6 +379,8 @@ Choose when to fit in **Workspace settings → Fit shape to text**.
 - **Fit shapes after editing their labels** waits for you to finish a changed label with \`Esc\`, \`Ctrl + Enter\` or a click on the canvas. An unchanged or empty label skips the fit. Excalidraw may still expand a small box to show new lines while you type.
 - **Fit shapes while editing their labels** resizes the box as you type. If you used this mode in v0.6.0, it stays on after the update.
 
+With after-edit selected instead of live fitting, the box fits automatically when you finish changing its label. If an ordinary attached arrow has its own caption, the arrow tip and existing caption move with the box. No Fit shortcut or nudge is needed.
+
 Opening a board or switching modes leaves existing shapes alone.
 
 The first run can pause briefly while it loads the label's actual font. If the font still isn't available, the shape stays unchanged rather than being fitted to a substitute.
@@ -399,7 +401,9 @@ For example: leave an explicit line break between a title and its subtitle, then
 
 Fit works on **rectangles, diamonds and ellipses** with a bound label. You can select the container, the bound label, or several labeled shapes at once. It keeps the center, angle, font size and explicit line breaks. Padding is a layout target: left-, right-, top- or bottom-aligned labels keep Excalidraw's own inset on the anchored edge.
 
-It will not touch a loose text object, an image, a sticky note, an arrow label or a locked shape. The manual Fit command updates an attached arrow with a caption as part of the same Undo. A locked connector or an unsafe route can still keep its shape unchanged. For a connection routed by Organize or Optimize, Fit checks the new path and caption against nearby ink before updating it. The automatic typing modes do not reflow connector captions. If a label anchored in a rounded corner would touch the outline, Fit may leave that shape unchanged. To fit it, center the text on one axis or switch to sharp corners. Skipping a shape leaves it and its label alone.
+Loose text, images, sticky notes, and arrow captions on their own are not Fit targets. Manual Fit can update a supported arrow tip and caption as part of the same Undo. A locked arrow or caption, a broken binding, or an unsafe route can leave the box unchanged. For a connection routed by Organize or Optimize, the manual command checks the new path and caption against nearby ink. Fit while typing does not reflow connector captions.
+
+If a label anchored in a rounded corner would touch the outline, Fit may leave that shape unchanged. To fit it, center the text on one axis or switch to sharp corners.
 
 > If you'd already assigned \`Alt + Shift + E\` to something else, that assignment wins after an upgrade. Search **Fit shape to text** in the palette (\`Ctrl + K\`), or assign a free chord in **Settings → Keyboard shortcuts**.
 
@@ -570,6 +574,8 @@ Use **Edit theme colors** to adjust light and dark panel surfaces, text, accents
 ## Shape defaults and branches
 
 Under **Default shape**, try another outline, fill, stroke width, font, shape size or outgoing arrow width. Watch the preview, then create a new shape with Command/Ctrl + Enter. Under **Connected shapes**, choose which properties the branch copies from its parent. Leaving source stroke on but source fill off keeps the parent’s outline color and uses your default fill.
+
+Choose [Fit shapes after editing their labels](#/docs/fit/fit-after-editing-a-label) to resize a box only when you finish changing its label. An ordinary attached arrow and its existing caption follow the box. Manual Fit is the default.
 
 ## Selection and focus
 
@@ -760,6 +766,7 @@ For the install ZIP and checksum, use [GitHub Releases](https://github.com/K0g1/
 - Choose edge-touching box selection and protect connections from incidental drags. Live label fitting keeps a stable anchor while you type. Zen mode now tucks the workspace tabs away.
 - Set the proportional resize step in **Movement → Scale up (%)**. Option/Alt + E enlarges the shape and text; Option/Alt + C uses the inverse factor. The original defaults are 125% and 80%.
 - Option/Alt + Shift + E fits a shape attached to a labeled arrow. Its endpoint and caption update immediately; a genuinely locked or unsafe route is left alone.
+- Choose **Fit shapes after editing their labels** instead of live fitting. When you finish a changed label, the box fits automatically and an ordinary attached arrow’s tip and existing caption follow. No extra Fit shortcut or nudge. Manual Fit remains the default. [Fit after editing a label](#/docs/fit/fit-after-editing-a-label)
 - Option/Alt + E and C now update labeled arrow endpoints and text in the same step as the attached shape. One Undo restores them together.
 - Deleting a keyboard-created child also removes the arrow generated for it. Manually created arrows aren't designated branch connectors.
 

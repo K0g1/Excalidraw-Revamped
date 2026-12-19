@@ -49,6 +49,13 @@ for(const row of branchArrows) {
 assert.equal([...pages.keyboard.matchAll(/data-branch-arrows/g)].length,1);
 assert(pages.keyboard.includes("Command + Option + ←/→")&&pages.keyboard.includes("switch browser tabs"));
 assert(pages.releases.includes("Command + Control + arrow")&&pages.releases.includes("Ctrl + Alt + arrow"));
+assert(pages.fit.includes("<strong>Fit shapes manually</strong> is the default"));
+assert(pages.fit.includes("With after-edit selected instead of live fitting, the box fits automatically when you finish changing its label."));
+assert(pages.fit.includes("the arrow tip and existing caption move with the box. No Fit shortcut or nudge is needed."));
+assert(pages.fit.includes("A locked arrow or caption")&&pages.fit.includes("unsafe route can leave the box unchanged"));
+assert(pages.appearance.includes('href="#/docs/fit/fit-after-editing-a-label">Fit shapes after editing their labels</a>'));
+assert(pages.releases.includes("tip and existing caption follow")&&pages.releases.includes("Manual Fit remains the default."));
+assert(!pages.fit.includes("The automatic typing modes do not reflow connector captions."));
 for(const [os,mod] of [["win","Alt"],["mac","Option"]]){
   assert.equal(chords.get("Insert shape into arrow")[os],mod+" + Shift + J");
   assert.equal(chords.get("Cycle fill colour (10 colours)")[os],mod+" + Shift + I");

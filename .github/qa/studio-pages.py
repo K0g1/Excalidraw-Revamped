@@ -118,7 +118,23 @@ def viewport(p,base,name,motion,row,out):
     go('#/docs/appearance');expect(book.get_by_role('heading',name='Workspace Studio',level=1,exact=True)).to_be_visible()
     expect(book.get_by_text('Browse 25 themes',exact=True)).to_be_visible();no_overflow()
     section('appearance','read-small-objects-without-zooming','Read small objects without zooming')
+    row['stage']='after-edit Fit instructions and release notes'
+    fit_path='#/docs/fit/fit-after-editing-a-label'
+    discover=book.get_by_role('link',name='Fit shapes after editing their labels',exact=True)
+    expect(discover).to_be_visible();expect(discover).to_have_attribute('href',fit_path)
     section('releases','workspace-studio','Workspace Studio')
+    released=book.locator('li').filter(has_text='Fit shapes after editing their labels')
+    expect(released).to_contain_text('ordinary attached arrow’s tip and existing caption follow')
+    expect(released).to_contain_text('No extra Fit shortcut or nudge. Manual Fit remains the default.')
+    expect(released.get_by_role('link',name='Fit after editing a label',exact=True)).to_have_attribute('href',fit_path)
+    section('fit','fit-after-editing-a-label','Fit after editing a label')
+    instructions=book.locator('p').filter(has_text='With after-edit selected instead of live fitting,')
+    expect(instructions).to_have_text('With after-edit selected instead of live fitting, the box fits automatically when you finish changing its label. If an ordinary attached arrow has its own caption, the arrow tip and existing caption move with the box. No Fit shortcut or nudge is needed.')
+    instructions.scroll_into_view_if_needed();expect(instructions).to_be_in_viewport()
+    expect(book.locator('li').filter(has_text='Fit shapes manually')).to_contain_text('is the default')
+    expect(book.locator('p').filter(has_text='A locked arrow or caption')).to_contain_text('unsafe route can leave the box unchanged')
+    row['afterEditFit']={'fitArticle':True,'studioLink':True,'releasesLinkAndScope':True}
+    no_overflow()
     section('keyboard','customize-every-key','Customize shortcuts')
     row['stage']='platform-specific handbook keys'
     go('#/docs/keyboard/create-and-connect')
