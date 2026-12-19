@@ -42,10 +42,13 @@ if args == ["preflight"] {
     finish("READY", 0, "", ["guiConsole": true, "postingPreflight": true])
 }
 
-// Hardware virtual key positions from HIToolbox/Events.h. No general
-// key encoder, timing arguments, modifiers, mouse actions or repeat loop.
-let keys: [String: CGKeyCode] = ["control": 0x04, "left": 0x7b,
-                                 "right": 0x7c, "down": 0x7d, "up": 0x7e]
+// Hardware virtual key positions from HIToolbox/Events.h. Fixed test
+// chords only: no general key encoder, timing, modifier argument, mouse or loop.
+let keys: [String: CGKeyCode] = [
+    "control": 0x04, "left": 0x7b, "right": 0x7c, "down": 0x7d, "up": 0x7e,
+    "command-control-left": 0x7b, "command-control-right": 0x7c,
+    "command-control-down": 0x7d, "command-control-up": 0x7e,
+]
 guard args.count == 3, let pid = Int32(args[1]), pid > 1,
       ["front", "activate", "browser-front", "browser-activate"].contains(args[0]) || keys[args[0]] != nil,
       args[2].hasPrefix("/") else {
@@ -94,7 +97,16 @@ guard let vk = keys[action],
       let up = CGEvent(keyboardEventSource: source, virtualKey: vk, keyDown: false) else {
     finish("HID_EVENT_CONSTRUCTION_FAILED", 2)
 }
-let flags: CGEventFlags = action == "control" ? [] : [.maskCommand, .maskAlternate]
+let flags: CGEventFlags
+let modifiers: [String]
+switch action {
+case "control":
+    flags = []; modifiers = []
+case "command-control-left", "command-control-right", "command-control-up", "command-control-down":
+    flags = [.maskCommand, .maskControl]; modifiers = ["Command", "Control"]
+default:
+    flags = [.maskCommand, .maskAlternate]; modifiers = ["Command", "Option"]
+}
 down.flags = flags
 up.flags = flags
 guard ownForeground() else {
@@ -109,4 +121,4 @@ guard ownForeground() else {
 }
 up.post(tap: .cghidEventTap)
 finish("POSTED", 0, "", ["exactExecutableAndPID": true, "postedEvents": 2,
-                           "tap": "cghidEventTap", "virtualKey": Int(vk)])
+                           "tap": "cghidEventTap", "virtualKey": Int(vk), "modifiers": modifiers])

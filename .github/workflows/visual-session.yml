@@ -1,7 +1,7 @@
 name: Screenshot-first extension inspection
 on:
   push:
-    branches: ['candidate/**', 'qa/v081-visual-session']
+    branches: ['candidate/**', 'qa/v081-visual-session', 'qa/v081-visual-x11']
     paths: ['.github/qa-exploration.json']
 permissions:
   contents: read
@@ -92,6 +92,9 @@ jobs:
           "$py" -m pip install --disable-pip-version-check 'playwright==1.56.0' 'Pillow==12.0.0'
           sudo --preserve-env=GITHUB_ACTIONS python3 scripts/prepare-browser-apt.py
           "$py" -m playwright install --with-deps chromium
+          if [[ "$GITHUB_REF_NAME" == "qa/v081-visual-x11" ]]; then
+            sudo apt-get install --no-install-recommends -y xvfb xauth xdotool openbox x11-utils x11-xkb-utils
+          fi
           browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
           printf 'QA_PY=%s\nQA_BROWSER=%s\nQA_ZIP=%s\n' "$py" "$browser" "$zip" >> "$GITHUB_ENV"
       - if: matrix.profile == 'upgraded'
@@ -110,9 +113,14 @@ jobs:
         run: |
           set -euo pipefail
           old=()
+          transport=playwright
           if [[ "$PROFILE" == upgraded ]]; then old=(--baseline-zip "$QA_OLD_ZIP"); fi
+          if [[ "$GITHUB_REF_NAME" == "qa/v081-visual-x11" ]]; then
+            transport=x11
+            "$QA_PY" -m unittest discover -s tests -p test_visual_x11.py
+          fi
           "$QA_PY" tests/acceptance/v081-visual-session.py --plan .github/qa-exploration.json --profile "$PROFILE" \
-            --zip "$QA_ZIP" --browser "$QA_BROWSER" --out "$RUNNER_TEMP/visual-captures" "${old[@]}"
+            --transport "$transport" --zip "$QA_ZIP" --browser "$QA_BROWSER" --out "$RUNNER_TEMP/visual-captures" "${old[@]}"
       - if: ${{ !cancelled() }}
         name: Keep only screenshots and the narrow observation receipt
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -122,4 +130,47 @@ jobs:
             ${{ runner.temp }}/visual-captures/*.png
             ${{ runner.temp }}/visual-captures/observations.json
           if-no-files-found: ignore
+          retention-days: 5
+
+  native-mac-alternates:
+    name: Disposable Mac / actual Command-Control alternatives
+    if: github.ref_name == 'qa/v081-visual-x11' && needs.plan.result == 'success' && needs.plan.outputs.ready == 'true'
+    needs: plan
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.plan.outputs.run_id }}
+          name: checked-beta-${{ needs.plan.outputs.revision }}
+          path: ${{ runner.temp }}/native-mac-installer
+      - name: Verify the frozen package and test four alternates in a private profile
+        env:
+          DIGEST: ${{ needs.plan.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/native-mac-installer/excalidraw-revamped-v0.8.1.zip"
+          printf '%s  %s\n' "$DIGEST" "$zip" | shasum -a 256 -c -
+          python3.12 -m venv "$RUNNER_TEMP/native-mac-venv"
+          py="$RUNNER_TEMP/native-mac-venv/bin/python"
+          "$py" -m pip install --disable-pip-version-check 'playwright==1.56.0' 'Pillow==12.0.0'
+          "$py" -m playwright install chromium
+          browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          "$py" tests/acceptance/v081-macos-hid.py --probe-command-control --zip "$zip" --digest "$DIGEST" --version 0.8.1 --browser "$browser" --out "$RUNNER_TEMP/native-mac-captures"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: visual-session-mac-control-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/native-mac-captures/*.json
+            ${{ runner.temp }}/native-mac-captures/*.png
+          if-no-files-found: error
           retention-days: 5

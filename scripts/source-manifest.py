@@ -60,6 +60,8 @@ tests/acceptance/v081-studio-retainers.cjs
 tests/acceptance/installed_worker.py
 tests/test_installed_worker.py
 tests/acceptance/v081-visual-session.py
+tests/acceptance/visual-x11.py
+tests/test_visual_x11.py
 tests/acceptance/v081-labeled-resize.py
 tests/acceptance/v081-macos-hid.py
 tests/acceptance/mac-key-probe.swift

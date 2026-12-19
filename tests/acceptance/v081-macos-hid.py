@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Observe real Chrome's handling of CGEvent-posted Cmd+Option+Arrow on a GitHub-hosted Mac.
+"""Observe real Chrome's handling of CGEvent-posted branch shortcuts on a hosted Mac.
 
-Only the exact checksummed, unpacked ZIP and a disposable headed Chrome profile
-are used. CDP is for fixture setup/readback, not posting any of the five keys.
+Default: measure the published Command+Option+arrows. --probe-command-control
+uses the existing Settings UI to assign Command+Control as an alternate to each
+of the four branch commands only in the exact, checked, disposable profile.
+CDP is for fixture setup/readback, not posting the measured Quartz keys.
 Exit 0: all four commands verified; 1: an observed browser intercept or product
 failure; 77: native input/foreground cannot be verified; 2: runner/setup error.
 Read macos-hid.json for per-direction outcomes. No permission prompts or changes.
@@ -23,6 +25,8 @@ import time
 
 HERE = Path(__file__).resolve().parent
 DIRECTIONS = ("left", "up", "down", "right")
+CONTROL_ALTERNATES = {f"branchArrow.{d}": f"Mod+Ctrl+Arrow{d.title()}" for d in DIRECTIONS}
+VIRTUAL_ARROW = {"left": 0x7B, "right": 0x7C, "down": 0x7D, "up": 0x7E}
 fit_native_window = True
 diagnose_native_boot = True
 CHROME_EXECUTABLES = (
@@ -64,7 +68,8 @@ class ProbeError(Exception):
 
 
 def emit(payload):
-    name = "macos-browser-preflight.json" if PARAM.browser_preflight_only else "macos-hid.json"
+    name = ("macos-browser-preflight.json" if PARAM.browser_preflight_only else
+            "macos-command-control-alternate.json" if PARAM.probe_command_control else "macos-hid.json")
     path = PARAM.out / name
     temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -192,27 +197,68 @@ def layout(direction, anchor, child):
             and abs(dy if direction in ("left", "right") else dx) < 2)
 
 
-def result_for(direction, row):
+def result_for(direction, row, *, command_control=False):
     trace = row["rendererKeyDown"]
     code = "Arrow" + direction.title()
     delivered = any(
-        e == {"code": code, "trusted": True, "meta": True, "alt": True,
-              "shift": False, "ctrl": False, "repeat": False} for e in trace
+        e == {"code": code, "trusted": True, "meta": True, "alt": not command_control,
+              "shift": False, "ctrl": command_control, "repeat": False} for e in trace
     )
     if row["ownsChromeAfter"] is not True:
         return "FOREGROUND_LOST_DURING_POST"
     if row["activeTargetAfter"] == "sentinel":
-        # Check the browser's own selected tab plus the documents' visibility,
-        # not merely DOM focus loss (a chrome toolbar could have focus).
-        if row["sentinelVisible"] and not row["editorVisible"] and not row["boardChanged"]:
+        # chrome.tabs.query(active) is the browser's own selection witness.
+        # DOM visibility can report both tabs visible under CDP. No direction
+        # event at all plus a real adjacent-tab switch and unchanged drawing
+        # is an accelerator interception, not an editor failure.
+        if not row["boardChanged"] and not any(e.get("trusted") and e.get("code")==code for e in trace):
             return "RESERVED_BROWSER_SHORTCUT"
         return "COMMAND_NOT_HANDLED"
-    if delivered and row["activeTargetAfter"] == "editor" and row["editorVisible"] and row["correctBranch"]:
+    if delivered and row["activeTargetAfter"] == "editor" and row["correctBranch"]:
         return "PASS"
     if delivered or row["boardChanged"]:
         return "COMMAND_NOT_HANDLED"
     return "CHORD_DELIVERY_UNOBSERVED"
 
+
+def install_control_alternates(q, sentinel):
+    from live import eventually
+    # Assign real user-editable Alternate slots through the installed Settings
+    # UI. The checked package, published primary assignments and stored default
+    # seed are left intact. Physical chord evaluation starts after this closes.
+    q.store = sentinel
+    before = q.read_stored(G.PROFILE)
+    if before.get("overrides") or before.get("secondaryOverrides"):
+        raise ProbeError("FIXTURE_FAILED", "Alternate lane must begin with the unmodified shipped keyboard profile.")
+    q.settings()
+    q.ui("Keyboard shortcuts")
+    q.ui("Find a command", "searchbox")
+    q.p.keyboard.insert_text("and select its arrow")
+    expected_primary = {"left":"←", "right":"→", "up":"↑", "down":"↓"}
+    effective = {}
+    for direction in DIRECTIONS:
+        command = f"branchArrow.{direction}"
+        label = f"Add a connected shape {direction} and select its arrow"
+        q.ui("Remap alternate " + label)
+        q.ui("Type a shortcut", "textbox")
+        q.p.keyboard.insert_text(CONTROL_ALTERNATES[command])
+        q.ui("Assign")
+        eventually(lambda: (q.read_stored(G.PROFILE) or {}).get("secondaryOverrides", {}).get(command) == CONTROL_ALTERNATES[command], 5)
+        primary = G.node_value(q, "Remap " + label, "button", "return this.textContent.trim()")
+        alternate = G.node_value(q, "Remap alternate " + label, "button", "return this.textContent.trim()")
+        if not all(token in primary for token in ("⌘", "⌥", expected_primary[direction])) or not all(
+            token in alternate for token in ("⌘", "Ctrl", expected_primary[direction])
+        ):
+            raise ProbeError("FIXTURE_FAILED", f"Settings did not visibly retain both {direction} bindings.")
+        effective[command] = {"primaryDisplayed": primary, "alternateDisplayed": alternate}
+    stored = q.read_stored(G.PROFILE)
+    if stored.get("overrides") != {} or stored.get("secondaryOverrides") != CONTROL_ALTERNATES:
+        raise ProbeError("FIXTURE_FAILED", "The four test alternates displaced a shipped primary or changed another binding.")
+    q.shot("command-control-alternates-settings")
+    q.ui("Done")
+    q.paint()
+    return {"viaInstalledSettingsTypedAlternate": True, "shippedPrimaryBindingsUnchanged": True,
+            "durableAlternateOverrides": stored["secondaryOverrides"], "effectiveRows": effective}
 
 def run(page, ax, disk, out, report, passed, reference, navigation_idle):
     from live import eventually
@@ -416,6 +462,11 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
         passed("Trusted browser controls H, Command+Enter and Option+E/C changed the expected native tools and drawing on the real unmagnified Mac viewport. No Quartz keystrokes in this preflight.")
         return
 
+    if PARAM.probe_command_control:
+        CURRENT = "configure-test-alternates"
+        report["testOnlyAlternates"] = install_control_alternates(q, sentinel)
+        emit(report)
+
     for i, direction in enumerate(DIRECTIONS, 1):
         CURRENT = direction
         if direction == "right":
@@ -428,10 +479,15 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
         before = setup_anchor(i)
         editor_id, sentinel_id = identify_adjacent(0 if direction == "right" else 1)
         row = report["cases"][direction] = {
-            "tabOrder": ["editor", "sentinel"] if direction == "right" else ["sentinel", "editor"]
+            "tabOrder": ["editor", "sentinel"] if direction == "right" else ["sentinel", "editor"],
+            "activeTargetBefore": "editor", "authoritativeTabsBefore": tabs(),
         }
         arm()
-        row["backend"] = probe(direction, "POSTED", proc=PROC)
+        operation = "command-control-" + direction if PARAM.probe_command_control else direction
+        expected_mods = ["Command", "Control" if PARAM.probe_command_control else "Option"]
+        row["backend"] = posting = probe(operation, "POSTED", proc=PROC)
+        if posting.get("modifiers") != expected_mods or posting.get("virtualKey") != VIRTUAL_ARROW[direction]:
+            raise ProbeError("PROBE_LAUNCH_FAILED", "Quartz did not attest the one allowlisted chord selected for this arm.")
         until = time.monotonic() + 4.2
         while time.monotonic() < until:
             if active_id() != editor_id or set(q.els()) != set(before):
@@ -440,7 +496,8 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
         # Let the native model, selected IDs and tab visibility settle once.
         # No focus changes or browser commands occur between posting and reading.
         page.wait_for_timeout(125)
-        latest = active_id()
+        observed_tabs = tabs()
+        latest = next(r["id"] for r in observed_tabs if r["active"])
         after = q.els()
         selection = q.state()["selected"]
         trace = read_trace()
@@ -452,26 +509,38 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
             raise
         added = {i: e for i, e in after.items() if i not in before}
         links = [e for e in added.values() if e["type"] == "arrow"]
-        child = added.get((links[0].get("endBinding") or {}).get("elementId")) if len(links) == 1 else None
+        link = links[0] if len(links)==1 else {}
+        child = added.get((link.get("endBinding") or {}).get("elementId"))
+        def reciprocal(node):
+            return sum(r.get("type")=="arrow" and r.get("id")==link.get("id") for r in (node.get("boundElements") or []))==1
+        bound = (
+            bool(link) and child is not None and anchor_id in after
+            and (link.get("startBinding") or {}).get("elementId") == anchor_id
+            and (link.get("endBinding") or {}).get("elementId") == child["id"]
+            and reciprocal(after[anchor_id]) and reciprocal(child)
+            and link.get("endArrowhead")=="arrow"
+        )
         correct = (
-            len(added) == 2 and len(links) == 1 and child is not None and child["type"] == "rectangle"
-            and (links[0].get("startBinding") or {}).get("elementId") == anchor_id
-            and links[0].get("customData", {}).get("revampedCreatedEdgeV1", {}).get("child") == child["id"]
-            and selection == [links[0]["id"]] and layout(direction, before[anchor_id], child)
+            len(added)==2 and bound and child["type"]=="rectangle"
+            and (link.get("customData") or {}).get("revampedCreatedEdgeV1", {}).get("child")==child["id"]
+            and selection==[link["id"]] and layout(direction, before[anchor_id], child)
+            and all(k in after and after[k]==e for k,e in before.items() if k!=anchor_id)
         )
         row.update({
             "rendererKeyDown": trace, "ownsChromeAfter": foreground["exactExecutableAndPID"],
+            "authoritativeTabsAfter": observed_tabs,
             "activeTargetAfter": "editor" if latest == editor_id else "sentinel" if latest == sentinel_id else "unknown",
             "editorVisible": visible(page), "sentinelVisible": visible(sentinel),
             "boardChanged": after != before, "newElementTypes": sorted(x["type"] for x in added.values()),
             "selectedNewArrow": len(links) == 1 and selection == [links[0]["id"]],
-            "correctBranch": correct,
+            "correctBranch": correct, "reciprocalNativeArrowBindings": bound,
         })
-        row["status"] = result_for(direction, row)
+        row["status"] = result_for(direction, row, command_control=PARAM.probe_command_control)
         print(direction, row["status"], flush=True)
         emit(report)
         if row["status"] == "PASS":
-            page.screenshot(path=str(out / ("hid-" + direction + ".png")), animations="disabled")
+            suffix = "command-control-" if PARAM.probe_command_control else ""
+            page.screenshot(path=str(out / ("hid-" + suffix + direction + ".png")), animations="disabled")
     CURRENT = "finish"
     passed("Installed fixture remained in two disposable Chrome tabs with no external fixture requests; per-direction HID results are reported separately")
 
@@ -497,8 +566,11 @@ def main():
     p.add_argument("--version", default="0.8.1")
     p.add_argument("--browser", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--browser-preflight-only",action="store_true",
-                   help="Actual headed Mac viewport and trusted Playwright/CDP controls only; never posts Quartz input or verifies OS accelerators.")
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument("--browser-preflight-only", action="store_true",
+                       help="Actual headed Mac viewport and trusted Playwright/CDP controls only; no Quartz.")
+    modes.add_argument("--probe-command-control", action="store_true",
+                       help="Evaluate four Settings-assigned Command+Control alternates in the disposable test profile only.")
     PARAM = p.parse_args()
     if not runner_ok():
         print("REFUSED_RUNNER: test is restricted to official non-root GitHub-hosted macOS runners; no browser or helper was started.", flush=True)
@@ -512,8 +584,14 @@ def main():
         "macOS": platform.mac_ver()[0], "arch": platform.machine(), "headed": True,
         "input": "Quartz CGEvent at cghidEventTap, not manual hardware and not CDP keyboard events",
         "contract": INPUT_LIMITS, "cases": {}, "passed": [],
+        "chordLane": "candidate-command-control-alternate" if PARAM.probe_command_control else
+                    "browser-preflight" if PARAM.browser_preflight_only else "published-command-option",
         "manualFollowup": "With the exact candidate in a new Chrome test profile, open two tabs, select one shape, and press each Command+Option+arrow. Record whether a bound arrow was created and selected, the active browser tab changed, or no input was observed. Do not change runner Accessibility settings.",
     }
+    if PARAM.probe_command_control:
+        report["manualFollowup"] = ("Candidate test only; no shortcut default should change without user approval. "
+            "Positive H and each directional key use Quartz in a disposable, exact checked browser. "
+            "The available alternate is assigned through Settings; existing Command+Option remains unchanged.")
     if PARAM.browser_preflight_only:
         report["input"]="Playwright/CDP on real headed native-sized Chrome; no Quartz posting or hardware assertion"
         report["contract"]={"controls":["H","Meta+Enter","Alt+E","Alt+C"],"OSAccelClaim":False}

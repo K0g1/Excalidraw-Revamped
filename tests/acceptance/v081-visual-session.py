@@ -13,6 +13,7 @@ Use "move" to hover (including over the Zen reveal strip), "click" with
 """
 import argparse
 import base64
+from contextlib import nullcontext
 import hashlib
 import importlib.util
 import json
@@ -212,6 +213,11 @@ def inspect(args, plan, out, report):
     from playwright.sync_api import sync_playwright
     from live import Ax, blank, eventually, rectangle
     from installed_worker import installed_worker, verify_launch_profile
+    native_module = module(HERE / "visual-x11.py") if args.transport == "x11" else None
+    if native_module:
+        native_module.require_native_plan(plan)
+        if not native_module.hosted_only():
+            raise native_module.NativeInputBlocked("native-transport-requires-disposable-github-hosted-linux")
     w = module(HERE / "v07-workflow.py")
     u = w.native
     lane = args.profile
@@ -242,7 +248,11 @@ def inspect(args, plan, out, report):
     scene = {**blank(), "elements": [left, tag, right, wire, other]}
     shell = w.resume.HTML.replace('<script src="/editor-core.js"></script>', "")
     errors, network = [], 0
-    with tempfile.TemporaryDirectory(prefix="exr-visual-") as tmp, sync_playwright() as pw:
+    def desktop_for(tmp):
+        if native_module:
+            return native_module.Desktop(tmp, args.browser, Path(tmp) / "profile")
+        return nullcontext(None)
+    with tempfile.TemporaryDirectory(prefix="exr-visual-") as tmp, desktop_for(tmp) as desktop, sync_playwright() as pw:
         work = Path(tmp)
         ext = work / "extension"
         if upgrade:
@@ -256,10 +266,14 @@ def inspect(args, plan, out, report):
                  "--disable-extensions-except=" + str(ext), "--load-extension=" + str(ext)]
         home = work / "browser-home"
         home.mkdir()
+        env = {"PATH": os.defpath, "HOME": str(home), "LANG": "C.UTF-8", "TZ": "UTC", "TMPDIR": str(work)}
+        if desktop:
+            env.update(desktop.browser_env)
+            flags.extend(["--ozone-platform=x11", "--force-device-scale-factor=1",
+                          "--window-size=1880,1220", "--window-position=12,12"])
         report["stage"] = "disposable_browser"
         ctx = pw.chromium.launch_persistent_context(
-            work / "profile", executable_path=args.browser, headless=True, args=flags,
-            env={"PATH": os.defpath, "HOME": str(home), "LANG": "C.UTF-8", "TZ": "UTC", "TMPDIR": str(work)},
+            work / "profile", executable_path=args.browser, headless=not bool(desktop), args=flags, env=env,
             ignore_default_args=["--disable-extensions"], accept_downloads=False,
             locale="en-US", timezone_id="UTC", color_scheme="light", reduced_motion="reduce",
             viewport={"width": SIZE[0], "height": SIZE[1]}, screen={"width": 1920, "height": 1200},
@@ -322,6 +336,8 @@ def inspect(args, plan, out, report):
                 paint(page)
 
             if upgrade:
+                # Installation setup only. Coordinate review below never uses a
+                # Playwright click or key in native mode, including on failure.
                 report["stage"] = "reload_from_public_v080"
                 opened()
                 manager = ctx.new_page(); manager.goto("chrome://extensions/"); manager.bring_to_front()
@@ -353,12 +369,34 @@ def inspect(args, plan, out, report):
             if not report["prefers_reduced_motion"]:
                 raise RuntimeError("Chromium did not activate the required reduced-motion media preference.")
 
+            if desktop:
+                report["stage"] = "verify_native_input"
+                probe = ctx.new_page()
+                probe.bring_to_front()
+                try:
+                    positive = desktop.positive_control(probe, SIZE)
+                finally:
+                    probe.close()
+                page.bring_to_front()
+                paint(page)
+                if page.url != HOST or len(ctx.pages) != 1:
+                    raise RuntimeError("The native preflight did not restore the fixture tab.")
+                calibration = desktop.calibrate(page, SIZE)
+                report["nativeInput"] = {"headed": True, "privateXvfb": True, "reviewUsedPlaywrightInput": False,
+                                         "exactForegroundChrome": True, "positiveControl": positive,
+                                         "calibration": calibration, "completedActions": 0}
+
             def capture(name, after):
                 if page.url != HOST:
                     raise RuntimeError("The browser left the fixed visual fixture.")
                 target = out / (name + ".png")
-                page.screenshot(path=target, animations="disabled")
-                report["captures"].append({"image": target.name, "after": after, "viewport": page.viewport_size, "sha256": digest(target)})
+                if desktop:
+                    shot_receipt = desktop.capture(page, target)
+                else:
+                    page.screenshot(path=target, animations="disabled")
+                    shot_receipt = {}
+                report["captures"].append({"image": target.name, "after": after, "viewport": page.viewport_size,
+                                           "sha256": digest(target), **shot_receipt})
                 (out / "observations.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
             report["stage"] = "coordinate_actions"
@@ -369,7 +407,11 @@ def inspect(args, plan, out, report):
                     if page.url != HOST or len(ctx.pages) != 1:
                         raise RuntimeError("The previous action left the visual fixture.")
                     report["active_action"] = j
-                    execute(page, action)
+                    if desktop:
+                        desktop.execute(page, action, key_chord)
+                        report["nativeInput"]["completedActions"] += 1
+                    else:
+                        execute(page, action)
                     if page.is_closed() or page.url != HOST or len(ctx.pages) != 1:
                         raise RuntimeError("The action left the visual fixture.")
                     paint(page)
@@ -392,6 +434,8 @@ def main():
     ap.add_argument("--browser")
     ap.add_argument("--profile", choices=PROFILES)
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--transport", choices=("playwright", "x11"), default="playwright",
+                    help="Use native XTEST only on the dedicated hosted Linux review branch.")
     a = ap.parse_args()
     if not __debug__:
         ap.error("Do not disable the installed fixture assertions.")
@@ -410,7 +454,8 @@ def main():
         ap.error("Bind the plan to a checked artifact and supply --zip, --browser, --profile and --out.")
     a.out.mkdir(parents=True, exist_ok=True)
     report = {"scope": "Exact installed extension on a synthetic offline fixture; agent-directed screenshots, not a release gate",
-              "status": "in_progress", "profile": a.profile, "candidate": build, "captures": []}
+              "stage": "validate_transport", "status": "in_progress", "profile": a.profile, "candidate": build, "captures": [],
+              "inputTransport": "x11-xtest" if a.transport == "x11" else "playwright"}
     result = 0
     try:
         inspect(a, plan, a.out, report)
@@ -422,6 +467,10 @@ def main():
         report["status"] = "blocked"
         # Do not publish diagnostic URLs, input values, OS paths or traces.
         report["failure_type"] = type(exc).__name__
+        if report["failure_type"] == "NativeInputBlocked":
+            reason = str(exc)
+            if matches(r"[a-z0-9-]{1,80}", reason):
+                report["nativeBlocker"] = reason
         result = 1
     finally:
         (a.out / "observations.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
