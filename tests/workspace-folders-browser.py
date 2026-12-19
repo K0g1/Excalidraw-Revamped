@@ -19,6 +19,7 @@ from playwright.sync_api import sync_playwright
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / 'acceptance'))
 from live import Ax, eventually
+from installed_worker import installed_worker
 from gestures import multiselect_drag
 
 spec = importlib.util.spec_from_file_location('maps', HERE / 'acceptance' / 'v08-map-workflow.py')
@@ -86,11 +87,7 @@ def exercise(ctx, ext, installed, out, report):
     errors, outside = [], []
     shell = flow.resume.HTML.replace('<script src="/editor-core.js"></script>', '')
     if installed:
-        worker = next((w for w in ctx.service_workers if w.url.startswith('chrome-extension://')), None)
-        worker = worker or ctx.wait_for_event('serviceworker', timeout=20000)
-        root = worker.url.rsplit('/', 1)[0] + '/'
-        assert worker.evaluate('chrome.runtime.id') == urlsplit(root).hostname
-        assert worker.evaluate('chrome.runtime.getManifest().version') == manifest['version']
+        _, root = installed_worker(ctx, manifest)
         report['installedVersion']=manifest['version']
     else:
         main = next(g['js'] for g in manifest['content_scripts'] if g['world']=='MAIN')

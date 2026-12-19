@@ -56,6 +56,43 @@ test('scale is per node, selects labels, preserves font-size hierarchy and indep
   const only=S.plan(scene,['a','bL'],opts('up','shape',36),measure),scaled=material(scene,only);
   for(const i of [0,2]){near(scaled[i].width,scene[i].width+36);near(scaled[i+1].fontSize,scene[i+1].fontSize);}
 });
+test('configurable scale and its unrounded reciprocal preserve proportions, centers, and bound native text',()=>{
+  for(const scalingPercent of [101,112.5,137.43,163,200]){
+    const factor=scalingPercent/100,original='Optical\nnote\n\nCafé 🙂',fontSize=23.7;
+    const src=pair('a','rectangle',{x:-52.3,y:9.77,width:405.36,height:296.23,angle:.49},
+      {fontSize,originalText:original,text:original,textAlign:'right',verticalAlign:'bottom'});
+    const originalScene=structuredClone(src),seen=[];
+    const take=e=>{seen.push(e.fontSize);return measure(e);};
+    const up=S.plan(src,['aL'],{...opts(),scalingPercent},take),grown=material(src,up);
+    assert.equal(up.result.changed,1);
+    near(grown[0].width,src[0].width*factor);near(grown[0].height,src[0].height*factor);
+    near(center(grown[0])[0],center(src[0])[0]);near(center(grown[0])[1],center(src[0])[1]);
+    near(grown[1].fontSize,fontSize*factor);near(seen[0],grown[1].fontSize);
+    assert.equal(grown[1].text,original);assert.equal(grown[1].originalText,original);
+    for(const k of ['containerId','fontFamily','textAlign','verticalAlign','lineHeight'])assert.equal(grown[1][k],src[1][k],k);
+    assert.equal(grown[1].angle,src[0].angle);assert.deepEqual(grown[0].boundElements,src[0].boundElements);
+    const down=S.plan(grown,['a'],{...opts('down'),scalingPercent},take),restored=material(grown,down);
+    assert.equal(down.result.changed,1);
+    for(const k of ['x','y','width','height','angle'])near(restored[0][k],src[0][k]);
+    near(restored[1].fontSize,fontSize);near(seen[1],fontSize);
+    assert.equal(restored[1].originalText,original);
+    assert.deepEqual(src,originalScene,'the planner does not mutate its input');
+  }
+});
+test('malformed percentages fail closed; pixel scaling, size limits and locks stay independent',()=>{
+  const src=pair();
+  for(const scalingPercent of [NaN,Infinity,-Infinity,null,'137',true,{},0,100,100.99,200.01]){
+    assert.throws(()=>S.plan(src,['a'],{...opts(),scalingPercent},measure),/Invalid scaling percentage/);
+  }
+  const shape=material(src,S.plan(src,['a'],{...opts('up','shape',29),scalingPercent:Infinity},measure));
+  near(shape[0].width,229);near(shape[1].fontSize,20);
+  const limited=pair('a','rectangle',{}, {fontSize:600});
+  assert.deepEqual(S.plan(limited,['a'],{...opts(),scalingPercent:200},measure).result.reasons,{scaleLimit:1});
+  assert.deepEqual(S.plan(limited,['a'],{...opts(),scalingPercent:150},measure).result.reasons,{scaleTextClipped:1});
+  src[1].locked=true;
+  const blocked=S.plan(src,['a'],{...opts(),scalingPercent:135},measure);
+  assert.equal(blocked.patches.size,0);assert.equal(blocked.result.reasons.locked,1);
+});
 test('two endpoints on a single edge adjust once to new shape boundaries; unrelated binding remains unchanged',()=>{
   const a=pair('a'),b=pair('b','rectangle',{x:500});
   const w=edge(a[0],{width:191,height:0,points:[[0,0],[191,0]],endBinding:{elementId:'b',gap:6,mode:'orbit',fixedPoint:[0,.5]}});

@@ -13,11 +13,11 @@ async function keyboard(legacy,editor) {
 }
 test("all transfer scopes are independent and preserve omitted settings, keyboard slots and themes",async()=>{
   const {K,db,writes}=await keyboard();assert.equal(K.profileState(),"ready");
-  assert.ok(K.configure({defaultWidth:173,protectConnections:true,lensEnabled:false,lensOpacity:63,lensMaxWidth:310,lensWidth:275}).ok);assert.ok(K.bind("create.right","Alt+Shift+F8",1).ok);
+  assert.ok(K.configure({defaultWidth:173,protectConnections:true,lensEnabled:false,lensOpacity:63,lensMaxWidth:310,lensWidth:275,scalingPercent:132.75,resizeStep:24}).ok);assert.ok(K.bind("create.right","Alt+Shift+F8",1).ok);
   const profile=K.exportProfile(),state={keyboard:profile,paper:{...P.defaults,mode:"dots",ink:"#123abc",backdrop:"#fffcee"},pointer:"lasso",
     appearance:A.validate({palette:"lilac",accent:"#1234ab",nativeControls:false,edits:{lilac:{dark:{bg:"#26232a"}}}})};
   const deps={K,P,A,paperKey:UI.key};
-  const future=()=>{assert.ok(K.configure({defaultWidth:351,lensEnabled:true,lensOpacity:92,lensMaxWidth:420,lensWidth:260}).ok);assert.ok(K.bind("create.right","Shift+F8",1).ok);};
+  const future=()=>{assert.ok(K.configure({defaultWidth:351,lensEnabled:true,lensOpacity:92,lensMaxWidth:420,lensWidth:260,scalingPercent:113.5,resizeStep:41}).ok);assert.ok(K.bind("create.right","Shift+F8",1).ok);};
   for(let mask=1;mask<=7;mask++) {
     const scope=T.SCOPES.filter((_,i)=>mask&(1<<i));const doc=copy(T.make(scope,state));const json=JSON.stringify(doc);
     assert.equal(doc.version,1);assert.deepEqual(Object.keys(doc.sections).sort(),[...scope].sort());assert.doesNotMatch(json,/Patient|\/home\/|do not transfer|privateWorkspace|exr\.components/);
@@ -28,6 +28,7 @@ test("all transfer scopes are independent and preserve omitted settings, keyboar
       const p=next[K.profileKey].settings;
       assert.equal(p.defaultWidth,mask&1?173:351);assert.equal(next[K.profileKey].secondaryOverrides["create.right"],mask&2?"Alt+Shift+F8":"Shift+F8");
       assert.deepEqual([p.lensEnabled,p.lensOpacity,p.lensMaxWidth,p.lensWidth],mask&1?[false,63,310,275]:[true,92,420,260]);
+      assert.deepEqual([p.scalingPercent,p.resizeStep],mask&1?[132.75,24]:[113.5,41]);
     }
     if(mask&1){assert.deepEqual(next[UI.key],state.paper);assert.equal(next[T.POINTER_KEY],"lasso");}
     if(mask&4)assert.deepEqual(next[A.key],state.appearance);
@@ -43,7 +44,8 @@ test("reject malformed, over-limit and future files; bounded scope never admits 
   for(const change of [
     d=>d.preferences.settings.defaultWidth=50000,d=>d.preferences.settings.privatePath="secret",d=>d.preferences.paper.ink="url(test)",
     d=>d.preferences.settings.lensWidth=36,d=>d.preferences.settings.lensMaxWidth=900,d=>d.preferences.settings.lensOpacity=19.4,
-    d=>d.preferences.settings.lensEnabled="true",
+    d=>d.preferences.settings.lensEnabled="true",d=>d.preferences.settings.scalingPercent=200.001,
+    d=>d.preferences.settings.scalingPercent="125",d=>d.preferences.settings.scalingPercent=null,
     d=>d.preferences.paper.mode="fabric",d=>d.preferences.paper.backdrop="red",d=>d.preferences.unlisted="x",
     d=>d.preferences.pointer="unknown",d=>d.themes.palette="unknown",d=>d.themes.edits={classic:{light:{bg:"var(--hax)"}}},
     d=>d.themes.edits={classic:{pink:{bg:"#ffffff"}}},d=>d.themes.edits={classic:{light:{board:"#ff00ff"}}},
@@ -100,6 +102,25 @@ test("magnifier width is profile-wide, survives a reload and clamps when a store
   assert.ok(again.K.configure({lensMaxWidth:604}).ok);
   assert.deepEqual(values(again.K),[false,72,604,291]);
   assert.ok(again.K.reset().ok);assert.deepEqual(values(again.K),[true,92,420,260]);
+});
+test("proportional scaling keeps the 125% default, accepts precise fractional inputs and never rewrites the pixel resize increment",async()=>{
+  const saved={overrides:{"focus.forward":"F7"},settings:{resizeStep:42}};
+  const {K,db,writes}=await keyboard(saved),values=k=>[k.prefs().scalingPercent,k.prefs().resizeStep];
+  assert.deepEqual(values(K),[125,42]);assert.equal(10000/K.prefs().scalingPercent,80);
+  assert.deepEqual(db[K.profileKey],saved);assert.equal(writes.length,0);
+  for(const v of [100,100.999,200.001,NaN,Infinity,undefined,"125",true,[],{}]){
+    assert.equal(K.configure({scalingPercent:v}).ok,false);
+  }
+  assert.equal(writes.length,0);assert.deepEqual(values(K),[125,42]);
+  for(const v of [101,101.001,200,199.999,144.375]){
+    assert.ok(K.configure({scalingPercent:v}).ok);assert.deepEqual(values(K),[v,42]);
+  }
+  await K.flushProfile();const again=await keyboard(copy(db[K.profileKey]));
+  assert.deepEqual(values(again.K),[144.375,42]);assert.equal(again.writes.length,0);
+  assert.equal(again.K.exportProfile().overrides["focus.forward"],"F7");
+  assert.ok(again.K.reset().ok);assert.deepEqual(values(again.K),[125,20]);
+  const corrupt=await keyboard({overrides:{},secondaryOverrides:{},settings:{resizeStep:57,scalingPercent:"wrong"}});
+  assert.deepEqual(values(corrupt.K),[125,57]);assert.equal(corrupt.writes.length,0);
 });
 test("25 curated themes have distinct light and dark paint; all text roles remain legible with clashing custom palettes",()=>{
   assert.equal(A.presets.length,25);const signatures=new Set();
@@ -162,7 +183,8 @@ test("shell rendering unit: every keyboard preference has a reachable control; d
   const card=node("section"),head=node("div","heading"),close=btn("Close dialog",()=>{});head.append(close);card.append(head);
   const store=new Set(),storage={local:{get:async k=>({[k]:undefined}),set:async()=>{}},onChanged:{addListener:f=>store.add(f),removeListener:f=>store.delete(f)}};
   const appearance=A.observe(storage,()=>void card.fire("exr-theme-state"));await appearance.ready;
-  const env={document:doc,TextEncoder,requestAnimationFrame(){return 1;},cancelAnimationFrame(){},setTimeout,console,structuredClone};
+  let frame;
+  const env={document:doc,TextEncoder,requestAnimationFrame(f){frame=f;return 1;},cancelAnimationFrame(){},setTimeout,console,structuredClone};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../extension/settings-studio.js"),"utf8"),env);
   root.querySelector=()=>null;
   const paper=UI.connect(storage,root,()=>[],()=>true);
@@ -174,6 +196,17 @@ test("shell rendering unit: every keyboard preference has a reachable control; d
   assert.ok(!find("Panel surface hex",false));assert.equal(card.all.filter(n=>n.classList.contains("key-record")).length,0);
   const search=find("Search settings");search.value="panel surface hex";await search.fire("input");assert.ok(find("Panel surface hex"));
   search.value="magnifier opacity";await search.fire("input");assert.ok(find("Magnifier opacity (%)"));
+  search.value="option+e";await search.fire("input");
+  const scale=find("Scale up (%)"),reciprocal=byId("exr-pref-scalingPercent-note");
+  assert.ok(scale?.visible);assert.equal(scale.value,125);assert.equal(scale.step,"any");
+  assert.equal(scale.getAttribute("aria-describedby"),reciprocal.id);
+  assert.match(reciprocal.textContent,/^Scale down to 80% of current size\./);
+  scale.value=150.25;scale.valueAsNumber=150.25;scale.validity={valid:true};await scale.fire("input");
+  assert.match(reciprocal.textContent,/^Scale down to about 66[.,]56% of current size\./);
+  assert.equal(K.prefs().scalingPercent,125,"typing previews before it saves");
+  await scale.fire("change");
+  assert.deepEqual([K.prefs().scalingPercent,K.prefs().resizeStep],[150.25,20]);
+  search.value="scaling percentage";await search.fire("input");assert.ok(find("Scale up (%)"));
   search.value="doesnotmatchabc";await search.fire("input");assert.ok(card.querySelector(".studio-empty").visible);
   search.value="";await search.fire("input");await find("Browse 25 themes").fire("click");
   assert.equal(card.all.filter(n=>n.classList.contains("theme-card")&&n.visible).length,25);
@@ -205,5 +238,17 @@ test("shell rendering unit: every keyboard preference has a reachable control; d
   assert.ok(show.checked);assert.equal(width.value,260);show.checked=false;await show.fire("change");
   max.valueAsNumber=210;await max.fire("change");
   assert.equal(K.prefs().lensEnabled,false);assert.equal(width.value,210);assert.equal(width.max,210);
+  // At the scroll limit, Import & export is visible but its shorter section
+  // cannot reach the top scroll-spy threshold. Keep the correct current row.
+  await find("Import & export").fire("click");
+  const body=card.querySelector(".studio-body");
+  body.scrollHeight=2400;body.clientHeight=700;body.scrollTop=1700;
+  for(const [id,y] of [["motion",10],["keys",180],["backup",370]]){
+    const sec=body.all.find(e=>e.dataset.section===id);sec.getBoundingClientRect=()=>({top:y});
+  }
+  await body.fire("scroll");frame();
+  assert.equal(find("Import & export").getAttribute("aria-current"),"location");
+  body.scrollTop=1600;await body.fire("scroll");frame();
+  assert.equal(find("Movement").getAttribute("aria-current"),"location");
   paper.close();appearance.close();await card.fire("exr-studio-close");assert.equal(store.size,0);
 });

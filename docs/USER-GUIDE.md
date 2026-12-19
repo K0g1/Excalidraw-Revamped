@@ -168,6 +168,10 @@ For example, leave an explicit line break between a title and its subtitle, then
 
 Fit works on rectangles, diamonds, and ellipses with a bound label. You can select the container, the bound label, or several labeled shapes at once. It keeps the center, angle, font size, and explicit line breaks. Padding is a layout target: left-, right-, top-, or bottom-aligned labels keep Excalidraw's own inset on the anchored edge. It does not convert a loose text object, an image, a sticky note, or a locked shape. A complex or locked connector can also keep its attached shape from being resized. If a label anchored in a rounded corner would touch the outline, Fit may leave that shape unchanged rather than move the label against its alignment. To fit it, center the text on one axis or switch that shape to sharp corners, then try again. Skipping a shape leaves it and its label alone.
 
+### Scale a shape and its label
+
+Set **Settings → Movement → Scale up (%)** to choose how much **Option/Alt + E** enlarges the shape and its text. **Option/Alt + C** divides by the same factor. At the default of 125%, the shrink step is 80%; at 150%, it is about 66.67%. **Resize increment (px)** is a different setting for the bracket shortcuts.
+
 ### Change a shape’s fill
 
 Select one or more shapes. Each shape advances from its own current fill, and locked items stay put. One Undo reverses the whole selection.

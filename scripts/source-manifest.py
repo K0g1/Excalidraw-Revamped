@@ -16,6 +16,8 @@ MANDATORY='''
 .gitignore
 .github/ISSUE_TEMPLATE/bug.yml
 .github/workflows/check.yml
+.github/qa-exploration.json
+.github/workflows/visual-session.yml
 .github/workflows/release.yml
 README.md
 docs/DEVELOPMENT.md
@@ -48,6 +50,10 @@ editor-deps/static-image.mjs
 tests/lens-projection.test.cjs
 editor-deps/selection-lens-native.mjs
 tests/acceptance/v081-lens.py
+tests/acceptance/v081-lens-perf.py
+tests/acceptance/installed_worker.py
+tests/test_installed_worker.py
+tests/acceptance/v081-visual-session.py
 tests/acceptance/v081-labeled-resize.py
 tests/acceptance/v081-macos-hid.py
 tests/acceptance/mac-key-probe.swift

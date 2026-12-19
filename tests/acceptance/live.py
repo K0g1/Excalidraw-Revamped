@@ -27,6 +27,12 @@ def eventually(fn,timeout=12):
         time.sleep(.12)
     raise AssertionError(str(last) if last else 'Condition not observed within '+str(timeout)+'s')
 
+def is_split_frame(frame,page,extension_id):
+    # Magnifier and visual export also use editor-pane.html, but with
+    # capability fragments, transient lifetimes, and no editable canvas.
+    return (frame.parent_frame is page.main_frame and not frame.is_detached() and
+            frame.url==f'chrome-extension://{extension_id}/editor-pane.html')
+
 class Ax:
     """Read native accessibility tree, click a visible node by its real coordinates."""
     def __init__(self,pg): self.pg=pg; self.c=pg.context.new_cdp_session(pg)
@@ -349,8 +355,10 @@ def run(args):
             split_handles={}
             def split_gate():
                 open_file('Alpha');before=material(workspace/'Alpha.excalidraw');assert before
+                companions=[urlsplit(t.url).hostname for t in c.pages if t.url.startswith('chrome-extension://') and urlsplit(t.url).path=='/workspace-picker.html' and urlsplit(t.url).fragment=='companion']
+                assert len(companions)==1 and re.fullmatch('[a-p]{32}',companions[0] or ''),companions
                 ax.click('Split view','button');ax.find('Open in other pane','dialog')
-                with pg.expect_event('framenavigated',predicate=lambda f:f.url.startswith('chrome-extension://') and urlsplit(f.url).path.endswith('/editor-pane.html'),timeout=20000) as attached:
+                with pg.expect_event('framenavigated',predicate=lambda f:is_split_frame(f,pg,companions[0]),timeout=20000) as attached:
                     ax.click('Beta','button',12)
                 frame=attached.value;report.runtime['split_phases']=['second native frame navigated'];report.flush()
                 can=frame.locator('canvas.interactive').first;can.wait_for(state='visible',timeout=25000);box=can.bounding_box();assert box and box['width']>150 and box['height']>250,box

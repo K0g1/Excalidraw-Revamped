@@ -10,6 +10,8 @@ Open **Settings** on the workspace bar. Search by what you want to change, or ch
 4. Press **Shift + Tab** to walk back. The shortcut follows one element at a time: shape → connecting arrow → next shape. The old **Option/Alt + F** and **Option/Alt + A** remain alternate defaults unless you reassigned them.
 5. To remove the newly created branch, select the child and use **Delete** or **Backspace**. Revamped removes the arrow it created for that child. Drawing an arrow yourself doesn't make it a disposable branch connector; deleting the child does not also delete that manually created arrow.
 
+To link existing nodes, **click the first node without Shift**, Shift-click each additional node in order, then press **Option/Alt + K**. Selecting A, C, B connects A → C → B. Shift-click a selected node twice to remove it and add it back at the end. Box and lasso selections have no click order; click a starting node to begin a new chain. Explicit Option/Alt + M marks still take precedence.
+
 **Backtick** (the grave-accent key) replaces Tab in the shape-type switcher. The cycle is **rectangle → standalone text → oval → diamond**. Standalone text is a native text element, not an invisible box. Backtick has no special function while you type in a label.
 
 ## Set the starting shape
@@ -17,6 +19,12 @@ Open **Settings** on the workspace bar. Search by what you want to change, or ch
 **Default shape** controls the object created with Command/Ctrl + Enter. Change the shape type, stroke and fill, line width, font, size, and outgoing arrow width. The live preview shows how the choices work together before you draw. These settings affect future shapes; they do not restyle existing drawings.
 
 In **Connected shapes**, choose which properties each new branch copies. Stroke color and fill are separate switches. Font size, line width and shape dimensions can be inherited separately. If you keep the source stroke but turn off source fill, the new shape uses your default fill. Upgrading from an old combined setting preserves the old choice for both colors.
+
+## Scale shapes and text by percentage
+
+In **Movement → Scale up (%)**, choose the size reached after one press of **Option/Alt + E**. The default is 125% of the current size. **Option/Alt + C** uses the inverse, 80% by default. Set 150% and the grow step is 1.5×; shrink divides by 1.5. Both commands change the shape and its label. Size limits still apply.
+
+**Resize increment (px)** is separate: **Option/Alt + ]** or **[** changes the selection’s longer side by a fixed number of pixels without scaling a bound label’s font.
 
 ## Select without pulling connectors apart
 

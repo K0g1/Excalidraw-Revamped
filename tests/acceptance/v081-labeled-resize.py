@@ -10,7 +10,8 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 sp=importlib.util.spec_from_file_location('independent_resize_support',HERE/'v081-gestures.py');h=importlib.util.module_from_spec(sp);sys.modules[sp.name]=h;sp.loader.exec_module(h)
 w,N=h.w,h.N; h.TESTS.clear()
-IDS=['resize-manual-source','resize-manual-target']
+BASE=['resize-manual-source','resize-manual-target']; CUSTOM=['resize-manual-custom-150-source','resize-manual-custom-150-target'];IDS=BASE+CUSTOM
+class ProductFailure(AssertionError):pass
 DARK='#183754'; WIRE='#0b7753'; PIGMENT='#aa176f'; BOX='#f6cf83'; END='#a9dce6'
 def fixture():
     es=[]
@@ -23,6 +24,7 @@ def fixture():
             t=h.rectangle(51);v='Drifts east';wid=91;hei=27.6;mid=(edge['x']*2+edge['points'][-1][0])/2
             t.update(id='manual-caption',type='text',x=mid-wid/2,y=cy-hei/2,width=wid,height=hei,text=v,originalText=v,fontSize=24,fontFamily=2,lineHeight=1.15,textAlign='center',verticalAlign='middle',autoResize=True,containerId=edge['id'],strokeColor=PIGMENT,backgroundColor='transparent')
             edge['boundElements']=[{'type':'text','id':t['id']}];es.append(t)
+    witness=h.shape(93,'pixel-size-witness',644,676,'rectangle',144,56);witness.update(backgroundColor='#e2e4e9',strokeColor=DARK,strokeWidth=2);es.append(witness)
     for i,e in enumerate(es): e['index']='a'+'0123456789'[i];e['versionNonce']=800+i
     return h.scene(es)
 
@@ -49,7 +51,10 @@ MONITOR="""base=>{
  function snap(lane,pixels=true){
   const es=new Map(api.getSceneElements().filter(e=>!e.isDeleted).map(e=>[e.id,e])), a=es.get(lane+'-source'),b=es.get(lane+'-target'),w=es.get(lane+'-wire'),t=es.get('manual-caption'),s=api.getAppState();
   const arr=p=>[w.x+p[0],w.y+p[1]],shape=e=>[e.x,e.y,e.width,e.height],bound=e=>(e.boundElements||[]).some(ref=>ref.id===w.id && ref.type==='arrow');
-  const q={t:performance.now(),a:shape(a),b:shape(b),start:arr(w.points[0]),end:arr(w.points.at(-1)),points:w.points.map(arr),
+  const txt=e=>{const x=[...es.values()].find(v=>v.type==='text'&&v.containerId===e.id);return x?{id:x.id,fontSize:x.fontSize,text:x.originalText}:null};
+  const other=lane==='plain'?'caption':'plain',pa=es.get(other+'-source'),pb=es.get(other+'-target'),pw=es.get(other+'-wire');
+  const q={t:performance.now(),a:shape(a),b:shape(b),nodeText:{source:txt(a),target:txt(b)},
+    other:[shape(pa),shape(pb),pw.points.map(([x,y])=>[x+pw.x,y+pw.y]),txt(pa),txt(pb),other==='caption'?shape(t):null],start:arr(w.points[0]),end:arr(w.points.at(-1)),points:w.points.map(arr),
     bound:[w.startBinding?.elementId,w.endBinding?.elementId,bound(a),bound(b)],
     anchor:[w.startBinding?.fixedPoint,w.endBinding?.fixedPoint],modes:[w.startBinding?.mode,w.endBinding?.mode],
     caption:lane==='caption'?{id:t.id,text:t.originalText,box:shape(t),owner:t.containerId,reciprocal:(w.boundElements||[]).some(ref=>ref.type==='text'&&ref.id===t.id)}:null,
@@ -96,29 +101,35 @@ def stage(q,lane,side,key,stem):
     codes={'Alt+e':'KeyE','Alt+c':'KeyC','Mod+z':'KeyZ','Mod+Shift+z':'KeyZ'};assert any(e[0]==codes[key] and (e[1] if key.startswith('Alt') else (e[2] or e[3])) for e in v['keyEvents']),(key,v['keyEvents'])
     return v
 
-def exercise_lane(q,lane,side):
+def exercise_lane(q,lane,side,variant='default'):
     q.pick(lane+'-'+side);q.paint();q.p.wait_for_timeout(110);base=q.p.evaluate('l=>__qaResize.snap(l)',lane)
     assert base['ink']['source'] and base['ink']['target'] and base['ink']['wire'],('Native initial geometry not visible',lane,base['ink'])
     if lane=='caption':assert base['ink']['caption'] and base['ink']['caption']['n']>=22,('No actual native caption ink',base)
     else:assert not base['ink']['caption']
-    q.p.screenshot(path=q.out/('resize-'+side+'-'+lane+'-before.png'),animations='allow')
+    q.p.screenshot(path=q.out/('resize-'+variant+'-'+side+'-'+lane+'-before.png'),animations='allow')
     states={'initial':base};traces={};field='a' if side=='source' else 'b'
     for name,key in [('grow','Alt+e'),('shrink','Alt+c'),('undo','Mod+z'),('redo','Mod+Shift+z')]:
         # Refuse to turn an unrelated history item into purported resize proof.
         if name=='undo' and not any(abs(states['initial'][field][2]-states[x][field][2])>1 for x in ('grow','shrink')):break
-        trace=stage(q,lane,side,key,'resize-'+side+'-'+lane+'-'+name)
+        trace=stage(q,lane,side,key,'resize-'+variant+'-'+side+'-'+lane+'-'+name)
         traces[name]=trace;states[name]=trace['after']
     return {'states':states,'traces':traces}
 
 def camera_equal(a,b):
     return all(abs(x-y)<.02 for x,y in zip(a,b))
-def errors(row,lane,side,reference=None):
+def errors(row,lane,side,reference=None,scale=1.25,require_font=False):
     states=row['states'];start=states['initial'];f='a' if side=='source' else 'b';pos='start' if f=='a' else 'end';pixel='l' if f=='a' else 'r';problems=[]
     def bad(t,msg,val):problems.append({'stage':t,'check':msg,'actual':val})
-    for n,factor in [('grow',1.25),('shrink',1),('undo',1.25),('redo',1)]:
+    for n,factor in [('grow',scale),('shrink',1),('undo',scale),('redo',1)]:
         if n not in states:bad(n,'gesture or undo/redo not performed because no resize landed',None);continue
-        s=states[n];ex=start[f][2]*factor
-        if not close(s[f][2],ex,.6):bad(n,'selected node must resize to requested width',[s[f][2],ex])
+        s=states[n];ex=start[f][2]*factor;precision=.0001 if require_font else .6
+        if not close(s[f][2],ex,precision):bad(n,'selected node must resize to requested width',[s[f][2],ex])
+        if not close(s[f][3],start[f][3]*factor,precision):bad(n,'resizing changed the aspect ratio',[s[f][3],start[f][3]*factor])
+        if not all(close(s[f][i]+s[f][i+2]/2,start[f][i]+start[f][i+2]/2,.7) for i in [0,1]):bad(n,'selected node lost its center',s[f])
+        if require_font:
+            old=start['nodeText'][side];new=s['nodeText'][side]
+            if old is None or new is None or old['id']!=new['id'] or new['text']!='Tide' or not close(new['fontSize'],old['fontSize']*factor,.0001):bad(n,'shape label font did not use the same reciprocal percentage',[old,new,factor])
+        if s.get('other')!=start.get('other'):bad(n,'resizing one lane changed the other lane geometry or typography',s.get('other'))
         if s['bound']!=[lane+'-source',lane+'-target',True,True] or s['anchor']!=start['anchor'] or s['modes']!=start['modes']:bad(n,'reciprocal endpoints, binding points, or binding modes changed',s['bound'])
         if not camera_equal(start['camera'],s['camera']):bad(n,'camera changed before reading endpoint',s['camera'])
         if not s['ink']['wire'] or not all(s['ink'].get(x) for x in ['source','target']):bad(n,'cannot see both actual nodes and connector',s['ink']);continue
@@ -167,25 +178,65 @@ def native_caption_setup(q):
     h.eventually(match,14);q.ui('Scratch','tab');h.eventually(lambda:'caption-wire' not in q.els(),7);q.ui('Plan','tab');h.eventually(lambda:'caption-wire' in q.els(),8)
     q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint();q._qa_caption_ready=True
 
+def configure_scale(q):
+    ctl='Scale up (%)';px='Resize increment (px)';read=lambda n:h.node_value(q,n,'spinbutton','return Number(this.value)')
+    hint=lambda:h.node_value(q,ctl,'spinbutton',r"const ids=(this.getAttribute('aria-describedby')||'').split(/\s+/).filter(Boolean);return ids.map(id=>this.getRootNode().getElementById(id)?.textContent||'').join(' ')")
+    q.settings();q.ui('Search settings','searchbox');q.p.keyboard.insert_text('scaling percentage');q.field(ctl,'spinbutton');q.key('Escape');q.ui('Movement')
+    assert read(ctl)==125 and read(px)==20,(read(ctl),read(px))
+    assert '80%' in hint(),hint()
+    q.set_text(px,37,'spinbutton');q.set_text(ctl,150,'spinbutton')
+    actual=h.eventually(lambda:(t if (t:=hint()) and '66.67%' in t else None),4)
+    assert read(px)==37 and read(ctl)==150
+    h.eventually(lambda:(q.read_stored(h.PROFILE) or {}).get('settings',{}).get('scalingPercent')==150 and q.read_stored(h.PROFILE)['settings']['resizeStep']==37,5)
+    q.p.screenshot(path=q.out/'resize-custom-150-settings.png');q.ui('Done')
+    q.p.reload(wait_until='domcontentloaded');w.native.await_native(q.p);q.ax=h.Ax(q.p);q.field('Plan','tab');h.eventually(lambda:'pixel-size-witness' in q.els(),8)
+    q.settings();q.ui('Movement');assert read(ctl)==150 and read(px)==37 and '66.67%' in hint();q.ui('Done')
+    q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint()
+    # Deliberately exercise shape-only pixel commands on an isolated body, then
+    # compare the proportional command on the independent arrow fixtures.
+    q.pick('pixel-size-witness');n=q.els()['pixel-size-witness'];q.key('Alt+BracketRight')
+    plus=h.eventually(lambda:(v if abs((v:=q.els()['pixel-size-witness'])['width']-n['width']-37)<.5 else None),6)
+    q.key('Alt+BracketLeft');h.eventually(lambda:abs(q.els()['pixel-size-witness']['width']-n['width'])<.5,6)
+    return {'defaultPercent':125,'newPercent':150,'downAsPresented':actual,'exactDownFactor':1/1.5,'independentPixelIncrement':37,'pixelWitnessWidth':[n['width'],plus['width'],q.els()['pixel-size-witness']['width']],'bothValuesReopened':True}
+
+def ready_scene(els):
+    expected={e['id'] for e in fixture()['elements']};extras=set(els)-expected
+    return expected<=set(els) and all(els[k].get('type')=='text' and els[k].get('originalText')=='Tide' and els[k].get('containerId') in [p+'-'+t for p in ['plain','caption'] for t in ['source','target']] for k in extras)
+def add_font_controls(q,side):
+    for lane in ['plain','caption']:
+        ident=lane+'-'+side
+        has=lambda:next((x for x in q.els().values() if x['type']=='text' and x.get('containerId')==ident and x.get('originalText')=='Tide'),None)
+        if has():continue
+        q.pick(ident);q.key('Enter');a=q.p.locator('textarea.excalidraw-wysiwyg');a.wait_for(timeout=5500);assert a.input_value()==''
+        q.p.keyboard.insert_text('Tide');q.key('Escape');a.wait_for(state='detached',timeout=5500);t=h.eventually(has,6)
+        h.eventually(lambda:disk_obj(q).get(t['id'],{}).get('originalText')=='Tide',14)
+
 def one(q,name):
     side=name.rsplit('-',1)[1];q.prefs();q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint()
-    expected={e['id'] for e in fixture()['elements']};h.eventually(lambda:set(q.els())==expected,10);stored=disk_obj(q);assert set(stored)==expected and stored['manual-caption']['containerId']=='caption-wire'
+    custom=name in CUSTOM;factor=1.5 if custom else 1.25;variant='150pct' if custom else 'default'
+    h.eventually(lambda:ready_scene(q.els()),10);stored=disk_obj(q);assert ready_scene(stored) and stored['manual-caption']['containerId']=='caption-wire'
     assert all('customData' not in e or not e['customData'] for e in stored.values()),'Fixture must use manual, never organizer-stamped arrows'
-    native_caption_setup(q);q.p.evaluate(MONITOR,None)
-    plain=exercise_lane(q,'plain',side);control=errors(plain,'plain',side)
-    labelled=exercise_lane(q,'caption',side);fault=errors(labelled,'caption',side,plain) if not control else []
+    native_caption_setup(q);prefs={}
+    if custom:
+        if h.PARAM.baseline:raise ValueError('Custom percentage belongs only to the new package')
+        try:prefs=configure_scale(q)
+        except Exception as e:raise ProductFailure('Installed custom percentage or independent pixel resize failed: '+str(e)) from e
+        add_font_controls(q,side)
+    q.p.evaluate(MONITOR,None)
+    plain=exercise_lane(q,'plain',side,variant);control=errors(plain,'plain',side,scale=factor,require_font=custom)
+    labelled=exercise_lane(q,'caption',side,variant);fault=errors(labelled,'caption',side,plain,scale=factor,require_font=custom)
     # Snapshot the actual final disk state only after the before-pointer reads.
     def persisted():
         ds=disk_obj(q);now=q.els()
         if set(ds)!=set(now):return False
         for id in ds:
-            for k in ['x','y','width','height','points','text','originalText','containerId','startBinding','endBinding']:
+            for k in ['x','y','width','height','points','text','originalText','fontSize','fontFamily','containerId','startBinding','endBinding']:
                 if ds[id].get(k)!=now[id].get(k):return False
         return True
     h.eventually(persisted,14)
-    result={'verifiedSavedFixture':True,'captionReauthoredWithNativeWYSIWYGAndReopened':True,'verifiedFinalOPFS':True,'side':side,'plainControlFailures':control,'labelledFailures':fault,'plain':plain,'labelled':labelled}
+    result={'verifiedSavedFixture':True,'captionReauthoredWithNativeWYSIWYGAndReopened':True,'verifiedFinalOPFS':True,'side':side,'expectedScaleFactor':factor,'actualSettings':prefs,'plainControlFailures':control,'labelledFailures':fault,'plain':plain,'labelled':labelled}
     (q.out/(name+'-frames.json')).write_text(json.dumps(result,indent=2,ensure_ascii=False)+'\n')
-    if control:return 'BLOCKED',result
+    if control:return ('BLOCKED' if h.PARAM.baseline else 'FAIL'),result
     return ('REPRODUCED' if fault else 'NOT_REPRODUCED') if h.PARAM.baseline else ('FAIL' if fault else 'PASS'),result
 
 def run(page,ax,disk,out,report,passed,reference,navigation_idle):
@@ -193,9 +244,9 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
     for name in h.PARAM.cases:
         try:
             status,r=one(q,name)
-            report['cases'][name]={'status':status,'plainControlFailures':r['plainControlFailures'],'labelledFailures':r['labelledFailures'],'frameEvidence':name+'-frames.json','beforePointer':True,'nativeCanvasPixelRead':True,'finalOPFS':True}
+            report['cases'][name]={'status':status,'factor':r['expectedScaleFactor'],'settings':r['actualSettings'],'plainControlFailures':r['plainControlFailures'],'labelledFailures':r['labelledFailures'],'frameEvidence':name+'-frames.json','beforePointer':True,'nativeCanvasPixelRead':True,'finalOPFS':True}
         except Exception as exc:
-            status='BLOCKED';report['cases'][name]={'status':status,'reason':str(exc)[:800],'where':traceback.format_exc().splitlines()[-7:]}
+            status='FAIL' if isinstance(exc,ProductFailure) else 'BLOCKED';report['cases'][name]={'status':status,'reason':str(exc)[:800],'where':traceback.format_exc().splitlines()[-7:]}
             try:q.p.screenshot(path=out/('blocked-'+name+'.png'))
             except Exception:pass
         print(status,name,flush=True);h.write(report)
@@ -209,7 +260,7 @@ h.run=run
 h.TESTS.update(dict.fromkeys(IDS,one))
 
 if __name__=='__main__':
-    if '--baseline' in sys.argv and not any(k=='--only' or k.startswith('--only=') or k=='--cases' or k.startswith('--cases=') for k in sys.argv):sys.argv+=['--only',','.join(IDS)]
+    if '--baseline' in sys.argv and not any(k=='--only' or k.startswith('--only=') or k=='--cases' or k.startswith('--cases=') for k in sys.argv):sys.argv+=['--only',','.join(BASE)]
     rc=h.main()
     if h.PARAM.baseline:
         report=json.loads((h.PARAM.out/'observations.json').read_text());print('Official baseline classification:',report['result'],flush=True);sys.exit(0 if report['result']=='REPRODUCED' else 1)

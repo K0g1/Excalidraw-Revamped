@@ -21,7 +21,7 @@ import unicodedata
 import zipfile
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
-from live import URL, Ax, Report, blank, eventually, make_native_picker, x_active
+from live import URL, Ax, Report, blank, eventually, is_split_frame, make_native_picker, x_active
 from gestures import label_text
 
 HERE = Path(__file__).resolve().parent
@@ -284,7 +284,7 @@ class Installed:
         def second():
             values['left']=geom_values(native_elements(pg));ax.click('Split view','button');ax.find('Open in other pane','dialog');ax.click('Beta','button',16)
             def frame():
-                pg.wait_for_timeout(80);return next((f for f in pg.frames if f.url.startswith('chrome-extension://') and urlsplit(f.url).path.endswith('/editor-pane.html')),None)
+                pg.wait_for_timeout(80);return next((f for f in pg.frames if is_split_frame(f,pg,self.extid)),None)
             right=eventually(frame,22);await_native(right)
             eventually(lambda:set(F.index(native_elements(right)))==set(F.index(stand(f/'Beta.excalidraw')['elements'])),12)
             # A real pointer click selects the active pane. Select the exact synthetic

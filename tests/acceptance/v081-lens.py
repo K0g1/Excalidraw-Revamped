@@ -76,14 +76,27 @@ def box_image(q,f=None):
 def camera_setup(q):
     # Fixture layout only. The tests compare view before/after actual interaction.
     p=q.p
+    if any(v.get('status')=='FAIL' for v in q.report.get('cases',{}).values()):q.prefs() # quarantine setup left by an earlier failed scenario
     if ROOT not in elements(p):q.ui('Plan','tab');eventually(lambda:ROOT in elements(p),8)
     p.keyboard.press('Escape');p.keyboard.press('Escape');p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint();p.mouse.click(*world(p,285,535));p.keyboard.press('v');q.paint()
 
-def choose(q,id,f=None):
-    f=f or q.p;es=elements(f);e=es[id];x=e['x']+e['width']*.23;y=e['y']+e['height']*.48
+def selection_point(e):
+    x=e['x']+e['width']*.23;y=e['y']+e['height']*.48
+    if e['type']=='rectangle':
+        # A second click on a selected caption enters native text edit. When
+        # explicitly selecting its owner, hit a painted corner, away from the
+        # label. The split-pane journey deliberately reactivates an already
+        # selected node and must not open a text editor for a selection click.
+        x=e['x']+min(12,e['width']*.14);y=e['y']+min(13,e['height']*.14)
     if e['type']=='arrow':px,py=e['points'][-1];x=e['x']+px*.28;y=e['y']+py*.28
     if e['type']=='freedraw':pa,pb=e['points'][3:5];x=e['x']+(pa[0]+pb[0])/2;y=e['y']+(pa[1]+pb[1])/2
     if e['type']=='text':x=e['x']+6;y=e['y']+e['height']*.55
+    if e.get('angle'):
+        ox,oy=center(e);dx,dy=x-ox,y-oy;c=math.cos(e['angle']);s=math.sin(e['angle']);x,y=ox+dx*c-dy*s,oy+dx*s+dy*c
+    return x,y
+
+def choose(q,id,f=None):
+    f=f or q.p;x,y=selection_point(elements(f)[id]);
     q.p.mouse.click(*world(f,x,y));eventually(lambda:app_state(f)['sel']==[id],5);geom(f)
 
 def color(hex):return tuple(int(hex[s:s+2],16) for s in (1,3,5))
@@ -124,7 +137,35 @@ def art(q):
     assert r['x']<=ref['x'] and ref['x']-r['x']<30 and ref['x']+ref['width']<=r['x']+r['width']+1 and z and side(ref)<=z['y']+1,(r,z,ref)
     assert read_disk(q,'Scratch.excalidraw')==unrelated
     q.p.mouse.click(*world(q.p,278,535));eventually(lambda:not visible(q.p),5)
-    return {'fixedBox':ref,'nativeEditor':r,'nativeZoomControls':z,'assets':records,'viewUnchanged':True,'unrelatedFileUnchanged':True,'noneHidesLens':True}
+    a=app_state(q.p);fac=.45;vp=[a['w']/(2*fac)-675,a['h']/(2*fac)-390]
+    q.p.evaluate('([factor,sx,sy])=>'+N+'.updateScene({appState:{zoom:{value:factor},scrollX:sx,scrollY:sy},captureUpdate:"NEVER"})',[fac,*vp]);q.paint();small=camera(q.p)
+    assert abs(small[0]-fac)<.001;choose(q,ROOT);ink,_img,b=wait_color(q,ROOT,ROOT_FILL);assert same_box(ref,b) and ink[-1]>100;assert_cam(small,camera(q.p));pix_snapshot(q,'lens-context-zoomed-out')
+    return {'fixedBox':ref,'nativeEditor':r,'nativeZoomControls':z,'assets':records,'viewUnchanged':True,'unrelatedFileUnchanged':True,'noneHidesLens':True,'fixedBoxAt45PercentZoom':b}
+
+@h.register('lens-multiselect-and-temporary-viewport-clamp')
+def multi(q):
+    camera_setup(q);choose(q,ROOT);frame=geom(q.p);other=read_disk(q,'Scratch.excalidraw');cam=camera(q.p)
+    e=elements(q.p)['lens-oval'];q.p.keyboard.down('Shift')
+    try:q.p.mouse.click(*world(q.p,e['x']+e['width']/2,e['y']+e['height']/2))
+    finally:q.p.keyboard.up('Shift')
+    eventually(lambda:set(app_state(q.p)['sel'])=={ROOT,'lens-oval'},5)
+    def correct_group():
+        im,b=box_image(q);a=ink_bounds(im,ROOT_FILL);z=ink_bounds(im,'#d798ca')
+        return [a,z] if a and z and not ink_bounds(im,'#adca69') else None
+    group=eventually(correct_group,8);assert group[0][0]<group[1][0] and group[0][1]<group[1][1] and same_box(frame,geom(q.p))
+    assert not lens(q.p).locator('[data-exr-magnifier-label]:visible').count(), 'An ambiguous multiselection must not claim one canonical editable label'
+    assert_cam(cam,camera(q.p));pix_snapshot(q,'lens-selected-group')
+    q.settings();q.ui('Selection magnifier');q.set_text('Magnifier width (px)',390,'spinbutton');q.ui('Done');choose(q,ROOT);full=geom(q.p);assert abs(full['width']-390)<2,full
+    saved=readbox(q).get('settings',{}).get('lensWidth');assert saved==390
+    orig=q.p.viewport_size
+    try:
+        q.p.set_viewport_size({'width':580,'height':235});settle(q);compact=geom(q.p)
+        assert 70<compact['width']<full['width']-50 and abs(compact['width']/compact['height']-1.5)<.03,(compact,full)
+        assert setting(q,'lensWidth',260)==390,'Viewport-only clamp overwrote intentional width'
+    finally:q.p.set_viewport_size(orig);settle(q)
+    assert abs(geom(q.p)['width']-390)<2 and read_disk(q,'Scratch.excalidraw')==other
+    q.settings();q.ui('Selection magnifier');q.set_text('Magnifier width (px)',260,'spinbutton');q.ui('Done')
+    return {'selectedPigmentBounds':group,'groupPreservedBox':frame,'beforeViewportClamp':full,'compactPixels':compact,'savedWidthSurvived':390,'unrelatedFileUnchanged':True}
 
 @h.register('lens-settings-drag-persistence')
 def resize(q):
@@ -144,7 +185,7 @@ def resize(q):
     return {'sidebarOpen':before,'sidebarClosed':closed,'actualAlpha':alpha,'sideWidths':[b1['width'],b2['width']],'clamps':[b3['width'],b4['width']],'disabledAndDimensionsSurviveReload':True}
 
 def choose_without_lens(q,id):
-    e=elements(q.p)[id];q.p.mouse.click(*world(q.p,e['x']+18,e['y']+e['height']*.42));eventually(lambda:app_state(q.p)['sel']==[id],4)
+    e=elements(q.p)[id];q.p.mouse.click(*world(q.p,*selection_point(e)));eventually(lambda:app_state(q.p)['sel']==[id],4)
 
 def textbox(q,f=None):return (f or q.p).locator(EDIT)
 def utf16(s):return len(s.encode('utf-16-le'))//2
@@ -215,26 +256,64 @@ def blink(q,id):
 def caret(q):
     camera_setup(q);q.p.emulate_media(reduced_motion='no-preference');unrelated=read_disk(q,'Scratch.excalidraw');words='Harbor notes. The river reaches the sea.\nA new leaf opens here.'
     area=start_text(q,ROOT,words);before=geom(q.p);cam=camera(q.p);target=current_native_point(q,area,None);lp=mapped_click(q,area,ROOT,ROOT_FILL,target)
+    # Regression from a real installed crop: upstream canvas z-index painted
+    # the opaque shape on top of its live DOM text. DOM presence or a valid
+    # caret offset alone cannot tell whether a person can actually read it.
+    m,image,_=wait_color(q,ROOT,ROOT_FILL);interior=image.crop((m[0]+5,m[1]+5,m[2]-5,m[3]-5))
+    glyphs=ink_bounds(interior,TEXT_COLOR,70)
+    assert glyphs and glyphs[-1]>=40,{'opaqueFillBounds':m,'visibleLiveGlyphs':glyphs}
+    second=current_native_point(q,area,set(range(1,utf16(words)))-{target[2]});lp2=mapped_click(q,area,ROOT,ROOT_FILL,second)
+    # Both hit locations have already been checked independently against native
+    # textarea clicks. Use only preview clicks to test a ranged selection.
+    q.p.mouse.click(*lp);q.p.keyboard.down('Shift')
+    try:q.p.mouse.click(*lp2)
+    finally:q.p.keyboard.up('Shift')
+    selected=area.evaluate('e=>[e.selectionStart,e.selectionEnd,e.selectionDirection]');assert selected[:2]==sorted([target[2],second[2]]) and selected[2]==('forward' if target[2]<second[2] else 'backward'),selected
+    q.p.mouse.click(*lp);q.paint();assert offset(area)==target[2] and area.evaluate('e=>e.selectionStart===e.selectionEnd&&document.activeElement===e&&window.__qaNativeTextArea===e')
     assert_cam(cam,camera(q.p));pulse=blink(q,ROOT);assert same_box(before,geom(q.p));marker='§Q';q.p.keyboard.insert_text(marker);q.paint();expected=insert_at(words,target[2],marker)
     assert area.input_value()==expected and offset(area)==target[2]+utf16(marker)
     eventually(lambda:marker in lens(q.p).inner_text() or lens(q.p).evaluate('(n,s)=>n.textContent.includes(s)',marker),4)
     assert q.p.locator(LENS+' textarea,'+LENS+' [contenteditable="true"]').count()==0
     pix_snapshot(q,'lens-caret-live');end_text(q,ROOT,expected);assert read_disk(q,'Scratch.excalidraw')==unrelated
-    return {'nativeReferenceUTF16':target[2],'nativeClickXY':target[:2],'magnifierClickXY':lp,'inserted':marker,'sameTextarea':True,'bitmapBlink':pulse,'fixedBox':before,'savedExactText':True,'otherFileUnchanged':True}
+    return {'opaqueFillLiveGlyphPixels':glyphs[-1],'nativeReferenceUTF16':target[2],'nativeClickXY':target[:2],'magnifierClickXY':lp,'secondNativeUTF16':second[2],'secondMagnifierClickXY':lp2,'actualShiftClickSelection':selected,'inserted':marker,'sameTextarea':True,'bitmapBlink':pulse,'fixedBox':before,'savedExactText':True,'otherFileUnchanged':True}
 
 @h.register('lens-wrapped-rotated-bidi-emoji-ime')
 def unicode(q):
     camera_setup(q);words='Delta אבגדה 42 🙂\nFlow around this bend past the moss.';area=start_text(q,RTL,words);cam=camera(q.p)
     first=utf16(words.partition('אבגדה')[0]);target=current_native_point(q,area,set(range(first,first+6)));p=mapped_click(q,area,RTL,ROT_FILL,target)
-    assert_cam(cam,camera(q.p));composed='泉';area.evaluate('e=>{window.__qaIME=[];for(const t of ["compositionstart","compositionupdate","compositionend"])e.addEventListener(t,v=>{if(v.isTrusted)window.__qaIME.push([v.type,v.data])})}')
-    c=q.p.context.new_cdp_session(q.p)
+    assert_cam(cam,camera(q.p));composed='泉'
+    record='''e=>{window.__qaIME=[];for(const t of ["compositionstart","compositionupdate","compositionend","beforeinput","input"])e.addEventListener(t,v=>{if(v.isTrusted)window.__qaIME.push([v.type,v.data,v.inputType||null])},true)}'''
+    # Compare the actual composition lifecycle to a plain native textarea in
+    # this Chrome revision, rather than assuming a particular end-event timing.
+    control=q.p.context.new_page()
+    try:
+        control.set_content('<textarea autofocus></textarea>');control.bring_to_front();ctrl=control.locator('textarea');ctrl.click();ctrl.evaluate(record)
+        diag=control.context.new_cdp_session(control)
+        try:
+            diag.send('Input.imeSetComposition',{'text':'水','selectionStart':1,'selectionEnd':1});assert ctrl.input_value()=='水'
+            diag.send('Input.insertText',{'text':composed});eventually(lambda:ctrl.input_value()==composed,3)
+            control.wait_for_timeout(300);reference=control.evaluate('window.__qaIME')
+        finally:diag.detach()
+    finally:control.close();q.p.bring_to_front()
+    # Some native text engines finish pending composition when backgrounded.
+    # Restore focus by a real preview click at the known offset, not by setting
+    # the textarea value or manually fabricating DOM composition events.
+    q.p.mouse.click(*p);q.paint();assert offset(area)==target[2] and area.evaluate('e=>document.activeElement===e')
+    area.evaluate(record);c=q.p.context.new_cdp_session(q.p)
     try:
         c.send('Input.imeSetComposition',{'text':'水','selectionStart':1,'selectionEnd':1});q.paint();assert '水' in area.input_value()
         eventually(lambda:lens(q.p).evaluate("n=>n.textContent.includes('水')"),5)
-        c.send('Input.insertText',{'text':composed});q.paint();events=q.p.evaluate('window.__qaIME');assert {'compositionstart','compositionupdate','compositionend'}<={v[0] for v in events},events
+        expected=insert_at(words,target[2],composed)
+        c.send('Input.insertText',{'text':composed});eventually(lambda:area.input_value()==expected,3)
+        q.p.wait_for_timeout(300);events=q.p.evaluate('window.__qaIME')
+        def kinds(es):return {e[0] for e in es}
+        assert {'compositionstart','compositionupdate','input'}<=kinds(reference) and kinds(reference)<=kinds(events),(reference,events)
+        assert any(e[0]=='compositionupdate' and e[1]=='水' for e in events),events
+        assert any(e[0]=='input' and e[1]==composed for e in events),events
+        eventually(lambda:lens(q.p).evaluate("n=>n.textContent.includes('泉')"),5)
     finally:c.detach()
-    expected=insert_at(words,target[2],composed);assert area.input_value()==expected,(expected,area.input_value());assert '🙂' in expected;end_text(q,RTL,expected)
-    return {'unicode':True,'rotatedDegrees':round(.23*180/math.pi,1),'bidiUTF16':target[2],'nativeClickXY':target[:2],'magnifierClickXY':p,'IME':'Chromium CDP actual native-textarea composition events (not physical platform IME)','events':events,'emojiAndWrappedTextSaved':True}
+    assert area.input_value()==expected,(expected,area.input_value());assert '🙂' in expected;end_text(q,RTL,expected)
+    return {'unicode':True,'rotatedDegrees':round(.23*180/math.pi,1),'bidiUTF16':target[2],'nativeClickXY':target[:2],'magnifierClickXY':p,'IME':'Chromium CDP vs equally driven plain textarea; not a physical platform IME','nativeControl':reference,'events':events,'emojiAndWrappedTextSaved':True}
 
 def range_point(q,needle,idx,f=None):
     f=f or q.p

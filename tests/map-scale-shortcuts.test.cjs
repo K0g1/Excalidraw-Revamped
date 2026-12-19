@@ -36,12 +36,30 @@ test('all four physical keyboard gestures dispatch exact mode and pane on Mac an
    ['grow','BracketRight',mac?'‘':']','up','shape','Alt+]'],['shrink','BracketLeft',mac?'“':'[','down','shape','Alt+[']]){
    assert.equal(f.row(id).binding,bind);const prior=f.log.length;assert.equal(f.press(code,key).stopped,true);
    await f.K.flush();const [at,info]=f.log.at(-1);assert.equal(at,pane);
-   if(mode==='both')assert.deepEqual(info,{type:'scaleText',ids:['a','aL'],direction:dir,mode});
+   if(mode==='both')assert.deepEqual(info,{type:'scaleText',ids:['a','aL'],direction:dir,mode,scalingPercent:125});
    else {assert.equal(info.type,'legacyScale');assert.equal(info.elements[0].width,dir==='up'?140:80);}
    assert.equal(f.log.length,prior+1);
    f.press(code,key,{repeat:true});f.press(code,key,{isComposing:true});f.press(code,key,{isTrusted:false});await f.K.flush();assert.equal(f.log.length,prior+1);
   }
  }
+});
+test('saved and live percentage changes affect only uniform scaling in each pane and the command palette',async()=>{
+ for(const pane of ['primary','secondary']){
+  const f=await session({pane,profile:{overrides:{},settings:{scalingPercent:137.5,resizeStep:17}}});
+  for(const [code,key,direction] of [['KeyE','e','up'],['KeyC','c','down']]){
+   assert.ok(f.press(code,key).stopped);await f.K.flush();
+   assert.deepEqual(f.log.at(-1),[pane,{type:'scaleText',ids:['a','aL'],mode:'both',direction,scalingPercent:137.5}]);
+  }
+  assert.equal(f.K.configure({scalingPercent:175}).ok,true);
+  assert.equal(await f.K.run('scaleDown'),true);assert.equal(f.log.at(-1)[1].scalingPercent,175);
+  f.press('BracketRight',']');await f.K.flush();
+  assert.equal(f.log.at(-1)[1].type,'legacyScale');assert.equal(f.log.at(-1)[1].elements[0].width,127);
+  assert.equal(f.K.prefs().resizeStep,17);
+ }
+ const invalid=await session({profile:{overrides:{},settings:{scalingPercent:Infinity,resizeStep:12}}});
+ assert.equal(await invalid.K.run('scaleUp'),true);
+ assert.equal(invalid.log.at(-1)[1].scalingPercent,125);assert.equal(invalid.K.prefs().resizeStep,12);
+ assert.equal(invalid.writes.length,0,'ignore corrupt values without rewriting the profile');
 });
 test('explicitly remapped or cleared legacy defaults, including collisions in later workspace commands, win after upgrade',async()=>{
  for(const old of [{grow:'F9',shrink:''},{grow:'Alt+E',shrink:'F7','app.example':'Alt+['},{'app.example':'Alt+E'},{'app.example':'Alt+]'}]){

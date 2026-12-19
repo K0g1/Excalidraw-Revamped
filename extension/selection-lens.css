@@ -6,6 +6,11 @@
 .exr-lens-stage{overflow:hidden;border-radius:inherit}
 .exr-lens-stage{opacity:var(--exr-lens-alpha,.92)}
 .exr-lens-bitmap,.exr-lens-overlay{pointer-events:none}
+/* The host gives every canvas z-index:1. Keep the editable ink and cursor
+   above the opaque native bitmap, but inside this one preview's isolation. */
+.excalidraw canvas.exr-lens-bitmap{z-index:0;image-rendering:auto}
+.exr-lens-overlay{z-index:1}
+.exr-lens-status{z-index:2}
 .exr-lens-status{position:absolute;inset:0;display:grid;place-items:center;padding:15px;text-align:center;font:12px/1.35 system-ui,sans-serif}
 .exr-lens-status[hidden]{display:none}
 .exr-lens-resize{appearance:none;box-sizing:border-box;position:absolute;right:0;top:0;width:24px;height:24px;border:0;border-radius:0 8px 0 4px;padding:0;color:inherit;background:transparent;cursor:nesw-resize;touch-action:none;pointer-events:auto}

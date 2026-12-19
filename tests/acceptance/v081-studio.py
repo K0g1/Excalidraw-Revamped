@@ -8,6 +8,7 @@ This is not a benchmark of hardware or the live excalidraw.com deployment.
 import importlib.util
 import json
 import sys
+import tempfile
 from pathlib import Path
 from live import eventually
 
@@ -46,9 +47,13 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot):
         page.keyboard.press("Tab")
         assert exact(name,"combobox","return this.value")==value,(name,value)
     def upload(doc):
-        with page.expect_file_chooser(timeout=5000) as chooser:ax.click("Import settings","button")
-        chooser.value.set_files({"name":"settings.json","mimeType":"application/json","buffer":json.dumps(doc).encode()})
-        ax.find("Apply imported settings","button")
+        # Paths take Chromium's browser-driven file-input path, not the
+        # FilePayload helper that synthesizes an untrusted script event.
+        with tempfile.TemporaryDirectory(prefix="exr-settings-chooser-") as td:
+            f=Path(td)/"settings.json";f.write_text(json.dumps(doc),encoding="utf-8")
+            with page.expect_file_chooser(timeout=5000) as chooser:ax.click("Import settings","button")
+            chooser.value.set_files(f)
+            ax.find("Apply imported settings","button")
     def native_accent():
         return page.locator(".excalidraw").first.evaluate("e=>getComputedStyle(e).getPropertyValue('--color-primary').trim().toLowerCase()")
     def palette():return page.locator("html").get_attribute("data-exr-palette")
@@ -69,6 +74,7 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot):
        ("fill color","Fill color","checkbox"),("fill pattern","Fill pattern","checkbox"),("font size","Font size","checkbox"),
        ("label padding","Label padding (em)","spinbutton"),("after editing","Fit shapes after editing their labels","radio"),
        ("fine increment","Fine increment (px)","spinbutton"),("coarse adjustment","Coarse adjustment modifier","combobox"),
+       ("scaling percentage","Scale up (%)","spinbutton"),("option+c","Scale up (%)","spinbutton"),
        ("extension updates","Extension updates","button"),("import settings","Import settings","button")
     ]
     for q,name,role in cases:search(q);ax.find(name,role)
@@ -101,6 +107,7 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot):
     assert disk()==before_disk
     passed("Display-only backdrop visibly changes blank display pixels, preserves measured opaque shape pixels and the drawing file, then restores the original backdrop")
     open_settings();ax.click("Import & export","button")
+    eventually(lambda:exact("Import & export","button","return this.getAttribute('aria-current')")=="location")
     ax.click("Include workspace preferences","checkbox");ax.click("Include key assignments","checkbox")
     with page.expect_download(timeout=6000) as dl:ax.click("Export settings","button")
     doc=json.loads(Path(dl.value.path()).read_text())
@@ -160,6 +167,17 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,boot):
     assert exact("Magnifier width (px)","spinbutton","return this.valueAsNumber")==285
     ax.click("Done","button")
     passed("Search finds the magnifier controls; visibility, opacity, and current width survive reload, and lowering the maximum clamps the saved width")
+    open_settings();ax.click("Movement","button")
+    get_reciprocal="return this.getRootNode().getElementById(this.getAttribute('aria-describedby')).textContent"
+    assert exact("Scale up (%)","spinbutton","return this.valueAsNumber")==125
+    assert exact("Scale up (%)","spinbutton",get_reciprocal).startswith("Scale down to 80%")
+    px=exact("Resize increment (px)","spinbutton","return this.valueAsNumber")
+    set_text("Scale up (%)","150.25","spinbutton")
+    assert exact("Scale up (%)","spinbutton","return this.valueAsNumber")==150.25
+    assert exact("Scale up (%)","spinbutton",get_reciprocal).replace(",",".").startswith("Scale down to about 66.56%")
+    assert exact("Resize increment (px)","spinbutton","return this.valueAsNumber")==px
+    ax.click("Done","button")
+    passed("Scaling has a searchable fractional multiplier and readable reciprocal separate from fixed-pixel resizing")
     open_settings();page.set_viewport_size({"width":360,"height":660});ax.click("Default shape","button")
     compact=exact("Workspace settings","dialog","const b=this.querySelector('.studio-body'),c=this.getBoundingClientRect();return [b.clientWidth,b.scrollWidth,c.left,c.right]")
     assert compact[1]<=compact[0]+1 and 0<=compact[2]<compact[3]<=360,compact

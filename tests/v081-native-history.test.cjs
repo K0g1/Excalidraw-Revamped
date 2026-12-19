@@ -56,3 +56,39 @@ test('pinned native ElementsDelta really undoes and redoes shape→standalone te
   assert.deepEqual(visible(undo),['a','b','e','t']);assert.equal(undo.get('e').endBinding.elementId,'b');assert.equal(undo.get('t').containerId,'b');
   const [redo]=delta.applyTo(undo,removed,settings);assert.deepEqual(visible(redo),['a']);
 });
+test('custom uniform scaling is one native Undo/Redo capture for a shape, caption, and its binding',built,async t=>{
+  const {ElementsDelta}=await import(pathToFileURL(historyPath).href),env=environment();
+  require(vendor);require('../extension/editor-fit.js');require('../extension/editor-scale.js');
+  const prior=globalThis.document;
+  globalThis.document={createElement:name=>{if(name==='canvas')return env.createCanvas();throw Error('Unexpected element '+name);}};
+  t.after(()=>{if(prior===undefined)delete globalThis.document;else globalThis.document=prior;});
+  const settings={renderEnvironment:env};
+  const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,a+' vs '+b);
+  function verify(actual,expected){
+    const box=actual.get('b'),label=actual.get('t'),wire=actual.get('e'),b0=expected.get('b'),l0=expected.get('t');
+    for(const key of ['x','y','width','height','angle'])near(box[key],b0[key]);
+    near(label.fontSize,l0.fontSize);assert.equal(label.originalText,l0.originalText);
+    assert.equal(label.containerId,box.id);
+    const keys=e=>e.boundElements.map(({type,id})=>type+":"+id).sort();
+    assert.deepEqual(keys(box),keys(b0));
+    assert.equal(wire.startBinding.elementId,'a');assert.equal(wire.endBinding.elementId,'b');
+  }
+  for(const scalingPercent of [112.5,137.43,200]){
+    const s=nativeSession(),initial=table(s.rows());
+    for(const direction of ['up','down']){
+      const before=table(s.rows()),write=s.writes.length;
+      const action=s.host.command({type:'scaleText',mode:'both',direction,scalingPercent,ids:['b','t']});
+      assert.equal(action.changed,1);
+      assert.deepEqual(s.writes.slice(write),['IMMEDIATELY']);
+      const after=table(s.rows()),factor=direction==='up'?scalingPercent/100:100/scalingPercent;
+      near(after.get('b').width,before.get('b').width*factor);
+      near(after.get('t').fontSize,before.get('t').fontSize*factor);
+      const delta=ElementsDelta.calculate(before,after);
+      const [undo,changed]=delta.inverse().applyTo(table([...after.values()]),before,settings);
+      assert.ok(changed);verify(undo,before);
+      const [redo,restored]=delta.applyTo(undo,after,settings);
+      assert.ok(restored);verify(redo,after);
+    }
+    verify(table(s.rows()),initial);
+  }
+});

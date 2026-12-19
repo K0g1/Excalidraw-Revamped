@@ -11,7 +11,7 @@ import math
 import statistics
 import sys
 import time
-from live import blank, rectangle, eventually
+from live import Ax, blank, rectangle, eventually
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('workflow', HERE/'v07-workflow.py')
@@ -37,7 +37,7 @@ def seed(store):
 
 
 def run(page, ax, disk, out, report, passed, reference, navigation_idle):
-    c = ax.c
+    c = page.context.new_cdp_session(page)
     c.send('Performance.enable')
     br = page.context.browser
     bcdp = br.new_browser_cdp_session() if br else None
@@ -65,9 +65,17 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
             except (OSError,StopIteration): pass
         return res
     def snap():
+        nonlocal ax
+        # AX node IDs created by the inspection session can lengthen the life
+        # of detached controls. Keep the same inspection in both builds, but
+        # measure once before and again after dropping its session entirely.
         c.send('HeapProfiler.collectGarbage')
-        return {'dom':c.send('Memory.getDOMCounters'), 'heap':c.send('Runtime.getHeapUsage'),
-                'processes':procs()}
+        attached={'dom':c.send('Memory.getDOMCounters'),'heap':c.send('Runtime.getHeapUsage')}
+        ax.c.detach();page.wait_for_timeout(120);c.send('HeapProfiler.collectGarbage')
+        result={'dom':c.send('Memory.getDOMCounters'),'heap':c.send('Runtime.getHeapUsage'),
+                'processes':procs(),'whileAccessibilityProbeAttached':attached}
+        ax=Ax(page)
+        return result
     def selected(tab):
         return any(p.get('name')=='selected' and p['value'].get('value') is True for p in ax.find(tab,'tab')['properties'])
     def cycle_tab():
@@ -112,7 +120,7 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
           a.updateScene({appState:{scrollX:x,scrollY:y},captureUpdate:'NEVER'});return frames;}""",n)
     eventually(lambda:page.evaluate('()=>'+NATIVE+'.getSceneElements().length')==COUNT)
     report['workload']={'elements':COUNT,'tabPairsPerBatch':6,'settingsOpenClosePerBatch':8,
-                        'zenEnterLeavePerBatch':8,'panFrames':180,'units':'Chrome primary-target DOM/V8 heap, renderer CDP task seconds, process CPU seconds, Linux process PSS KiB when available; rAF interval ms. The runner’s scheduling is not a physical display benchmark.'}
+                        'zenEnterLeavePerBatch':8,'panFrames':180,'units':'Chrome primary-target DOM/V8 heap after the AX inspection CDP session is dropped (raw attached counters also retained), renderer CDP task seconds, process CPU seconds, Linux process PSS KiB when available; rAF interval ms. The runner’s scheduling is not a physical display benchmark.'}
     # Pointers/key focus are reset before every memory sample. Warm up lazy
     # native/UI caches before comparing two identical batches and re-collect.
     cycle_tab();settings();native_zen();pan(24)
@@ -137,6 +145,7 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
     assert len(disk()['elements'])==COUNT
     assert selected('Plan') and len(frames)==180
     if bcdp:bcdp.detach()
+    c.detach();ax.c.detach()
     passed('Measured fixed 180-frame native pan and no-input idle; saved synthetic scene stayed intact')
 
 

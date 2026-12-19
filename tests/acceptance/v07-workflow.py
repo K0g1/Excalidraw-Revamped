@@ -18,6 +18,7 @@ from urllib.parse import unquote, urlsplit
 
 from playwright.sync_api import sync_playwright
 from live import Ax, eventually
+from installed_worker import installed_worker, verify_launch_profile
 
 HERE = Path(__file__).resolve().parent
 HOST = 'https://excalidraw.com/'
@@ -185,13 +186,8 @@ def exercise(ctx, ext, manifest, report, out, installed, scenario=None):
     reference = REFERENCE
     if installed:
         shell = resume.HTML.replace('<script src="/editor-core.js"></script>','')
-        worker = next((w for w in ctx.service_workers if w.url.startswith('chrome-extension://')),None)
-        worker = worker or ctx.wait_for_event('serviceworker',timeout=20000)
-        reference = worker.url.rsplit('/',1)[0]+'/'
-        assert reference.startswith('chrome-extension://')
-        identity = worker.evaluate('()=>[chrome.runtime.id,chrome.runtime.getManifest().version]')
-        assert identity == [urlsplit(reference).hostname, manifest['version']]
-        report['installedVersion'] = identity[1]
+        _, reference = installed_worker(ctx, manifest)
+        report['installedVersion'] = manifest['version']
 
     preferences = {}
 
@@ -268,8 +264,14 @@ def exercise(ctx, ext, manifest, report, out, installed, scenario=None):
     window = cdp.send('Browser.getWindowForTarget')
     dimensions = '[innerWidth,innerHeight,outerWidth,outerHeight,screen.width,screen.height]'
     bounds = report['window'] = {'initial':window['bounds'],'before':page.evaluate(dimensions)}
-    cdp.send('Browser.setWindowBounds', {'windowId':window['windowId'],
-                                         'bounds':{'width':1850,'height':1200}})
+    if getattr(scenario,'fit_native_window',False):
+        area=page.evaluate('''()=>({w:screen.availWidth,h:screen.availHeight,
+          x:screen.availLeft??0,y:screen.availTop??0})''')
+        if window['bounds'].get('windowState')!='normal':
+            cdp.send('Browser.setWindowBounds',{'windowId':window['windowId'],'bounds':{'windowState':'normal'}})
+        frame={'left':area['x']+4,'top':area['y']+4,'width':min(1440,area['w']-8),'height':min(910,area['h']-8)}
+    else:frame={'width':1850,'height':1200}
+    cdp.send('Browser.setWindowBounds', {'windowId':window['windowId'],'bounds':frame})
     bounds.update(actual=cdp.send('Browser.getWindowForTarget')['bounds'],after=page.evaluate(dimensions))
     print('Workflow window (inner, outer, screen):',bounds,flush=True)
     cdp.detach()
@@ -700,9 +702,12 @@ def main(scenario=None):
             flags.append('--isolate-origins='+REFERENCE.rstrip('/'))
         if args.record:
             opts.update(record_video_dir=args.out/'video', record_video_size=opts['viewport'])
-        ctx = pw.chromium.launch_persistent_context(Path(folder)/'profile', **opts)
-        report['browser'] = ctx.pages[0].evaluate('navigator.userAgent').split('Chrome/')[-1].split()[0]
+        profile = Path(folder)/'profile'
+        ctx = pw.chromium.launch_persistent_context(profile, **opts)
         try:
+            if args.installed:
+                report['installIsolation'] = verify_launch_profile(ctx, profile, ext)
+            report['browser'] = ctx.pages[0].evaluate('navigator.userAgent').split('Chrome/')[-1].split()[0]
             exercise(ctx,ext,manifest,report,args.out,args.installed,scenario)
             report['complete'] = True
         finally:

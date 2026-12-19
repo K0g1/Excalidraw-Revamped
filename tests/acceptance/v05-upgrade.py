@@ -93,7 +93,8 @@ def run_upgrade(baseline):
             old=baseline_zip(baseline,d)
             from playwright.sync_api import sync_playwright
             sys.path.insert(0,str(HERE));u=mod('v05_upgrade_support',HERE/'fit-upgrade.py');w=mod('v05_upgrade_fixture',T/'workspace-resume-browser.py');driver=mod('v05_upgrade_ui',HERE/'v04-installed.py')
-            ext=d/'unpacked';u.unpack(old,ext,baseline)
+            from installed_worker import installed_worker
+            ext=d/'unpacked';old_manifest=u.unpack(old,ext,baseline)
             pw=stack.enter_context(sync_playwright())
             ctx=pw.chromium.launch_persistent_context(str(d/'profile'),executable_path=browser,headless=not bool(os.environ.get('DISPLAY')),ignore_default_args=['--disable-extensions'],args=['--disable-dev-shm-usage','--no-first-run','--force-renderer-accessibility','--disable-extensions-except='+str(ext),'--load-extension='+str(ext)],viewport={'width':1420,'height':860})
             try:
@@ -106,7 +107,7 @@ def run_upgrade(baseline):
                     if not p.is_relative_to(ext) or not p.is_file():return rt.abort()
                     rt.fulfill(content_type='text/javascript' if p.suffix in ('.js','.mjs') else mimetypes.guess_type(str(p))[0] or 'application/octet-stream',body=p.read_bytes())
                 ctx.route('**/*',serve);pg=ctx.pages[0];pg.set_default_timeout(8000)
-                worker=next((s for s in ctx.service_workers if s.url.startswith('chrome-extension:')),None) or ctx.wait_for_event('serviceworker',timeout=22500);owner=urlsplit(worker.url).hostname;assert re.fullmatch('[a-p]{32}',owner)
+                _,base=installed_worker(ctx,old_manifest,timeout=22500);owner=urlsplit(base).hostname
                 def keeper():
                     q=ctx.new_page();q.goto('chrome-extension://'+owner+'/workspace-picker.html#companion');return q
                 sp=keeper();assert sp.evaluate('chrome.runtime.getManifest().version')==baseline;record(current,{'originalVersion':baseline,'oldExtensionId':owner});current=names[1]
@@ -170,6 +171,7 @@ def run_upgrade(baseline):
                 if toggle.get_attribute('aria-pressed')!='true' and toggle.get_attribute('aria-checked')!='true' and not toggle.evaluate('x=>!!x.checked'):toggle.click()
                 card=mg.locator('extensions-item#'+owner);vlabel=card.locator('#version');assert vlabel.inner_text().strip()==baseline and card.locator('#name').inner_text().strip()=='Excalidraw Revamped'
                 nextpkg=d/'new';u.unpack(archive,nextpkg,v);ext.rename(d/'published-old');nextpkg.rename(ext);card.locator('#dev-reload-button').click();u.eventually(lambda:vlabel.inner_text().strip()==v and card.get_attribute('id')==owner,20)
+                installed_worker(ctx,json.loads((ext/'manifest.json').read_text()),owner=owner,timeout=22500)
                 mg.close();sp=keeper();assert sp.evaluate('()=>[chrome.runtime.id,chrome.runtime.getManifest().version]')==[owner,v];record(current,{'sameProfile':True,'samePath':True,'newManifest':v,'chromeDeveloperReload':True,'id':owner});current=names[3]
                 now=u.snapshot_legacy(sp);after=files(sp)
                 retained={'allFourRawHashesUnchanged':True,'workspaceRetained':True,'tabOrderRetained':True,'animationPreferenceRetained':True}

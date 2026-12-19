@@ -61,7 +61,7 @@ Press the **backtick** key to open the type switcher and again to cycle. Shapes 
 
 ### Resize a shape and its label
 
-Select a rectangle, full ellipse or diamond, or select its bound label. Press `Alt + E` to enlarge the shape and font together to 125% of their current size. Press `Alt + C` to scale both to 80%, the reciprocal step. Each selected shape keeps its center and rotation. The label is measured in its original font and rewrapped to the new space. The command does not change the wording, alignments or line breaks you typed. Unlabeled shapes can scale too.
+Select a rectangle, full ellipse or diamond, or select its bound label. Press `Alt + E` to enlarge the shape and its label, or `Alt + C` to shrink both. The defaults are 125% and 80% of the current size. In **Settings → Movement → Scale up (%)**, set a new enlargement. Revamped calculates the inverse shrink automatically: at 150%, a 100 px side grows to 150 px and shrinks back to 100 px unless a size limit intervenes. Each selected shape keeps its center and rotation. The label is measured in its original font and rewrapped to the new space. The command does not change the wording, alignments or line breaks you typed. Unlabeled shapes can scale too.
 
 To resize a shape **without changing its font size**, use `Alt + ]` to grow or `Alt + [` to shrink. These are the previous resize commands: use **Resize increment (px)** to change the longer side of the selection, 20 px by default. A group scales around its shared center, and standalone text, lines, and images still resize as before. A shape’s bound label normally keeps its font size; use **Fit shape to text** if the resized container needs more room. All four resize commands work from the palette and can be remapped.
 

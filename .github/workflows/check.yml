@@ -2,7 +2,7 @@ name: Validate extension
 on:
   push:
     branches: [main, 'candidate/**', 'proof/**']
-    paths-ignore: ['.github/release-request.json']
+    paths-ignore: ['.github/release-request.json', '.github/qa-exploration.json']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -321,7 +321,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        journey: [pinned-editor, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison]
+        journey: [pinned-editor, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison, magnifier-resources]
     env:
       EXR_VERSION: ${{ needs.build.outputs.version }}
       EXR_DIGEST: ${{ needs.build.outputs.digest }}
@@ -390,6 +390,7 @@ jobs:
               "$PY" tests/canvas-interactions-browser.py --baseline --extension "$RUNNER_TEMP/baseline-unpacked" --browser "$EXR_BROWSER" --out "$out/baseline-interactions"
               EXR_UPGRADE_FROM=0.8.0 "$PY" tests/acceptance/v05-upgrade.py
               ;;
+            magnifier-resources) "$PY" tests/acceptance/v081-lens-perf.py --installed "${args[@]}" --out "$out/lens-resource" ;;
             resource-comparison)
               old=(--installed --zip "$EXR_V08_ZIP" --version 0.8.0 --digest "$OLD_DIGEST" --browser "$EXR_BROWSER")
               # Alternate order within ONE machine to reduce cold-start/caching bias.
@@ -434,7 +435,7 @@ jobs:
         with:
           name: checked-beta-${{ github.sha }}
           path: dist
-      - name: Drive physical-layout Mac modifier combinations in installed Chromium
+      - name: Drive trusted Playwright Mac modifier combinations in installed Chromium
         run: |
           set -euo pipefail
           zip="dist/excalidraw-revamped-v$EXR_VERSION.zip"
@@ -445,9 +446,9 @@ jobs:
           "$py" -m pip install --disable-pip-version-check 'playwright==1.56.0' 'Pillow==12.0.0'
           "$py" -m playwright install chromium
           browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
-          "$py" tests/acceptance/v081-gestures.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio" \
+          "$py" tests/acceptance/v081-gestures.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio" --headed \
             --only directed-label-and-follow,cycle-content-bindings-and-history,both-custom-shortcuts-in-canvas-no-dialog-leak,settings-search-preview-real-shape,tab-fallback-and-escape-focus
-          "$py" tests/acceptance/v081-labeled-resize.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio/label-resize"
+          "$py" tests/acceptance/v081-labeled-resize.py --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/mac-studio/label-resize" --headed
       - name: Check real browser accelerators on the runner's GUI only
         if: ${{ !cancelled() }}
         run: |

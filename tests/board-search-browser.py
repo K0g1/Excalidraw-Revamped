@@ -81,8 +81,8 @@ def run(args):
         pg=ctx.pages[0];pg.on('pageerror',lambda exc:errors.append(str(exc)))
         store=ctx.new_page()
         if args.installed:
-            w=next((w for w in ctx.service_workers if w.url.startswith('chrome-extension://')),None) or ctx.wait_for_event('serviceworker',timeout=16000)
-            store.goto(w.url.rsplit('/',1)[0]+'/workspace-picker.html#companion')
+            _,base=fixture.installed_worker(ctx,json.loads((ext/'manifest.json').read_text()),timeout=16000)
+            store.goto(base+'workspace-picker.html#companion')
         else:
             store.goto(HOST+'seed');store.add_script_tag(path=str(ext/'workspace-core.js'))
         store.evaluate(SEED)

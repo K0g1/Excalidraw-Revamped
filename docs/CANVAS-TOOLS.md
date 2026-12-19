@@ -82,4 +82,4 @@ To rearrange an existing map, see [Organize a mind map](ORGANIZE.md).
 
 ### Resize a node with labeled connections
 
-**Option/Alt + E** enlarges a shape and its text; **Option/Alt + C** shrinks them. Arrows attached to the resized shape, including those with labels, update along with the resize. You do not need to move the shape a second time to refresh the labels. A manually fixed elbow segment keeps its lane. Locked connectors, locked labels and damaged bindings are left alone. Undo reverses the shape and connector changes together.
+**Option/Alt + E** enlarges a shape and its text; **Option/Alt + C** shrinks them. Set **Scale up (%)** in **Settings → Movement** to change the enlargement and its inverse shrink step. The defaults are 125% and 80%. The separate **Resize increment (px)** applies to the bracket shortcuts. Arrows attached to the resized shape, including those with labels, update along with the resize. You do not need to move the shape a second time to refresh the labels. A manually fixed elbow segment keeps its lane. Locked connectors, locked labels and damaged bindings are left alone. Undo reverses the shape and connector changes together.

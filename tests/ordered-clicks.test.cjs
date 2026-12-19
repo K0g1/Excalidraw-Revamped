@@ -6,16 +6,26 @@ const node=(id,x=1,extra={})=>({id,type:'rectangle',x,y:0,width:40,height:30,ang
 const xPosition={'2':1,'10':80,'1':160,x:240,branch:400};
 const arrow=(id,src,dst)=>({...node(id),type:'arrow',x:4,y:2,width:30,height:0,points:[[0,0],[xPosition[src]>xPosition[dst]?-30:30,0]],endArrowhead:'arrow',startArrowhead:null,startBinding:{elementId:src},endBinding:{elementId:dst}});
 const sel=ids=>Object.fromEntries(ids.map(id=>[id,true]));
-function harness(){
+function harness({native=false}={}){
   let a={activeTool:{type:'selection'},selectedElementIds:{},lockedMultiSelections:{}},es=[node('2'),node('10',80),node('1',160),node('x',240)],onChange=null,emits=[];
   const listeners=new Map(),win={addEventListener(k,fn){assert(!listeners.has(k));listeners.set(k,fn)},removeEventListener(k){listeners.delete(k)}};
   const cv={tagName:'CANVAS',closest:()=>({})},root={ownerDocument:{defaultView:win},contains:x=>x===cv,closest:()=>null,querySelector:()=>null};
   const api={getAppState:()=>a,getSceneElements:()=>es.filter(e=>!e.isDeleted),getSceneElementsIncludingDeleted:()=>es,getFiles:()=>({}),addFiles(){},onChange(fn){onChange=fn;return ()=>{}},updateScene(update){emits.push(update);if(update.elements)es=update.elements;if(update.appState)Object.assign(a,update.appState);onChange(es,a,{})}};
-  const ed=RevEditorCore.adapter(api,root,()=>{}),evt=(key,opts={})=>listeners.get(key)?.({target:cv,isTrusted:true,isPrimary:true,pointerId:9,pointerType:'mouse',button:0,clientX:44,clientY:55,...opts});
-  const pick=(ids,shift=true,opts={})=>{evt('pointerdown',{shiftKey:shift,...opts});a.selectedElementIds=sel(ids);onChange(es,a,{});evt('pointerup',{shiftKey:shift,...opts});};
+  const pointerHooks=new Map();
+  if(native)for(const [name,event] of [['onPointerDown','pointerdown'],['onPointerUp','pointerup']])
+    api[name]=fn=>{pointerHooks.set(event,fn);return ()=>pointerHooks.delete(event);};
+  const pointer=(type,opts)=>({type,target:cv,isTrusted:true,isPrimary:true,pointerId:9,pointerType:'mouse',button:0,clientX:44,clientY:55,...opts});
+  const ed=RevEditorCore.adapter(api,root,()=>{}),evt=(key,opts={})=>listeners.get(key)?.(pointer(key,opts));
+  const witnessed=(type,id,info={},opts={})=>pointerHooks.get(type)?.(a.activeTool,{hit:{element:es.find(e=>e.id===id)||null},...info},pointer(type,opts));
+  const pick=(ids,shift=true,opts={})=>{
+    const {hit=ids[0],nativeUp,...event}=opts;
+    evt('pointerdown',{shiftKey:shift,...event});witnessed('pointerdown',hit,{},event);
+    a.selectedElementIds=sel(ids);onChange(es,a,{});
+    evt('pointerup',{shiftKey:shift,...event});witnessed('pointerup',hit,nativeUp,event);
+  };
   const order=()=>ed.getView().clickChain,build=()=>{const q=order();return {type:'connectSelection',serial:q.serial,nodes:q.ids.map(id=>{const e=es.find(z=>z.id===id);return [id,e.type,e.x,e.y,e.width,e.height,e.angle||0]}),arrows:q.ids.slice(1).map((id,i)=>arrow('link'+i+'-'+Math.random(),q.ids[i],id))}};
   const ordinary=()=>{pick(['10']);pick(['10','2']);pick(['10','2','1']);};
-  return {a,ed,evt,pick,order,build,ordinary,emits,els:()=>es,mutate:fn=>{fn(es);onChange(es,a,{})},select:ids=>{a.selectedElementIds=sel(ids);onChange(es,a,{})},close:()=>ed.close(),listeners};
+  return {a,ed,evt,win,pick,witnessed,pointerHooks,order,build,ordinary,emits,els:()=>es,mutate:fn=>{fn(es);onChange(es,a,{})},select:ids=>{a.selectedElementIds=sel(ids);onChange(es,a,{})},close:()=>ed.close(),listeners};
 }
 test('rapid trusted selection changes use click deltas, support reselect and never sort integer IDs',()=>{
   const h=harness();h.ordinary();assert.deepEqual(h.order().ids,['10','2','1']);h.pick(['10','1']);h.pick(['10','2','1']);assert.deepEqual(h.order().ids,['10','1','2']);h.close();assert.equal(h.listeners.size,0);
@@ -102,4 +112,69 @@ test('the actual renderer refuses an old keyboard generation before selection or
   }
   h.ed.command({type:'select',ids:['10'],expectedSceneGeneration:h.ed.getView().sceneGeneration});
   assert.deepEqual(h.a.selectedElementIds,{'10':true});h.close();
+});
+
+test('the plain first click survives an early view/RPC read before native selection commits; Shift-appended nodes keep physical order',()=>{
+  for(const native of [true,false]){
+    const h=harness({native});
+    h.evt('pointerdown',{shiftKey:false});h.witnessed('pointerdown','10');
+    h.evt('pointerup',{shiftKey:false});h.witnessed('pointerup','10');
+    assert.equal(h.order(),null,'the native selection has not committed yet');
+    h.select(['10']);
+    h.pick(['2','10'],true,{hit:'2'});h.pick(['1','2','10'],true,{hit:'1'});
+    assert.deepEqual(h.order().ids,['10','2','1']);
+    const request=h.build();assert.deepEqual(h.ed.command(request),{created:2,existing:0});
+    assert.deepEqual(request.arrows.map(e=>[e.startBinding.elementId,e.endBinding.elementId]),[['10','2'],['2','1']]);
+    assert.deepEqual(h.a.selectedElementIds,sel(['1','2','10']));
+    h.close();assert.equal(h.pointerHooks.size,0);
+  }
+});
+
+test('click selection aliases for bound captions deduplicate to live owners, including deselect and reselect at the tail',()=>{
+  const h=harness({native:true});
+  h.mutate(es=>{
+    es.push(node('lbl-a',81,{type:'text',containerId:'10'}),node('lbl-c',161,{type:'text',containerId:'1'}));
+    es.find(e=>e.id==='10').boundElements=[{id:'lbl-a',type:'text'}];
+    es.find(e=>e.id==='1').boundElements=[{id:'lbl-c',type:'text'}];
+  });
+  h.pick(['lbl-a','10'],false,{hit:'lbl-a'});
+  h.pick(['2','10','lbl-a'],true,{hit:'2'});
+  h.pick(['lbl-c','10','2','lbl-a'],true,{hit:'lbl-c'});
+  assert.deepEqual(h.order().ids,['10','2','1']);
+  h.pick(['lbl-a','lbl-c'],true,{hit:'2'});
+  h.pick(['2','lbl-a','lbl-c'],true,{hit:'2'});
+  assert.deepEqual(h.order().ids,['10','1','2']);
+  const c=h.build();assert.deepEqual(h.ed.command(c),{created:2,existing:0});
+  assert.deepEqual(c.arrows.map(a=>[a.startBinding.elementId,a.endBinding.elementId]),[['10','1'],['1','2']]);
+  assert.equal(h.els().filter(e=>e.type==='text').length,2);
+  h.close();
+});
+
+test('an empty click, tiny native marquee or resize, arrow/arrow caption, programmatic selection or lost pane cannot seed a link chain',()=>{
+  for(const mode of ['blank-stale','marquee','resize','arrow','caption','programmatic','pane-blur']){
+    const h=harness({native:true});
+    h.mutate(es=>{
+      es.push(arrow('wire','10','2'),node('wire-label',30,{type:'text',containerId:'wire'}));
+    });
+    if(mode==='programmatic')h.select(['10']);
+    else h.pick(['10'],false,{
+      hit:mode==='blank-stale'?null:mode==='arrow'?'wire':mode==='caption'?'wire-label':'10',
+      nativeUp:mode==='marquee'?{boxSelection:{hasOccurred:true}}:mode==='resize'?{resize:{isResizing:true}}:undefined
+    });
+    if(mode==='pane-blur')h.evt('blur',{target:h.win});
+    h.pick(['10','2'],true,{hit:'2'});
+    assert.equal(h.order(),null,mode);assert.equal(h.emits.length,0,mode);
+    h.close();
+  }
+});
+
+test('a new plain click replaces the seed; Shift-only starts a fresh sequence after a genuine empty canvas click',()=>{
+  const h=harness({native:true});
+  h.pick(['10'],false,{hit:'10'});h.pick(['10','2'],true,{hit:'2'});
+  assert.deepEqual(h.order().ids,['10','2']);
+  h.pick(['1'],false,{hit:'1'});h.pick(['10','1'],true,{hit:'10'});
+  assert.deepEqual(h.order().ids,['1','10']);
+  h.pick([],false,{hit:null}); assert.equal(h.order(),null);
+  h.pick(['2'],true,{hit:'2'});h.pick(['10','2'],true,{hit:'10'});
+  assert.deepEqual(h.order().ids,['2','10']);h.close();
 });

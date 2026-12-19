@@ -247,13 +247,36 @@ def backup(q):
     raw=Path(d.value.path()).read_text();doc=json.loads(raw);assert set(doc)=={'format','version','sections'} and doc['version']==1
     assert set(doc['sections'])=={'preferences','shortcuts','themes'} and doc['sections']['preferences']['settings']['defaultWidth']==194
     assert not any(s in raw for s in ('manual-peer','map-root',w.BOARD,'Workflow'))
-    def upload(data):
+    def choose_file(value):
         with q.p.expect_file_chooser(timeout=4500) as f:q.ui('Import settings')
-        f.value.set_files({'name':'preferences.json','mimeType':'application/json','buffer':json.dumps(data).encode()});q.paint()
-    prior=q.read_stored(PROFILE);upload({**doc,'version':999});q.field('Choose a version 1 Excalidraw Revamped settings file.','StaticText');assert q.read_stored(PROFILE)==prior
-    doc['sections']['preferences']['settings']['defaultWidth']=289;upload(doc);q.field('Apply imported settings','button');assert q.read_stored(PROFILE)==prior;q.ui('Cancel import');assert q.read_stored(PROFILE)==prior
-    upload(doc);q.ui('Apply imported settings');eventually(lambda:q.read_stored(PROFILE)['settings']['defaultWidth']==289,6)
-    q.ui('Done');return {'versioned':True,'allThreeSections':True,'excludesDrawingData':True,'unknownVersionRejected':True,'cancelPreservedPrior':True,'appliedWidth':289}
+        pick=f.value;control=pick.element
+        control.evaluate("""el=>{delete el.dataset.qaChangeTrusted;el.addEventListener('change',e=>{
+          el.dataset.qaChangeTrusted=String(e.isTrusted);
+        },{once:true});}""")
+        pick.set_files(value);q.paint()
+        return control.evaluate("el=>el.dataset.qaChangeTrusted")
+    prior=q.read_stored(PROFILE)
+    doc['sections']['preferences']['settings']['defaultWidth']=289
+    # Playwright FilePayload dispatches a page-created change event. The
+    # extension must ignore this intentionally untrusted negative control.
+    assert choose_file({'name':'synthetic.json','mimeType':'application/json','buffer':json.dumps(doc).encode()})=='false'
+    assert 'Apply imported settings' not in q.ax.names(['button']) and q.read_stored(PROFILE)==prior
+    with tempfile.TemporaryDirectory(prefix='exr-settings-chooser-') as td:
+        invalid=Path(td)/'future-version.json';invalid.write_text(json.dumps({**doc,'version':999}),encoding='utf-8')
+        valid=Path(td)/'portable-settings.json';valid.write_text(json.dumps(doc),encoding='utf-8')
+        # File paths go through Chromium's DOM.setFileInputFiles, which
+        # provides a browser-trusted change. Keep the files alive through
+        # the confirmation read; this is not native OS chooser automation.
+        assert choose_file(invalid)=='true'
+        q.field('Choose a version 1 Excalidraw Revamped settings file.','StaticText')
+        assert q.read_stored(PROFILE)==prior
+        assert choose_file(valid)=='true'
+        q.field('Apply imported settings','button');assert q.read_stored(PROFILE)==prior
+        q.ui('Cancel import');assert q.read_stored(PROFILE)==prior
+        assert choose_file(valid)=='true'
+        q.ui('Apply imported settings');eventually(lambda:q.read_stored(PROFILE)['settings']['defaultWidth']==289,6)
+    q.ui('Done');return {'versioned':True,'allThreeSections':True,'excludesDrawingData':True,'syntheticChangeIgnored':True,
+        'browserTrustedFileChanges':3,'unknownVersionRejected':True,'cancelPreservedPrior':True,'appliedWidth':289}
 
 @register('zen-real-key-and-top-edge')
 def zen(q):
@@ -269,48 +292,104 @@ def focus_input(q,selector):
 
 @register('fit-paint-stability-and-history')
 def jitter(q):
-    q.prefs({'autoFitTyping':True,'autoFitAfterEdit':False,'fitMaxWidthEm':12,'fitPaddingEm':.6});es=board(True);es[0].update(width=86,height=34);es[-1].update(x=434,y=303,width=62,height=26)
-    q.load(es);q.pick('map-root');pre=q.els()['map-root'];q.key('Enter');txt=focus_input(q,'textarea.excalidraw-wysiwyg');q.paint();cx,cy=pre['x']+pre['width']/2,pre['y']+pre['height']/2
-    q.p.evaluate('''()=>{const a='''+N+''';window.__qaPaints=[];const loop=()=>{const t=document.querySelector('textarea.excalidraw-wysiwyg');const box=a.getSceneElements().find(v=>v.id==='map-root');if(t&&box){window.__qaPaints.push([t.value.length,box.x+box.width/2,box.y+box.height/2,box.width,box.height]);requestAnimationFrame(loop)}};loop()}''')
-    txt.press('End');q.p.keyboard.insert_text(' one two three four five.');txt.press('End');txt.press_sequentially(' The second line with symbols.',delay=40);q.paint();val=txt.input_value();q.key('Mod+Enter');txt.wait_for(state='detached',timeout=4500);q.paint();frames=q.p.evaluate('window.__qaPaints');assert len(frames)>=6
-    error=max(((a-cx)**2+(b-cy)**2)**.5 for _,a,b,_,_ in frames);assert error<.1,{'maxCenterDelta':error,'sample':frames[::max(1,len(frames)//8)]}
-    after=q.els();label=next(v for v in after.values() if v.get('containerId')=='map-root');assert label['originalText']==val
-    assert after['map-root']['width']!=pre['width'] or after['map-root']['height']!=pre['height']
-    (q.out/'typing-frames.json').write_text(json.dumps(frames));return {'paintSamples':len(frames),'maximumCenterDisplacementPx':error,'editedTextRetained':True,'resized':True}
+    root,caption='qa-live-fit-root','qa-live-fit-label'
+    q.prefs({'autoFitTyping':True,'autoFitAfterEdit':False,'fitMaxWidthEm':12,'fitPaddingEm':.6})
+    es=board(True);es[0].update(id=root,width=86,height=34,boundElements=[{'id':caption,'type':'text'}])
+    es[1]['id']='qa-live-fit-peer'
+    es[-1].update(id=caption,containerId=root,x=434,y=303,width=62,height=26)
+    q.load(es);q.p.evaluate('()=>'+N+'.history?.clear?.()');q.pick(root);pre=q.els()[root]
+    q.key('Enter');txt=focus_input(q,'textarea.excalidraw-wysiwyg');q.paint();opened=q.els()[root]
+    # This old, deliberately undersized fixture may be raised to the native
+    # minimum just by opening the textarea, before there is any input. That
+    # is separate from the jitter while the user is actually typing.
+    assert all(abs(pre[k]-opened[k])<.1 for k in ('x','y','width')),(pre,opened)
+    assert 0<=opened['height']-pre['height']<8,(pre['height'],opened['height'])
+    cx,cy=opened['x']+opened['width']/2,opened['y']+opened['height']/2
+    q.p.evaluate('''id=>{const a='''+N+''';window.__qaPaints=[];const loop=()=>{const t=document.querySelector('textarea.excalidraw-wysiwyg');const box=a.getSceneElements().find(v=>v.id===id);if(t&&box){window.__qaPaints.push([t.value.length,box.x+box.width/2,box.y+box.height/2,box.width,box.height]);requestAnimationFrame(loop)}};loop()}''',root)
+    txt.press('End');q.p.keyboard.insert_text(' one two three four five.');txt.press('End');txt.press_sequentially(' The second line with symbols.',delay=40)
+    txt.press('End');txt.press('Backspace');txt.press('Backspace');q.paint()
+    val=txt.input_value();assert val=='Café λ one two three four five. The second line with symbol',val
+    q.key('Mod+Enter');txt.wait_for(state='detached',timeout=4500);q.paint();frames=q.p.evaluate('window.__qaPaints')
+    (q.out/'typing-frames.json').write_text(json.dumps(frames));assert len(frames)>=6
+    peak=max(frames,key=lambda v:((v[1]-cx)**2+(v[2]-cy)**2))
+    error=((peak[1]-cx)**2+(peak[2]-cy)**2)**.5
+    assert error<.1,{'maxCenterDelta':error,'peak':peak,'openingOnlyDelta':abs(opened['height']-pre['height'])/2,'sample':frames[::max(1,len(frames)//8)]}
+    after=q.els();assert after[caption]['originalText']==val
+    assert (after[root]['width'],after[root]['height'])!=(opened['width'],opened['height'])
+    committed_delta=((after[root]['x']+after[root]['width']/2-cx)**2+(after[root]['y']+after[root]['height']/2-cy)**2)**.5
+    assert committed_delta<.1,{'commitCenterDelta':committed_delta,'final':after[root]}
+    # Check one real Undo reverts both the text and the grown hull; native
+    # history is allowed to normalize the originally undersized height.
+    q.key('Mod+z')
+    eventually(lambda:(els:=q.els())[caption]['originalText']=='Café λ' and abs(els[root]['width']-pre['width'])<.1,5)
+    q.key('Mod+Shift+z')
+    eventually(lambda:(els:=q.els())[caption]['originalText']==val and
+        all(abs(els[root][k]-after[root][k])<.1 for k in ('x','y','width','height')),5)
+    return {'paintSamples':len(frames),'nativeOpeningOnlyDisplacementPx':abs(opened['height']-pre['height'])/2,
+        'maximumCenterDisplacementDuringInputPx':error,'commitCenterDisplacementPx':committed_delta,
+        'editedTextRetained':True,'resized':True,'nativeUndoRedo':True}
 
 @register('arrow-protection-and-direct-edit')
 def protection(q):
     q.prefs({'protectConnections':True})
     # A synthetic mixed selection is setup; dragging, Undo, selecting its arrow and
     # native label editing are genuine user actions. One guard must not freeze arrows.
-    es=board(edge=True);q.load(es);w.native.select_native(q.p,['map-root','reference-edge']);q.paint()
-    start=q.els()['map-root'];q.drag((start['x']+60,start['y']+25),(start['x']+40,start['y']+115));moved=q.els()
-    assert moved['map-root']['y']-start['y']>70
-    edge=moved['reference-edge'];assert edge['startBinding']['elementId']=='map-root' and edge['endBinding']['elementId']=='manual-peer'
-    q.key('Mod+z');eventually(lambda:abs(q.els()['map-root']['y']-start['y'])<.05,5)
-    w.native.select_native(q.p,['reference-edge']);q.key('Enter');area=focus_input(q,'textarea.excalidraw-wysiwyg');q.p.keyboard.insert_text('manually editable');q.key('Escape');area.wait_for(state='detached',timeout=4500)
-    assert any(v.get('containerId')=='reference-edge' and v.get('originalText')=='manually editable' for v in q.els().values())
+    def seed_wire(tag,bent=False):
+        owner,peer,edge=(tag+'-'+k for k in ('root','peer','edge'))
+        # Native StoreSnapshot ignores replacement elements with the same ID
+        # and an older version. These are new fixtures, not user board loads;
+        # do not inherit a higher-version element or a prior test's Undo entry.
+        a,b=board();a['id']=owner;b['id']=peer;it=arrow(a,b,edge)
+        if bent:
+            tail=it['points'][-1];it['points']=[[0,0],[.52*tail[0],.24*tail[1]],tail]
+        q.load([a,b,it]);q.p.evaluate('()=>'+N+'.history?.clear?.()')
+        return owner,peer,edge
+    def bindings(e):return tuple((e.get(k) or {}).get('elementId') for k in ('startBinding','endBinding'))
+    def outline(e):return [e[k] for k in ('x','y','width','height','angle')]
+    def path(e):return [[e['x']+x,e['y']+y] for x,y in e['points']]
+    owner,peer,wire=seed_wire('qa-guard-drag')
+    w.native.select_native(q.p,[owner,wire]);q.paint()
+    start=q.els()[owner];q.drag((start['x']+60,start['y']+25),(start['x']+40,start['y']+115));moved=q.els()
+    assert moved[owner]['y']-start['y']>70,(start,moved[owner])
+    assert bindings(moved[wire])==(owner,peer),moved[wire]
+    assert set(q.state()['selected'])=={owner,wire},'the mixed selection was lost after pointer release'
+    q.key('Mod+z');q.paint();undone=q.els()
+    assert outline(undone[owner])==outline(start) and bindings(undone[wire])==(owner,peer),{'undo':outline(undone[owner]),'fixture':outline(start),'bindings':bindings(undone[wire])}
+    q.key('Mod+Shift+z');q.paint();redone=q.els()
+    assert outline(redone[owner])==outline(moved[owner]) and bindings(redone[wire])==(owner,peer),{'redo':outline(redone[owner]),'moved':outline(moved[owner]),'bindings':bindings(redone[wire])}
+    w.native.select_native(q.p,[wire]);q.paint();p1,p2=path(redone[wire]);mid=((p1[0]+p2[0])/2,(p1[1]+p2[1])/2)
+    q.drag(mid,(mid[0],mid[1]-62));still=q.els()
+    assert path(still[wire])==path(redone[wire]) and bindings(still[wire])==(owner,peer),{'arrowOnlyBefore':path(redone[wire]),'arrowOnlyAfter':path(still[wire])}
+    q.key('Enter');area=focus_input(q,'textarea.excalidraw-wysiwyg');q.p.keyboard.insert_text('manually editable');q.key('Escape');area.wait_for(state='detached',timeout=4500)
+    assert any(v.get('containerId')==wire and v.get('originalText')=='manually editable' for v in q.els().values())
     # Excalidraw's explicit point editor is Mod+double-click on a simple arrow.
     # Its middle vertex must remain editable even though a plain drag is guarded.
-    es=board(edge=True);edge=es[-1];tail=edge['points'][-1];edge['points']=[[0,0],[.52*tail[0],.24*tail[1]],tail];q.load(es)
-    it=q.els()['reference-edge'];px,py=it['points'][1];at=(it['x']+px*.55,it['y']+py*.55);q.click(*at);eventually(lambda:q.selected('reference-edge'),3)
+    owner,peer,wire=seed_wire('qa-guard-points',True)
+    it=q.els()[wire];px,py=it['points'][1];at=(it['x']+px*.55,it['y']+py*.55);q.click(*at);eventually(lambda:q.selected(wire),3)
     q.p.keyboard.down(q.mod)
     try:q.p.mouse.dblclick(*q.xy(*at))
     finally:q.p.keyboard.up(q.mod)
     eventually(lambda:q.p.evaluate('()=>!!'+N+'.getAppState().selectedLinearElement?.isEditing'),4)
     point=(it['x']+px,it['y']+py);q.drag(point,(point[0]+9,point[1]-40))
-    updated=q.els()['reference-edge'];ux,uy=updated['points'][1];assert abs(updated['y']+uy-point[1])>20,(point,updated['points'])
-    assert updated['startBinding']['elementId']=='map-root' and updated['endBinding']['elementId']=='manual-peer'
-    q.key('Escape');return {'mixedSelectionMoved':True,'bothEndsStillBound':True,'nativeUndo':True,'arrowLabelEditable':True,'explicitMiddleVertexEditable':True}
+    updated=q.els()[wire];ux,uy=updated['points'][1];assert abs(updated['y']+uy-point[1])>20,(point,updated['points'])
+    assert bindings(updated)==(owner,peer),updated
+    q.key('Escape');return {'mixedSelectionMoved':True,'bothEndsStillBound':True,'nativeUndoRedo':True,
+        'arrowOnlyDidNotMove':True,'arrowLabelEditable':True,'explicitMiddleVertexEditable':True}
 
 @register('tab-fallback-and-escape-focus')
 def tab_fallback(q):
     # Do not set focus or selection with JavaScript/CDP here. Click the actual
     # native canvas/shapes (and build one rectangle with the real drawing tool).
     q.close_settings();q.prefs();trace=[]
-    def fixture(es):
+    # Use the pre-seeded empty whiteboard instead of synthetically deleting
+    # every element in the linked Plan. That correctly triggers the app's
+    # replacement protection, but isn't part of this keyboard test.
+    q.ui('Scratch','tab')
+    eventually(lambda:not q.els(),8)
+    def fixture(es=None):
         q.click(330,640);q.key('Escape');q.key('Escape');q.key('v')
-        q.p.evaluate('es=>{const a='+N+';a.updateScene({elements:es,appState:{scrollX:0,scrollY:0,zoom:{value:1}},captureUpdate:"NEVER"})}',es)
+        q.p.evaluate("""es=>{const a="""+N+""";a.updateScene({...(es?{elements:es}:{}),appState:{
+          scrollX:0,scrollY:0,zoom:{value:1},currentItemBackgroundColor:'transparent'},captureUpdate:"NEVER"})}""",es)
         q.paint();q.click(330,640);q.paint()
     def remember():
         focused=q.p.evaluate('''()=>{window.__qaTabBefore=document.activeElement;return document.activeElement?.matches('.excalidraw,.excalidraw canvas.interactive')}''')
@@ -323,14 +402,22 @@ def tab_fallback(q):
         assert not q.p.locator('.ConvertElementTypePopup').count(), 'Unclaimed canvas Tab re-opened upstream conversion instead of traversing focus'
         if escaped:assert q.state()['selected']==[],q.state()
         trace.append({'gesture':ch,'afterEscape':escaped,'actualFocus':focus})
-    fixture([])
+    fixture()
     for ch in ('Tab','Shift+Tab'):
         q.click(350,610);ordinary(ch)
     q.click(350,610);q.key('r');q.drag((505,295),(660,380));q.key('v')
     isolated=eventually(lambda:next((e['id'] for e in q.els().values() if e['type']=='rectangle'),None),4)
+    node=q.els()[isolated]
+    assert node['backgroundColor']=='transparent' and not node.get('boundElements'),node
+    q.key('Escape');q.click(350,610);q.paint()
+    q.click(node['x']+node['width']*.38,node['y']+node['height']*.43);q.paint()
+    assert q.state()['selected']==[],'A bare transparent shape should not intercept clicks on empty interior'
     for ch in ('Tab','Shift+Tab'):
-        q.pick(isolated);ordinary(ch);assert q.els()[isolated]['type']=='rectangle'
-    fixture(board());q.pick('map-root');q.key('Mod+Alt+ArrowRight');edge=eventually(lambda:next((v for v in q.els().values() if v['type']=='arrow'),None),5);kid=edge['endBinding']['elementId'];eventually(lambda:q.selected(edge['id']),4)
+        # A bare transparent rectangle is hit-tested on its visible stroke.
+        q.click(node['x']+node['width']/2,node['y']);eventually(lambda:q.selected(isolated),4)
+        ordinary(ch);assert q.els()[isolated]['type']=='rectangle'
+    # Keep the native rectangle (and its ID) when adding the synthetic route.
+    fixture([q.els()[isolated],*board()]);q.pick('map-root');q.key('Mod+Alt+ArrowRight');edge=eventually(lambda:next((v for v in q.els().values() if v['type']=='arrow'),None),5);kid=edge['endBinding']['elementId'];eventually(lambda:q.selected(edge['id']),4)
     q.key('Tab');eventually(lambda:q.selected(kid),4);ordinary('Tab');assert q.selected(kid)
     # Use a real route first to set a keyboard ring, then deselect immediately
     # before testing either direction. Stale ring must not select another item.
@@ -340,15 +427,93 @@ def tab_fallback(q):
     q.pick(kid);q.key('Enter');field=q.p.locator('textarea.excalidraw-wysiwyg');field.wait_for(timeout=4500);q.p.keyboard.insert_text('native label')
     q.key('Tab');assert field.input_value()=='    native label';q.key('Shift+Tab');assert field.input_value()=='native label'
     q.key('Escape');field.wait_for(state='detached',timeout=4500);q.pick(kid);q.key('Alt+a');eventually(lambda:q.selected(edge['id']),4)
-    return {'nativeFocusMoves':trace,'actualNewNativeRectangle':True,'nativeTextareaIndentOutdent':True,'legacyAltFAndA':True}
+    return {'nativeFocusMoves':trace,'actualNewNativeRectangle':True,'transparentInteriorPassedThrough':True,
+            'nativeOutlineSelected':True,'nativeTextareaIndentOutdent':True,'legacyAltFAndA':True}
+
+
+@register('ordered-click-chain-and-option-k')
+def ordered_connections(q):
+    # Z-order/creation is C,D,B,A; spatial x order is D,C,A,B. Neither
+    # encodes any requested directed sequence. No extension selection or
+    # connect API is called. Each pick and Alt+K is real browser input.
+    from live import is_split_frame
+    positions={'C':(466,482),'D':(344,192),'B':(963,270),'A':(680,276)}
+    def nodes(prefix):
+        return [shape(i+88,prefix+k,*positions[k],'rectangle',116,66) for i,k in enumerate(('C','D','B','A'))]
+    prefix='chain-';iteration=0;other='second-chain-';q.prefs();saved_scratch=q.disk('Scratch.excalidraw')
+    assert not [e for e in saved_scratch['elements'] if not e.get('isDeleted')],'Expected disposable unmodified Scratch board'
+    def native(f):return {e['id']:e for e in w.native.native_elements(f) if not e.get('isDeleted')}
+    def selected(f):return f.evaluate('()=>{const a='+N+'.getAppState();return Object.keys(a.selectedElementIds).filter(id=>a.selectedElementIds[id])}')
+    def pick(k,which,shift=False,f=None,pfx=None):
+        pfx=pfx or prefix;f=f or q.p;e=native(f)[pfx+k]
+        point=f.evaluate('([x,y])=>{const a='+N+'.getAppState();return [a.offsetLeft+(x+a.scrollX)*a.zoom.value,a.offsetTop+(y+a.scrollY)*a.zoom.value]}',[e['x']+e['width']*.36,e['y']+e['height']*.38])
+        if f is not q.p:fr=f.frame_element().bounding_box();point=[point[0]+fr['x'],point[1]+fr['y']]
+        if shift:q.p.keyboard.down('Shift')
+        try:q.p.mouse.click(*point)
+        finally:
+            if shift:q.p.keyboard.up('Shift')
+        if which is not None:eventually(lambda:set(selected(f))=={pfx+x for x in which},5)
+    def edges(E):
+        return [(e.get('startBinding',{}).get('elementId'),e.get('endBinding',{}).get('elementId')) for e in E.values() if e['type']=='arrow']
+    def expect(want,f=None,pfx=None,from_disk=False):
+        pfx=pfx or prefix;f=f or q.p;want=[(pfx+a,pfx+b) for a,b in want]
+        def state():
+            E={e['id']:e for e in q.disk(w.BOARD if pfx==prefix else 'Scratch.excalidraw')['elements'] if not e.get('isDeleted')} if from_disk else native(f)
+            if sorted(edges(E))!=sorted(want):return False
+            for e in E.values():
+                if e['type']!='arrow':continue
+                if e.get('endArrowhead')!='arrow' or e.get('startArrowhead') is not None:return False
+                for k in ['startBinding','endBinding']:
+                    node=E[e[k]['elementId']]
+                    if sum(b['id']==e['id'] and b['type']=='arrow' for b in (node.get('boundElements') or []))!=1:return False
+            return True
+        eventually(state,14 if from_disk else 6)
+    def reset():
+        # New IDs per fixture: upstream history ignores low-version replacements
+        # of reused IDs; don't let a previous scenario fake a failed Undo.
+        nonlocal prefix,iteration
+        iteration+=1;prefix='chain-'+str(iteration)+'-';q.load(nodes(prefix));expect([])
+    def key():q.key('Alt+k')
+    reset();pick('A','A');pick('B','AB',True);key();expect([('A','B')]);expect([('A','B')],from_disk=True)
+    # No stale prefix from a previous completed construction.
+    pick('D','D');pick('C','DC',True);key();expect([('A','B'),('D','C')])
+    reset();pick('B','B');pick('A','BA',True);pick('C','BAC',True);key();expect([('B','A'),('A','C')]);expect([('B','A'),('A','C')],from_disk=True)
+    q.shot('ordered-click-chain');q.key('Mod+z');expect([]);q.key('Mod+Shift+z');expect([('B','A'),('A','C')])
+    # Existing Shift-first convention from a blank canvas.
+    reset();pick('C','C',True);pick('A','CA',True);pick('B','CAB',True);key();expect([('C','A'),('A','B')])
+    # Remove/reattach B: its new position is the end, not the old position.
+    reset();pick('A','A');pick('B','AB',True);pick('C','ABC',True);pick('B','AC',True);pick('B','ACB',True);key();expect([('A','C'),('C','B')])
+    reset();pick('A','A');pick('C','AC',True);q.click(335,630);eventually(lambda:not selected(q.p),4);key();q.paint();q.p.wait_for_timeout(160);expect([])
+    # Old explicit mark sequence is keyboard-only after its first anchor.
+    q.pick(prefix+'A');q.key('Alt+m');q.key('Alt+ArrowRight');q.key('Alt+m');eventually(lambda:set(selected(q.p))=={prefix+'A',prefix+'B'},5);key();expect([('A','B')])
+    expect([('A','B')],from_disk=True);q.ui('Scratch','tab');eventually(lambda:not native(q.p),7);q.load(nodes(other))
+    eventually(lambda:{e['id'] for e in q.disk('Scratch.excalidraw')['elements'] if not e.get('isDeleted')}=={other+k for k in positions},15)
+    q.ui('Plan','tab');eventually(lambda:prefix+'A' in native(q.p),7)
+    # Leave an uncommitted pair in the main renderer, then activate the
+    # secondary and connect its own independent, different click sequence.
+    pick('D','D');pick('B','DB',True);q.ax.click('Scratch','tab',button='right');q.ui('Open in other pane','menuitem')
+    f=eventually(lambda:next((f for f in q.p.frames if is_split_frame(f,q.p,urlsplit(q.store.url).hostname)),None),9)
+    w.native.await_native(f);eventually(lambda:other+'A' in native(f),7)
+    f.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:.62},scrollX:-192,scrollY:20},captureUpdate:"NEVER"})');q.paint()
+    pick('A','A',False,f,other);pick('C','AC',True,f,other);pick('B','ACB',True,f,other);key()
+    expect([('A','C'),('C','B')],f,other);expect([('A','C'),('C','B')],f,other,True);expect([('A','B')],from_disk=True)
+    q.shot('ordered-click-secondary');q.ui('Split view')
+    return {'sourceOrder':['C','D','B','A'],'twoNode':['A→B'],'threeNode':['B→A','A→C'],'singleUndoRedo':True,'oldShiftFirst':['C→A','A→B'],'toggleRetractsAndReappends':['A→C','C→B'],'blankCancels':True,'explicitAltM':['A→B'],'secondaryOnly':['A→C','C→B'],'bothFilesSavedWithCorrectBacklinks':True}
 
 
 @register('v080-control-existing-behavior')
 def baseline(q):
-    q.prefs();q.load(board(True,True));q.pick('map-root');pre=set(q.els());q.key('Mod+Alt+ArrowRight');q.paint();q.p.wait_for_timeout(160);assert set(q.els())==pre
-    q.key('Backquote');q.paint();assert q.els()['map-root']['type']=='rectangle'
+    q.prefs();q.load(board(True,True));q.pick('map-root');pre=set(q.els());q.key('Mod+Alt+ArrowRight');q.paint()
+    # The released build already lets the bundled editor create a branch on
+    # this chord, but selects its child. The new behavior is *which object
+    # owns focus*, not the absence of a preexisting native shortcut.
+    new=eventually(lambda:{k:v for k,v in q.els().items() if k not in pre} if len(q.els())>=len(pre)+2 else None,5)
+    wire=next(v for v in new.values() if v['type']=='arrow');kid=wire['endBinding']['elementId']
+    assert len(new)==2 and wire['startBinding']['elementId']=='map-root' and kid in new
+    eventually(lambda:q.selected(kid),4);assert not q.selected(wire['id'])
+    q.pick('map-root');q.key('Backquote');q.paint();assert q.els()['map-root']['type']=='rectangle'
     q.ui('Settings');q.field('Workspace settings','dialog');q.shot('baseline-settings-080');absent=not any(n=='Search settings' for n in q.ax.names(['searchbox','textbox']));assert absent
-    q.key('Escape');return {'baselineDidNotCreateArrowOnNewChord':True,'backquoteDidNotConvertShape':True,'noStudioSearch':True}
+    q.key('Escape');return {'oldChordCreatedConnectedChild':True,'oldChordFocusedChildNotArrow':True,'backquoteDidNotConvertShape':True,'noStudioSearch':True}
 
 
 def write(report):
@@ -363,7 +528,7 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
         try:
             result=TESTS[name](q);report['cases'][name]={'status':'PASS','observed':result};print('PASS',name,flush=True)
         except Exception as e:
-            row=report['cases'][name]={'status':'FAIL','reason':str(e).split('Call log:')[0][:850],'location':traceback.format_exc().splitlines()[-4:]}
+            row=report['cases'][name]={'status':'FAIL','reason':str(e).split('Call log:')[0][:850],'location':[f'{Path(fr.filename).name}:{fr.lineno} {fr.name}: {fr.line}' for fr in traceback.extract_tb(e.__traceback__)[-7:]]}
             try:
                 row['native']=q.state();row['ids']={k:v['type'] for k,v in q.els().items()};row['controls']=q.ax.names(['button','dialog','searchbox','combobox','textbox'])[-60:];q.shot('failed-'+name)
             except Exception as ex:row['diagnosticError']=str(ex)[:210]
@@ -379,9 +544,9 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
 
 
 def hosted(ctx,ext,manifest,report):
-    worker=next((x for x in ctx.service_workers if x.url.startswith('chrome-extension://')),None) or ctx.wait_for_event('serviceworker',timeout=18000)
-    base=worker.url.rsplit('/',1)[0]+'/';ident=worker.evaluate('()=>[chrome.runtime.id,chrome.runtime.getManifest().version]');assert ident==[urlsplit(base).hostname,manifest['version']]
-    report['installedVersion']=ident[1]
+    from installed_worker import installed_worker
+    _,base=installed_worker(ctx,manifest,timeout=18000)
+    report['installedVersion']=manifest['version']
     p0=ctx.new_page();p0.goto(base+'workspace-picker.html#companion');p0.evaluate(w.SEED,base64.b64encode(w.slides()).decode());seed(p0)
     def disk(path=w.BOARD):return p0.evaluate('''async path=>{const db=await RevWorkspaceCore.Database.open();try{const m=await RevWorkspaceCore.Manager.open(db);return (await m.read(path)).scene}finally{db.db.close()}}''',path)
     page=ctx.new_page();page.bring_to_front();page.goto(w.HOST,wait_until='domcontentloaded',timeout=65000);w.native.await_native(page)
@@ -396,6 +561,7 @@ def main():
     global PARAM
     a=argparse.ArgumentParser(description=__doc__)
     a.add_argument('--zip',type=Path,required=True);a.add_argument('--digest',required=True);a.add_argument('--browser',required=True);a.add_argument('--version',default='0.8.1');a.add_argument('--out',type=Path,required=True)
+    a.add_argument('--headed',action='store_true',help='Use the real GUI browser for this Playwright input lane.');
     a.add_argument('--hosted',action='store_true');a.add_argument('--installed',action='store_true',help='Compatibility flag. This suite always installs the supplied ZIP.');a.add_argument('--only','--cases',dest='only',help='Comma-separated case names; unknown or repeated labels fail');a.add_argument('--baseline',action='store_true',help='Run v0.8.0 control assertions instead of v0.8.1 acceptance.')
     PARAM=a.parse_args();PARAM.out=PARAM.out.resolve();PARAM.out.mkdir(parents=True,exist_ok=True)
     PARAM.cases=PARAM.only.split(',') if PARAM.only else ['control-native-pointer-create-save','v080-control-existing-behavior'] if PARAM.baseline else [k for k in TESTS if not k.startswith('v080-')]
@@ -407,10 +573,11 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix='exr081-review-') as td,sync_playwright() as pw:
             ext=Path(td)/'extension';m=w.native.unpack(PARAM.zip,ext,PARAM.version)
-            opts={'viewport':{'width':1550,'height':940},'screen':{'width':1920,'height':1250},'executable_path':PARAM.browser,'headless':True,'accept_downloads':True,'ignore_default_args':['--disable-extensions'],
+            opts={'viewport':{'width':1550,'height':940},'screen':{'width':1920,'height':1250},'executable_path':PARAM.browser,'headless':not PARAM.headed,'accept_downloads':True,'ignore_default_args':['--disable-extensions'],
                   'args':['--disable-dev-shm-usage','--force-renderer-accessibility','--site-per-process','--disable-extensions-except='+str(ext),'--load-extension='+str(ext)]}
-            ctx=pw.chromium.launch_persistent_context(Path(td)/'profile',**opts)
+            profile=Path(td)/'profile';ctx=pw.chromium.launch_persistent_context(profile,**opts)
             try:
+                report['installIsolation']=w.verify_launch_profile(ctx,profile,ext)
                 report['browser']=ctx.pages[0].evaluate('navigator.userAgent');write(report)
                 if PARAM.hosted:hosted(ctx,ext,m,report)
                 else:w.exercise(ctx,ext,m,report,PARAM.out,True,sys.modules[__name__])

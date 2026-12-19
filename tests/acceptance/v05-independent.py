@@ -40,8 +40,9 @@ def main():
   pg=ctx.pages[0];report['browser']=pg.evaluate('navigator.userAgent');pg.on('pageerror',lambda ex:report['errors'].append(str(ex)[:170]));pg.set_default_timeout(7000)
   sp=ctx.new_page()
   if args.installed:
-   w=next((w for w in ctx.service_workers if w.url.startswith('chrome-extension://')),None) or ctx.wait_for_event('serviceworker',timeout=20000)
-   sp.goto(w.url.rsplit('/',1)[0]+'/workspace-picker.html#companion');report['actualInstall']=sp.evaluate('()=>({id:chrome.runtime.id,version:chrome.runtime.getManifest().version})');assert report['actualInstall']['version']==mf['version']
+   from installed_worker import installed_worker
+   _,base=installed_worker(ctx,mf)
+   sp.goto(base+'workspace-picker.html#companion');report['actualInstall']=sp.evaluate('()=>({id:chrome.runtime.id,version:chrome.runtime.getManifest().version})');assert report['actualInstall']['version']==mf['version']
   else:
    sp.goto(host+'seed');sp.add_script_tag(path=str(e/'workspace-core.js'))
   sp.evaluate(orig.SEED);pg.bring_to_front()

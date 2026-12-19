@@ -219,16 +219,25 @@
     function number(group,[key,title,min,max,step],preview,help){
       const i=node("input");i.type="number";i.id=key==="holdDelay"?"exr-hold-delay":"exr-pref-"+key;i.min=min;i.max=max;i.step=step;i.setAttribute("aria-label",title);
       syncers.push(p=>{if(sh.activeElement!==i||i.valueAsNumber!==p[key])i.value=p[key];if(key==="holdDelay")i.disabled=!p.useHoldDelay;});
-      if(preview)i.addEventListener("input",e=>{if(e.isTrusted&&i.value!==""&&i.validity.valid)preview({...K.prefs(),[key]:i.valueAsNumber});});
       i.addEventListener("change",e=>{if(e.isTrusted)apply({[key]:i.valueAsNumber});});
-      const label=row(group,title,i,{info:help?.text});
+      const label=row(group,title,i,{info:help?.describe?.(K.prefs())||help?.text,keywords:help?.keywords});
+      let refreshHelp;
       if(help){
         const note=label.querySelector(".field-note");note.id=i.id+"-note";
-        syncers.push(p=>{
-          note.hidden=!help.show(p);
+        if(help.describe)note.setAttribute("aria-live","polite");
+        refreshHelp=p=>{
+          note.hidden=help.show?.(p)===false;
           if(note.hidden)i.removeAttribute("aria-describedby");else i.setAttribute("aria-describedby",note.id);
-        });
+          const message=help.describe?.(p);
+          if(message&&message!==note.textContent)note.textContent=message;
+        };
+        syncers.push(refreshHelp);
       }
+      if(preview||help?.describe)i.addEventListener("input",e=>{
+        if(!e.isTrusted||i.value===""||!i.validity.valid)return;
+        const draft={...K.prefs(),[key]:i.valueAsNumber};
+        preview?.(draft);if(help?.describe)refreshHelp(draft);
+      });
       return i;
     }
     function apply(patch){const result=K.configure(patch);say(result.ok?"":result.error);sync();}
@@ -412,7 +421,18 @@
     block(fit,timing,timingKeys.flat().join(" ")+" timing text fit label");for(const f of fitFields)number(fit,f);
     const motion=section("motion");
     bool("animations","Animate navigation",motion,"motion animation pan transition");bool("useHoldDelay","Delay continuous arrow-key movement",motion,"hold");
-    for(const f of motionFields)number(motion,f);
+    const percentFormat=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
+    for(const f of motionFields){
+      number(motion,f);
+      if(f[0]!=="resizeStep")continue;
+      number(motion,["scalingPercent","Scale up (%)",...K.scalingPercentLimits,"any"],undefined,{
+        keywords:"scaling percentage proportion proportional resize factor enlarge shrink scale down option+e option+c option e option c alt+e alt+c alt e alt c ⌥e ⌥c",
+        describe:p=>{
+          const down=10000/p.scalingPercent,approximate=Math.abs(down-Number(down.toFixed(2)))>1e-9;
+          return "Scale down to "+(approximate?"about ":"")+percentFormat.format(down)+"% of current size. Both the shape and its label scale.";
+        },
+      });
+    }
     const mods=["Shift","Alt","Mod","Alt+Shift","Mod+Shift","Mod+Alt","Mod+Alt+Shift"].map(m=>[m,K.display(m)]);
     select(motion,"coarseModifier","Coarse adjustment modifier",mods);select(motion,"fineModifier","Fine adjustment modifier",mods);
     const keysGroup=section("keys","Assign a primary shortcut and an optional alternate. Chrome-managed shortcuts remain read-only.");
@@ -613,8 +633,12 @@
       pendingScroll=requestAnimationFrame(()=>{
         pendingScroll=0;if(!active()||keyView||search.value)return;
         const top=main.getBoundingClientRect().top+80;
-        const visible=[...sections.values()].filter(s=>!s.wrap.hidden&&s.wrap.getBoundingClientRect().top<=top);
-        const last=visible.at(-1);if(last)setNav(last.id);
+        const visible=[...sections.values()].filter(s=>!s.wrap.hidden);
+        // The last category is shorter than the viewport, so its heading may
+        // never cross the regular threshold even after a successful jump.
+        const atEnd=main.scrollTop>0&&main.scrollHeight-main.clientHeight-main.scrollTop<=1;
+        const current=atEnd?visible.at(-1):visible.findLast(s=>s.wrap.getBoundingClientRect().top<=top);
+        if(current)setNav(current.id);
       });
     },{passive:true});
     sync();jump(initial,false);

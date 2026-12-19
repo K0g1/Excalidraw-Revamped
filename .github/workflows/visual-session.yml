@@ -1,0 +1,125 @@
+name: Screenshot-first extension inspection
+on:
+  push:
+    branches: ['candidate/**', 'qa/v081-visual-session']
+    paths: ['.github/qa-exploration.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: visual-session-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    if: github.repository == 'K0g1/Excalidraw-Revamped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      ready: ${{ steps.plan.outputs.ready }}
+      run_id: ${{ steps.plan.outputs.run_id }}
+      revision: ${{ steps.plan.outputs.revision }}
+      sha256: ${{ steps.plan.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - id: plan
+        name: Validate the agent's bounded actions and exact build identity
+        run: python3 tests/acceptance/v081-visual-session.py --plan .github/qa-exploration.json --validate-plan >> "$GITHUB_OUTPUT"
+      - if: steps.plan.outputs.ready == 'true'
+        name: Confirm the input names this repository's checked candidate build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_ID: ${{ steps.plan.outputs.run_id }}
+          BUILD_REVISION: ${{ steps.plan.outputs.revision }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_ID" > "$RUNNER_TEMP/visual-build.json"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_ID/jobs?filter=latest&per_page=100" \
+            --jq '.jobs[] | select(.name == "Build one exact installation ZIP") | [.run_id, .head_sha, .status, .conclusion] | @tsv' \
+            > "$RUNNER_TEMP/visual-build-jobs.tsv"
+          python3 - <<'PY'
+          import json, os, pathlib
+          run = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "visual-build.json").read_text())
+          repo = os.environ["GITHUB_REPOSITORY"]
+          if not (
+              str(run.get("id")) == os.environ["BUILD_ID"]
+              and run.get("path", "").split("@")[0] == ".github/workflows/check.yml"
+              and run.get("event") == "push"
+              and run.get("head_sha") == os.environ["BUILD_REVISION"]
+              and (run.get("head_branch") or "").startswith("candidate/")
+              and run.get("repository", {}).get("full_name") == repo
+              and run.get("head_repository", {}).get("full_name") == repo
+          ):
+              raise SystemExit("Visual plan does not name an exact same-repository candidate build.")
+          jobs = (pathlib.Path(os.environ["RUNNER_TEMP"]) / "visual-build-jobs.tsv").read_text().splitlines()
+          expected = "\t".join((os.environ["BUILD_ID"], os.environ["BUILD_REVISION"], "completed", "success"))
+          if jobs != [expected]:
+              raise SystemExit("The exact ZIP build job is missing, incomplete, or unsuccessful.")
+          PY
+
+  capture:
+    needs: plan
+    if: needs.plan.result == 'success' && needs.plan.outputs.ready == 'true'
+    name: Disposable installed browser / ${{ matrix.profile }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [fresh, upgraded]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.plan.outputs.run_id }}
+          name: checked-beta-${{ needs.plan.outputs.revision }}
+          path: ${{ runner.temp }}/visual-installer
+      - name: Verify frozen installer and install the pinned Chromium toolchain
+        env:
+          DIGEST: ${{ needs.plan.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/visual-installer/excalidraw-revamped-v0.8.1.zip"
+          printf '%s  %s\n' "$DIGEST" "$zip" | sha256sum --check -
+          python3 -m venv "$RUNNER_TEMP/visual-venv"
+          py="$RUNNER_TEMP/visual-venv/bin/python"
+          "$py" -m pip install --disable-pip-version-check 'playwright==1.56.0' 'Pillow==12.0.0'
+          sudo --preserve-env=GITHUB_ACTIONS python3 scripts/prepare-browser-apt.py
+          "$py" -m playwright install --with-deps chromium
+          browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          printf 'QA_PY=%s\nQA_BROWSER=%s\nQA_ZIP=%s\n' "$py" "$browser" "$zip" >> "$GITHUB_ENV"
+      - if: matrix.profile == 'upgraded'
+        name: Fetch and verify the immutable public v0.8.0 installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          old="$RUNNER_TEMP/excalidraw-revamped-v0.8.0.zip"
+          gh release download v0.8.0 --repo "$GITHUB_REPOSITORY" --pattern 'excalidraw-revamped-v0.8.0.zip' --dir "$RUNNER_TEMP"
+          printf '%s  %s\n' 74db9cc42b1ead6b0116d5e82b8dad9c47863cafde8e65fc8670282e1dead4f5 "$old" | sha256sum --check -
+          printf 'QA_OLD_ZIP=%s\n' "$old" >> "$GITHUB_ENV"
+      - name: Begin with a screenshot, then replay the reviewed coordinate batches
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          set -euo pipefail
+          old=()
+          if [[ "$PROFILE" == upgraded ]]; then old=(--baseline-zip "$QA_OLD_ZIP"); fi
+          "$QA_PY" tests/acceptance/v081-visual-session.py --plan .github/qa-exploration.json --profile "$PROFILE" \
+            --zip "$QA_ZIP" --browser "$QA_BROWSER" --out "$RUNNER_TEMP/visual-captures" "${old[@]}"
+      - if: ${{ !cancelled() }}
+        name: Keep only screenshots and the narrow observation receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: visual-session-${{ matrix.profile }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/visual-captures/*.png
+            ${{ runner.temp }}/visual-captures/observations.json
+          if-no-files-found: ignore
+          retention-days: 5

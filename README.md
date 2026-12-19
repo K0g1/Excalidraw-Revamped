@@ -34,9 +34,9 @@ To try [Night sky](docs/media/night-sky.excalidraw) or [Field notes](docs/exampl
 
 ## Label a connection without reaching for the mouse
 
-Start on a shape. Press **Command + Option + →** (Windows: **Ctrl + Alt + →**) to add a branch with the **connecting arrow selected**. Press **Enter**, type the relationship, then **Esc**. Press **Tab** to reach the new shape and **Enter** to name it. The usual **Command/Ctrl + arrow** shortcut still selects the new **shape**. **Shift + Tab** follows a connection backward.
+Start on a shape. Press **Command + Option + →** (Windows: **Ctrl + Alt + →**) to add a branch with the **connecting arrow selected**. Press **Enter**, type the relationship, then **Esc**. Press **Tab** to reach the new shape and **Enter** to name it. The usual **Command/Ctrl + arrow** shortcut still selects the new **shape**. **Shift + Tab** follows a connection backward. To connect existing nodes, click the first, Shift-click the rest in order, then press **Option/Alt + K**.
 
-Open **Workspace settings** and search for **Default shape** to choose what **Command/Ctrl + Enter** draws. The preview shows your starting shape, text and outgoing line. **Connected shapes** lets a branch copy individual properties from its parent. A branch can keep its parent’s stroke but start with a clean fill and smaller type.
+Open **Workspace settings** and search for **Default shape** to choose what **Command/Ctrl + Enter** draws. The preview shows your starting shape, text and outgoing line. **Connected shapes** lets a branch copy individual properties from its parent. A branch can keep its parent’s stroke but start with a clean fill and smaller type. To change how much **Option/Alt + E** enlarges a shape and its label, look under **Movement → Scale up (%)**. **Option/Alt + C** shrinks by the inverse factor.
 
 [Workspace Studio guide](docs/WORKSPACE-STUDIO.md) · [Keyboard shortcuts](docs/shortcut-reference.md) · [Release notes](docs/releases/0.8.1.md)
 

@@ -23,6 +23,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 DIRECTIONS = ("left", "up", "down", "right")
+fit_native_window = True
 CHROME_EXECUTABLES = (
     "/Chromium.app/Contents/MacOS/Chromium",
     "/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
@@ -149,8 +150,18 @@ def prove_process(browser, proc, profile, ext):
         cdp.detach()
 
 
+ANCHOR = "hid-fixture-anchor"
+
+
 def seed(store):
-    G.seed(store)
+    # Seed the exact compact one-shape board in OPFS before the installed
+    # editor opens. Do not replace a resumed native board over a live scene.
+    scene = G.scene([G.shape(1, ANCHOR, 235, 162, "rectangle", 132, 75)])
+    store.evaluate("""async ([path,data])=>{
+      const db=await RevWorkspaceCore.Database.open();
+      try{const m=await RevWorkspaceCore.Manager.open(db),old=await m.read(path);await m.save(path,data,old.revision);}
+      finally{db.db.close();}
+    }""", [G.w.BOARD,scene])
     # Only non-keyboard rendering preferences. All accelerator assignments
     # and movement modifiers are the release defaults.
     store.evaluate("""() => chrome.storage.local.set({
@@ -190,18 +201,19 @@ def result_for(direction, row):
 
 def run(page, ax, disk, out, report, passed, reference, navigation_idle):
     from live import eventually
+    from installed_worker import installed_worker
     global CURRENT
     mode = page.evaluate("navigator.platform")
     if "Mac" not in mode or not reference.startswith("chrome-extension://"):
         raise ProbeError("FIXTURE_FAILED", "Need native Mac platform and an installed extension.")
     report["navigatorPlatform"] = mode
     store = next(p for p in page.context.pages if p.url.startswith(reference + "workspace-picker.html"))
-    worker = next(w for w in page.context.service_workers if w.url.startswith(reference))
+    owner = reference.removeprefix("chrome-extension://").removesuffix("/")
+    installed_manifest = {"manifest_version":3,"version":report["installedVersion"],
+                          "background":{"service_worker":"workspace-worker.js"}}
     q = G.Session(page, ax, disk, out, report, store)
-    scenes = G.board()
-    scenes[0].update(x=235, y=190, width=132, height=75)
-    scenes[1].update(x=480, y=365)
-    anchor_id = scenes[0]["id"]
+    anchor_id = ANCHOR
+    report["fixtureSteps"] = []
     context = page.context
     sentinel = next((p for p in context.pages if p.url == "about:blank"), None)
     if sentinel is None:
@@ -215,6 +227,7 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
     report["activation"] = probe("activate", "FOREGROUND_VERIFIED", proc=PROC)
 
     def tabs():
+        worker,_ = installed_worker(page.context,installed_manifest,owner=owner)
         rows = worker.evaluate("""async () => (await chrome.tabs.query({windowType:'normal'}))
           .map(({id,index,windowId,active})=>({id,index,windowId,active}))
           .sort((a,b)=>a.index-b.index)""")
@@ -233,32 +246,59 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
           !!document.activeElement?.closest('.excalidraw') &&
           !document.activeElement.matches('input,textarea,select,[contenteditable=true]')""")
 
+    def choose_sentinel():
+        sentinel.bring_to_front()
+        try:eventually(lambda: sentinel.evaluate("!document.hidden && document.hasFocus()"), 6)
+        except AssertionError as e:
+            raise ProbeError("EDITOR_TAB_NOT_FOCUSED", "The owned Chrome sentinel could not receive real tab focus.") from e
+        return active_id()
+
+    sentinel_id=choose_sentinel()
+
     def identify_adjacent(expected_position):
-        eventually(lambda: visible(page) and not visible(sentinel), 6)
-        before = tabs()
-        row = next(r for r in before if r["active"])
-        if row["index"] != expected_position:
-            raise ProbeError("FIXTURE_FAILED", "The sentinel is not on the intended side of the editor tab.")
-        return row["id"], next(r["id"] for r in before if not r["active"])
+        before=tabs()
+        row=next(r for r in before if r["active"])
+        other=next(r for r in before if not r["active"])
+        if row["index"]!=expected_position or row["id"]==sentinel_id or other["id"]!=sentinel_id or not canvas_focus():
+            raise ProbeError("FIXTURE_FAILED", "The intended editor tab and the adjacent browser sentinel were not both verified.")
+        return row["id"],sentinel_id
 
     def setup_anchor(i):
+        step={"iteration":i,"stage":"activate-exact-browser-tab"}
+        report["fixtureSteps"].append(step)
         page.bring_to_front()
-        eventually(lambda: visible(page) and not visible(sentinel), 6)
-        fixture = [{**e, "version": i+4, "versionNonce": 23001 + i*9 + j,
-                    "index": "a" + str(j)} for j, e in enumerate(scenes)]
-        page.evaluate("""es=>{const a=""" + G.N + """;
-          const activeTool={...a.getAppState().activeTool,type:'selection',lastActiveTool:null,locked:false};
-          a.updateScene({elements:es,appState:{activeTool,scrollX:0,scrollY:0,zoom:{value:1},
-            selectedElementIds:{},selectedGroupIds:{},editingGroupId:null},captureUpdate:'NEVER'});
-        }""", fixture)
-        eventually(lambda: set(q.els()) == {e["id"] for e in fixture}, 6)
-        q.paint()
+        try:
+            eventually(lambda:page.evaluate("!document.hidden && document.hasFocus()") and active_id()!=sentinel_id,6)
+        except AssertionError as e:
+            raise ProbeError("EDITOR_TAB_NOT_FOCUSED", "The real editor tab did not become active in the owned Chrome window.") from e
+        step["stage"]="verify-saved-fixture"
+        if i==0:
+            eventually(lambda:set(q.els())=={anchor_id},8)
+            assert {e["id"] for e in disk()["elements"]}=={anchor_id},"HID did not open the deliberately persisted fixture board"
+        elif anchor_id not in q.els():
+            raise ProbeError("FIXTURE_FAILED", "The saved directional anchor disappeared between native inputs.")
+        # H deliberately enters the Hand tool. Return with a real pointer hit
+        # in the native toolbar, never by posting a synthetic test chord.
+        if q.state()["tool"]!="selection":
+            page.locator('.excalidraw .App-toolbar .ToolIcon[data-testid="toolbar-selection"]').first.click(timeout=4500)
+            eventually(lambda:q.state()["tool"]=="selection",4)
+        # A previous valid branch may have adjusted the camera. Restore only
+        # the default fixture view, leaving the actual scene and history intact.
+        page.evaluate("()=>"+G.N+".updateScene({appState:{scrollX:0,scrollY:0,zoom:{value:1}},captureUpdate:'NEVER'})")
+        q.paint();step["stage"]="native-pointer-selection"
+        e=q.els()[anchor_id];x,y=q.xy(e["x"]+e["width"]*.38,e["y"]+e["height"]*.43)
+        hit=page.evaluate("""([x,y])=>{
+          const e=document.elementFromPoint(x,y);
+          return {viewport:[innerWidth,innerHeight],hit:!!e?.closest('.excalidraw__canvas.interactive')};
+        }""",[x,y]);step.update(hit=hit,anchorViewportPoint=[x,y])
+        if not hit["hit"]:
+            raise ProbeError("FIXTURE_FAILED", "The compact synthetic anchor did not land on the visible native canvas.")
         q.pick(anchor_id)
         try:
             eventually(canvas_focus, 5)
         except AssertionError as e:
             raise ProbeError("EDITOR_TAB_NOT_FOCUSED", "The actual fixture canvas could not receive focus.") from e
-        q.paint()
+        q.paint();step["stage"]="ready-for-hid"
         return q.els()
 
     def arm():
@@ -306,6 +346,7 @@ def run(page, ax, disk, out, report, passed, reference, navigation_idle):
             sentinel = context.new_page()
             sentinel.set_content(marker)
             old.close()
+            sentinel_id=choose_sentinel()
         before = setup_anchor(i)
         editor_id, sentinel_id = identify_adjacent(0 if direction == "right" else 1)
         row = report["cases"][direction] = {
@@ -426,7 +467,7 @@ def main():
                 "--disable-sync", "--disable-default-apps", "--use-mock-keychain",
                 "--disable-search-engine-choice-screen", "--force-renderer-accessibility", "--site-per-process",
                 "--disable-extensions-except=" + str(ext), "--load-extension=" + str(ext),
-                "--window-size=1460,900", "about:blank",
+                "--window-size=1000,660", "about:blank",
             ]
             CURRENT = "launch"
             from playwright.sync_api import sync_playwright

@@ -3,13 +3,20 @@
  * Rectangles, full ellipses and diamonds share the safety checks of Fit to text. */
 (() => {
   "use strict";
-  const STEP=1.25, MIN_FONT=4, MAX_FONT=1024, MIN_DIM=1, MAX_DIM=1e6;
+  const DEFAULT_SCALE_PERCENT=125, MIN_FONT=4, MAX_FONT=1024, MIN_DIM=1, MAX_DIM=1e6;
   const finite=Number.isFinite;
   const fail=reason=>{const e=Error(reason);e.fitReason=reason;throw e;};
   function options(c) {
     if(!c||!["up","down"].includes(c.direction)||!["both","shape"].includes(c.mode))throw Error("Invalid resize command.");
-    if(c.mode==="shape"&&(!finite(c.increment)||c.increment<1||c.increment>500))throw Error("Invalid shape resize increment.");
-    return {direction:c.direction,mode:c.mode,increment:c.mode==="shape"?c.increment:0};
+    if(c.mode==="shape"){
+      if(!finite(c.increment)||c.increment<1||c.increment>500)throw Error("Invalid shape resize increment.");
+      return {direction:c.direction,mode:c.mode,increment:c.increment};
+    }
+    // Old callers/storage that predate the setting still get the 125% step.
+    // Reject malformed explicit commands instead of committing unexpected geometry.
+    const scalingPercent=c.scalingPercent===undefined?DEFAULT_SCALE_PERCENT:c.scalingPercent;
+    if(!finite(scalingPercent)||scalingPercent<101||scalingPercent>200)throw Error("Invalid scaling percentage.");
+    return {direction:c.direction,mode:c.mode,scalingPercent};
   }
   const org=()=>globalThis.RevEditorOrganize;
   const hasRoute=a=>org()?.hasManagedRoute?.(a)===true;
@@ -319,9 +326,14 @@
     return {patches,managed,result:true};
   }
   function strategy(opt) {
+    const up=opt.direction==="up";
+    // Both actions use the same ratio; never round the inverse to an integer
+    // percentage or the shape/font will drift after a grow/shrink pair.
+    const ratio=opt.mode==="both"?opt.scalingPercent/100:null;
+    const uniform=ratio===null?null:up?ratio:1/ratio;
     function resize(shape,label,measurer,roundedInkFits) {
       const long=Math.max(shape.width,shape.height);
-      const k=opt.mode==="both"?(opt.direction==="up"?STEP:1/STEP):1+(opt.direction==="up"?1:-1)*opt.increment/long;
+      const k=uniform??(1+(up?1:-1)*opt.increment/long);
       const w=shape.width*k,h=shape.height*k,cx=shape.x+shape.width/2,cy=shape.y+shape.height/2;
       if(![k,w,h,cx,cy].every(finite)||w<MIN_DIM||h<MIN_DIM||w>MAX_DIM||h>MAX_DIM)fail("scaleLimit");
       const box={x:cx-w/2,y:cy-h/2,width:w,height:h};

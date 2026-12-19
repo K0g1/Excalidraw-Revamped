@@ -63,7 +63,7 @@ with sync_playwright() as pw:
     # A disconnected native line is not a bindable shape. One invalid node must
     # not leave the prefix of an unrelated, otherwise valid chain drawn.
     mixed=scene();bad=mixed['elements'][-1];bad.update(type='line',x=900,y=650,width=100,height=0,points=[[0,0],[100,0]],strokeWidth=3,roughness=0,roundness=None,backgroundColor='transparent',startBinding=None,endBinding=None,startArrowhead=None,endArrowhead=None)
-    reset(mixed);click('30');click('2',True);click('44',True);chain(['30','2','44']);press();same([]);records['line_in_chain_rejects_every_edge']=True
+    reset(mixed);click('30');click('2',True);click('44',True);assert not ask('view').get('clickChain');press();same([]);records['line_in_chain_rejects_every_edge']=True
     # Multi-element Shift-click of a *group* adds a set, not an ordered pick.
     grouped=scene();grouped['elements'][2]['groupIds']=['team'];grouped['elements'][3]['groupIds']=['team'];reset(grouped);click('30');click('11',True);assert set(ask('view')['selectedElementIds'])=={'30','11','44'};press();same([]);records['bulk_group_refused']=True
     reset();click('2');click('30',True);press('Escape');press();same([]);records['esc_cancels']=True

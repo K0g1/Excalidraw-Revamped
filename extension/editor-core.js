@@ -403,54 +403,98 @@
     const dot=(e.points[1][0]-e.points[0][0])*dx+(e.points[1][1]-e.points[0][1])*dy;
     if(!finite(dot)||dot<=0)fail('Move the two shapes farther apart before connecting them.');
   }
-  // Observe real, completed pointer picks in the native editor's own realm.
-  // Selection object enumeration is *never* interpreted as an ordering. A
-  // pick must change exactly one member. Lasso, group expansion, data loads,
-  // and unobserved selection changes cannot silently invent a chain.
+  // Record real canvas picks, in their own pane. Native selection describes
+  // the current set, never the click order. A plain click proves the first
+  // node; Shift-clicks add/remove a single node in the proven order.
   function orderedPicks(api,root,available,onInput) {
     const win=root.ownerDocument?.defaultView,max=1024,off=[];
     let order=[],serial=0,gesture=null,timer=0;
-    const ids=(a=api.getAppState())=>Object.keys(a.selectedElementIds||{}).filter(id=>a.selectedElementIds[id]);
-    function matches(list,a){const selected=new Set(ids(a));return list.length===selected.size&&list.every(id=>selected.has(id));}
-    function reset(){clearTimeout(timer);timer=0;gesture=null;order=[];serial++;}
-    const allowed=a=>available()&&!a.viewModeEnabled&&(a.activeTool?.type==='selection'||a.activeTool?.type==='lasso')&&!a.openDialog&&!a.editingTextElement&&!a.editingElement&&!a.editingLinearElement?.isEditing&&a.activeEmbeddable?.state!=='active'&&!a.isResizing&&!a.isRotating&&!root.closest?.('[inert]');
-    function settle(){
+    const index=()=>api.getSceneElementsMapIncludingDeleted?.()||new Map(api.getSceneElements().map(e=>[e.id,e]));
+    function ownerId(id,by){
+      if(!validId(id))return null;
+      let el=by.get(id);
+      if(el?.isDeleted)return null;
+      if(el?.type==='text'&&el.containerId)el=by.get(el.containerId);
+      return el&&!el.isDeleted&&!el.containerId&&connectionTypes.has(el.type)?el.id:null;
+    }
+    function selected(a){
+      const raw=Object.keys(a.selectedElementIds||{}).filter(id=>a.selectedElementIds[id]);
+      if(!raw.length)return [];
+      if(raw.length>max)return null;
+      const by=index(),ids=new Set();
+      for(const id of raw){const owner=ownerId(id,by);if(owner===null)return null;ids.add(owner);}
+      return [...ids];
+    }
+    function matches(list,ids){
+      if(!ids||list.length!==ids.length)return false;
+      const set=new Set(ids);return list.every(id=>set.has(id));
+    }
+    function end(){clearTimeout(timer);timer=0;gesture=null;serial++;}
+    function reset(){end();order=[];}
+    const allowed=a=>available()&&!a.viewModeEnabled&&(a.activeTool?.type==='selection'||a.activeTool?.type==='lasso')&&!a.openDialog&&!a.editingTextElement&&!a.editingElement&&
+      !a.editingLinearElement?.isEditing&&!a.selectedLinearElement?.isEditing&&a.activeEmbeddable?.state!=='active'&&!a.isResizing&&!a.isRotating&&!root.closest?.('[inert]');
+    function settle(force=false,a=api.getAppState()){
       if(!gesture?.ended)return;
-      const g=gesture;gesture=null;clearTimeout(timer);timer=0;
-      const a=api.getAppState(),next=ids(a),after=new Set(next),before=new Set(g.before);
-      if(!allowed(a)||next.length>max){reset();return;}
-      if(!g.shift){order=next.length===1?next:[];serial++;return;}
-      const add=next.filter(id=>!before.has(id)),drop=g.before.filter(id=>!after.has(id));
-      if(add.length===1&&drop.length===0&&g.known)order.push(add[0]);
-      else if(drop.length===1&&add.length===0&&g.known)order=order.filter(id=>id!==drop[0]);
-      else if(!(g.known&&!add.length&&!drop.length))order=[];
-      serial++;
+      const g=gesture;
+      if(!allowed(a)||g.invalid){reset();return;}
+      const next=selected(a);
+      // Runtime state may still be the pointer-down state when the capture
+      // listener, view read or modifier key arrives. Retain the receipt until
+      // the committed selection appears; a new gesture or short timeout ends
+      // the window. Never treat an unchanged old multi-selection as a pick.
+      if(!force&&(!next||matches(g.before||[],next))&&
+        !(next?.length===1&&!g.shift&&g.hitKnown&&next[0]===g.hit))return;
+      if(!next){reset();return;}
+      if(!g.shift){
+        order=next.length===1&&(!g.hitKnown||g.hit===next[0])?next:[];
+      }else if(g.known){
+        const before=new Set(g.before),after=new Set(next),add=next.filter(id=>!before.has(id)),drop=g.before.filter(id=>!after.has(id));
+        if(add.length===1&&!drop.length&&(!g.hitKnown||g.hit===add[0]))order.push(add[0]);
+        else if(drop.length===1&&!add.length&&(!g.hitKnown||g.hit===drop[0]))order=order.filter(id=>id!==drop[0]);
+        else if(add.length||drop.length)order=[];
+      }else order=[];
+      end();
     }
     function listen(type,fn){if(!win)return;win.addEventListener(type,fn,true);off.push(()=>win.removeEventListener(type,fn,true));}
     const canvas=e=>e.target?.tagName==='CANVAS'&&root.contains?.(e.target)&&!!e.target.closest?.('.excalidraw');
     listen('pointerdown',e=>{
-      if(!e.isTrusted)return;onInput(e);settle();
+      if(!e.isTrusted)return;onInput(e);settle(true);
       if(gesture){reset();return;}
       if(!canvas(e))return;
-      const a=api.getAppState(),before=ids(a);
-      if(!allowed(a)||e.button!==0||!e.isPrimary||e.altKey||e.ctrlKey||e.metaKey||!['mouse','pen'].includes(e.pointerType)||before.length>max){reset();return;}
-      const known=matches(order,a);if(!known)reset();
+      const a=api.getAppState();
+      if(!allowed(a)||e.button!==0||!e.isPrimary||e.altKey||e.ctrlKey||e.metaKey||!['mouse','pen'].includes(e.pointerType)){reset();return;}
+      const before=selected(a),known=matches(order,before);if(!known)reset();
       gesture={id:e.pointerId,x:e.clientX,y:e.clientY,shift:e.shiftKey,before,known,ended:false};
     });
     const moved=(e,g)=>Math.hypot(e.clientX-g.x,e.clientY-g.y)>3;
     listen('pointermove',e=>{if(e.isTrusted&&gesture&&!gesture.ended&&e.pointerId===gesture.id&&moved(e,gesture))reset();});
     listen('pointerup',e=>{if(!e.isTrusted||!gesture||e.pointerId!==gesture.id)return;
       if(!canvas(e)||moved(e,gesture)){reset();return;}
-      gesture.ended=true;timer=setTimeout(settle,0); // native pointerup may toggle a selection
+      gesture.ended=true;timer=setTimeout(()=>settle(true),80);
     });
     listen('pointercancel',e=>{if(e.isTrusted&&gesture?.id===e.pointerId)reset();});
-    listen('blur',e=>{if(e.target===win){onInput();if(gesture)reset();}});
+    listen('blur',e=>{if(e.isTrusted&&e.target===win){onInput();reset();}});
     listen('keydown',e=>{if(!e.isTrusted)return;onInput(e);
       if(e.key==='Escape'||e.key==='Delete'||e.key==='Backspace'||(e.metaKey||e.ctrlKey)&&['KeyZ','KeyY','KeyA'].includes(e.code))reset();
       else settle();
     });
-    return {reset,changed(a){if(!gesture&&order.length&&(!allowed(a)||!matches(order,a)))reset();},
-      read(){settle();const a=api.getAppState();return !gesture&&order.length>=2&&allowed(a)&&matches(order,a)?{serial,ids:[...order]}:null;},
+    // Newer native editors identify the actual hit inside the renderer,
+    // including a box caption, and distinguish even short box/lasso/resize
+    // gestures. Use that witness when available; older hosts still require
+    // the trusted pointer pair plus the actual native single-pick delta.
+    for(const [name,type] of [['onPointerDown','pointerdown'],['onPointerUp','pointerup']])try{
+      const un=api[name]?.((_tool,pick,event)=>{
+        const e=event?.nativeEvent||event,g=gesture;
+        if(!g||!e?.isTrusted||e.pointerId!==g.id||e.type!==type)return;
+        if(pick?.drag?.hasOccurred||pick?.boxSelection?.hasOccurred||pick?.resize?.isResizing||pick?.hit?.arrowLabel)g.invalid=true;
+        if(type==='pointerdown'&&pick?.hit&&own(pick.hit,'element')){
+          g.hitKnown=true;g.hit=ownerId(pick.hit.element?.id,index());
+        }
+      });
+      if(typeof un==='function')off.push(un);
+    }catch{/* This host does not expose pointer witnesses. */}
+    return {reset,changed(a){settle(false,a);if(!gesture&&order.length&&(!allowed(a)||!matches(order,selected(a))))reset();},
+      read(){settle();const a=api.getAppState();return !gesture&&order.length>=2&&allowed(a)&&matches(order,selected(a))?{serial,ids:[...order]}:null;},
       close(){reset();off.forEach(f=>f());}};
   }
   function adapter(api,root,emit,canEdit=()=>true,features={}) {

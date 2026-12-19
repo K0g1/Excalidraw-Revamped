@@ -10,6 +10,7 @@ from playwright.sync_api import sync_playwright
 T=Path(__file__).resolve().parent
 sys.path.insert(0,str(T/'acceptance'))
 from live import Ax,eventually
+from installed_worker import installed_worker
 spec=importlib.util.spec_from_file_location('pdf_board_fixture',T/'pdf-board-browser.py')
 fixture=importlib.util.module_from_spec(spec);spec.loader.exec_module(fixture)
 HOST='https://excalidraw.com/'
@@ -66,10 +67,8 @@ def main():
         pg=ctx.pages[0];pg.set_default_timeout(9000);source=lambda n:(e/n).read_text()
         storepg=None
         if args.installed:
-            def worker():
-                return next((w for w in ctx.service_workers if w.url.startswith('chrome-extension://')),None)
-            w=worker() or ctx.wait_for_event('serviceworker',timeout=20000)
-            storepg=ctx.new_page();storepg.goto(w.url.rsplit('/',1)[0]+'/workspace-picker.html#companion')
+            _,base=installed_worker(ctx,json.loads((e/'manifest.json').read_text()))
+            storepg=ctx.new_page();storepg.goto(base+'workspace-picker.html#companion')
         else:
             storepg=ctx.new_page();storepg.goto(HOST+'seed');storepg.add_script_tag(path=str(e/'workspace-core.js'))
         storepg.evaluate(SEED)

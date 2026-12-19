@@ -391,7 +391,7 @@ def main():
                         # Pump synchronous Playwright's event transport before reading
                         # its cached frame list (the new frame loads asynchronously).
                         pg.wait_for_timeout(60)
-                        return next((f for f in pg.frames if (u:=urlsplit(f.url)).scheme=='chrome-extension' and u.hostname==d.extid and u.path=='/editor-pane.html'),None)
+                        return next((f for f in pg.frames if h.is_split_frame(f,pg,d.extid)),None)
                     right=h.eventually(secondary_frame,22);h.await_native(right)
                     h.eventually(lambda:set(get(h.native_elements(right)))==set(get(h.stand(folder/'Beta.excalidraw')['elements'])),14)
                     right.locator('canvas.interactive').first.click(position={'x':115,'y':110},force=True)

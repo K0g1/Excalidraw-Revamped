@@ -87,8 +87,14 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
     passed('Document fullscreen and tab navigation retain native Zen; no board-file preference is written')
     show();ax.click('Plan','tab',button='right')
     ax.click('Open in other pane','menuitem')
-    eventually(lambda:any(f.url==reference+'editor-pane.html' for f in page.frames))
-    second=next(f for f in page.frames if f.url==reference+'editor-pane.html')
+    def split_frame():
+        # page.frames is cached in Playwright's sync API. Pump protocol events
+        # while the OOPIF navigates; sleeping in a Python-only predicate can
+        # leave frame.url at its provisional value even after it mounted.
+        page.wait_for_timeout(25)
+        return next((f for f in page.frames if f.parent_frame is page.main_frame and
+                     not f.is_detached() and f.url==reference+'editor-pane.html'),None)
+    second=eventually(split_frame,22)
     workflow.native.await_native(second)
     eventually(lambda:not native_mode(second))
     second.locator('.excalidraw__canvas.interactive').click(position={'x':180,'y':125})

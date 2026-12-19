@@ -19,7 +19,8 @@
     defaultRoughness:[0,1,2],boxSelectionMode:['enclose','intersect']};
   const lensLimits=Object.freeze({lensOpacity:Object.freeze([10,100]),lensMaxWidth:Object.freeze([160,720]),lensWidth:Object.freeze([160,720])});
   const lensNames={lensOpacity:'Magnifier opacity',lensMaxWidth:'Magnifier maximum width',lensWidth:'Magnifier width'};
-  const defaults = Object.freeze({...shapeDefaults,boxSelectionMode:'enclose',protectConnections:false,lensEnabled:true,lensOpacity:92,lensMaxWidth:420,lensWidth:260,step:1,coarseStep:5,fineStep:0.25,resizeStep:20,fitPaddingEm:0.55,fitMaxWidthEm:24,fitAspectRatio:1.8,speed:260,acceleration:700,holdDelay:155,useHoldDelay:true,branchInheritFill:true,branchInheritSize:true,autoFitTyping:false,autoFitAfterEdit:false,followNewShapes:false,animationMs:140,animations:true,coarseModifier:'Shift',fineModifier:'Mod+Alt+Shift'});
+  const scalingPercentLimits=Object.freeze([101,200]);
+  const defaults = Object.freeze({...shapeDefaults,boxSelectionMode:'enclose',protectConnections:false,lensEnabled:true,lensOpacity:92,lensMaxWidth:420,lensWidth:260,step:1,coarseStep:5,fineStep:0.25,resizeStep:20,scalingPercent:125,fitPaddingEm:0.55,fitMaxWidthEm:24,fitAspectRatio:1.8,speed:260,acceleration:700,holdDelay:155,useHoldDelay:true,branchInheritFill:true,branchInheritSize:true,autoFitTyping:false,autoFitAfterEdit:false,followNewShapes:false,animationMs:140,animations:true,coarseModifier:'Shift',fineModifier:'Mod+Alt+Shift'});
   const limits = {defaultStrokeWidth:[0.1,32],defaultArrowWidth:[0.1,32],defaultFontSize:[4,256],defaultWidth:[8,4096],defaultHeight:[8,4096],defaultOpacity:[0,100],step:[0.1,200],coarseStep:[0.1,1000],fineStep:[0.01,100],resizeStep:[1,500],fitPaddingEm:[0.25,2],fitMaxWidthEm:[8,64],fitAspectRatio:[1,4],speed:[5,5000],acceleration:[0,10000],holdDelay:[50,1000],animationMs:[0,1000]};
   const fitFieldNames={fitPaddingEm:'Label padding (em)',fitMaxWidthEm:'Maximum line width (em)',fitAspectRatio:'Preferred width / height'};
   const fitNumber=v=>typeof v==='number'||(typeof v==='string'&&v.trim()!=='')?Number(v):NaN;
@@ -208,6 +209,11 @@
     });return persistence;
   }
   function readSetting(key,value) {
+    if(key==='scalingPercent'){
+      const [lo,hi]=scalingPercentLimits;
+      if(!Number.isFinite(value)||value<lo||value>hi)throw Error('Scale up (%) must be between '+lo+' and '+hi+'.');
+      return value;
+    }
     if(Object.hasOwn(lensLimits,key)){
       const [lo,hi]=lensLimits[key];
       if(!Number.isInteger(value)||value<lo||value>hi)throw Error(lensNames[key]+' must be a whole number between '+lo+' and '+hi+'.');
@@ -777,7 +783,7 @@
     if(id==='scaleUp'||id==='scaleDown'){
       const ids=s.marks.length?[...s.marks]:s.focus?[s.focus]:selection(v);
       if(!ids.length){notice('Select a rectangle, diamond or ellipse, or its bound text.');return false;}
-      const result=await cmd(p,{type:'scaleText',ids,direction:id==='scaleUp'?'up':'down',mode:'both'});
+      const result=await cmd(p,{type:'scaleText',ids,direction:id==='scaleUp'?'up':'down',mode:'both',scalingPercent:settings.scalingPercent});
       if(!result||!Number.isInteger(result.changed))throw Error('The editor could not confirm the resize.');
       const changed=result.changed;
       if(changed&&s.focus){
@@ -968,7 +974,7 @@
       // click chain is proven inside its own editor, not inferred from z-order.
       if(!s.marks.length&&v.clickChain){
         const chosen=v.clickChain.ids.map(k=>by.get(k));
-        if(chosen.some(e=>!bindable(e)||e.locked)){notice('Shift-click unlocked shapes or standalone text, one at a time.');return false;}
+        if(chosen.some(e=>!bindable(e)||e.locked)){notice('Select unlocked shapes or standalone text, one at a time.');return false;}
         const nodes=chosen.map(endpointStamp);
         const arrows=chosen.slice(1).map((e,i)=>arrowBetween(chosen[i],e,v));
         const result=await cmd(p,{type:'connectSelection',serial:v.clickChain.serial,nodes,arrows});
@@ -976,7 +982,8 @@
         notice(result.created?`Added ${result.created} arrow${result.created===1?'':'s'}.`:'These shapes are already connected in that order.');return true;
       }
       const pair=(s.marks.length>=2?s.marks.slice(-2):[s.previous,current?.id]).map(x=>by.get(x));
-      if(pair.some(x=>!bindable(x))||pair[0].id===pair[1].id){notice('Shift-click shapes in order, or mark two with '+display(byId.get('mark.toggle').binding)+'.');return false;}
+      if((!s.marks.length&&selection(v).length>1)||pair.some(x=>!bindable(x))||pair[0].id===pair[1].id){
+        notice('Click the first shape, then Shift-click the others in order, or mark two with '+display(byId.get('mark.toggle').binding)+'.');return false;}
       const a=arrowBetween(...pair,v),nodes=pair.map(endpointStamp);
       const result=await cmd(p,{type:'connectMarks',cameraToken:v.cameraToken??null,nodes,arrows:[a]});
       if(!Number.isInteger(result?.created))throw Error('The editor could not confirm the connection.');
@@ -1302,7 +1309,7 @@
   }
   reindex();
   const API=Object.freeze({init,destroy,commands:()=>records.map(({id,label,category,binding,secondaryBinding,defaultBinding,defaultSecondaryBinding,remappable,limitation})=>({id,label,category,binding,secondaryBinding,bindings:[binding,secondaryBinding],defaultBinding,defaultSecondaryBinding,remappable:remappable!==false,limitation:limitation||''})),bind,reset,configure,profileState:()=>profileState,flushProfile:()=>persistence,profileKey:KEY,exportProfile,readProfile,validateProfile,
-    prefs:()=>({...settings}),lensLimits,shapeTextLineHeight,chord,display,run,clearFocus:(p=pane())=>{const s=state(p);resetBoard(p,s);s.loadedScene=undefined;},
+    prefs:()=>({...settings}),lensLimits,scalingPercentLimits,shapeTextLineHeight,chord,display,run,clearFocus:(p=pane())=>{const s=state(p);resetBoard(p,s);s.loadedScene=undefined;},
     defaults:()=>({...defaults}),flush:()=>Promise.all([busy,persistence]),
     search:(q='')=>records.filter(r=>(r.label+' '+r.category+' '+r.binding+' '+r.secondaryBinding).toLowerCase().includes(q.toLowerCase())).map(r=>r.id)});
   W.RevKeyboard=API;
