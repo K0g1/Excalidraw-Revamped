@@ -1,8 +1,234 @@
 {
   "schema": 1,
-  "candidate": null,
+  "candidate": {
+    "run_id": 50603443437,
+    "revision": "5233964ed407d6b15dd63b97264e910b70ba455d",
+    "sha256": "26993f4deba9e231d0bd3de0e14aefbd761f0e47c50903931f3ad4ed99197de1"
+  },
   "profiles": {
-    "fresh": [],
-    "upgraded": []
+    "fresh": [
+      {
+        "id": "isolated-graph-and-caret",
+        "after": "initial",
+        "actions": [
+          {
+            "op": "click",
+            "x": 780,
+            "y": 436
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Enter"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "End"
+          },
+          {
+            "op": "key",
+            "key": "x"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 621,
+            "y": 778
+          },
+          {
+            "op": "key",
+            "key": "q"
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      },
+      {
+        "id": "zen-reveal-dismiss",
+        "after": "isolated-graph-and-caret",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Escape"
+          },
+          {
+            "op": "key",
+            "key": "Alt+z"
+          },
+          {
+            "op": "move",
+            "x": 910,
+            "y": 720
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "move",
+            "x": 960,
+            "y": 2
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "move",
+            "x": 910,
+            "y": 720
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      }
+    ],
+    "upgraded": [
+      {
+        "id": "isolated-graph-and-caret",
+        "after": "initial",
+        "actions": [
+          {
+            "op": "click",
+            "x": 780,
+            "y": 436
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Enter"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "End"
+          },
+          {
+            "op": "key",
+            "key": "x"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 621,
+            "y": 778
+          },
+          {
+            "op": "key",
+            "key": "q"
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      },
+      {
+        "id": "zen-reveal-dismiss",
+        "after": "isolated-graph-and-caret",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Escape"
+          },
+          {
+            "op": "key",
+            "key": "Alt+z"
+          },
+          {
+            "op": "move",
+            "x": 910,
+            "y": 720
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "move",
+            "x": 960,
+            "y": 2
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "move",
+            "x": 910,
+            "y": 720
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      }
+    ]
   }
 }
