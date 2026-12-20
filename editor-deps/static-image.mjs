@@ -58,3 +58,140 @@ export async function validateImages(files) {
     catch(e){if(e?.message?.includes("pixel limit"))fail("Embedded images exceed the 32-megapixel source limit.");throw e;}
   }
 }
+
+// A deliberately narrow fast path for a single static PNG/JPEG. Parse the
+// encoded header before requesting a decoded surface. Unsupported structures
+// use the existing native image path rather than changing their rendering.
+const PNG_MAGIC=[137,80,78,71,13,10,26,10];
+function pngSize(bytes,v) {
+  if(bytes.length<45||!PNG_MAGIC.every((n,i)=>bytes[i]===n))return null;
+  let p=8,size=null,sawPixels=false;
+  for(let n=0;p+12<=bytes.length&&n<65536;n++){
+    const length=v.getUint32(p),tag=v.getUint32(p+4),next=p+length+12;
+    if(next>bytes.length)return null;
+    if(tag===0x49484452){ // IHDR
+      if(p!==8||length!==13)return null;
+      size={width:v.getUint32(p+8),height:v.getUint32(p+12),orientation:1};
+    } else if(!size)return null;
+    else if([0x6163544c,0x6663544c,0x66644154,0x65584966].includes(tag))return null; // APNG or EXIF
+    else if(tag===0x49444154&&length)sawPixels=true;
+    else if(tag===0x49454e44)return length===0&&sawPixels&&next===bytes.length?size:null;
+    p=next;
+  }
+  return null;
+}
+function exifOrientation(view,start,end) {
+  const t=start+6;if(t+8>end)return null;
+  const order=view.getUint16(t),le=order===0x4949;
+  if(!le&&order!==0x4d4d||view.getUint16(t+2,le)!==42)return null;
+  const offset=view.getUint32(t+4,le),ifd=t+offset;
+  if(offset<8||ifd+2>end)return null;
+  const count=view.getUint16(ifd,le);
+  if(ifd+2+count*12+4>end)return null;
+  let value=1,found=false;
+  for(let n=0;n<count;n++){
+    const p=ifd+2+n*12;
+    if(view.getUint16(p,le)!==0x112)continue;
+    if(found||view.getUint16(p+2,le)!==3||view.getUint32(p+4,le)!==1)return null;
+    value=view.getUint16(p+8,le);found=true;
+    if(value<1||value>8)return null;
+  }
+  return value;
+}
+function jpegSize(bytes,v) {
+  if(bytes[0]!==255||bytes[1]!==216)return null;
+  let index=2,size=null,orientation=1,sawExif=false,inScan=false,sawScan=false;
+  for(let n=0;index<bytes.length&&n<65536;n++){
+    const at=inScan?bytes.indexOf(255,index):index;
+    if(at<0||bytes[at]!==255)return null;
+    index=at+1;
+    while(bytes[index]===255)index++;
+    const marker=bytes[index++];
+    if(inScan&&(marker===0||marker>=0xd0&&marker<=0xd7)){n--;continue;} // stuffed byte/restart
+    inScan=false;
+    if(marker===0xd9)return sawScan&&size&&index===bytes.length?{...size,orientation}:null;
+    if(marker===0xd8||marker===0xdc||marker<0xc0||marker>=0xd0&&marker<=0xd7||index+2>bytes.length)return null;
+    const length=v.getUint16(index),p=index+2,end=index+length;
+    if(length<2||end>bytes.length)return null;
+    if(marker>=0xc0&&marker<=0xcf&&![0xc4,0xc8,0xcc].includes(marker)){
+      // Only the ordinary 8-bit baseline/sequential/progressive single frame.
+      if(size||sawScan||![0xc0,0xc1,0xc2].includes(marker)||length<8||
+          bytes[p]!==8||![1,3].includes(bytes[p+5])||length!==8+3*bytes[p+5])return null;
+      size={width:v.getUint16(p+3),height:v.getUint16(p+1)};
+    } else if(marker===0xda){
+      if(!size||length<6||!bytes[p]||bytes[p]>3||length!==6+2*bytes[p])return null;
+      inScan=sawScan=true;
+    } else if(marker===0xe1&&length>=8&&v.getUint32(p)===0x45786966&&v.getUint16(p+4)===0){
+      if(sawExif||sawScan)return null;
+      sawExif=true;orientation=exifOrientation(v,p,end);
+      if(orientation===null)return null;
+    } else if(marker===0xe2&&length>=6&&v.getUint32(p)===0x4d504600)return null; // MPF
+    index=end;
+  }
+  return null;
+}
+
+export function readClosableRaster(dataURL,remaining=Infinity) {
+  if(typeof dataURL!=="string"||dataURL.length>16*1024*1024)return null;
+  const comma=dataURL.indexOf(","),prefix=dataURL.slice(0,comma);
+  if(prefix!=="data:image/png;base64"&&prefix!=="data:image/jpeg;base64")return null;
+  const payload=dataURL.slice(comma+1);
+  if(!payload.length||payload.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(payload))return null;
+  let bytes;
+  try{
+    if(typeof Uint8Array.fromBase64==="function")bytes=Uint8Array.fromBase64(payload,{lastChunkHandling:"strict"});
+    else {
+      const binary=atob(payload);bytes=new Uint8Array(binary.length);
+      for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+    }
+  }catch{return null;}
+  const mimeType=prefix.slice(5,-7),view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  const size=mimeType==="image/png"?pngSize(bytes,view):jpegSize(bytes,view);
+  if(!size?.width||!size.height)return null;
+  if(size.width*size.height>remaining)fail("Embedded images exceed the source pixel limit.");
+  const swapped=size.orientation>=5;
+  return {bytes,mimeType,width:swapped?size.height:size.width,height:swapped?size.width:size.height};
+}
+
+export async function withClosableRaster(raster,dataURL,render,decode=globalThis.createImageBitmap) {
+  if(!raster||typeof decode!=="function")return null;
+  let bitmap,result,requests=0,loads=0,done=false,accepted=false;
+  try{
+    bitmap=await decode(new Blob([raster.bytes],{type:raster.mimeType}),{imageOrientation:"from-image"});
+    // Trust the browser's decoded dimensions only if they agree with the
+    // preflight/orientation, before handing the source to the native renderer.
+    if(bitmap.width!==raster.width||bitmap.height!==raster.height)return null;
+    const source=bitmap;
+    Object.defineProperties(source,{
+      naturalWidth:{value:source.width,configurable:true},naturalHeight:{value:source.height,configurable:true},
+      src:{configurable:true,set(value){
+        queueMicrotask(()=>{
+          if(done)return;
+          const good=value===dataURL&&loads===0&&typeof source.onload==="function";
+          if(good)loads++;
+          const callback=good?source.onload:source.onerror;
+          source.onload=source.onerror=null;
+          if(good)callback?.call(source);
+          else callback?.call(source,Error("Unexpected image source in preview."));
+        });
+      }},
+    });
+    // The pinned Excalidraw image loader uses the factory's src/onload
+    // interface. Canvas still receives the actual decoded ImageBitmap.
+    result=await render({createImage(){
+      if(++requests!==1)throw Error("Expected one preview image source.");
+      return source;
+    }});
+    accepted=requests===1&&loads===1&&!!result;
+    return accepted?result:null;
+  }catch{return null;}
+  finally{
+    done=true;
+    if(!accepted)result?.bitmap?.close();
+    if(bitmap){
+      try{bitmap.onload=bitmap.onerror=null;delete bitmap.src;delete bitmap.naturalWidth;delete bitmap.naturalHeight;}
+      catch{/* A browser that cannot adapt the bitmap still needs cleanup. */}
+      bitmap.close();
+    }
+  }
+}

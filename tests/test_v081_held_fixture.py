@@ -13,6 +13,42 @@ held=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(held)
 
 
+class BlurHandoffOracleTest(unittest.TestCase):
+    @staticmethod
+    def key(sequence,code,kind='keydown',meta=True):
+        return {'type':kind,'code':code,'meta':meta,'ctrl':False,'alt':False,'shift':False,'repeat':False,
+                'sequence':sequence,'visible':True}
+
+    def setUp(self):
+        self.trace={
+            'events':[self.key(1,'MetaLeft'),self.key(2,'ArrowRight'),self.key(3,'ArrowRight','keyup')],
+            'lifecycle':[{'type':'blur','sequence':5,'visible':True,'focused':False,'ghostAtEvent':True},
+                         {'type':'visibilitychange','sequence':6,'visible':False,'focused':False,'ghostAtEvent':False}],
+        }
+
+    def test_true_tab_blur_precedes_release_and_observes_a_live_ghost(self):
+        self.trace['events'].append(self.key(7,'MetaLeft','keyup',meta=False))
+        self.assertTrue(held.blur_handoff(self.trace)['firstForegroundLossSawLiveGhost'])
+
+    def test_forgo_claim_if_tab_is_background_but_renderer_focus_emulated(self):
+        self.trace['lifecycle']=[self.trace['lifecycle'][1]]
+        self.assertIsNone(held.blur_handoff(self.trace))
+
+    def test_rejects_release_that_preceded_real_handoff(self):
+        self.trace['events'].append(self.key(4,'MetaLeft','keyup',meta=False))
+        self.assertIsNone(held.blur_handoff(self.trace))
+
+    def test_rejects_shortcut_that_could_cancel_inside_editor_before_blur(self):
+        self.trace['events'].append(self.key(4,'Digit1'))
+        with self.assertRaisesRegex(AssertionError,'inputCouldHaveCanceledDraftBeforeBrowserBlur'):
+            held.blur_handoff(self.trace)
+
+    def test_rejects_ghost_already_gone_before_trusted_blur(self):
+        self.trace['lifecycle'][0]['ghostAtEvent']=False
+        with self.assertRaisesRegex(AssertionError,'ghostDisappearedBeforeTrustedForegroundLoss'):
+            held.blur_handoff(self.trace)
+
+
 class ReplayOracleTest(unittest.TestCase):
     def setUp(self):
         self.caption=held.BATCH_CAPTION

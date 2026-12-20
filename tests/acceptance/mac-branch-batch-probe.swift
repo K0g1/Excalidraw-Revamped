@@ -30,6 +30,7 @@ guard CGPreflightPostEventAccess() else { refuse("HID_PERMISSION_DENIED") }
 enum Step: String {
     case holdCommand, releaseCommand, holdControl, releaseControl, holdShift, releaseShift
     case rightDown, rightRepeat, rightUp, upDown, upUp, escapeDown, escapeUp, zDown, zUp
+    case firstTabDown, firstTabUp
 }
 
 let undo: [Step] = [.holdCommand, .zDown, .zUp, .releaseCommand]
@@ -46,7 +47,10 @@ let plans: [String: [[Step]]] = [
     "repeat": [[.holdCommand, .rightDown], [.rightRepeat, .rightRepeat],
                [.rightUp], [.releaseCommand]],
     "escape": [[.holdCommand, .rightDown, .rightUp], [.escapeDown, .escapeUp], [.releaseCommand]],
-    "blur": [[.holdCommand, .rightDown, .rightUp], [.releaseCommand]],
+    // Chrome's native Command+1, while the original Command remains held.
+    // The Python witness has verified exactly two tabs and the disposable
+    // workspace companion is first. No shortcut is sent to another app.
+    "blur": [[.holdCommand, .rightDown, .rightUp], [.firstTabDown, .firstTabUp], [.releaseCommand]],
     "pane": [[.holdCommand, .rightDown, .rightUp], [.releaseCommand]],
     "secondary": [[.holdCommand, .rightDown, .rightUp], [.upDown, .upUp], [.releaseCommand]],
     "connector": [[.holdCommand, .holdControl, .rightDown, .rightUp], [.releaseControl, .releaseCommand]],
@@ -72,7 +76,7 @@ func isForeground() -> Bool { isOwned(NSWorkspace.shared.frontmostApplication) }
 guard isOwned(NSRunningApplication(processIdentifier: pid)), isForeground(),
       let source = CGEventSource(stateID: .hidSystemState) else { refuse("FOREGROUND_REFUSED") }
 
-var command = false, control = false, shift = false, right = false, up = false, escape = false, z = false
+var command = false, control = false, shift = false, right = false, up = false, escape = false, z = false, one = false
 
 func post(_ step: Step) -> [String: Any]? {
     guard isForeground() else { return nil }
@@ -92,6 +96,8 @@ func post(_ step: Step) -> [String: Any]? {
         vk = 0x35; pressed = step == .escapeDown; modifier = false
     case .zDown, .zUp:
         vk = 0x06; pressed = step == .zDown; modifier = false
+    case .firstTabDown, .firstTabUp:
+        vk = 0x12; pressed = step == .firstTabDown; modifier = false
     }
     guard let event = CGEvent(keyboardEventSource: source, virtualKey: vk, keyDown: pressed),
           isForeground() else { return nil }
@@ -104,6 +110,7 @@ func post(_ step: Step) -> [String: Any]? {
     case .upDown, .upUp: up = pressed
     case .escapeDown, .escapeUp: escape = pressed
     case .zDown, .zUp: z = pressed
+    case .firstTabDown, .firstTabUp: one = pressed
     case .rightRepeat: break
     }
     var flags: CGEventFlags = []
@@ -123,10 +130,17 @@ func post(_ step: Step) -> [String: Any]? {
 // Release only tracked held keys and only while this exact Chrome is foreground.
 func cleanKnownKeys() -> Bool {
     for step in [right ? Step.rightUp : nil, up ? .upUp : nil, escape ? .escapeUp : nil, z ? .zUp : nil,
-                 shift ? .releaseShift : nil, control ? .releaseControl : nil, command ? .releaseCommand : nil].compactMap({ $0 }) {
+                 one ? .firstTabUp : nil, shift ? .releaseShift : nil, control ? .releaseControl : nil].compactMap({ $0 }) {
         if post(step) == nil { return false }
     }
-    return !(command || control || shift || right || up || escape || z)
+    if command {
+        // An aborted caller must never commit a still-held draft simply by
+        // releasing Command during cleanup. Escape is scoped to owned Chrome.
+        for step in [Step.escapeDown, .escapeUp, .releaseCommand] {
+            if post(step) == nil { return false }
+        }
+    }
+    return !(command || control || shift || right || up || escape || z || one)
 }
 func advance() -> Bool {
     var descriptor = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
@@ -160,7 +174,7 @@ for (i, phase) in phases.enumerated() {
     report(["status": "POSTED", "phase": i, "tap": "cghidEventTap", "events": observed,
             "nominalInterEventMs": delay * 1000, "exactExecutableAndPID": true])
 }
-guard !(command || control || shift || right || up || escape || z) else {
+guard !(command || control || shift || right || up || escape || z || one) else {
     report(["status": "SCRIPT_LEFT_KEYS_HELD", "knownKeysReleased": cleanKnownKeys()])
     exit(2)
 }

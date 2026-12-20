@@ -1,8 +1,9 @@
 /* The magnifier's pinned native rasterizer. No workspace handles, network,
  * downloads, scene updates or editor instance are created by this endpoint. */
 import {exportScene,getCommonBounds} from "@excalidraw/excalidraw";
-import {measureStaticImage} from "./static-image.mjs";
+import {measureStaticImage,readClosableRaster,withClosableRaster} from "./static-image.mjs";
 const checkedFiles=new WeakMap();
+const MAX_PIXELS=12*1024*1024;
 const invalid=()=>{throw Error("Selection cannot fit the live preview budget.");};
 export async function renderSelectionLens({elements,files,editingId,width,height,dpr,theme}) {
   if(!Array.isArray(elements)||!elements.length||elements.length>1500||
@@ -13,10 +14,14 @@ export async function renderSelectionLens({elements,files,editingId,width,height
     if(!e||[e.x,e.y,e.width,e.height].some(v=>!Number.isFinite(v)||Math.abs(v)>1e8))invalid();
     if((points+=e.points?.length||0)>120000||(text+=(e.text?.length||0)+(e.originalText?.length||0))>256000)invalid();
   }
+  const only=elements.length===1&&elements[0].type==="image"&&!editingId&&Object.keys(files).length===1&&
+    Object.hasOwn(files,elements[0].fileId)?files[elements[0].fileId]:null;
+  let raster=null;
   for(const v of Object.values(files)){
     if(typeof v?.dataURL!=="string"||!/^data:image\/(?:png|jpeg|gif|webp|avif|bmp|svg\+xml)[;,]/i.test(v.dataURL)||
       (bytes+=v.dataURL.length)>16*1024*1024)invalid();
-    pixels+=await measureStaticImage(v,checkedFiles,12*1024*1024-pixels);
+    if(v===only)raster=readClosableRaster(v.dataURL,MAX_PIXELS);
+    if(!raster)pixels+=await measureStaticImage(v,checkedFiles,MAX_PIXELS-pixels);
   }
   const [l,t,r,b]=getCommonBounds(elements,new Map(elements.map(e=>[e.id,e])));
   if(![l,t,r,b].every(Number.isFinite))invalid();
@@ -31,11 +36,19 @@ export async function renderSelectionLens({elements,files,editingId,width,height
   // Keep the active text in bounds but never paint it twice: the visual
   // proxy for its live native textarea supplies text and caret while editing.
   if(!data.elements.length)return {x,y,scale};
-  const canvas=await exportScene({type:"canvas",data,config:{theme:theme==="dark"?"dark":"light",
-    x,y,width:width/scale,height:height/scale,fit:"none",origin:"canvas",padding:0,
-    scale:scale*dpr,canvasBackgroundColor:false,frames:{outline:true,name:false,clip:false}}});
-  try{return {x,y,scale,bitmap:await createImageBitmap(canvas)};}
-  finally{canvas.width=canvas.height=1;}
+  async function render(environment) {
+    const canvas=await exportScene({type:"canvas",data,config:{theme:theme==="dark"?"dark":"light",
+      x,y,width:width/scale,height:height/scale,fit:"none",origin:"canvas",padding:0,
+      scale:scale*dpr,canvasBackgroundColor:false,frames:{outline:true,name:false,clip:false},environment}});
+    try{return {x,y,scale,bitmap:await createImageBitmap(canvas)};}
+    finally{canvas.width=canvas.height=1;}
+  }
+  if(raster){
+    const result=await withClosableRaster(raster,only.dataURL,render);
+    if(result)return result;
+    await measureStaticImage(only,checkedFiles,MAX_PIXELS);
+  }
+  return render();
 }
 export function selectionLensRenderMode() {
   const token=location.hash.match(/^#selection-lens-([\da-f-]{36})$/i)?.[1];

@@ -6,6 +6,7 @@ Default: real Quartz cghidEventTap events in a disposable official Mac runner.
 Synthetic boards only. No staging API, settings mutation, real account, user board,
 OS permission changes, document event dispatch, or a retry of any selection click.
 """
+import argparse
 import base64
 import hashlib
 import importlib.util
@@ -37,7 +38,7 @@ PLANS={
     'quick': [('holdCommand','rightDown','rightUp','releaseCommand')],
     'repeat': [('holdCommand','rightDown'),('rightRepeat','rightRepeat'),('rightUp',),('releaseCommand',)],
     'escape': [('holdCommand','rightDown','rightUp'),('escapeDown','escapeUp'),('releaseCommand',)],
-    'blur': [('holdCommand','rightDown','rightUp'),('releaseCommand',)],
+    'blur': [('holdCommand','rightDown','rightUp'),('firstTabDown','firstTabUp'),('releaseCommand',)],
     'pane': [('holdCommand','rightDown','rightUp'),('releaseCommand',)],
     'secondary': [('holdCommand','rightDown','rightUp'),('upDown','upUp'),('releaseCommand',)],
     'connector': [('holdCommand','holdControl','rightDown','rightUp'),('releaseControl','releaseCommand')],
@@ -47,25 +48,38 @@ PLANS={
 KEYS={'holdCommand':'MetaLeft','releaseCommand':'MetaLeft','holdControl':'ControlLeft','releaseControl':'ControlLeft',
       'rightDown':'ArrowRight','rightRepeat':'ArrowRight','rightUp':'ArrowRight','upDown':'ArrowUp','upUp':'ArrowUp',
       'escapeDown':'Escape','escapeUp':'Escape','holdShift':'ShiftLeft','releaseShift':'ShiftLeft',
-      'zDown':'KeyZ','zUp':'KeyZ'}
-HID_KEYS={'MetaLeft':0x37,'ControlLeft':0x3b,'ArrowRight':0x7c,'ArrowUp':0x7e,'Escape':0x35,'ShiftLeft':0x38,'KeyZ':0x06}
+      'zDown':'KeyZ','zUp':'KeyZ','firstTabDown':'Digit1','firstTabUp':'Digit1'}
+HID_KEYS={'MetaLeft':0x37,'ControlLeft':0x3b,'ArrowRight':0x7c,'ArrowUp':0x7e,'Escape':0x35,'ShiftLeft':0x38,
+          'KeyZ':0x06,'Digit1':0x12}
+ACTIVE_SCENARIOS=NAMES
 ALL_KEYS=[*dict.fromkeys(KEYS.values()),'MetaRight','KeyH']
 INIT="""(() => {
   const ownHost=location.origin==='https://excalidraw.com'&&location.pathname==='/'&&self===top;
   const editorSplit=location.protocol==='chrome-extension:'&&location.pathname==='/editor-pane.html'&&!location.hash&&self!==top;
   if(!ownHost&&!editorSplit)return;
   const keys=new Set("""+json.dumps(ALL_KEYS)+""");
-  const empty=()=>({events:[],frames:[],armed:false});
+  const empty=()=>({events:[],frames:[],lifecycle:[],sequence:0,armed:false});
   window.__qaHeldBranch=empty();
   for(const type of ['keydown','keyup'])window.addEventListener(type,e=>{
     const t=window.__qaHeldBranch;
     if(t.armed&&e.isTrusted&&keys.has(e.code)&&t.events.length<64){
       const row={type,code:e.code,repeat:e.repeat,meta:e.metaKey,ctrl:e.ctrlKey,
-        alt:e.altKey,shift:e.shiftKey,visible:!document.hidden};
+        alt:e.altKey,shift:e.shiftKey,visible:!document.hidden,sequence:++t.sequence};
       if(t.readInstant)Object.assign(row,t.readInstant(),{rendererTimeMs:performance.now()});
       t.events.push(row);
     }
   },{capture:true,passive:true});
+  function note(e){
+    const t=window.__qaHeldBranch;
+    if(t.armed&&e.isTrusted&&t.lifecycle.length<32){
+      t.lifecycle.push({type:e.type,visible:!document.hidden,focused:document.hasFocus(),sequence:++t.sequence,
+                        ghostAtEvent:!!document.querySelector('[data-exr-branch-preview]')});
+    }
+  }
+  for(const type of ['focus','blur'])window.addEventListener(type,e=>{
+    if(e.target===window)note(e);
+  },{capture:true,passive:true});
+  document.addEventListener('visibilitychange',note,{capture:true,passive:true});
 })();"""
 G=None
 H=None
@@ -112,7 +126,8 @@ def seed(store):
     # The runner's fixture data includes exactly these independent linked boards.
     # Do not modify keyboard prefs or replace the open editor with a raw scene.
     if CDP:store.context.add_init_script(script=INIT)
-    tail=[[board_name(l),G.scene(elements(l))] for l in (*NAMES,'other','secondary-right') if l!='batch']
+    extra=tuple(l for l in ('other','secondary-right') if ('pane' if l=='other' else 'secondary') in ACTIVE_SCENARIOS)
+    tail=[[board_name(l),G.scene(elements(l))] for l in (*ACTIVE_SCENARIOS,*extra) if l!='batch']
     store.evaluate("""async ([path,data,files])=>{
       const db=await RevWorkspaceCore.Database.open();
       try{
@@ -185,7 +200,11 @@ class BrowserPlan:
         self.p=p;self.label=label;self.index=0;self.held=set()
     def next(self):
         names={'MetaLeft':'Meta','ControlLeft':'Control','ShiftLeft':'Shift','KeyZ':'z'}
-        actions=PLANS[self.label][self.index]
+        # CDP keyboard events are renderer-trusted but do not operate native
+        # Chrome accelerators. The separate blur comparator activates the
+        # verified companion through Chrome's tab API while Meta stays down.
+        phases=(PLANS['blur'][0],PLANS['blur'][-1]) if self.label=='blur' else PLANS[self.label]
+        actions=phases[self.index]
         for step in actions:
             code=KEYS[step];key=names.get(code,code)
             if step.startswith('release') or step.endswith('Up'):
@@ -194,8 +213,14 @@ class BrowserPlan:
         self.index+=1
         return {'transport':'trusted Playwright/CDP (not Quartz)','steps':actions}
     def close(self):
-        for key in ('Escape','ArrowUp','ArrowRight','Control','Meta'):
-            if key in self.held:self.p.keyboard.up(key)
+        try:
+            if 'Meta' in self.held:
+                # Abort a live draft before unwinding a failed fixture. It is
+                # not a second attempt and cannot turn that failure into PASS.
+                self.p.keyboard.press('Escape')
+        finally:
+            for key in ('Escape','z','ArrowUp','ArrowRight','Control','Shift','Meta'):
+                if key in self.held:self.p.keyboard.up(key)
 
 
 def compile_native():
@@ -210,6 +235,26 @@ def compile_native():
 def key_event(trace,code,*,t='keydown',meta=True,ctrl=False,repeat=False,shift=False):
     return any((e['type'],e['code'],e['meta'],e['ctrl'],e['alt'],e['shift'],e['repeat'])==
                (t,code,meta,ctrl,False,shift,repeat) for e in trace)
+
+
+def blur_handoff(trace):
+    keys=trace['events']
+    hold=next((row for row in keys if key_event([row],'MetaLeft')),None)
+    first=next((row for row in keys if key_event([row],'ArrowRight')),None)
+    if not hold or not first:return None
+    assert hold['sequence']<first['sequence'] and hold['visible'] and first['visible'],keys
+    release=next((row for row in keys if key_event([row],'MetaLeft',t='keyup',meta=False)),None)
+    lost=[row for row in trace['lifecycle'] if row['sequence']>first['sequence'] and
+          (release is None or row['sequence']<release['sequence'])]
+    blur=next((row for row in lost if row['type']=='blur' and not row['focused']),None)
+    hidden=next((row for row in lost if row['type']=='visibilitychange' and not row['visible']),None)
+    if not blur or not hidden:return None
+    start=min(blur,hidden,key=lambda x:x['sequence'])
+    if any(row['type']=='keydown' and first['sequence']<row['sequence']<start['sequence'] for row in keys):
+        raise AssertionError({'inputCouldHaveCanceledDraftBeforeBrowserBlur':keys,'firstLoss':start})
+    assert start['ghostAtEvent'],{'ghostDisappearedBeforeTrustedForegroundLoss':start}
+    return {'blur':blur,'hidden':hidden,'trustedCommandDown':hold,'trustedArrowDown':first,
+            'firstForegroundLossSawLiveGhost':True}
 
 
 def same_arc(first,second):
@@ -458,6 +503,32 @@ class Journey:
         return self.p.evaluate("""()=>({visible:!document.hidden,focused:document.hasFocus(),
           canvas:!!document.activeElement?.matches('.excalidraw,.excalidraw canvas.interactive'),
           activeTag:document.activeElement?.tagName})""")
+    def activate_owned_tab(self,old,new):
+        assert {old,new}=={self.editor,self.sentinel}
+        return self.store.evaluate("""async ([old,dest])=>{
+          const rows=await chrome.tabs.query({windowType:'normal'});
+          const a=rows.find(t=>t.id===old),b=rows.find(t=>t.id===dest);
+          if(rows.length!==2||!a?.active||!b||b.active||a.windowId!==b.windowId)
+            throw Error('The two verified disposable tabs no longer own this window');
+          const activated=await chrome.tabs.update(dest,{active:true});
+          if(activated.id!==dest||!activated.active||activated.windowId!==a.windowId)
+            throw Error('Chrome did not acknowledge activation of the owned companion/editor tab');
+          return {transport:'Chrome native tab activation',tabId:activated.id,windowId:activated.windowId,active:true};
+        }""",[old,new])
+    def await_tab_focus(self,on_companion,evidence,field):
+        wanted=self.sentinel if on_companion else self.editor
+        def observed():
+            tabs=self.tabs();active=next(t['id'] for t in tabs if t['active'])
+            editor=self.focus()
+            companion=self.store.evaluate('()=>({visible:!document.hidden,focused:document.hasFocus()})')
+            state={'tabs':tabs,'activeTab':active,'editor':editor,'companion':companion}
+            evidence[field]=state
+            fore,back=(companion,editor) if on_companion else (editor,companion)
+            if active==wanted and fore['visible'] and fore['focused'] and not back['visible'] and not back['focused']:
+                return state
+        try:return G.eventually(observed,6)
+        except AssertionError as e:
+            raise AssertionError({'expectedRealForegroundTab':wanted,'actual':evidence.get(field)}) from e
     def pick(self,label):
         q=self.q;e=q.els()[anchor_id(label)]
         at=q.xy(e['x']+e['width']*.24,e['y']+e['height']*.25)
@@ -531,7 +602,7 @@ class Journey:
           if(t.armed)throw Error('Already armed');
           const a="""+G.N+""";
           if(typeof a.onIncrement!=='function')throw Error('Native history-increment observer unavailable');
-          t.events=[];t.frames=[];t.durable=[];t.armed=true;
+          t.events=[];t.frames=[];t.durable=[];t.lifecycle=[];t.sequence=0;t.armed=true;
           t.off=a.onIncrement(e=>{
             if(e.type!=='durable')return;
             const d=e.delta.elements,state=e.delta.appState.delta;
@@ -554,7 +625,7 @@ class Journey:
           };sample();
         }""",timing)
     def trace(self,surface=None):
-        return (surface or self.p).evaluate("()=>({events:__qaHeldBranch.events,frames:__qaHeldBranch.frames,durable:__qaHeldBranch.durable})")
+        return (surface or self.p).evaluate("()=>({events:__qaHeldBranch.events,frames:__qaHeldBranch.frames,durable:__qaHeldBranch.durable,lifecycle:__qaHeldBranch.lifecycle})")
     def disarm(self,surface=None):
         (surface or self.p).evaluate("()=>{const t=__qaHeldBranch;t.armed=false;cancelAnimationFrame(t.frame);t.off?.();t.off=null}")
     @contextmanager
@@ -739,9 +810,23 @@ class Journey:
                 self.assert_staging(label,before,disk,history,self.send(native,r),1)
                 if label=='escape':self.send(native,r)
                 elif label=='blur':
-                    self.store.bring_to_front()
-                    G.eventually(lambda:self.active()==self.sentinel,4)
-                    G.eventually(lambda:not self.p.evaluate('document.hasFocus()'),4)
+                    r['blurTransition']={}
+                    proof=r['blurTransition'];self.await_tab_focus(False,proof,'before')
+                    assert not key_event(self.trace()['events'],'MetaLeft',t='keyup',meta=False)
+                    if CDP:
+                        assert 'Meta' in native.held
+                        proof['activation']=self.activate_owned_tab(self.editor,self.sentinel)
+                    else:
+                        # Chrome's Cmd+1 selects the first tab without any
+                        # intervening modifier change on the original editor.
+                        assert [t['id'] for t in proof['before']['tabs']]==[self.sentinel,self.editor]
+                        row=self.send(native,r)
+                        proof['activation']=row['transportReceipt']
+                        steps=proof['activation']['events']
+                        assert all(x['command'] and not x['control'] and not x['shift'] for x in steps),steps
+                    self.await_tab_focus(True,proof,'whileCommandHeld')
+                    proof['rendererHandoffBeforeRelease']=G.eventually(lambda:blur_handoff(self.trace()),5)
+                    assert not key_event(self.trace()['events'],'MetaLeft',t='keyup',meta=False)
                     r['actualTabChangedWhileHeld']=True
                 else:
                     def at():
@@ -754,7 +839,9 @@ class Journey:
                 G.eventually(lambda:ghost(self.p)['groups']==0,5)
                 self.send(native,r)
                 if label=='blur':
-                    self.p.bring_to_front();G.eventually(lambda:self.active()==self.editor,5)
+                    self.await_tab_focus(True,proof,'afterCommandRelease')
+                    proof['returnActivation']=self.activate_owned_tab(self.sentinel,self.editor)
+                    self.await_tab_focus(False,proof,'returned')
                 elif label=='escape':self.release_observed()
                 q.paint()
                 r['cancelledWhileHeld']=True;r['nativeObservation']=self.trace()
@@ -983,7 +1070,7 @@ class Journey:
         try:
             # Reuse the existing narrowly allowlisted hold-Right, then release
             # script. It emits no blur or pointer input in this scenario.
-            with self.plan('blur') as native:
+            with self.plan('pane') as native:
                 r['fixedScriptReused']='hold Command and tap Right; release Command in second phase'
                 row=self.send(native,r)
                 visible=self.assert_staging(label,before,disk,history,row,1,kind='ellipse')
@@ -1037,7 +1124,7 @@ class Journey:
         assert not (prefs or {}).get('overrides') and not (prefs or {}).get('secondaryOverrides')
         self.report['untouchedDefaults']=True
         self.positive()
-        for name in NAMES:
+        for name in ACTIVE_SCENARIOS:
             try:
                 if name in ('escape','blur','pane'):self.cancel(name)
                 elif name=='connector':self.connector()
@@ -1065,29 +1152,35 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,desktop_cdp=Non
     if not CDP:assert page.viewport_size is None,'The real Quartz window must not be emulated'
     sy=next(p for p in page.context.pages if p.url==reference+'workspace-picker.html#companion')
     q=G.Session(page,ax,disk,out,report,sy,desktop_cdp)
-    report.update(chordLane='held-command-branch-batch',cases={},
+    report.update(chordLane='held-command-branch-batch',requestedScenarios=list(ACTIVE_SCENARIOS),cases={},
                    backend='Playwright/CDP' if CDP else 'Quartz cghidEventTap',
                    nativeViewport=page.evaluate('[innerWidth,innerHeight,outerWidth,outerHeight]'))
     try:
         Journey(q,reference,report).run(navigation_idle)
-        passed('Exact installed native renderer completed scoped held-Command input and intentionally synthetic board checks')
-        assert {n for n,r in report['cases'].items() if r['status']=='PASS'}==set(NAMES)
+        passed('Exact installed renderer completed held-Command scenario(s): '+', '.join(ACTIVE_SCENARIOS))
+        assert {n for n,r in report['cases'].items() if r['status']=='PASS'}==set(ACTIVE_SCENARIOS)
     except Exception as e:
         report['result']='FAIL'
         # Keep the causal failure visible even if runner cleanup independently
         # fails after this callback exits. Do not suppress either failure.
         report['primaryFailure']={'type':type(e).__name__,'reason':str(e).split('Call log:')[0][:1000]}
-        print('Held-Command primary failure:',report['primaryFailure'],flush=True)
+        failed=next((k for k,v in report['cases'].items() if v['status']=='FAIL'),None)
+        print('Held-Command primary failure:',failed or 'setup',type(e).__name__,flush=True)
         save_report(report,out);raise
     report['result']='PASS';save_report(report,out)
 
 
 def main():
-    global G,H,CDP
+    global G,H,CDP,ACTIVE_SCENARIOS
     G=module('held_gestures','v081-gestures.py')
     if '-h' in sys.argv or '--help' in sys.argv:
-        print(__doc__+'\nusage: v081-held-branch.py --zip ZIP --digest SHA256 --version 0.8.1 --browser CHROME --out DIR [--cdp]')
+        print(__doc__+'\nusage: v081-held-branch.py --zip ZIP --digest SHA256 --version 0.8.1 --browser CHROME --out DIR [--cdp] [--scenario NAME]')
         return 0
+    scope=argparse.ArgumentParser(add_help=False,allow_abbrev=False)
+    scope.add_argument('--scenario',choices=NAMES)
+    selected,remaining=scope.parse_known_args(sys.argv[1:])
+    ACTIVE_SCENARIOS=(selected.scenario,) if selected.scenario else NAMES
+    sys.argv[1:]=remaining
     if '--cdp' in sys.argv:
         CDP=True;sys.argv.remove('--cdp')
         if any(a.split('=')[0] in ('--hosted','--baseline','--only','--cases') for a in sys.argv[1:]):
@@ -1104,7 +1197,7 @@ def main():
     H.seed=seed;H.run=run;H.CONTROL_SCRIPT=INIT;H.INPUT_LIMITS={'fixedPlans':list(PLANS),'sendsOnlyToOwnedForegroundChrome':True}
     H.emit=lambda report:save_report(report,H.PARAM.out)
     H.summary=lambda report:('PASS',0) if report.get('result')=='PASS' and report.get('positiveControl',{}).get('status')=='PASS' and (
-        {name for name,row in report['cases'].items() if row['status']=='PASS'}==set(NAMES)) else ('FIXTURE_FAILED',2)
+        {name for name,row in report['cases'].items() if row['status']=='PASS'}==set(ACTIVE_SCENARIOS)) else ('FIXTURE_FAILED',2)
     return H.main()
 
 

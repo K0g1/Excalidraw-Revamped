@@ -90,6 +90,29 @@ def seed(store):
     # already matching the drawing. Replacing all IDs in a linked Plan via the
     # host API correctly triggers the user's overwrite safeguard.
     cases=getattr(globals().get('PARAM'), 'cases', ())
+    if 'directed-label-and-follow' in cases:
+        # Passive, early observer. Do not send/stop events or insert work
+        # between rapid strokes. Only collect the tested navigation keys.
+        store.context.add_init_script("""()=>{
+          if(self!==top||location.origin!=='https://excalidraw.com'||location.pathname!=='/')return;
+          window.__qaDirectedRoute={trace:null};
+          window.addEventListener('keydown',e=>{
+            const t=window.__qaDirectedRoute.trace;
+            if(!t||!e.isTrusted||!(e.code==='Tab'||e.altKey&&['KeyA','KeyF'].includes(e.code)))return;
+            t.input.push({code:e.code,alt:e.altKey,shift:e.shiftKey,repeat:e.repeat,
+              canvas:!!e.target?.closest?.('.excalidraw,[data-exr-editor]'),focused:document.hasFocus()});
+          },{capture:true,passive:true});
+          window.addEventListener('exr-keyboard-tab-route-v1',e=>{
+            const t=window.__qaDirectedRoute.trace;
+            if(!t||typeof e.detail!=='string'||e.detail.length>8500)return;
+            let data;try{data=JSON.parse(e.detail);}catch{return;}
+            if(!Array.isArray(data)||data.length!==6)return;
+            const dir=data[0],token=data[4],prior=data[5];
+            // Record the event without scheduling work between strokes;
+            // the driver reads its final claimed state after dispatch.
+            t.route.push({event:e,operation:dir,queuesHop:!!token,projected:!!prior});
+          },{capture:true,passive:true});
+        }""")
     store.evaluate('''async ([path,s,fixtures])=>{
       const db=await RevWorkspaceCore.Database.open();
       try{
@@ -201,11 +224,23 @@ def directed(q):
     trace=q.report['directedFollowEvidence']=[]
     def traverse(stage,keys,expected):
         row={'stage':stage,'keys':list(keys),'expected':expected};trace.append(row)
-        for key in keys:q.key(key)
-        def observed():
-            row['selected']=q.state()['selected']
-            return row['selected']==[expected]
-        assert eventually(observed,4),row
+        q.p.evaluate("()=>{window.__qaDirectedRoute.trace={input:[],route:[]};}")
+        try:
+            for key in keys:q.key(key)
+            def observed():
+                row['selected']=q.state()['selected']
+                return row['selected']==[expected]
+            assert eventually(observed,4),row
+        finally:
+            row['trustedKeyboard']=q.p.evaluate("""()=>{
+                const t=window.__qaDirectedRoute.trace;window.__qaDirectedRoute.trace=null;
+                return {input:t.input,route:t.route.map(({event,...r})=>({...r,claimed:event.defaultPrevented}))};
+            }""")
+        key_codes={'Tab':'Tab','Shift+Tab':'Tab','Alt+f':'KeyF','Alt+a':'KeyA'}
+        want=[(key_codes[k],k.startswith('Alt+'),k.startswith('Shift+')) for k in keys]
+        seen=[(k['code'],k['alt'],k['shift']) for k in row['trustedKeyboard']['input']
+              if k['canvas'] and k['focused'] and not k['repeat']]
+        assert seen==want,row
     traverse('first literal Tab immediately after label Escape',('Tab',),target)
     traverse('reverse as soon as the native child is selected',('Shift+Tab',),id)
     traverse('continue to original source',('Shift+Tab',),'map-root')
@@ -691,7 +726,13 @@ def close_fixture_split(q,frame,receipt):
     primary=sys.exc_info()[1]
     try:
         if not frame.is_detached():
-            q.ui('Split view');eventually(frame.is_detached,7)
+            # is_detached() only reads Playwright's local cache. The real
+            # frame goes away asynchronously after the native close click.
+            # Subscribe first and let the protocol deliver the exact event.
+            with q.p.expect_event('framedetached',predicate=lambda removed:removed is frame,timeout=7000) as closed:
+                q.ui('Split view')
+            receipt['exactDetachEvent']=closed.value is frame
+        assert frame.is_detached() and frame not in q.p.frames
         receipt['closed']=True
     except Exception as e:
         receipt.update(closed=False,error=str(e).split('Call log:')[0][:300])

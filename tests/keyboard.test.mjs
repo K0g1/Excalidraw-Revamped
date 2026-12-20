@@ -47,7 +47,8 @@ function fixture(elements=[],selected=[], extra={}){
     history.emit=elements=>{for(const cb of history.subscriptions)cb({type:'durable',delta:{elements}});};
   }
   const bridgeApi={getAppState:()=>v,getSceneElements:()=>[...data.values()],getSceneElementsMapIncludingDeleted:()=>data,getFiles:()=>({}),onChange(){},addFiles(){},updateScene(u){
-    const before=history&&image();updates.push(u);for(const e of u.elements||[])data.set(e.id,e);Object.assign(v,u.appState);
+    const before=history&&image();updates.push(u);for(const e of u.elements||[])data.set(e.id,e);
+    if(!extra.deferNative?.(u,v))Object.assign(v,u.appState);
     if(history&&u.captureUpdate==='IMMEDIATELY'){
       const prior=new Map(before.rows.map(e=>[e.id,e])),added={},updated={},removed={};
       for(const e of u.elements||[]){if(!prior.has(e.id))added[e.id]=e;else if(prior.get(e.id)!==e)updated[e.id]=e;}
@@ -69,7 +70,7 @@ function fixture(elements=[],selected=[], extra={}){
         return result;
       }
       if(c.type==='followRoute'){
-        const result=nativeBridge.command(c);
+        const result=await nativeBridge.command(c);
         // Record the actual successful native selection, not attempted commands.
         if(result.committed&&c.ids!==null){log.push({type:'select',ids:[...c.ids],routeCommit:true});onView?.({pane:p,view:{...v}});}
         return result;
@@ -102,7 +103,7 @@ function fixture(elements=[],selected=[], extra={}){
   function press(key,opts={}){const e=input('keydown',{key,code:key.length===1?'Key'+key.toUpperCase():key,...opts});return e;}
   function up(key){return input('keyup',{code:key,key});}
   async function frame(ms=16){now+=ms;const f=[...raf.values()];raf.clear();for(const cb of f)cb(now);await new Promise(r=>setImmediate(r));}
-  return {K,ctx,v,data,log,updates,notices,history,press,up,frame,appLog,root,nativeWindow,database,input,ring:()=>ring,fullReads:()=>fullReads,sceneChange:()=>onChange?.('primary'),camera:()=>onView?.({pane:extra.pane||'primary',view:{...v}})};
+  return {K,ctx,v,data,log,updates,notices,history,press,up,frame,appLog,root,nativeWindow,database,input,ring:()=>ring,fullReads:()=>fullReads,pendingFrames:()=>raf.size,sceneChange:()=>onChange?.('primary'),camera:()=>onView?.({pane:extra.pane||'primary',view:{...v}})};
 }
 test('public command inventory and recorded Blankpaper keys, including ten styles',()=>{
   const {K}=fixture(),a=K.commands(),find=id=>a.find(x=>x.id===id)?.binding;
@@ -1314,6 +1315,61 @@ test('rapid graph key: same and opposite directions plus aliases project from th
       // Neither hop is committed at dispatch time.
       for(const key of keys)graphTab(hopKey(f,key));
       await f.K.flush();assert.deepEqual(f.v.selectedElementIds,{[expected]:true},keys);
+    }
+});
+
+function delayedFirstGraphSelection(pane,captureOrder,start) {
+  let signal, apply;
+  const wrote=new Promise(r=>signal=r);
+  const f=fixture(tabBoard(),[start],{tabHost:true,pane,captureOrder,deferNative(update,v){
+    // Model Excalidraw's batched updateScene: a queued setState write is
+    // not yet visible to getAppState, even after a Promise microtask.
+    if(!update.appState?.selectedElementIds?.edge||apply)return false;
+    apply=()=>Object.assign(v,update.appState);signal();return true;
+  }});
+  return {f,wrote,commit:()=>apply()};
+}
+test('projected graph hop waits for actual native selection in both listener orders and directions',async()=>{
+  for(const [pane,captureOrder] of captureOrders)
+    for(const [start,keys,result] of [
+      ['a',['f','tab'],'b'],['b',['a','back'],'a'],['a',['tab','a'],'a'],['b',['back','f'],'b'],
+    ])for(const commitBeforeNextKey of [false,true]){
+      const {f,wrote,commit}=delayedFirstGraphSelection(pane,captureOrder,start);f.camera();await settled();
+      graphTab(physicalHop(f,keys[0]));await wrote;
+      assert.deepEqual(f.v.selectedElementIds,{[start]:true});
+      assert.equal(f.log.filter(c=>c.routeCommit).length,0,'no ACK for an unpainted selection');
+      if(commitBeforeNextKey)commit();
+      graphTab(physicalHop(f,keys[1]));
+      if(!commitBeforeNextKey)commit();
+      await f.frame(16);await f.K.flush();
+      assert.deepEqual(f.log.filter(c=>c.routeCommit).map(c=>c.ids[0]),['edge',result],[pane,keys,commitBeforeNextKey]);
+      assert.deepEqual(f.v.selectedElementIds,{[result]:true});
+      await f.frame();assert.equal(f.pendingFrames(),0,'route observation left a scheduled frame');
+    }
+});
+test('pending native graph selection yields to unrelated controls and cancels on new input, drawing, or selection',async()=>{
+  for(const [pane,captureOrder] of captureOrders)
+    for(const why of ['pointer','Escape','drawing','native-selection','text-focus','topology']){
+      const {f,wrote,commit}=delayedFirstGraphSelection(pane,captureOrder,'a');f.camera();await settled();
+      graphTab(physicalHop(f,'f'));await wrote;graphTab(physicalHop(f,'tab'));
+      const field={matches:s=>s.includes('textarea'),closest:()=>null};
+      const browserTab=()=>f.press('Tab',{target:field,composedPath:()=>[field]});
+      const control=browserTab(); // unrelated UI does not belong to the canvas converter
+      assert.notEqual(control.stopped,true);assert.notEqual(control.defaultPrevented,true);
+      if(why==='pointer')f.input('pointerdown',{button:0,isPrimary:true,pointerType:'mouse'});
+      if(why==='Escape')assert.notEqual(f.press('Escape').stopped,true,'Escape stays with the native canvas');
+      if(why==='drawing')f.K.clearFocus(pane);
+      if(why==='text-focus')f.v.editingTextElement={id:'caption'};
+      if(why==='native-selection')f.v.selectedElementIds={edge:true,solo:true}; // candidate ID plus an extra never counts
+      else if(why==='topology'){f.data.get('a').boundElements=[];commit();} // cannot use a removed graph relation
+      else if(why==='text-focus')commit(); // even matching selection cannot authorize a hop in an active edit
+      else f.v.selectedElementIds={solo:true};
+      await f.frame(16);await f.K.flush();
+      assert.equal(f.log.filter(c=>c.routeCommit).length,0,[pane,why]);
+      assert.notEqual(f.v.selectedElementIds.b,true,[pane,why]);
+      assert.equal(f.updates.filter(u=>Object.hasOwn(u.appState||{},'selectedElementIds')).length,1,'cancellation did not replay input');
+      await f.frame();assert.equal(f.pendingFrames(),0,[pane,why,'route observation leaked a frame']);
+      if(why==='pointer'||why==='drawing')freeTab(physicalHop(f,'tab'));
     }
 });
 

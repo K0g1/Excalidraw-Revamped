@@ -77,6 +77,9 @@ tests/editor-selection-lens.test.cjs
 tests/lens-session.test.cjs
 scripts/compare-v081-performance.py
 tests/v081-resize-manual-caption.test.cjs
+tests/acceptance/canvas_input.py
+tests/test_v081_split_input.py
+tests/test_v081_held_fixture.py
 tests/acceptance/v081-gestures.py
 tests/acceptance/v081-route-commit.py
 tests/acceptance/v081-route-overlay.py

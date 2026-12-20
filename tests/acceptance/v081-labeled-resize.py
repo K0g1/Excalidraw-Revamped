@@ -657,6 +657,14 @@ def after_split_frame(q):
     ext=urlsplit(q.store.url).hostname
     return next((f for f in q.p.frames if is_split_frame(f,q.p,ext)),None)
 
+def close_after_split(q,surface):
+    # A cached Frame.is_detached() getter does not pump Playwright's event
+    # channel. Arm the real detach before the user's Close Split interaction,
+    # and require the original renderer (not another helper frame) to depart.
+    with q.p.expect_event('framedetached',predicate=lambda removed:removed is surface,timeout=8000) as closed:
+        q.ui('Split view')
+    assert closed.value is surface and surface.is_detached()
+
 def open_after_split(q,case):
     ext=urlsplit(q.store.url).hostname
     q.ax.click(fit_board_title(case),'treeitem',button='right')
@@ -696,14 +704,15 @@ def reopen_after_fit(q,surface,case,raw):
     saved=reopen_content(disk_obj(q).values())
     split=surface is not q.p
     if split:
-        q.ui('Split view');h.eventually(surface.is_detached,8)
-        q.p.wait_for_function("()=>!!document.activeElement?.closest('.excalidraw')",timeout=6000)
+        close_after_split(q,surface)
+        h.eventually(lambda:q.p.evaluate("()=>!!document.activeElement?.closest('.excalidraw')"),6)
     # Use the installed workspace's actual Close and tree Open. This leaves
     # a different native board on screen before the manager reads the OPFS
     # file again. The split version also requires a newly mounted renderer.
     if split:
         assert case+'-witness' not in q.els(),'Closed right board was already present on the left'
         reopened=open_after_split(q,case)
+        assert reopened is not surface,'The right-side file must be reloaded into a new renderer'
     else:
         q.ui('Close '+fit_board_title(case))
         h.eventually(lambda:case+'-witness' not in q.els() and
@@ -790,7 +799,8 @@ def measure_after_edit(q,case,side,method,grow,mode,location):
             'leftFileUnchanged':unrelated is not None and q.disk(w.BOARD)==unrelated,'frameEvidence':case+'-observed.json'}
     finally:
         if location=='split':
-            if after_split_frame(q):q.ui('Split view')
+            remaining=after_split_frame(q)
+            if remaining:close_after_split(q,remaining)
             q._qa_fit_case=None
 
 

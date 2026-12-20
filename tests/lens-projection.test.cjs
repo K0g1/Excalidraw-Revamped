@@ -26,3 +26,79 @@ test('dimensions budget is checked before decode and cached per unchanged select
   w=30;h=40;assert.equal(await measureStaticImage(f,cache,12*2**20,true),1200);assert.equal(decodes,1);assert.equal(cleared,used);
  }finally{if(previous===undefined)delete globalThis.Image;else globalThis.Image=previous}
 });
+
+const rasterTools=()=>import('../editor-deps/static-image.mjs');
+const syntheticURL=(mime,buf)=>`data:image/${mime};base64,${buf.toString('base64')}`;
+// The header oracle does not promise valid compressed data or CRCs; decoding
+// actual PNG/JPEG bytes and comparing their output is the browser's job.
+function pngHeader(width,height,extras=[]) {
+ const size=Buffer.alloc(13);size.writeUInt32BE(width);size.writeUInt32BE(height,4);size[8]=8;size[9]=2;
+ const chunk=(tag,payload)=>{const b=Buffer.alloc(payload.length+12);b.writeUInt32BE(payload.length);b.write(tag,4);payload.copy(b,8);return b;};
+ return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',size),
+     ...extras.map(name=>chunk(name,Buffer.alloc(8))),chunk('IDAT',Buffer.from([1])),chunk('IEND',Buffer.alloc(0))]);
+}
+function jpegHeader(width,height,{orientation=0,progressive=false,lateOrientation=false,extra=[]}={}) {
+ const marker=(kind,payload)=>{const lead=Buffer.alloc(4);lead[0]=255;lead[1]=kind;lead.writeUInt16BE(payload.length+2,2);
+   return Buffer.concat([lead,payload]);};
+ const frame=Buffer.from([8,0,0,0,0,1,1,0x11,0]);frame.writeUInt16BE(height,1);frame.writeUInt16BE(width,3);
+ const orient=Buffer.from('45786966000049492a0008000000010012010300010000000100000000000000','hex');orient.writeUInt16LE(orientation,24);
+ const exif=orientation?[marker(0xe1,orient)]:[];
+ const pixels=[marker(0xda,Buffer.from([1,1,0,0,63,0])),Buffer.from([11,255,0,29,255,0xd0,1])];
+ return Buffer.concat([Buffer.from([255,216]),...(lateOrientation?[]:exif),marker(progressive?0xc2:0xc0,frame),
+   ...pixels,...(lateOrientation?exif:[]),...(progressive?pixels:[]),...extra,Buffer.from([255,217])]);
+}
+test('closable input preflight enforces encoded dimensions before allocating a decoded bitmap',async()=>{
+ const {readClosableRaster}=await rasterTools(),max=12*1024*1024;
+ for(const [codec,make] of [['png',pngHeader],['jpeg',jpegHeader]]){
+   const b=make(1600,1250),r=readClosableRaster(syntheticURL(codec,b),max);
+   assert.deepEqual([r.mimeType,r.width,r.height],[`image/${codec}`,1600,1250]);assert.deepEqual(Buffer.from(r.bytes),b);
+   assert.throws(()=>readClosableRaster(syntheticURL(codec,make(9000,9000)),max),/source pixel limit/);
+   assert.equal(readClosableRaster(syntheticURL(codec,b.subarray(0,-1)),max),null);
+   assert.equal(readClosableRaster(syntheticURL(codec,make(0,1250)),max),null);
+ }
+ assert.deepEqual([readClosableRaster(syntheticURL('jpeg',jpegHeader(1600,1250,{orientation:2,progressive:true}))).width,
+   readClosableRaster(syntheticURL('jpeg',jpegHeader(1600,1250,{orientation:6}))).width],[1600,1250]);
+});
+test('animation, alternate image types, malformed endings and unusual JPEGs remain on the native fallback',async()=>{
+ const {readClosableRaster}=await rasterTools();
+ for(const value of [undefined,'https://example.invalid/lens.png','data:image/gif;base64,QQ==','data:image/jpeg;base64,%%==',
+    syntheticURL('png',Buffer.alloc(50)),syntheticURL('jpeg',pngHeader(5,5)),
+    syntheticURL('png',pngHeader(5,5,['acTL'])),syntheticURL('png',pngHeader(5,5,['eXIf'])),
+    syntheticURL('jpeg',jpegHeader(5,5,{orientation:99})),syntheticURL('jpeg',jpegHeader(5,5,{orientation:2,lateOrientation:true})),
+    syntheticURL('jpeg',Buffer.concat([jpegHeader(5,5),jpegHeader(5,5)]))])assert.equal(readClosableRaster(value),null,value);
+});
+test('closable adapter holds the source only through asynchronous native output capture, without stale bytes',async()=>{
+ const {readClosableRaster,withClosableRaster}=await rasterTools(),uses=[];
+ for(const [w,h] of [[1600,1250],[320,240]]){
+  const raw=syntheticURL('png',pngHeader(w,h)),raster=readClosableRaster(raw);
+  let close=0,seen,encoded;
+  const output=await withClosableRaster(raster,raw,async env=>{
+    seen=env.createImage();assert.equal(seen.naturalWidth,w);assert.equal(seen.naturalHeight,h);
+    await new Promise((resolve,reject)=>{seen.onload=resolve;seen.onerror=reject;seen.src=raw;});
+    assert.equal(close,0);
+    await Promise.resolve();assert.equal(close,0);
+    return {bitmap:{tag:'native-output'}};
+  },async(blob,opts)=>{assert.equal(blob.type,'image/png');assert.equal(opts.imageOrientation,'from-image');encoded=Buffer.from(await blob.arrayBuffer());return {width:w,height:h,close(){close++;}};});
+  assert.equal(output.bitmap.tag,'native-output');assert.equal(close,1);assert.equal(seen.onload,null);
+  assert.equal(Object.hasOwn(seen,'naturalWidth'),false);assert.equal(Object.hasOwn(seen,'src'),false);
+  uses.push(encoded.toString('base64'));
+ }
+ assert.notEqual(uses[0],uses[1]);
+});
+test('closable adapter releases failed, mismatched, duplicate and unclaimed outputs',async()=>{
+ const {readClosableRaster,withClosableRaster}=await rasterTools();
+ const raw=syntheticURL('png',pngHeader(20,20)),raster=readClosableRaster(raw);
+ const shape=(width,height,close)=>({width,height,close});
+ let count=0,discarded=0,unexpected=0;
+ const decode=async()=>shape(20,20,()=>count++);
+ const load=(env,s)=>new Promise((ok,no)=>{const img=env.createImage();img.onload=ok;img.onerror=no;img.src=s;});
+ assert.equal(await withClosableRaster(raster,raw,()=>{unexpected++;},async()=>shape(21,20,()=>count++)),null);
+ assert.equal(unexpected,0);assert.equal(count,1);
+ assert.equal(await withClosableRaster(raster,raw,env=>load(env,'different data'),decode),null);assert.equal(count,2);
+ assert.equal(await withClosableRaster(raster,raw,async env=>{await load(env,raw);throw Error('raster failed');},decode),null);assert.equal(count,3);
+ assert.equal(await withClosableRaster(raster,raw,async env=>{await load(env,raw);env.createImage();},decode),null);assert.equal(count,4);
+ assert.equal(await withClosableRaster(raster,raw,async()=>({bitmap:{close(){discarded++;}}}),decode),null);
+ assert.equal(count,5);assert.equal(discarded,1);
+ assert.equal(await withClosableRaster(raster,raw,()=>{unexpected++;},async()=>{throw Error('decode failure');}),null);
+ assert.equal(unexpected,0);
+});

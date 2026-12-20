@@ -656,7 +656,7 @@ jobs:
     if: ${{ !startsWith(github.ref_name, 'proof/') }}
     needs: build
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 32
     permissions:
       contents: read
     strategy:
@@ -675,22 +675,65 @@ jobs:
         with:
           name: checked-beta-${{ github.sha }}
           path: dist
-      - name: Hold and release the actual shortcuts in a disposable installed Mac browser
+      - name: Prepare identical pinned Chromium with native focus for the blur-only fixture
+        id: heldsetup
         shell: bash
         run: |
           set -euo pipefail
           zip="dist/excalidraw-revamped-v$EXR_VERSION.zip"
           printf '%s  %s\n' "$EXR_DIGEST" "$zip" | shasum -a 256 -c -
           pyhome="$RUNNER_TEMP/held-command-python"
-          python3.12 -m venv "$pyhome"
-          py="$pyhome/bin/python"
-          "$py" -m pip install --disable-pip-version-check 'playwright==1.56.0' 'Pillow==12.0.0'
-          "$py" -m playwright install chromium
+          focushome="$RUNNER_TEMP/held-command-real-focus-python"
+          for venv in "$pyhome" "$focushome"; do
+            python3.12 -m venv "$venv"
+            "$venv/bin/python" -m pip install --disable-pip-version-check 'playwright==1.56.0' 'Pillow==12.0.0'
+          done
+          "$pyhome/bin/python" -m playwright install chromium
+          "$focushome/bin/python" - <<'PYFOCUS'
+          import importlib.metadata
+          import os
+          from pathlib import Path
+          import sys
+          import playwright
+          assert importlib.metadata.version('playwright') == '1.56.0'
+          prefix = Path(sys.prefix).resolve(strict=True)
+          assert prefix == Path(os.environ['RUNNER_TEMP']).resolve(strict=True) / 'held-command-real-focus-python'
+          driver = (Path(playwright.__file__).parent / 'driver/package/lib/server/chromium/crPage.js').resolve(strict=True)
+          assert driver.is_relative_to(prefix)
+          current = driver.read_bytes()
+          default = b'this._client.send("Emulation.setFocusEmulationEnabled", { enabled: true })'
+          native = b'this._client.send("Emulation.setFocusEmulationEnabled", { enabled: false })'
+          assert current.count(default) == 1 and native not in current
+          driver.write_bytes(current.replace(default, native, 1))
+          assert driver.read_bytes().replace(native, default, 1) == current
+          print('Blur-only Playwright 1.56.0: removed artificial page focus before connecting; Chromium and installed extension are unchanged.')
+          PYFOCUS
+      - name: Run every held-Command scenario in its own disposable installed Mac browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip="dist/excalidraw-revamped-v$EXR_VERSION.zip"
+          py="$RUNNER_TEMP/held-command-python/bin/python"
+          focuspy="$RUNNER_TEMP/held-command-real-focus-python/bin/python"
           browser=$("$py" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
           case "$EXR_BACKEND" in quartz) set --;; playwright) set -- --cdp;; *) exit 2;; esac
-          "$py" tests/acceptance/v081-held-branch.py "$@" --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/held-branches"
+          overall=0
+          for scenario in batch quick repeat escape blur pane secondary connector rapid immediate-undo partial-ellipse; do
+            driver="$py"
+            if [[ "$scenario" == blur ]]; then driver="$focuspy"; fi
+            printf '::group::%s / %s\n' "$EXR_BACKEND" "$scenario"
+            if "$driver" tests/acceptance/v081-held-branch.py "$@" --scenario "$scenario" --zip "$zip" --digest "$EXR_DIGEST" --version "$EXR_VERSION" --browser "$browser" --out "$RUNNER_TEMP/held-branches/$scenario"; then
+              printf 'PASS %s / %s\n' "$EXR_BACKEND" "$scenario"
+            else
+              status=$?
+              printf '%s / %s failed (exit %s); independent scenarios still run.\n' "$EXR_BACKEND" "$scenario" "$status" >&2
+              overall=1
+            fi
+            echo '::endgroup::'
+          done
+          exit "$overall"
       - name: Measure staged branches and verify saved geometry on two large boards
-        if: ${{ success() && matrix.backend == 'playwright' }}
+        if: ${{ !cancelled() && steps.heldsetup.outcome == 'success' && matrix.backend == 'playwright' }}
         shell: bash
         run: |
           set -euo pipefail

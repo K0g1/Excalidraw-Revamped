@@ -686,7 +686,7 @@
     const panOff=[];
     function stopGlide(){if(glide?.raf)clock.cancelAnimationFrame(glide.raf);glide=null;}
     function interruptGlide(){++inputGeneration;stopGlide();}
-    function interruptRoute(){++routeInputGeneration;clearBranchDraft();interruptGlide();}
+    function interruptRoute(){++routeInputGeneration;cancelTabCommit();clearBranchDraft();interruptGlide();}
     function watch(target,event,fn,opts){if(target?.addEventListener){target.addEventListener(event,fn,opts);panOff.push(()=>target.removeEventListener(event,fn,opts));}}
     const directInput=e=>{if(e.isTrusted)interruptRoute();};
     watch(clock,"wheel",directInput,{capture:true,passive:true});
@@ -700,7 +700,7 @@
     // browser. Preview a bounded chain here so fast presses can look beyond
     // the last acknowledged hop. Tokens convey permission to recheck, never
     // element data or authority to change native selection.
-    const tabPlans=new Map();
+    const tabPlans=new Map();let tabCommit=null;
     const tabCanvas=a=>!closed&&!suppress&&canEdit()&&!nativeEditing(a)&&!root.closest?.('[inert]');
     function tabTarget(by,id,dir,previous){
       const get=id=>{const el=by.get(id);return el&&!el.isDeleted&&!el.containerId?el:null;},node=get(id);
@@ -727,12 +727,16 @@
     }
     const tabGraph=a=>tabCanvas(a)&&!resizeBusy(a)&&['selection','lasso'].includes(a.activeTool?.type||'selection');
     const sameTabSelection=(before,actual,a)=>before&&before.length===actual.length&&before.every(id=>a.selectedElementIds?.[id]);
-    function priorTabSelection(base){
+    function priorTabSelection(base,actual,a){
       // A queued press may be ahead of every native commit, or after a
       // commit whose ACK still travels back. Compare to the last real
       // selection in the chain, not just a projected destination.
       for(let p=base,n=0;p&&n<16;p=tabPlan(p.prior),n++){
         if(p.after)return p.after;
+        // React may have accepted updateScene without exposing its setState
+        // yet. In this narrow window a queued hop may project through either
+        // that exact pending result or the last selection actually observed.
+        if(p.pending&&sameTabSelection(p.pending,actual,a))return p.pending;
         if(p.prior===null)return p.ids;
       }
       return null;
@@ -766,7 +770,7 @@
       const base=tabPlan(prior),depth=(base?.depth||0)+1;
       if(prior!==null&&!base||depth>16||token!==null&&tabPlans.has(token))return;
       const ids=trueKeys(a.selectedElementIds);
-      if(base&&!sameTabSelection(priorTabSelection(base),ids,a))return;
+      if(base&&!sameTabSelection(priorTabSelection(base,ids,a),ids,a))return;
       const from=base?base.to:focused||ids[0],prev=base?base.from:previous,to=tabTarget(tabIndex(),from,dir,prev);
       if(!to)return;
       if(token!==null){
@@ -776,10 +780,31 @@
       }
       e.preventDefault();
     });
+    function finishTabCommit(job,committed){
+      if(tabCommit!==job)return;
+      tabCommit=null;job.plan.pending=null;
+      if(job.raf)clock.cancelAnimationFrame?.(job.raf);
+      clearTimeout(job.timer);
+      if(committed)job.plan.after=job.next;
+      job.resolve({committed});
+    }
+    function cancelTabCommit(){if(tabCommit)finishTabCommit(tabCommit,false);}
+    function tabCommitState(token,plan,before,next,a){
+      if(tabPlan(token)!==plan||!tabGraph(a))return false;
+      const ids=trueKeys(a.selectedElementIds);
+      if(sameTabSelection(next,ids,a))return true;
+      return sameTabSelection(before,ids,a)?null:false;
+    }
+    function checkTabCommit(job){
+      if(!job||tabCommit!==job)return;
+      const result=tabCommitState(job.token,job.plan,job.before,job.next,api.getAppState());
+      if(result!==null)finishTabCommit(job,result&&
+        tabTarget(tabIndex(),job.plan.from,job.plan.dir,job.plan.prev)===job.plan.to);
+    }
     function followRoute(c){
       const canceled={committed:false};
       const plan=validId(c.token)?tabPlan(c.token):null;
-      if(!plan||plan.used||c.expectedSceneGeneration!==undefined&&c.expectedSceneGeneration!==sceneGeneration||
+      if(tabCommit||!plan||plan.used||c.expectedSceneGeneration!==undefined&&c.expectedSceneGeneration!==sceneGeneration||
         c.from!==plan.from||c.to!==plan.to||c.dir!==plan.dir||c.focused!==null&&c.focused!==plan.from)return canceled;
       plan.used=true;
       const a=api.getAppState(),prior=plan.prior===null?null:tabPlan(plan.prior);
@@ -797,9 +822,26 @@
       if(next!==null){
         if(a.viewModeEnabled||!Array.isArray(next)||next.length>1024||!next.includes(plan.to)||
           new Set(next).size!==next.length||next.some(id=>!validId(id)||id!==plan.to&&!a.selectedElementIds?.[id]))return canceled;
-        api.updateScene({appState:{selectedElementIds:selection(next),selectedGroupIds:{},editingGroupId:null},captureUpdate:"NEVER"});
+        plan.pending=[...next];
+        try{api.updateScene({appState:{selectedElementIds:selection(next),selectedGroupIds:{},editingGroupId:null},captureUpdate:"NEVER"});}
+        catch(err){plan.pending=null;throw err;}
+        const outcome=tabCommitState(c.token,plan,before,next,api.getAppState());
+        if(outcome!==null){
+          if(outcome)plan.after=plan.pending;
+          plan.pending=null;return {committed:outcome};
+        }
+        // The write is scheduled, not committed. Hold the ACK until native
+        // onChange or a renderer frame verifies the complete selection.
+        // Exactly one in-flight check per pane. The existing proof expiry
+        // bounds inactive or failed renderers without reissuing any writes.
+        return new Promise(resolve=>{
+          const job=tabCommit={token:c.token,plan,before,next:plan.pending,resolve,raf:0,timer:0};
+          const frame=()=>{job.raf=0;checkTabCommit(job);if(tabCommit===job)job.raf=clock.requestAnimationFrame(frame);};
+          if(typeof clock.requestAnimationFrame==="function")job.raf=clock.requestAnimationFrame(frame);
+          job.timer=setTimeout(()=>finishTabCommit(job,false),Math.max(0,plan.until-clock.performance.now()));
+        });
       }
-      plan.after=next===null?actual:[...next];
+      plan.after=actual;
       return {committed:true};
     }
     let activeBranchDraft=null,branchReceipt=null,ghostPreview=null,branchHistoryRevision=0,branchReplay=null,branchHistoryWait=null;
@@ -1303,6 +1345,7 @@
       changeRaf=typeof clock.requestAnimationFrame==="function"?clock.requestAnimationFrame(notify):requestAnimationFrame(notify);
     }
     function callback(elements,appState,files) {
+      if(tabCommit)checkTabCommit(tabCommit);
       if(closed||!canEdit()) return;
       const draft=activeBranchDraft||branchReceipt;
       if(draft&&!branchContextCurrent(draft,appState))clearBranchDraft();
@@ -2181,7 +2224,7 @@
         case "properties":return afterPaint().then(()=>{const panel=root.querySelector('.selected-shape-actions,.panelColumn,[aria-label="Selected shape actions"]');const b=panel?.querySelector('button:not([disabled]),input:not([disabled]),[tabindex="0"]');if(b){b.focus();return true;}return false;});
         default:fail("Unknown editor command.");
       }}
-    function close(){clearBranchDraft();ghostPreview?.close();ghostPreview=null;lens?.close();interactions?.close();lasso?.close();paper?.close();closed=true;activeCanvasTool=null;soloOutline=null;toolCameras.clear();routeHistory.clear();forgetTyping();interruptGlide();panOff.forEach(remove=>remove());picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
+    function close(){cancelTabCommit();clearBranchDraft();ghostPreview?.close();ghostPreview=null;lens?.close();interactions?.close();lasso?.close();paper?.close();closed=true;activeCanvasTool=null;soloOutline=null;toolCameras.clear();routeHistory.clear();forgetTyping();interruptGlide();panOff.forEach(remove=>remove());picks.close();cancelOrganize();if(typeof off==="function")off();if(typeof offScroll==="function")offScroll();cancelAnimationFrame(changeRaf);cancelAnimationFrame(viewRaf);imageBindings.clear();nativeImageIds.clear();recentAliases.clear();}
     return {getScene,load,command,getView,focus,close,elements:()=>{active();return exportedElements(api.getSceneElements());}};
   }
   const api=Object.freeze({adapter,validateScene,translated,exportState,hasNativeContent});
