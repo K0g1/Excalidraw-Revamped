@@ -130,14 +130,19 @@
     side = node("aside", "sidebar"),
     sideGrip = node("div", "grip side-grip"),
     split = node("div", "split"),
+    splitLoading = node("div", "split split-loading"),
     splitGrip = node("div", "grip split-grip"),
     toasts = node("div", "toast");
   bar.setAttribute("aria-label", "Workspace toolbar");
   side.setAttribute("aria-label", "Workspace explorer");
+  splitLoading.setAttribute("role", "status");
+  // A click on loading UI must neither reach the pane beneath nor blur
+  // a text editor in the other pane.
+  splitLoading.addEventListener("pointerdown",e=>{if(e.isTrusted)e.preventDefault();});
   toasts.setAttribute("role", "status");
   toasts.setAttribute("aria-live", "polite");
-  sh.append(bar, side, sideGrip, split, splitGrip, toasts);
-  for (const n of [bar, side, sideGrip, split, splitGrip]) n.hidden = true;
+  sh.append(bar, side, sideGrip, split, splitLoading, splitGrip, toasts);
+  for (const n of [bar, side, sideGrip, split, splitLoading, splitGrip]) n.hidden = true;
   document.body.append(host);
   const stopKeys = (e) => {
     if (e.key !== "Tab") e.stopPropagation();
@@ -240,7 +245,7 @@
       numeric: true,
       sensitivity: "base",
     });
-  let editorLocks = 0;
+  let editorLocks = 0, secondaryOpening = null;
   const inertOwners = new WeakMap();
   function reserve(el) {
     if (!el) return;
@@ -406,6 +411,7 @@
     side.hidden = !on || !panel.side;
     sideGrip.hidden = side.hidden;
     split.hidden = !on || (!panel.split && !pdf);
+    splitLoading.hidden = split.hidden || !secondaryOpening;
     splitGrip.hidden = split.hidden;
     syncPrivateDrop();
     for (const [g, value] of [
@@ -751,7 +757,7 @@
     const inerted=[];
     // The resize handles are siblings of their panes, not descendants.
     // They must leave the modal focus and pointer order along with the panes.
-    for(const n of [bar,side,sideGrip,split,splitGrip,launch,document.body.querySelector(":scope > #root")])if(n){
+    for(const n of [bar,side,sideGrip,split,splitLoading,splitGrip,launch,document.body.querySelector(":scope > #root")])if(n){
       reserve(n);inerted.push(n);
     }
     let ended=false;
@@ -2001,9 +2007,10 @@
       if(ws?.activeId===workspace&&epoch===gen&&panes[id]===p&&clean())rememberCamera(p,v,true);
     }catch{}
   }
-  async function loadLinkedScene(id,file,path){
+  async function loadLinkedScene(id,file,path,live=()=>true){
     const p=panes[id],token=crypto.randomUUID(),camera=cameras.get(path)||null;
     const result=await E.loadScene(id,file,{token,camera});
+    if(!live())return false;
     void paper?.apply(id);syncLens(id);
     // This readback samples the outgoing camera in the renderer at the
     // exact moment of replacement. No last-frame pan can fall between two
@@ -2011,6 +2018,7 @@
     rememberCamera(p,result?.previous,true);
     p.path=path;p.cameraToken=token;p.soloOutline=null;
     rememberCamera(p,result?.current,true);
+    return true;
   }
   function record() {
     stopCameraTimer();
@@ -2215,7 +2223,7 @@
   function markActive(id) {
     if (
       !["primary", "secondary"].includes(id) ||
-      (id === "secondary" && !panel.split)
+      (id === "secondary" && (!panel.split || secondaryOpening && !panes.secondary.path))
     )
       return;
     if (panel.active !== id) {
@@ -2498,8 +2506,10 @@
       throw Error("The new copy changed on disk. Check it before retrying. No draft was cleared.");
     return {copy,version};
   }
-  async function openLocked(path, id, automatic = false, searchRevision = null) {
+  async function openLocked(path, id, automatic = false, searchRevision = null, opening = null) {
     ensureWorkspace();
+    const live = () => !opening || secondaryOpeningCurrent(opening);
+    if (!live()) return false;
     const p = panes[id];
     if (p.path === path) {
       if(!automatic)lastActivityAt=Date.now();
@@ -2512,9 +2522,11 @@
     }
     const original = ws.activeId,
       source = epoch;
-    let file=await ws.read(path);
+    let file=await ws.read(path,opening?{signal:opening.abort.signal}:undefined);
+    if(!live())return false;
     if(searchRevision&&file.revision!==searchRevision)throw staleMatch();
     const draft = ws.getDraft ? await ws.getDraft(path) : null;
+    if(!live())return false;
     let backedUp=false;
     if(draft && automatic && pendingResume?.fromStartup && ws.archiveCanvas){
       // No silent draft disposal even when another program edited the disk
@@ -2532,7 +2544,13 @@
         );
         return false;
       }
-      const how = await choice(
+      if(opening&&(modal||popup)){
+        // A later Settings/search/menu action owns focus. Don't replace it
+        // with a recovery prompt from a still-pending split operation.
+        showMessage("Open "+base(path)+" again to review its recovery draft.");
+        return false;
+      }
+      const answer = choice(
         "Recover previous changes?",
         "A local draft of " +
           base(path) +
@@ -2543,17 +2561,20 @@
           ["Open recovered copy", "copy", "primary"],
         ],
       );
-      if (!how) return false;
+      if(opening)opening.prompt=modal;
+      const how=await answer;
+      if(opening)opening.prompt=null;
+      if (!how || !live()) return false;
       if (how === "copy") {
         const {copy,version} = await verifiedRecovery(path,draft.scene);
-        if (original !== ws.activeId || source !== epoch || !clean()) return false;
+        if (!live() || original !== ws.activeId || source !== epoch || !clean()) return false;
         await ws.clearDraft(path, draft.token);
         path = copy.path;file=version;
         panel.cache.clear();
         await rebuild();
       } else if (how === "discard") await ws.clearDraft(path, draft.token);
     }
-    if (original !== ws.activeId || source !== epoch) return false;
+    if (!live() || original !== ws.activeId || source !== epoch) return false;
     await E.ready(id);
     await protect([id]);
     if (id === "primary" && !p.path && (await E.hasUnsavedNativeScene())) {
@@ -2595,10 +2616,10 @@
     }
     // A recovery prompt can leave the search result open for a long time.
     if(searchRevision&&await ws.changed(path,file.revision))throw staleMatch();
-    if (!clean() || ws.activeId !== original || source !== epoch) return false;
+    if (!live() || !clean() || ws.activeId !== original || source !== epoch) return false;
     p.loading = true;
     try {
-      await loadLinkedScene(id,file.scene,path);
+      if(!await loadLinkedScene(id,file.scene,path,live))return false;
       p.revision = file.revision;
       p.saved = p.edited = 0;
       p.error = "";
@@ -2625,8 +2646,10 @@
       100,
     );
     if(!automatic){pendingResume=null;lastActivityAt=Date.now();}
-    markActive(id);
-    followBoard(path);
+    if(opening)noteSecondaryOpeningFocus(opening);
+    const active=opening ? (opening.keepPrimary ? "primary" : opening.active) : id;
+    markActive(active);
+    if(active===id)followBoard(path);
     if(!automatic)void perform(()=>refreshFileRank(path));
     if (newTab) renderTabs();
     else updateTabHighlight();
@@ -3023,10 +3046,9 @@
         try{moved=await protectedOpen(keepBoard,"primary");}
         finally{
           if(!moved&&live()){
-            panel.secondarySide=priorSide;panel.split=true;layout();
-            try{await E.mountSecondary(split);await E.ready("secondary");await E.secondaryConfig(secondaryCfg());syncLens("secondary");
-              if(!await protectedOpen(keepBoard,"secondary",true))throw Error("Select its tab to reopen that board.");
-              markActive(priorActive);
+            try{
+              if(!await openFreshSecondary(keepBoard,{side:priorSide,automatic:true,active:priorActive}))
+                throw Error("Select its tab to reopen that board.");
             }catch(err){await closeSplit(false);throw err;}
           }
         }
@@ -3072,7 +3094,100 @@
     }catch(e){if(pdf===state)stopPdf(false,false); if(!ctrl.signal.aborted)throw e;}
     finally{if(pendingPdf===ctrl)pendingPdf=null;}
   }
+  function secondaryOpeningCurrent(opening) {
+    return secondaryOpening===opening&&!opening.abort.signal.aborted&&panel.open&&panel.split&&clean()&&
+      epoch===opening.epoch&&ws?.activeId===opening.workspace&&panes.secondary===opening.pane;
+  }
+  function cancelSecondaryOpening() {
+    const opening=secondaryOpening;
+    if(opening){
+      opening.abort.abort();
+      if(modal && modal===opening.prompt)closeModal(null);
+      return opening.done;
+    }
+  }
+  function noteSecondaryOpeningFocus(opening) {
+    if(document.activeElement?.matches("textarea.excalidraw-wysiwyg") ||
+       sh.activeElement?.matches("input, textarea, select, [contenteditable]") ||
+       modal&&modal!==opening.prompt || popup)opening.keepPrimary=true;
+  }
+  async function openFreshSecondary(path,{side=panel.secondarySide,automatic=false,active="secondary"}={}) {
+    if(secondaryOpening || panes.secondary.path)throw Error("The second canvas is already open.");
+    let done;
+    const opening={abort:new AbortController(),epoch,workspace:ws.activeId,pane:panes.secondary,active,
+      priorSide:panel.secondarySide,keepPrimary:false,
+      done:new Promise(r=>{done=r;})};
+    const {signal}=opening.abort;
+    const canceled=()=>Object.assign(Error("Opening the second canvas was canceled."),{code:"CANCELLED"});
+    const current=()=>secondaryOpeningCurrent(opening);
+    const requireCurrent=()=>{if(!current())throw canceled();};
+    const keepNewerFocus=e=>{
+      if(!e.isTrusted||!current()||(modal&&modal===opening.prompt))return;
+      const local=e.target?.closest?.(".excalidraw, textarea.excalidraw-wysiwyg");
+      const parents=e.composedPath();
+      if(local||parents.includes(bar)||parents.includes(side)||
+         (modal&&parents.includes(modal.card))||(popup&&parents.includes(popup))){
+        opening.keepPrimary=true;
+        if(panel.active==="secondary")markActive("primary");
+      }
+    };
+    const focusEvents=["pointerdown","keydown","beforeinput"];
+    let onAbort,opened=false;
+    const stopped=new Promise((_,no)=>{
+      onAbort=()=>no(canceled());signal.addEventListener("abort",onAbort,{once:true});
+    });
+    secondaryOpening=opening;
+    // Lock before the iframe exists and keep the lock through file binding.
+    // An independent loading surface also intercepts pointers in this half;
+    // inert alone can make a click fall through to a layer underneath.
+    reserve(split);
+    split.setAttribute("aria-busy","true");
+    panel.secondarySide=side;panel.split=true;
+    // Events from this closed shadow are retargeted at window. The inner
+    // listener sees the actual browser/explorer control that the user chose.
+    for(const target of [window,sh])for(const type of focusEvents)target.addEventListener(type,keepNewerFocus,true);
+    try {
+      layout();splitLoading.textContent="Opening second canvas…";status();
+      const work=async()=>{
+        await E.mountSecondary(split,signal);requireCurrent();
+        await E.ready("secondary");requireCurrent();
+        await E.secondaryConfig(secondaryCfg());requireCurrent();
+        syncLens("secondary");
+        return await openLocked(path,"secondary",automatic,null,opening) && !!opening.pane.path;
+      };
+      const ready=await Promise.race([work(),stopped]);
+      requireCurrent();opened=ready;
+      noteSecondaryOpeningFocus(opening);
+      if(opened&&opening.keepPrimary&&panel.active==="secondary")markActive("primary");
+    } finally {
+      signal.removeEventListener("abort",onAbort);
+      for(const target of [window,sh])for(const type of focusEvents)target.removeEventListener(type,keepNewerFocus,true);
+      try {
+        if(secondaryOpening===opening){
+          try {
+            if(!opened)await E.unmountSecondary();
+          } finally {
+            if(!opened){
+              cancelTimer(opening.pane);panes.secondary=newPane();
+              panel.secondarySide=opening.priorSide;panel.split=false;panel.active="primary";followBoard(panes.primary.path);
+            }
+            secondaryOpening=null;
+            release(split);split.removeAttribute("aria-busy");splitLoading.textContent="";
+            layout();
+            if(!opened){
+              renderTabs();
+              if(panel.open&&clean()&&epoch===opening.epoch&&ws?.activeId===opening.workspace)record();
+            }
+          }
+        }
+      } finally {done();}
+    }
+    if(opened&&!automatic&&!opening.keepPrimary&&!modal&&!popup&&panel.active==="secondary"&&panel.open&&clean())
+      await E.focus("secondary");
+    return opened;
+  }
   async function closeSplit(save = true) {
+    if (secondaryOpening) { await cancelSecondaryOpening(); return; }
     if (!panel.split) return;
     await protect(["secondary"]);
     await snapshotCamera("secondary");
@@ -3117,6 +3232,11 @@
   window.addEventListener("blur",clearSplitDrag);window.addEventListener("pagehide",clearSplitDrag);
   function faceSecondary(side){panel.secondarySide=side;layout();}
   async function toggleSplit(path,physical) {
+    if(typeof path!=="string" && secondaryOpening){
+      await cancelSecondaryOpening();
+      if(panel.open&&clean()&&!panel.split)await E.focus("primary");
+      return;
+    }
     return exclusive(async () => {
       ensureWorkspace();
       if (typeof path !== "string" && pdf) { stopPdf(); await E.focus("primary"); return; }
@@ -3160,23 +3280,8 @@
       if (/\.pdf$/i.test(path))return openPdfLocked(path);
       if(pdf)stopPdf(false);
       if (!panel.split) {
-        panel.secondarySide=facing;
-        panel.split = true;
-        layout();
-        try {
-          await E.mountSecondary(split);
-          await E.ready("secondary");
-          await E.secondaryConfig(secondaryCfg());syncLens("secondary");
-        } catch (e) {
-          try {
-            await E.unmountSecondary();
-          } catch {}
-          panel.split = false;
-          layout();
-          throw e;
-        }
-      }
-      if (!(await protectedOpen(path, id))) {
+        if(!await openFreshSecondary(path,{side:facing}))return;
+      } else if (!(await protectedOpen(path, id))) {
         if (!panes.secondary.path) await closeSplit();
         return;
       }
@@ -3236,6 +3341,7 @@
     clearExplorerDrag();clearSplitDrag();stopPdf(false); closePrivateDrop();pendingResume=null;
     ++epoch;
     ++lookupSeq;
+    if(secondaryOpening)await cancelSecondaryOpening();
     for (const p of Object.values(panes)) cancelTimer(p);
     if (panel.split) {
       await E.unmountSecondary();
@@ -3296,16 +3402,17 @@
       if(!loaded&&wantsSplit){panel.split=false;layout();}
       if (loaded && wantsSplit) {
         try {
-          await E.mountSecondary(split);
-          await E.ready("secondary");
-          await E.secondaryConfig(secondaryCfg());syncLens("secondary");
-          if(!await protectedOpen(s.secondary, "secondary", true))throw Error("Select its tab to recover it.");
-          markActive(s.active === "secondary" ? "secondary" : "primary");
+          const active=s.active==="secondary"?"secondary":"primary";
+          const previouslyBound=!!panes.secondary.path;
+          const ready=previouslyBound ? await protectedOpen(s.secondary,"secondary",true)
+            : await openFreshSecondary(s.secondary,{automatic:true,active});
+          if(!ready)throw Error("Select its tab to recover it.");
+          if(previouslyBound)markActive(active);
         } catch (e) {
           try {
             await closeSplit(false);
           } catch {}
-          showMessage("Could not restore the split view. " + errorMessage(e));
+          if(e.code!=="CANCELLED")showMessage("Could not restore the split view. " + errorMessage(e));
         }
       }
       if(loaded && pendingResume===s){pendingResume=null;await persistNow();}
@@ -4859,6 +4966,7 @@
   function freeze() {
     if (E.allowed() && clean()) return;
     blocked = true;
+    void cancelSecondaryOpening();
     clearExplorerDrag();
     stopPdf(false); closePrivateDrop();
     for (const p of Object.values(panes)) cancelTimer(p);
@@ -4948,6 +5056,7 @@
       }
     });
     window.addEventListener("pagehide", () => {
+      void cancelSecondaryOpening();
       discardSettingsSurface();
       if(cameraTimer&&panel.open&&clean())record();
       stopPdf(false); closePrivateDrop();

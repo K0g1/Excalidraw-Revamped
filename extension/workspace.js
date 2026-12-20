@@ -291,7 +291,7 @@
       return rpc("searchBoards",[q,{dir,open}],this.activeId,signal,onProgress);
     }
     readPdf(p,{signal}={}){return receivePdf(this.activeId,p,signal);}
-    read(p){return rpc("read",[p],this.activeId);}
+    read(p,{signal}={}){return rpc("read",[p],this.activeId,signal);}
     save(p,scene,revision){return rpc("save",[p,scene,revision],this.activeId);}
     changed(p,rev){return rpc("changed",[p,rev],this.activeId);}
     createFile(p,scene){return rpc("createFile",scene===undefined?[p]:[p,scene],this.activeId);}

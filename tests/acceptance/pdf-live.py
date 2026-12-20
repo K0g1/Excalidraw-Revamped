@@ -45,10 +45,89 @@ def selection(f):
     return [(b['x']-a['x'])/a['width'],(b['y']-a['y'])/a['height'],b['width']/a['width'],b['height']/a['height']]
 def near(a,b,t=.009):return len(a)==len(b) and all(abs(i-j)<=t for i,j in zip(a,b))
 def rectpoint(area,x,y):return (area['x']+x*area['width'],area['y']+y*area['height'])
-def mousepull(pg,start,end):
-    pg.mouse.move(*start);pg.mouse.down()
+def drag_from_hover(pg,end):
+    pg.mouse.down()
     try:pg.mouse.move(*end,steps=16)
     finally:pg.mouse.up()
+def mousepull(pg,start,end):
+    pg.mouse.move(*start)
+    drag_from_hover(pg,end)
+
+MARK_INPUT = """()=>{const q=window.qaGestureProof={down:0,up:0,drag:0,hover:null,hoverSequence:0};
+  for(const [k,v] of [['pointerdown','down'],['pointerup','up'],['dragstart','drag']])document.addEventListener(k,e=>{
+    if(e.isTrusted){q[v]++;q['last'+v]={target:e.target.tagName,page:e.target.closest('.pdfPage')?.dataset.page||null,buttons:e.buttons}}
+  },{capture:true,passive:true});
+  document.addEventListener('pointermove',e=>{
+    if(!e.isTrusted||e.buttons||e.pointerType!=='mouse'||!e.isPrimary)return;
+    const r=document.getElementById('surface')?.getBoundingClientRect();
+    q.hover={seq:++q.hoverSequence,x:r?(e.clientX-r.left)/r.width:null,y:r?(e.clientY-r.top)/r.height:null,
+      onSurface:!!e.target.closest('#surface'),page:e.target.closest('.pdfPage')?.dataset.page||null};
+  },{capture:true,passive:true});
+}"""
+
+def pdf_owned_hit(frame,owner,area,normal):
+    screen=rectpoint(area,*normal)
+    parent=owner.evaluate("""(frame,[x,y])=>{
+      const r=frame.getBoundingClientRect(),v=window.visualViewport,
+        rooted=frame.getRootNode().elementFromPoint?.(x,y),top=document.elementFromPoint(x,y);
+      return {owns:rooted===frame,topId:top?.id??null,target:rooted?.tagName??null,
+        local:[x-r.left-frame.clientLeft,y-r.top-frame.clientTop],
+        inView:x>=0&&y>=0&&x<innerWidth&&y<innerHeight&&(!v||x>=v.offsetLeft&&y>=v.offsetTop&&
+          x<v.offsetLeft+v.width&&y<v.offsetTop+v.height),
+        viewport:[innerWidth,innerHeight,outerWidth,outerHeight,screen.width,screen.height],dpr:devicePixelRatio};
+    }""",list(screen))
+    child=frame.evaluate("""p=>{
+      const s=document.querySelector('#surface.pdfPage[data-page="1"]:not([aria-busy])'),e=document.elementFromPoint(...p);
+      return {owns:!!s&&e===s,tag:e?.tagName??null,id:e?.id??null,
+        page:e?.closest('.pdfPage')?.dataset.page??null,frameFocused:document.hasFocus()};
+    }""",parent['local'])
+    return {'pt':screen,'parent':parent,'child':child}
+
+def first_pdf_hover(pg,frame,start,receipt,timeout=7):
+    # Do not press, dispatch a DOM event, or bypass an overlay. Have
+    # Playwright resolve an actionable point in the exact Page 1 surface;
+    # prove compositor delivery with a fresh trusted hover in that frame.
+    assert frame.parent_frame is pg.main_frame and not frame.is_detached()
+    owner=frame.frame_element()
+    surface=frame.locator('#surface.pdfPage[data-page="1"]:not([aria-busy])')
+    receipt.update(phase='pre-contact hit and native hover',attempts=0,contactIssued=False)
+    pg.bring_to_front()
+    def routed():
+        receipt['attempts']+=1
+        a=surface.bounding_box(timeout=550)
+        if not a or min(a['width'],a['height'])<50:
+            receipt['precondition']='first PDF bitmap has no visible surface'
+            return None
+        hit=receipt['beforeHover']=pdf_owned_hit(frame,owner,a,start)
+        if not(hit['parent']['inView'] and hit['parent']['owns'] and hit['child']['owns']):
+            receipt['precondition']='outside viewport, wrong pane, or interactive overlay'
+            return None
+        receipt['precondition']='DOM owns the mark point; waiting for fresh trusted mouse hover'
+        # Reset from the left canvas first. A second request for the cursor's
+        # current position need not emit a pointermove, even on a ready frame.
+        pg.mouse.move(*native_target(pg))
+        floor=frame.evaluate('window.qaGestureProof.hoverSequence')
+        try:
+            surface.hover(position={'x':a['width']*start[0],'y':a['height']*start[1]},timeout=950)
+        except Exception as exc:
+            receipt['hoverDriverError']=str(exc).split('Call log:')[0][:210]
+            return None
+        hover=receipt['hover']=frame.evaluate('window.qaGestureProof.hover')
+        if not hover or hover['seq']<=floor or not hover['onSurface'] or hover['page']!='1' or not near([hover['x'],hover['y']],start,.006):
+            return None
+        b=surface.bounding_box(timeout=550)
+        if not b or any(abs(a[k]-b[k])>.75 for k in ('x','y','width','height')):
+            receipt['precondition']='PDF surface changed while acquiring its native pointer'
+            return None
+        hit=receipt['afterHover']=pdf_owned_hit(frame,owner,b,start)
+        if not(hit['parent']['inView'] and hit['parent']['owns'] and hit['child']['owns']):
+            receipt['precondition']='ownership changed after hover'
+            return None
+        receipt['precondition']='verified native hover on page 1'
+        return b
+    try:return eventually(routed,timeout)
+    except AssertionError as exc:raise AssertionError({'PDFPointerNotOnFirstPage':receipt}) from exc
+
 def rerender(f,selector):
     old=f.locator('#pageBitmap').element_handle()
     try:
@@ -231,37 +310,20 @@ class Driver:
             return {'origin':urlsplit(f.url).scheme,'pageCount':2,'sampledAll12TileCenters':True,'cursor':'crosshair','devicePixelRatio':d['dpr'],'actualPageWidthCSS':round(a['width'],1)}
         self.case('native_split_renders_local_chart',openchart)
         def mark():
-            f=self.f;a=info_area(f);start,end=(.18,.19),(.70,.68)
-            f.evaluate("""()=>{const q=window.qaGestureProof={down:0,up:0,drag:0,hover:null};
-              for(const [k,v] of [['pointerdown','down'],['pointerup','up'],['dragstart','drag']])document.addEventListener(k,e=>{
-                if(e.isTrusted){q[v]++;q['last'+v]={target:e.target.tagName,page:e.target.closest('.pdfPage')?.dataset.page||null,buttons:e.buttons}}
-              },{capture:true,passive:true});
-              document.addEventListener('pointermove',e=>{
-                if(!e.isTrusted||e.buttons)return;
-                const r=document.getElementById('surface')?.getBoundingClientRect();
-                q.hover={x:r?(e.clientX-r.left)/r.width:null,y:r?(e.clientY-r.top)/r.height:null,
-                  onSurface:!!e.target.closest('#surface'),page:e.target.closest('.pdfPage')?.dataset.page||null};
-              },{capture:true,passive:true});
-            }""")
-            # Renderer pixels may exist before Chromium routes real desktop
-            # pointer input into a newly opened cross-process PDF frame. Verify
-            # a zero-buttons hover at the exact first target, not just a frame
-            # screenshot. The crop itself is attempted exactly once.
-            deadline=time.monotonic()+4;hover=None
-            while time.monotonic()<deadline:
-                a=info_area(f);sx,sy=rectpoint(a,*start)
-                pg.mouse.move(sx+2,sy+1);pg.mouse.move(sx,sy)
-                hover=f.evaluate('window.qaGestureProof.hover')
-                if hover and hover['onSurface'] and hover['page']=='1' and near([hover['x'],hover['y']],start,.006):break
-                pg.wait_for_timeout(35)
-            else:raise AssertionError({'PDFPointerNotOnFirstPage':hover,'surface':a})
-            self.r.runtime['markInput']={'phase':'first visible bitmap hover','normalizedStart':start,'hover':hover}
-            self.r.flush()
-            mousepull(pg,rectpoint(a,*start),rectpoint(a,*end))
+            f=self.f;start,end=(.18,.19),(.70,.68)
+            f.evaluate(MARK_INPUT)
+            mark=self.r.runtime['markInput']={'normalizedStart':start}
+            try:a=first_pdf_hover(pg,f,start,mark)
+            finally:self.r.flush()
+            # No reposition, second attempt or locator click after the free
+            # hover. Contact once at that exact cursor, then release once.
+            mark['contactIssued']=True
+            drag_from_hover(pg,rectpoint(a,*end))
             proof=f.evaluate('window.qaGestureProof')
-            self.r.runtime['markInput'].update(phase='after single real crop drag',trusted=proof,cropVisible=f.locator('#selection').is_visible())
+            mark.update(phase='after single real crop drag',trusted=proof,cropVisible=f.locator('#selection').is_visible())
             self.r.flush()
-            assert proof['down']==1 and proof['up']==1,('PDF drag did not reach the page',proof)
+            assert (proof['down']==1 and proof['up']==1 and proof['lastdown']['page']=='1' and
+                proof['lastdown']['buttons']==1 and proof['lastup']['buttons']==0),('PDF drag did not reach the page',proof)
             s0=selection(f)
             assert near(s0,[.18,.19,.52,.49]),s0
             pg.mouse.move(*native_target(pg));pg.wait_for_timeout(180);assert near(s0,selection(f))

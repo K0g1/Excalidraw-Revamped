@@ -38,7 +38,7 @@ PLANS={
     'quick': [('holdCommand','rightDown','rightUp','releaseCommand')],
     'repeat': [('holdCommand','rightDown'),('rightRepeat','rightRepeat'),('rightUp',),('releaseCommand',)],
     'escape': [('holdCommand','rightDown','rightUp'),('escapeDown','escapeUp'),('releaseCommand',)],
-    'blur': [('holdCommand','rightDown','rightUp'),('firstTabDown','firstTabUp'),('releaseCommand',)],
+    'blur': [('holdCommand','rightDown','rightUp'),('releaseCommand',)],
     'pane': [('holdCommand','rightDown','rightUp'),('releaseCommand',)],
     'secondary': [('holdCommand','rightDown','rightUp'),('upDown','upUp'),('releaseCommand',)],
     'connector': [('holdCommand','holdControl','rightDown','rightUp'),('releaseControl','releaseCommand')],
@@ -48,9 +48,9 @@ PLANS={
 KEYS={'holdCommand':'MetaLeft','releaseCommand':'MetaLeft','holdControl':'ControlLeft','releaseControl':'ControlLeft',
       'rightDown':'ArrowRight','rightRepeat':'ArrowRight','rightUp':'ArrowRight','upDown':'ArrowUp','upUp':'ArrowUp',
       'escapeDown':'Escape','escapeUp':'Escape','holdShift':'ShiftLeft','releaseShift':'ShiftLeft',
-      'zDown':'KeyZ','zUp':'KeyZ','firstTabDown':'Digit1','firstTabUp':'Digit1'}
+      'zDown':'KeyZ','zUp':'KeyZ'}
 HID_KEYS={'MetaLeft':0x37,'ControlLeft':0x3b,'ArrowRight':0x7c,'ArrowUp':0x7e,'Escape':0x35,'ShiftLeft':0x38,
-          'KeyZ':0x06,'Digit1':0x12}
+          'KeyZ':0x06}
 ACTIVE_SCENARIOS=NAMES
 ALL_KEYS=[*dict.fromkeys(KEYS.values()),'MetaRight','KeyH']
 INIT="""(() => {
@@ -62,7 +62,7 @@ INIT="""(() => {
   window.__qaHeldBranch=empty();
   for(const type of ['keydown','keyup'])window.addEventListener(type,e=>{
     const t=window.__qaHeldBranch;
-    if(t.armed&&e.isTrusted&&keys.has(e.code)&&t.events.length<64){
+    if(t.armed&&e.isTrusted&&(t.allCodes||keys.has(e.code))&&t.events.length<64){
       const row={type,code:e.code,repeat:e.repeat,meta:e.metaKey,ctrl:e.ctrlKey,
         alt:e.altKey,shift:e.shiftKey,visible:!document.hidden,sequence:++t.sequence};
       if(t.readInstant)Object.assign(row,t.readInstant(),{rendererTimeMs:performance.now()});
@@ -200,11 +200,8 @@ class BrowserPlan:
         self.p=p;self.label=label;self.index=0;self.held=set()
     def next(self):
         names={'MetaLeft':'Meta','ControlLeft':'Control','ShiftLeft':'Shift','KeyZ':'z'}
-        # CDP keyboard events are renderer-trusted but do not operate native
-        # Chrome accelerators. The separate blur comparator activates the
-        # verified companion through Chrome's tab API while Meta stays down.
-        phases=(PLANS['blur'][0],PLANS['blur'][-1]) if self.label=='blur' else PLANS[self.label]
-        actions=phases[self.index]
+        assert self.label!='blur','Blur needs independently verified foreground routing'
+        actions=PLANS[self.label][self.index]
         for step in actions:
             code=KEYS[step];key=names.get(code,code)
             if step.startswith('release') or step.endswith('Up'):
@@ -223,6 +220,63 @@ class BrowserPlan:
                 if key in self.held:self.p.keyboard.up(key)
 
 
+class BrowserBlurPlan:
+    """The CDP comparator changes actual tabs between down and up.
+
+    Playwright keeps its own pressed-key state per Page. The same old page's
+    keyboard.up refocuses its renderer, and a fresh Page's keyboard.up would
+    leave Playwright's original Meta state stuck. Use the same fixed CDP input
+    protocol as Playwright, with one modifier state and each verified target.
+    This is renderer-trusted browser input, not a Quartz/physical-input claim.
+    """
+    KEYS={'MetaLeft':('Meta',91,1),'ArrowRight':('ArrowRight',39,0),'Escape':('Escape',27,0)}
+
+    def __init__(self,editor,companion,foreground):
+        assert editor is not companion
+        self.targets={'editor':editor,'companion':companion}
+        self.foreground=foreground
+        self.index=0
+        self.held=set()
+
+    def _key(self,target,code,down):
+        key,vk,location=self.KEYS[code]
+        if down:self.held.add(code)
+        else:self.held.discard(code)
+        try:
+            self.targets[target].send('Input.dispatchKeyEvent',{
+                'type':'rawKeyDown' if down else 'keyUp','code':code,'key':key,
+                'windowsVirtualKeyCode':vk,'location':location,'modifiers':4 if 'MetaLeft' in self.held else 0})
+        except Exception:
+            # A dispatch failure is not proof that Chrome released a key.
+            if not down:self.held.add(code)
+            raise
+
+    def next(self):
+        actions=PLANS['blur'][self.index]
+        target=('editor','companion')[self.index]
+        active=self.foreground()
+        assert active==target,{'blurInputWrongForeground':active,'expected':target}
+        assert self.held==(set() if target=='editor' else {'MetaLeft'}),self.held
+        for step in actions:
+            self._key(target,KEYS[step],not (step.startswith('release') or step.endswith('Up')))
+        self.index+=1
+        return {'transport':'trusted CDP Input.dispatchKeyEvent (not Quartz)',
+                'verifiedForegroundRenderer':target,'steps':actions}
+
+    def close(self):
+        try:
+            if self.held:
+                target=self.foreground()
+                assert target in self.targets,'No verified owned foreground renderer for cleanup'
+                # Failure cleanup must not commit a live ghost on the editor.
+                if target=='editor' and 'MetaLeft' in self.held:
+                    self._key(target,'Escape',True)
+                    self._key(target,'Escape',False)
+                for key in ('Escape','ArrowRight','MetaLeft'):
+                    if key in self.held:self._key(target,key,False)
+        finally:self.targets['companion'].detach()
+
+
 def compile_native():
     target=H.OWNED_ROOT/'mac-branch-batch-probe'
     cmd=['/usr/bin/xcrun','--sdk','macosx','swiftc','-O','-module-cache-path',str(target.parent/'swift-cache'),
@@ -237,13 +291,22 @@ def key_event(trace,code,*,t='keydown',meta=True,ctrl=False,repeat=False,shift=F
                (t,code,meta,ctrl,False,shift,repeat) for e in trace)
 
 
+def command_keyup(row):
+    return row['type']=='keyup' and row['code'] in ('MetaLeft','MetaRight')
+
+
+def assert_no_editor_command_release(trace):
+    assert not any(command_keyup(row) for row in trace['events']),{
+        'backgroundEditorReceivedTrustedCommandRelease':trace['events']}
+
+
 def blur_handoff(trace):
     keys=trace['events']
     hold=next((row for row in keys if key_event([row],'MetaLeft')),None)
     first=next((row for row in keys if key_event([row],'ArrowRight')),None)
     if not hold or not first:return None
     assert hold['sequence']<first['sequence'] and hold['visible'] and first['visible'],keys
-    release=next((row for row in keys if key_event([row],'MetaLeft',t='keyup',meta=False)),None)
+    release=next((row for row in keys if command_keyup(row)),None)
     lost=[row for row in trace['lifecycle'] if row['sequence']>first['sequence'] and
           (release is None or row['sequence']<release['sequence'])]
     blur=next((row for row in lost if row['type']=='blur' and not row['focused']),None)
@@ -255,6 +318,14 @@ def blur_handoff(trace):
     assert start['ghostAtEvent'],{'ghostDisappearedBeforeTrustedForegroundLoss':start}
     return {'blur':blur,'hidden':hidden,'trustedCommandDown':hold,'trustedArrowDown':first,
             'firstForegroundLossSawLiveGhost':True}
+
+
+def split_input_ready(receipt,expected_id):
+    left,host,right=(receipt[k] for k in ('primary','owner','secondary'))
+    return (receipt['loadedIds']==[expected_id] and left['visible'] and left['unlocked']
+            and host['connected'] and host['unlocked'] and right['visible'] and right['unlocked']
+            and right['focused'] and right['activeCanvas']
+            and min(*left['canvasSize'],*host['frameSize'],*right['canvasSize'])>1)
 
 
 def same_arc(first,second):
@@ -493,6 +564,7 @@ class Journey:
         self.q=q;self.p=q.p;self.reference=reference;self.report=report
         self.browser=q.p.context;self.store=q.store;self.fixture_report=report['cases']
         self.binary=None
+        self.expected_shot_css=[G.DESKTOP_VIEWPORT[k] for k in ('width','height')]
     def tabs(self):
         tabs=self.store.evaluate("""async()=> (await chrome.tabs.query({windowType:'normal'}))
           .map(({id,windowId,index,active})=>({id,windowId,index,active})).sort((a,b)=>a.index-b.index)""")
@@ -515,30 +587,44 @@ class Journey:
             throw Error('Chrome did not acknowledge activation of the owned companion/editor tab');
           return {transport:'Chrome native tab activation',tabId:activated.id,windowId:activated.windowId,active:true};
         }""",[old,new])
-    def await_tab_focus(self,on_companion,evidence,field):
+    def tab_focus_state(self):
+        tabs=self.tabs()
+        return {'tabs':tabs,'activeTab':next(t['id'] for t in tabs if t['active']),'editor':self.focus(),
+                'companion':self.store.evaluate('()=>({visible:!document.hidden,focused:document.hasFocus()})')}
+    def foreground(self,state=None):
+        state=self.tab_focus_state() if state is None else state
+        for target,peer,tab in [('editor','companion',self.editor),('companion','editor',self.sentinel)]:
+            fore,back=state[target],state[peer]
+            if state['activeTab']==tab and fore['visible'] and fore['focused'] and not back['visible'] and not back['focused']:
+                return target
+        return None
+    def await_tab_focus(self,on_companion,evidence,field,*,canvas=False):
+        target='companion' if on_companion else 'editor'
         wanted=self.sentinel if on_companion else self.editor
         def observed():
-            tabs=self.tabs();active=next(t['id'] for t in tabs if t['active'])
-            editor=self.focus()
-            companion=self.store.evaluate('()=>({visible:!document.hidden,focused:document.hasFocus()})')
-            state={'tabs':tabs,'activeTab':active,'editor':editor,'companion':companion}
-            evidence[field]=state
-            fore,back=(companion,editor) if on_companion else (editor,companion)
-            if active==wanted and fore['visible'] and fore['focused'] and not back['visible'] and not back['focused']:
-                return state
+            state=evidence[field]=self.tab_focus_state()
+            return state if self.foreground(state)==target and (not canvas or state['editor']['canvas']) else None
         try:return G.eventually(observed,6)
         except AssertionError as e:
             raise AssertionError({'expectedRealForegroundTab':wanted,'actual':evidence.get(field)}) from e
-    def pick(self,label):
-        q=self.q;e=q.els()[anchor_id(label)]
-        at=q.xy(e['x']+e['width']*.24,e['y']+e['height']*.25)
-        assert self.p.evaluate("p=>!!document.elementFromPoint(...p)?.closest('.excalidraw canvas.interactive')",at),at
-        self.p.mouse.click(*at)
+    def pick(self,label,*,trusted=None):
+        q=self.q
+        def point():
+            e=q.els()[anchor_id(label)]
+            return q.xy(e['x']+e['width']*.24,e['y']+e['height']*.25)
+        if trusted is not None:
+            from live import TrustedFrameCanvasPointer
+            TrustedFrameCanvasPointer(self.p,self.p.main_frame).click(point,receipt=trusted)
+            at=trusted['screenPoint']
+        else:
+            at=point()
+            assert self.p.evaluate("p=>!!document.elementFromPoint(...p)?.closest('.excalidraw canvas.interactive')",at),at
+            self.p.mouse.click(*at)
         G.eventually(lambda:q.selected(anchor_id(label)),5)
         state=self.focus()
         # Delineate fixture focus setup from blur/pane assertions. There is
         # still exactly one actual click on the selected synthetic source.
-        if not state['canvas']:
+        if trusted is None and not state['canvas']:
             self.p.locator('.excalidraw').first.focus(timeout=3200)
         G.eventually(lambda:all(self.focus()[k] for k in ('visible','focused','canvas')),5)
         return {'clickViewportCSS':at,'originalFocus':state,'readyFocus':self.focus()}
@@ -596,13 +682,13 @@ class Journey:
         finally:self.disarm()
         assert set(self.q.els())==want
         return armed
-    def arm(self,surface=None,*,timing=False):
-        (surface or self.p).evaluate("""timing=>{const t=window.__qaHeldBranch;
+    def arm(self,surface=None,*,timing=False,all_codes=False):
+        (surface or self.p).evaluate("""([timing,allCodes])=>{const t=window.__qaHeldBranch;
           if(!t)throw Error('Early passive input witness unavailable');
           if(t.armed)throw Error('Already armed');
           const a="""+G.N+""";
           if(typeof a.onIncrement!=='function')throw Error('Native history-increment observer unavailable');
-          t.events=[];t.frames=[];t.durable=[];t.lifecycle=[];t.sequence=0;t.armed=true;
+          t.events=[];t.frames=[];t.durable=[];t.lifecycle=[];t.sequence=0;t.allCodes=allCodes;t.armed=true;
           t.off=a.onIncrement(e=>{
             if(e.type!=='durable')return;
             const d=e.delta.elements,state=e.delta.appState.delta;
@@ -623,25 +709,53 @@ class Journey:
             const str=JSON.stringify(row);if(str!==prev&&t.frames.length<32){prev=str;t.frames.push(row)}
             t.frame=requestAnimationFrame(sample);
           };sample();
-        }""",timing)
+        }""",[timing,all_codes])
     def trace(self,surface=None):
         return (surface or self.p).evaluate("()=>({events:__qaHeldBranch.events,frames:__qaHeldBranch.frames,durable:__qaHeldBranch.durable,lifecycle:__qaHeldBranch.lifecycle})")
     def disarm(self,surface=None):
         (surface or self.p).evaluate("()=>{const t=__qaHeldBranch;t.armed=false;cancelAnimationFrame(t.frame);t.off?.();t.off=null}")
     @contextmanager
     def plan(self,label):
-        sender=BrowserPlan(self.p,label) if CDP else QuartzPlan(self.binary,label)
+        if not CDP:sender=QuartzPlan(self.binary,label)
+        elif label=='blur':
+            sender=BrowserBlurPlan(self.q.desktop_cdp,self.browser.new_cdp_session(self.store),self.foreground)
+        else:sender=BrowserPlan(self.p,label)
         try:yield sender
-        finally:sender.close()
-    def secondary(self,label='other'):
+        except BaseException:
+            try:sender.close()
+            except Exception as error:
+                self.report.setdefault('inputCleanupErrors',{})[label]=str(error).split('Call log:')[0][:300]
+            raise
+        else:sender.close()
+    def secondary(self,receipt,label='other'):
         from live import is_split_frame, TrustedFrameCanvasPointer
+        from canvas_input import INPUT_CANVAS
         ext=urlsplit(self.reference).hostname
         self.q.ax.click(board_name(label),'treeitem',button='right')
         with self.p.expect_event('framenavigated',predicate=lambda f:is_split_frame(f,self.p,ext),timeout=18000) as opened:
             self.q.ui('Open in other pane','menuitem')
         frame=opened.value
         G.w.native.await_native(frame)
-        G.eventually(lambda:{e['id'] for e in G.w.native.native_elements(frame)}=={anchor_id(label)},10)
+        owner=frame.frame_element()
+        def ready():
+            # Native IDs can be observable while protectedOpen still holds
+            # inert on both editors. Do not pick until it releases both and
+            # focuses the exact linked secondary canvas.
+            receipt['loadedIds']=sorted(e['id'] for e in G.w.native.native_elements(frame))
+            receipt['primary']=self.p.evaluate("""selector=>{const c=document.querySelector(selector),b=c?.getBoundingClientRect();
+              return {visible:!document.hidden,unlocked:!!c&&!c.closest('[inert]'),
+                canvasSize:[b?.width??0,b?.height??0]};}""",INPUT_CANVAS)
+            receipt['owner']=owner.evaluate("""el=>{const b=el.getBoundingClientRect();
+              return {connected:el.isConnected,unlocked:!el.closest('[inert]'),
+                frameSize:[b.width,b.height]};}""")
+            receipt['secondary']=frame.evaluate("""selector=>{const c=document.querySelector(selector),b=c?.getBoundingClientRect();
+              return {visible:!document.hidden,focused:document.hasFocus(),unlocked:!!c&&!c.closest('[inert]'),
+                activeCanvas:!!document.activeElement?.matches('.excalidraw,'+selector),
+                canvasSize:[b?.width??0,b?.height??0]};}""",INPUT_CANVAS)
+            return split_input_ready(receipt,anchor_id(label))
+        try:G.eventually(ready,10)
+        except AssertionError as e:raise AssertionError({'linkedSplitNotInteractive':receipt}) from e
+        self.q.paint()
         return frame,TrustedFrameCanvasPointer(self.p,frame)
     def close_secondary(self,right):
         assert not right.is_detached(),'Expected the owning live split before close'
@@ -692,9 +806,8 @@ class Journey:
         if self.q.desktop_cdp is None:
             self.p.screenshot(path=dest,animations='allow',scale='css')
             return
-        expected=[G.DESKTOP_VIEWPORT[k] for k in ('width','height')]
         self.report.setdefault('cdpScreenshotReceipts',{})[stem]=capture_css_png(
-            self.p,self.q.desktop_cdp,dest,expected)
+            self.p,self.q.desktop_cdp,dest,self.expected_shot_css)
     def commit(self,label,r,before,sides,*,arrow_first=False,check_disk=True,kind='rectangle'):
         def found():
             after=self.q.els()
@@ -794,55 +907,110 @@ class Journey:
                              historyTransport='trusted native browser shortcuts via Playwright/CDP')
                 r['status']='PASS'
         finally:self.disarm()
+    def saved_revision(self,label):
+        return self.store.evaluate("""async path=>{
+          const db=await RevWorkspaceCore.Database.open();
+          try{return (await (await RevWorkspaceCore.Manager.open(db)).read(path)).revision;}
+          finally{db.db.close();}
+        }""",board_path(label))
+    @contextmanager
+    def watch_companion_release(self):
+        self.store.evaluate("""()=>{
+          if(window.__qaHeldRelease)throw Error('Companion release witness already armed');
+          const abort=new AbortController(), events=[];
+          window.__qaHeldRelease={abort,events};
+          window.addEventListener('keyup',e=>{
+            if(e.isTrusted&&['MetaLeft','MetaRight'].includes(e.code)&&events.length<4)events.push({
+              code:e.code,meta:e.metaKey,ctrl:e.ctrlKey,alt:e.altKey,shift:e.shiftKey,
+              visible:!document.hidden,focused:document.hasFocus()});
+          },{capture:true,passive:true,signal:abort.signal});
+        }""")
+        def cleanup():
+            self.store.evaluate('()=>{__qaHeldRelease.abort.abort();delete window.__qaHeldRelease}')
+        try:yield lambda:self.store.evaluate('()=>__qaHeldRelease.events')
+        except BaseException:
+            try:cleanup()
+            except Exception as error:self.report['companionListenerCleanupError']=str(error)[:300]
+            raise
+        else:cleanup()
+    def blur(self,native,r,before,disk,history,revision):
+        q=self.q;label='blur';proof=r['blurTransition']={}
+        self.await_tab_focus(False,proof,'before',canvas=True)
+        assert_no_editor_command_release(self.trace())
+        if CDP:assert native.held=={'MetaLeft'}
+        else:
+            steps=r['phases'][0]['transportReceipt']['events']
+            assert all(x['command'] and not x['control'] and not x['shift'] for x in steps),steps
+
+        with self.watch_companion_release() as releases:
+            # Native browser activation isolates actual blur from shortcuts
+            # such as Cmd+1, whose trusted Digit1 on the old canvas can cancel
+            # a draft before Chrome even switches tabs.
+            proof['activation']=self.activate_owned_tab(self.editor,self.sentinel)
+            self.await_tab_focus(True,proof,'whileCommandHeld')
+            proof['rendererHandoffBeforeRelease']=G.eventually(lambda:blur_handoff(self.trace()),5)
+            G.eventually(lambda:ghost(self.p)['groups']==0,5)
+            assert_no_editor_command_release(self.trace())
+            assert q.els()==before and q.disk(board_path(label))==disk and self.saved_revision(label)==revision
+            assert not drawing_deltas(self.trace())
+            assert not releases(),'Unexpected Command release before transport sent one'
+            proof.update(ghostGoneBeforeRelease=True,originalSceneAndSavedRevisionUnchangedBeforeRelease=True)
+            assert self.foreground()=='companion'
+            self.send(native,r)
+            if not CDP:
+                [release]=r['phases'][-1]['transportReceipt']['events']
+                assert not release['command'] and not release['control'] and not release['shift'],release
+            self.await_tab_focus(True,proof,'afterCommandRelease')
+            if CDP:G.eventually(releases,4)
+            proof['trustedCompanionKeyUp']=releases()
+            # Quartz attests the real flagsChanged release from the foreground
+            # process; Chrome need not forward an unmatched keyup to a tab.
+            expected=[{'code':'MetaLeft','meta':False,'ctrl':False,'alt':False,'shift':False,
+                       'visible':True,'focused':True}]
+            if CDP or proof['trustedCompanionKeyUp']:
+                assert proof['trustedCompanionKeyUp']==expected,proof
+            assert_no_editor_command_release(self.trace())
+            proof['returnActivation']=self.activate_owned_tab(self.sentinel,self.editor)
+            self.await_tab_focus(False,proof,'returned',canvas=True)
+        q.paint()
+        assert_no_editor_command_release(self.trace())
+        assert q.state()['selected']==[anchor_id(label)] and self.history()==history
+        assert q.els()==before and ghost(self.p)['groups']==0 and not drawing_deltas(self.trace())
+        assert q.disk(board_path(label))==disk and self.saved_revision(label)==revision
+        assert q.saved_or_issue()=='Saved locally'
+        proof.update(originalSelectionAndHistoryRestored=True,editorNeverReceivedCommandKeyUp=True,
+                     unchangedSavedRevision=revision)
+        r['actualTabChangedWhileHeld']=True
     def cancel(self,label):
         r,before,disk,history=self.prepare(label);q=self.q
         right=right_before=None
         if label=='pane':
-            right,pointer=self.secondary()
+            right,pointer=self.secondary(r.setdefault('linkedSplitReady',{}))
             right_before=q.disk(board_path('other'))
             # Opening a pane may resize the primary but it does not choose our
             # saved source figure. Establish the new exact native origin.
-            r['armedAfterSplit']=self.pick(label)
+            r['armedAfterSplit']=self.pick(label,trusted=r.setdefault('realPrimaryPanePointer',{}))
             s=q.state();self.base_camera=[s[k] for k in ('zoom','x','y')]
-        self.arm()
+            assert q.els()==before and q.disk(board_path(label))==disk
+        revision=self.saved_revision(label) if label=='blur' else None
+        if label=='blur':assert isinstance(revision,str) and revision,revision
+        self.arm(all_codes=label=='blur')
         try:
             with self.plan(label) as native:
                 self.assert_staging(label,before,disk,history,self.send(native,r),1)
-                if label=='escape':self.send(native,r)
-                elif label=='blur':
-                    r['blurTransition']={}
-                    proof=r['blurTransition'];self.await_tab_focus(False,proof,'before')
-                    assert not key_event(self.trace()['events'],'MetaLeft',t='keyup',meta=False)
-                    if CDP:
-                        assert 'Meta' in native.held
-                        proof['activation']=self.activate_owned_tab(self.editor,self.sentinel)
-                    else:
-                        # Chrome's Cmd+1 selects the first tab without any
-                        # intervening modifier change on the original editor.
-                        assert [t['id'] for t in proof['before']['tabs']]==[self.sentinel,self.editor]
-                        row=self.send(native,r)
-                        proof['activation']=row['transportReceipt']
-                        steps=proof['activation']['events']
-                        assert all(x['command'] and not x['control'] and not x['shift'] for x in steps),steps
-                    self.await_tab_focus(True,proof,'whileCommandHeld')
-                    proof['rendererHandoffBeforeRelease']=G.eventually(lambda:blur_handoff(self.trace()),5)
-                    assert not key_event(self.trace()['events'],'MetaLeft',t='keyup',meta=False)
-                    r['actualTabChangedWhileHeld']=True
+                if label=='blur':self.blur(native,r,before,disk,history,revision)
                 else:
-                    def at():
-                        surface=right
-                        return surface.evaluate("""id=>{const a="""+G.N+""",s=a.getAppState(),e=a.getSceneElements().find(e=>e.id===id);
-                          return [s.offsetLeft+(e.x+e.width*.3+s.scrollX)*s.zoom.value,s.offsetTop+(e.y+e.height*.3+s.scrollY)*s.zoom.value];}""",anchor_id('other'))
-                    pointer.click(at,receipt=r.setdefault('realSecondPanePointer',{}))
-                    G.eventually(lambda:right.evaluate('id=>'+G.N+'.getAppState().selectedElementIds[id]===true',anchor_id('other')),5)
-                    r['actualSecondarySelection']=anchor_id('other')
-                G.eventually(lambda:ghost(self.p)['groups']==0,5)
-                self.send(native,r)
-                if label=='blur':
-                    self.await_tab_focus(True,proof,'afterCommandRelease')
-                    proof['returnActivation']=self.activate_owned_tab(self.sentinel,self.editor)
-                    self.await_tab_focus(False,proof,'returned')
-                elif label=='escape':self.release_observed()
+                    if label=='escape':self.send(native,r)
+                    else:
+                        def at():
+                            return right.evaluate("""id=>{const a="""+G.N+""",s=a.getAppState(),e=a.getSceneElements().find(e=>e.id===id);
+                              return [s.offsetLeft+(e.x+e.width*.3+s.scrollX)*s.zoom.value,s.offsetTop+(e.y+e.height*.3+s.scrollY)*s.zoom.value];}""",anchor_id('other'))
+                        pointer.click(at,receipt=r.setdefault('realSecondPanePointer',{}))
+                        G.eventually(lambda:right.evaluate('id=>'+G.N+'.getAppState().selectedElementIds[id]===true',anchor_id('other')),5)
+                        r['actualSecondarySelection']=anchor_id('other')
+                    G.eventually(lambda:ghost(self.p)['groups']==0,5)
+                    self.send(native,r)
+                    if label=='escape':self.release_observed()
                 q.paint()
                 r['cancelledWhileHeld']=True;r['nativeObservation']=self.trace()
                 self.check_keys(label if label!='pane' else 'blur',r['nativeObservation'])
@@ -859,7 +1027,7 @@ class Journey:
         q=self.q;label='secondary';right_label='secondary-right';source=anchor_id(right_label)
         r,primary,left_disk,_=self.prepare(label)
         left_selection=q.state()['selected']
-        right,pointer=self.secondary(right_label)
+        right,pointer=self.secondary(r.setdefault('linkedSplitReady',{}),right_label)
         def ro():
             return {e['id']:e for e in G.w.native.native_elements(right)}
         def selected():
@@ -1125,25 +1293,48 @@ class Journey:
         self.report['untouchedDefaults']=True
         self.positive()
         for name in ACTIVE_SCENARIOS:
+            failure=None
             try:
-                if name in ('escape','blur','pane'):self.cancel(name)
-                elif name=='connector':self.connector()
-                elif name=='secondary':self.secondary_commit()
-                elif name=='rapid':self.rapid()
-                elif name=='immediate-undo':self.immediate_undo()
-                elif name=='partial-ellipse':self.partial_ellipse()
-                else:self.batch(name)
-            except Exception as e:
-                row=self.fixture_report.setdefault(name,{})
-                row.update(status='FAIL',reason=str(e).split('Call log:')[0][:1200])
-                try:
-                    row['partialNativeTrace']=self.trace()
-                    row['currentFocus']=self.focus()
-                    row['observedGhosts']=ghost(self.p)
-                    self.shot('held-command-failed-'+name)
-                except Exception as error:row['diagnosticError']=str(error)[:300]
-                raise
-            finally:save_report(self.report,self.q.out)
+                with self.case_viewport(name):
+                    try:self.run_case(name)
+                    except Exception as error:
+                        failure=error
+                        row=self.fixture_report.setdefault(name,{})
+                        try:
+                            row['partialNativeTrace']=self.trace()
+                            row['currentFocus']=self.focus()
+                            row['observedGhosts']=ghost(self.p)
+                            self.shot('held-command-failed-'+name)
+                        except Exception as diag:row['diagnosticError']=str(diag)[:300]
+            except Exception as error:
+                if failure is None:failure=error
+                else:self.fixture_report[name]['viewportCleanupError']=str(error)[:300]
+            finally:
+                if failure:
+                    row=self.fixture_report.setdefault(name,{})
+                    row.update(status='FAIL',reason=str(failure).split('Call log:')[0][:1200])
+                save_report(self.report,self.q.out)
+            if failure:raise failure
+
+    @contextmanager
+    def case_viewport(self,name):
+        if not CDP or name not in ('pane','secondary'):
+            yield
+            return
+        before=self.expected_shot_css
+        with G.physical_viewport(self.q,'physicalSplitViewport_'+name) as receipt:
+            self.expected_shot_css=receipt['observed']['content']
+            try:yield
+            finally:self.expected_shot_css=before
+
+    def run_case(self,name):
+        if name in ('escape','blur','pane'):self.cancel(name)
+        elif name=='connector':self.connector()
+        elif name=='secondary':self.secondary_commit()
+        elif name=='rapid':self.rapid()
+        elif name=='immediate-undo':self.immediate_undo()
+        elif name=='partial-ellipse':self.partial_ellipse()
+        else:self.batch(name)
 
 
 def run(page,ax,disk,out,report,passed,reference,navigation_idle,desktop_cdp=None,**_):

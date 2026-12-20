@@ -324,7 +324,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        journey: [pinned-editor, route-commit, route-overlay, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison, magnifier-resources, settings-retention, magnifier-typing-balance, magnifier-detached-attribution, magnifier-image-retention]
+        journey: [pinned-editor, split-opening, route-commit, route-overlay, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison, magnifier-resources, settings-retention, magnifier-typing-balance, magnifier-detached-attribution, magnifier-image-retention]
     env:
       EXR_VERSION: ${{ needs.build.outputs.version }}
       EXR_DIGEST: ${{ needs.build.outputs.digest }}
@@ -453,6 +453,7 @@ jobs:
               "$PY" tests/v081-keyboard-nodes-browser.py --extension "$RUNNER_TEMP/studio-unpacked" --browser "$EXR_BROWSER" --out "$out/nodes"
               "$PY" tests/canvas-interactions-browser.py --extension "$RUNNER_TEMP/studio-unpacked" --browser "$EXR_BROWSER" --out "$out/interactions"
               ;;
+            split-opening) "$PY" tests/acceptance/split-opening.py "${args[@]}" --out "$out/split-opening" ;;
             route-overlay) "$PY" tests/acceptance/v081-route-overlay.py "${args[@]}" --out "$out/route-overlay" ;;
             route-commit) "$PY" tests/acceptance/v081-route-commit.py "${args[@]}" --out "$out/route-commit" ;;
             selection-lens) "$PY" tests/acceptance/v081-lens.py "${args[@]}" --out "$out/lens" ;;

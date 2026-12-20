@@ -63,7 +63,9 @@ tests/acceptance/v081-lens-detached-attribution.py
 tests/acceptance/v081-retention.py
 tests/acceptance/v081-studio-retainers.cjs
 tests/acceptance/installed_worker.py
+tests/acceptance/split-opening.py
 tests/test_installed_worker.py
+tests/test_pdf_capture_input.py
 tests/acceptance/v081-visual-session.py
 tests/acceptance/v081-labeled-resize.py
 tests/acceptance/v081-macos-hid.py
@@ -361,7 +363,7 @@ tests/keyboard-live.py
 parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--partial',action='store_true',help='show missing mandatory files during development');args=parser.parse_args()
 missing=[];rows=[]
 patterns=[rb'g[h][pousr]_[A-Za-z0-9]{25,}',rb'-----BEGIN [A-Z ]*PRIVATE KE[Y]-----',rb'\blibfile[_][a-f0-9]{12,}',rb'/workspace/scratc[h]/[a-f0-9]+',rb'/User[s]/[^/\s]+/',rb'(?:AKIA|ASIA)[A-Z0-9]{16}\b']
-for name in sorted(MANDATORY+OPTIONAL):
+for name in sorted(set(MANDATORY)|set(OPTIONAL)):
     p=root/name
     if not p.is_file():
         if name in MANDATORY:missing.append(name)

@@ -1,7 +1,7 @@
 /* The magnifier's pinned native rasterizer. No workspace handles, network,
  * downloads, scene updates or editor instance are created by this endpoint. */
 import {exportScene,getCommonBounds} from "@excalidraw/excalidraw";
-import {measureStaticImage,readClosableRaster,withClosableRaster,getClosablyLeasedRaster,releaseClosableLease} from "./static-image.mjs";
+import {measureStaticImage,readClosableRaster,withClosableRaster,getClosablyLeasedRaster,releaseClosableLease,createClosableRasterLease} from "./static-image.mjs";
 const checkedFiles=new WeakMap();
 const MAX_PIXELS=12*1024*1024;
 const invalid=()=>{throw Error("Selection cannot fit the live preview budget.");};
@@ -16,14 +16,19 @@ export async function renderSelectionLens({elements,files,editingId,width,height
   }
   const only=elements.length===1&&elements[0].type==="image"&&!editingId&&Object.keys(files).length===1&&
     Object.hasOwn(files,elements[0].fileId)?files[elements[0].fileId]:null;
+  const release=allowLease===true?null:allowLease?.release;
+  if(!only)release?.();
   let raster=null;
   for(const v of Object.values(files)){
     if(typeof v?.dataURL!=="string"||!/^data:image\/(?:png|jpeg|gif|webp|avif|bmp|svg\+xml)[;,]/i.test(v.dataURL)||
       (bytes+=v.dataURL.length)>16*1024*1024)invalid();
-    if(v===only)raster=(allowLease?getClosablyLeasedRaster(v.dataURL):null)??readClosableRaster(v.dataURL,MAX_PIXELS);
+    if(v===only)raster=(allowLease?getClosablyLeasedRaster(v.dataURL,allowLease===true?undefined:allowLease):null)??readClosableRaster(v.dataURL,MAX_PIXELS);
     if(!raster)pixels+=await measureStaticImage(v,checkedFiles,MAX_PIXELS-pixels);
   }
-  if(allowLease&&!raster)releaseClosableLease();
+  if(!raster){
+    if(allowLease===true)releaseClosableLease(); // Preserve the primary helper's non-image fallback.
+    else if(only)release?.(); // A native non-image owner was already released above.
+  }
   const [l,t,r,b]=getCommonBounds(elements,new Map(elements.map(e=>[e.id,e])));
   if(![l,t,r,b].every(Number.isFinite))invalid();
   // Keep a little room for rough edges and pressure strokes even when a
@@ -50,6 +55,15 @@ export async function renderSelectionLens({elements,files,editingId,width,height
     await measureStaticImage(only,checkedFiles,MAX_PIXELS);
   }
   return render();
+}
+// A real secondary editor never shares a source with another adapter, even
+// when a React/API replacement happens in the same extension document.
+export function createNativeSelectionLensRenderer() {
+  const owner=createClosableRasterLease();
+  return Object.assign(async req=>{
+    try{return await renderSelectionLens(req,owner);}
+    catch(error){owner.release();throw error;}
+  },{releaseImage:owner.release});
 }
 export function selectionLensRenderMode() {
   const token=location.hash.match(/^#selection-lens-([\da-f-]{36})$/i)?.[1];
@@ -78,7 +92,10 @@ export function selectionLensRenderMode() {
         assets=files;
         const v=await renderSelectionLens({...m.request,files},!document.hidden);
         try{port.postMessage({serial:m.serial,ok:true,...v},v.bitmap?[v.bitmap]:[]);}catch{v.bitmap?.close();}
-      }catch{port.postMessage({serial:m.serial,ok:false});}
+      }catch{
+        releaseClosableLease();
+        port.postMessage({serial:m.serial,ok:false});
+      }
       finally{busy=false;}
     };
     port.start();port.postMessage({ready:true});

@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 from tracks import COMMON,TRACKS
-from canvas_input import eventually, TrustedFrameCanvasPointer
+from canvas_input import INPUT_CANVAS, eventually, TrustedFrameCanvasPointer
 
 URL='https://excalidraw.com/'
 
@@ -23,6 +23,150 @@ def is_split_frame(frame,page,extension_id):
     # capability fragments, transient lifetimes, and no editable canvas.
     return (frame.parent_frame is page.main_frame and not frame.is_detached() and
             frame.url==f'chrome-extension://{extension_id}/editor-pane.html')
+
+SPLIT_INPUT_RECORDER = """selector => {
+  window.qaLegacySplitInput?.abort.abort();
+  const abort = new AbortController(), events = [];
+  let seq = 0;
+  function native(full) {
+    const canvas = document.querySelector(selector);
+    for (let el = canvas; el; el = el.parentElement) {
+      const fiber = Object.getOwnPropertyNames(el).find(k => k.startsWith('__reactFiber$'));
+      for (let f = fiber && el[fiber]; f; f = f.return) {
+        const a = f.memoizedProps?.value;
+        if (typeof a?.getSceneElements !== 'function' || typeof a?.getAppState !== 'function') continue;
+        const s = a.getAppState();
+        const tool = s.activeTool?.type ?? null;
+        if (!full) return tool;
+        const r = canvas.getBoundingClientRect();
+        return {tool, locked: s.activeTool?.locked === true, preferred: s.preferredSelectionTool?.type,
+          interactive: !s.isLoading && !s.viewModeEnabled && s.cursorButton !== 'down' &&
+            Math.abs(s.width-r.width) <= 1 && Math.abs(s.height-r.height) <= 1,
+          focused: document.hasFocus() && canvas.closest('.excalidraw').contains(document.activeElement),
+          canvasSize: [r.width,r.height],
+          elements: a.getSceneElements().filter(e => !e.isDeleted).map(({id,type,x,y,width,height}) => ({id,type,x,y,width,height}))};
+      }
+    }
+    return null;
+  }
+  for (const type of ['pointermove','pointerdown','pointerup','click']) {
+    document.addEventListener(type, e => {
+      // Chromium's derived trusted click needn't have isPrimary=true.
+      if (!e.isTrusted || e.pointerType !== 'mouse' ||
+          (type === 'click' ? e.button !== 0 || e.detail !== 1 : !e.isPrimary)) return;
+      events.push({type, seq: ++seq, x: e.clientX, y: e.clientY, button: e.button,
+        buttons: e.buttons, canvas: e.target.matches?.(selector) === true,
+        editor: !!e.target.closest?.('.excalidraw'),
+        rectangleTool: !!e.target.closest?.('[data-testid="toolbar-rectangle"]'),
+        tool: type === 'pointermove' ? null : native(false)});
+      if (events.length > 48) events.shift();
+    }, {capture: true, passive: true, signal: abort.signal});
+  }
+  window.qaLegacySplitInput = {abort, read: () => native(true), trace: () => ({seq,events})};
+}"""
+
+def split_file_ready(ax,owner,state,expected_ids,receipt,tab='Beta'):
+    # The child can paint an empty canvas before the workspace binds its file.
+    # The selected real file tab and the released parent inert lock witness
+    # binding, and the child additionally has to be native, idle and focused.
+    selected=[];saved=False
+    for n in ax.nodes():
+        role=n.get('role',{}).get('value');name=n.get('name',{}).get('value')
+        if role=='tab' and any(p['name']=='selected' and p['value']['value'] is True for p in n.get('properties',[])):
+            selected.append(name)
+        if role=='button' and name=='Save status: Saved locally':saved=True
+    unlocked=owner.evaluate("frame => frame.isConnected && !frame.closest('[inert]')")
+    receipt.update(selectedTabs=selected,savedStatus=saved,unlocked=unlocked,native=state)
+    return (selected==[tab] and saved and unlocked and state and state['interactive']
+            and state['focused'] and {e['id'] for e in state['elements']}==expected_ids)
+
+def draw_native_split_rectangle(pg,ax,frame,expected_ids,receipt,*,tab='Beta',ready_timeout=12,hover_timeout=5):
+    """One actual toolbar click and one drag, with compositor and native receipts."""
+    can=frame.locator(INPUT_CANVAS);owner=frame.frame_element()
+    receipt.update(phases=[],toolbarClickIssued=False,dragIssued=False)
+    frame.evaluate(SPLIT_INPUT_RECORDER,INPUT_CANVAS)
+    def read():return frame.evaluate("() => qaLegacySplitInput.read()")
+    def trace():return frame.evaluate("() => qaLegacySplitInput.trace()")
+    def require(predicate,timeout,why):
+        try:return eventually(predicate,timeout)
+        except AssertionError as e:
+            receipt['blocked']={'phase':why,'detail':str(e).split('Call log:')[0][:300]}
+            raise AssertionError(why) from e
+    try:
+        ready=receipt['fileReady']={}
+        require(lambda:split_file_ready(ax,owner,read(),expected_ids,ready,tab),ready_timeout,
+                f'{tab} never became the selected, saved, unlocked and focused native board before input')
+        receipt['phases'].append(f'loaded and focused {tab}, file known and editors unlocked')
+        armed=trace()['seq'];receipt['toolbarClickIssued']=True
+        frame.get_by_role('button',name='Rectangle',exact=True).click()
+        receipt['toolbarEvents']=[e for e in trace()['events'] if e['seq']>armed and e['type']!='pointermove']
+        clicks=[e for e in receipt['toolbarEvents'] if e['type']=='click']
+        assert len(clicks)==1 and clicks[0]['rectangleTool'],'No single trusted click on the native Rectangle tool'
+        def rectangle_armed():
+            state=receipt['armedNative']=read()
+            return state and state['interactive'] and state['focused'] and state['tool']=='rectangle'
+        require(rectangle_armed,4,'The trusted toolbar click did not arm the native Rectangle tool')
+        receipt['phases'].append('single trusted toolbar click selected native Rectangle')
+
+        def geometry():
+            return owner.bounding_box(),can.bounding_box(timeout=1000)
+        def hover():
+            owner_box,box=geometry()
+            if not owner_box or not box or box['width']<=150 or box['height']<=250:return False
+            x,y=int(box['x']+.38*box['width']),int(box['y']+.47*box['height'])
+            screen=[(x,y),(x+55,y+57)]
+            local=[(x-owner_box['x'],y-owner_box['y']) for x,y in screen]
+            h=receipt['hover']={'frameBox':owner_box,'canvasBox':box,'screen':screen,'local':local}
+            h['outer']=owner.evaluate("""(f,points) => !f.closest('[inert]') && points.every(([x,y]) =>
+              x>=0 && y>=0 && x<innerWidth && y<innerHeight && f.getRootNode().elementFromPoint(x,y)===f)""",screen)
+            h['inner']=frame.evaluate("""([selector,points]) => points.every(([x,y]) =>
+              document.elementFromPoint(x,y)?.matches(selector)===true)""",[INPUT_CANVAS,local])
+            if not h['outer'] or not h['inner']:return False
+            # Only hover may be repeated while compositor routing settles.
+            pg.mouse.move(x-1,y)
+            floor=trace()['seq']
+            pg.mouse.move(x,y)
+            observed=trace()
+            last=h['last']=observed['events'][-1] if observed['events'] else None
+            h['stableGeometry']=geometry()==(owner_box,box)
+            if (last and last['seq']>floor and last['canvas'] and last['buttons']==0
+                  and TrustedFrameCanvasPointer.at(last,'pointermove',local[0]) and h['stableGeometry']):
+                return box,screen,local,observed['seq']
+        box,screen,local,floor=require(hover,hover_timeout,
+                f'No fresh trusted compositor hover on the current unobscured {tab} canvas')
+        assert rectangle_armed() and owner.evaluate("f => !f.closest('[inert]')"),'Native mode, focus or split lock changed before drag'
+        receipt['phases'].append(f'trusted hover reached the exact unlocked {tab} canvas before drag')
+        receipt['dragIssued']=True
+        pg.mouse.down()
+        try:pg.mouse.move(*screen[1],steps=7)
+        finally:pg.mouse.up()
+        def delivered():
+            e=receipt['dragEvents']=[e for e in trace()['events'] if e['seq']>floor]
+            contacts=[p for p in e if p['type'] in ('pointerdown','pointerup')]
+            if len(contacts)!=2:return False
+            down,up=contacts
+            return (down['canvas'] and down['tool']=='rectangle' and down['button']==up['button']==0
+                    and down['buttons']==1 and up['buttons']==0
+                    and TrustedFrameCanvasPointer.at(down,'pointerdown',local[0])
+                    and TrustedFrameCanvasPointer.at(up,'pointerup',local[1])
+                    and any(down['seq']<m['seq']<up['seq'] and m['type']=='pointermove' and m['buttons']==1 for m in e))
+        require(delivered,2,'The single drag did not deliver trusted down, held move and up at the actual right canvas coordinates')
+        receipt['phases'].append('trusted right-canvas drag began in Rectangle mode')
+        def committed():
+            state=receipt['afterNative']=read()
+            return state if state and state['interactive'] and {e['id'] for e in state['elements']}!=expected_ids else None
+        right=require(committed,8,'A verified native Rectangle drag did not create a material element')
+        new=[e for e in right['elements'] if e['id'] not in expected_ids]
+        assert len(new)==1 and new[0]['type']=='rectangle' and min(new[0]['width'],new[0]['height'])>0,new
+        assert {e['id'] for e in right['elements']}==expected_ids|{new[0]['id']},right
+        receipt['phases'].append(f'one new rectangle in the native {tab} scene')
+        # An unlocked native Rectangle returns to preferredSelectionTool
+        # (possibly Lasso) after pointer-up. Keep that tool in afterNative,
+        # rather than treating the expected reset as loss of tool activation.
+        return can,box,new[0]
+    finally:
+        try:frame.evaluate("() => { window.qaLegacySplitInput?.abort.abort(); delete window.qaLegacySplitInput; }")
+        except PlaywrightError:pass
 
 class Ax:
     """Read native accessibility tree, click a visible node by its real coordinates."""
@@ -345,21 +489,28 @@ def run(args):
             if args.track=='split':pg.screenshot(path=str(out/'workspace-light.png'))
             split_handles={}
             def split_gate():
-                open_file('Alpha');before=material(workspace/'Alpha.excalidraw');assert before
+                a_path=workspace/'Alpha.excalidraw';b_path=workspace/'Beta.excalidraw'
+                open_file('Alpha');before=material(a_path);assert before
+                ax.find('Save status: Saved locally','button',10);before_alpha=a_path.read_bytes()
+                expected_beta={e['id'] for e in material(b_path)};assert not expected_beta
                 companions=[urlsplit(t.url).hostname for t in c.pages if t.url.startswith('chrome-extension://') and urlsplit(t.url).path=='/workspace-picker.html' and urlsplit(t.url).fragment=='companion']
                 assert len(companions)==1 and re.fullmatch('[a-p]{32}',companions[0] or ''),companions
                 ax.click('Split view','button');ax.find('Open in other pane','dialog')
                 with pg.expect_event('framenavigated',predicate=lambda f:is_split_frame(f,pg,companions[0]),timeout=20000) as attached:
                     ax.click('Beta','button',12)
                 frame=attached.value;report.runtime['split_phases']=['second native frame navigated'];report.flush()
-                can=frame.locator('canvas.interactive').first;can.wait_for(state='visible',timeout=25000);box=can.bounding_box();assert box and box['width']>150 and box['height']>250,box
-                frame.get_by_role('button',name='Rectangle',exact=True).click();report.runtime['split_phases'].append('clicked rendered rectangle tool');report.flush()
-                x,y=int(box['x']+box['width']*.38),int(box['y']+box['height']*.47);pg.mouse.move(x,y);pg.mouse.down();pg.mouse.move(x+55,y+57,steps=7);pg.mouse.up()
-                right=eventually(lambda:(v if(v:=native_state(frame)) and any(e['type']=='rectangle' for e in v['elements']) else None),8)
-                report.runtime['split_phases'].append('new rectangle visible in actual secondary native scene');report.flush();pg.keyboard.press('Escape')
-                beta=eventually(lambda:material(workspace/'Beta.excalidraw'),20);alpha=material(workspace/'Alpha.excalidraw');assert [a['id'] for a in before]==[a['id'] for a in alpha] and not ({a['id'] for a in alpha}&{e['id'] for e in beta})
+                receipt=report.runtime['split_canvas_gesture']={}
+                can,box,right_rectangle=draw_native_split_rectangle(pg,ax,frame,expected_beta,receipt)
+                report.runtime['split_phases'].extend(receipt['phases']);report.flush();pg.keyboard.press('Escape')
+                def exact_beta_saved():
+                    items=material(b_path)
+                    return items if [e['id'] for e in items]==[right_rectangle['id']] and all(items[0].get(k)==v for k,v in right_rectangle.items()) else None
+                beta=eventually(exact_beta_saved,20);alpha=material(a_path)
+                assert a_path.read_bytes()==before_alpha and [a['id'] for a in before]==[a['id'] for a in alpha],'The independent Alpha file changed during the Beta drag'
+                assert not ({a['id'] for a in alpha}&{e['id'] for e in beta})
                 split_handles.update(canvas=can,original=box);pg.screenshot(path=str(out/'workspace-split.png'))
-                return {'primary_elements':len(alpha),'secondary_elements':len(beta),'disjoint_drawing_ids':True,'native_secondary_width':round(box['width'],1),'disk_elements_from_two_different_file_handles':True}
+                return {'primary_elements':len(alpha),'secondary_elements':len(beta),'disjoint_drawing_ids':True,'native_secondary_width':round(box['width'],1),'disk_elements_from_two_different_file_handles':True,
+                        'same_native_rectangle_on_disk':right_rectangle['id'],'primary_disk_bytes_unchanged':True}
             split_result=report.run('split_fsa_independent_writes',split_gate)
             def resize_gate():
                 can=split_handles['canvas'];sep=ax.find('Resize split views','separator');ref=ax.c.send('DOM.resolveNode',{'backendNodeId':sep['backendDOMNodeId']})['object']['objectId']

@@ -1,5 +1,5 @@
 import {exportMode} from "./export-native.mjs";
-import {renderSelectionLens,selectionLensRenderMode} from "./selection-lens-native.mjs";
+import {createNativeSelectionLensRenderer,selectionLensRenderMode} from "./selection-lens-native.mjs";
 import React from "react";
 import {createRoot} from "react-dom/client";
 import {Excalidraw} from "@excalidraw/excalidraw";
@@ -20,7 +20,7 @@ const viewAPI={getScene:async(_p,o)=>editor.getScene(o?.files!==false),getElemen
 const listeners=new Set,changeListeners=new Set;
 Object.defineProperty(globalThis,"RevEditor",{value:viewAPI,configurable:false});
 function gotApi(a){if(!a||a===api)return;api=a;editor?.close();
-  editor=RevEditorCore.adapter(a,container,(t,v)=>{send(t,v);if(t==="change")for(const f of changeListeners)f("secondary");if(t==="view")for(const f of listeners)f({pane:"secondary",view:v});},connected,{renderSelectionLens});
+  editor=RevEditorCore.adapter(a,container,(t,v)=>{send(t,v);if(t==="change")for(const f of changeListeners)f("secondary");if(t==="view")for(const f of listeners)f({pane:"secondary",view:v});},connected,{renderSelectionLens:createNativeSelectionLensRenderer()});
   safeKeyboard();}
 function draw(){(app??=createRoot(container)).render(React.createElement(Excalidraw,{
   onExcalidrawAPI:gotApi,theme,name:"Workspace drawing",handleKeyboardGlobally:false,detectScroll:true,

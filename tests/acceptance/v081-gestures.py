@@ -93,7 +93,7 @@ def seed(store):
     if 'directed-label-and-follow' in cases:
         # Passive, early observer. Do not send/stop events or insert work
         # between rapid strokes. Only collect the tested navigation keys.
-        store.context.add_init_script("""()=>{
+        store.context.add_init_script("""(()=>{
           if(self!==top||location.origin!=='https://excalidraw.com'||location.pathname!=='/')return;
           window.__qaDirectedRoute={trace:null};
           window.addEventListener('keydown',e=>{
@@ -112,7 +112,7 @@ def seed(store):
             // the driver reads its final claimed state after dispatch.
             t.route.push({event:e,operation:dir,queuesHop:!!token,projected:!!prior});
           },{capture:true,passive:true});
-        }""")
+        })()""")
     store.evaluate('''async ([path,s,fixtures])=>{
       const db=await RevWorkspaceCore.Database.open();
       try{

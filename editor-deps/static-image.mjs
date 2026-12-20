@@ -153,45 +153,74 @@ export function readClosableRaster(dataURL,remaining=Infinity) {
   return {bytes,mimeType,width:swapped?size.height:size.width,height:swapped?size.width:size.height};
 }
 
-// Only the remote helper can opt into a bounded source lease: its owner
-// releases the source on hide/reset and the helper clears it on page exit.
+// Each owner keeps at most one inferred static source (<=2MP). An idle
+// entry past its deadline cannot be borrowed, even if Chrome throttles the
+// timer; it closes on the delivered lifecycle/timer or the next lookup.
 const PREVIEW_LEASE_MS=180, LEASE_PIXEL_LIMIT=2_000_000;
-let cachedSource=null,cacheTimer=0,sourceEpoch=0;
-function discard(record) {
-  if(!record||record.closed)return;
-  record.retired=true;
-  if(!record.busy){record.closed=true;record.bitmap.close();}
+export function createClosableRasterLease({now=()=>performance.now(),schedule=setTimeout,cancel=clearTimeout}={}) {
+  let source=null,requested=null,timer=0,epoch=0;
+  function discard(record) {
+    if(!record||record.closed)return;
+    record.retired=true;
+    if(!record.busy){record.closed=true;record.bitmap.close();}
+  }
+  function release() {
+    epoch++;
+    cancel(timer);timer=0;requested=null;
+    const old=source;source=null;discard(old);
+  }
+  function peek(url) {
+    if(source&&(source.url!==url||!source.busy&&now()>=source.until))release();
+    return source?.meta??null;
+  }
+  function begin(url) {
+    peek(url);
+    if(requested!==url){release();requested=url;}
+    const record=source&&!source.busy?source:null;
+    if(record){record.busy=true;cancel(timer);timer=0;}
+    return {generation:epoch,record};
+  }
+  function stash(generation,url,raster,bitmap) {
+    if(generation!==epoch||source||requested!==url)return null;
+    const {bytes,...meta}=raster;
+    return source={url,bitmap,meta,busy:true,retired:false,closed:false};
+  }
+  function end(record,generation,accepted) {
+    if(!record){if(!accepted&&generation===epoch)release();return;}
+    record.busy=false;
+    if(record.retired||source!==record){discard(record);return;}
+    if(!accepted){release();return;}
+    cancel(timer);
+    record.until=now()+PREVIEW_LEASE_MS;
+    const expire=()=>{
+      if(source!==record||record.busy)return;
+      const remaining=record.until-now();
+      if(remaining>0){timer=schedule(expire,remaining);return;}
+      release();
+    };
+    timer=schedule(expire,PREVIEW_LEASE_MS);
+  }
+  return Object.freeze({release,peek,begin,stash,end});
 }
-export function releaseClosableLease() {
-  sourceEpoch++;
-  clearTimeout(cacheTimer);cacheTimer=0;
-  const old=cachedSource;cachedSource=null;discard(old);
-}
-export function getClosablyLeasedRaster(url) {
-  if(cachedSource&&(cachedSource.url!==url||performance.now()>=cachedSource.until)){releaseClosableLease();return null;}
-  return cachedSource?.meta??null;
-}
-function armLease(record) {
-  clearTimeout(cacheTimer);
-  record.until=performance.now()+PREVIEW_LEASE_MS;
-  cacheTimer=setTimeout(()=>{if(cachedSource===record)releaseClosableLease();},PREVIEW_LEASE_MS);
-}
+// Keep the existing independent primary helper lease in its own document.
+const primaryLease=createClosableRasterLease();
+export const releaseClosableLease=primaryLease.release;
+export function getClosablyLeasedRaster(url,owner=primaryLease) {return owner.peek(url);}
 export async function withClosableRaster(raster,dataURL,render,decode=globalThis.createImageBitmap,allowLease=false) {
   if(!raster||typeof decode!=="function")return null;
-  let bitmap,result,requests=0,loads=0,done=false,accepted=false,record,own=false;
-  if(cachedSource&&!cachedSource.busy&&performance.now()>=cachedSource.until)releaseClosableLease();
-  const generation=sourceEpoch;
-  const usable=allowLease&&raster.width*raster.height<=LEASE_PIXEL_LIMIT;
-  if(usable&&cachedSource?.url===dataURL&&!cachedSource.busy&&!cachedSource.retired){
-    record=cachedSource;record.busy=true;clearTimeout(cacheTimer);cacheTimer=0;
-  }
+  const owner=allowLease===true?primaryLease:allowLease||null;
+  const usable=owner&&raster.width*raster.height<=LEASE_PIXEL_LIMIT;
+  if(owner&&!usable)owner.release();
+  let bitmap,result,requests=0,loads=0,done=false,accepted=false,own=false;
+  let {record,generation}=usable?owner.begin(dataURL):{record:null,generation:null};
   try{
     if(record)bitmap=record.bitmap;
     else {
-      // A concurrent or hidden request may have invalidated a cached
-      // metadata-only record. Its caller can fall back to normal native loading.
-      if(!raster.bytes)return null;
-      bitmap=await decode(new Blob([raster.bytes],{type:raster.mimeType}),{imageOrientation:"from-image"});own=true;
+      // A lease may have expired between the metadata read and borrowing.
+      // Revalidate exactly that source instead of passing absent bytes to Blob.
+      const input=raster.bytes?raster:readClosableRaster(dataURL,raster.width*raster.height);
+      if(!input)return null;
+      bitmap=await decode(new Blob([input.bytes],{type:input.mimeType}),{imageOrientation:"from-image"});own=true;
     }
     // Trust the browser's decoded dimensions only if they agree with the
     // preflight/orientation, before handing the source to the native renderer.
@@ -218,10 +247,8 @@ export async function withClosableRaster(raster,dataURL,render,decode=globalThis
       return source;
     }});
     accepted=requests===1&&loads===1&&!!result;
-    if(accepted&&own&&usable&&generation===sourceEpoch&&!cachedSource){
-      const {bytes,...meta}=raster;
-      record=cachedSource={url:dataURL,bitmap,meta,busy:true,retired:false,closed:false};
-      own=false;
+    if(accepted&&own&&usable){
+      record=owner.stash(generation,dataURL,raster,bitmap);if(record)own=false;
     }
     return accepted?result:null;
   }catch{return null;}
@@ -231,12 +258,8 @@ export async function withClosableRaster(raster,dataURL,render,decode=globalThis
     if(bitmap){
       try{bitmap.onload=bitmap.onerror=null;delete bitmap.src;delete bitmap.naturalWidth;delete bitmap.naturalHeight;}
       catch{/* A browser that cannot adapt the bitmap still needs cleanup. */}
-      if(record){
-        record.busy=false;
-        if(!accepted&&cachedSource===record)releaseClosableLease();
-        else if(record.retired||cachedSource!==record)discard(record);
-        else armLease(record);
-      } else if(own)bitmap.close();
+      if(own)bitmap.close();
     }
+    if(usable)owner.end(record,generation,accepted);
   }
 }

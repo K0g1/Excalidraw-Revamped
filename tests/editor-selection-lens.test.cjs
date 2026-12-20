@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const moduleText=fs.readFileSync(new URL('../extension/editor-selection-lens.js',`file://${__filename}`),'utf8');
-function fixture(render){
+function fixture(render,nativeCleanup=false){
   const frames=new Map,events=[],constructed=[],mutations=[],caretUpdates=[];
   let id=0,app={theme:'light',selectedElementIds:{}},readOnly=false;
   class Element {
@@ -24,7 +24,9 @@ function fixture(render){
     getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'}),
     MutationObserver:class{constructor(f){this.cb=f;mutations.push(this);}observe(){this.active=true;}disconnect(){this.active=false;}},
     ResizeObserver:class{constructor(f){this.cb=f;constructed.push(this);this.targets=new Set();}observe(e){this.targets.add(e);}unobserve(e){this.targets.delete(e);}disconnect(){this.targets.clear();}}};
-  const doc={defaultView:win,createElement:t=>new Element(t)};
+  const pageEvents=new Map;
+  const doc={defaultView:win,createElement:t=>new Element(t),hidden:false,
+    addEventListener:(k,f)=>pageEvents.set(k,f),removeEventListener:k=>pageEvents.delete(k)};
   const surface=new Element('div');surface.className='excalidraw';
   const e=(id,type,index,extra)=>({id,type,index,x:0,y:0,width:25,height:25,version:1,versionNonce:11,...extra});
   const a=e('a','rectangle','a0',{boundElements:[{id:'label',type:'text'},{id:'arrow',type:'arrow'}]});
@@ -34,14 +36,18 @@ function fixture(render){
   const calls=[];let caret=null;
   const context=vm.createContext({RevMagnifierCaret:{install:()=>({update:value=>caretUpdates.push(value),destroy(){events.push('destroy');},getEditingId:()=>caret})}});
   vm.runInContext(moduleText,context);
-  const lens=context.RevSelectionMagnifier.install({root:surface,api,isAllowed:()=>!readOnly,notify:n=>events.push(n),
-    nativeRender:async r=>{calls.push(structuredClone(r));return render?await render(r):{x:0,y:0,scale:1,bitmap:{width:r.width,height:r.height,close(){events.push('bitmap-close');}}};}});
+  const nativeRender=async r=>{calls.push(structuredClone(r));return render?await render(r):
+    {x:0,y:0,scale:1,bitmap:{width:r.width,height:r.height,close(){events.push('bitmap-close');}}};};
+  if(nativeCleanup)nativeRender.releaseImage=()=>events.push('source-release');
+  const lens=context.RevSelectionMagnifier.install({root:surface,api,isAllowed:()=>!readOnly,notify:n=>events.push(n),nativeRender});
   const set=(sel,extra={})=>{app={...app,...extra,selectedElementIds:sel};lens.changed(elems,app,assets);};
   const step=async()=>{const f=frames.values().next().value;if(!f)return;
     frames.delete(frames.keys().next().value);return await f();};
   const flush=async()=>{for(let i=0;frames.size&&i<6;i++)await step();assert.equal(frames.size,0,'Dock should not leave queued idle frames');};
   const control=(selector,rect)=>{const x=doc.createElement('div');x.selector=selector;x.rect=rect;surface.append(x);return x;};
-  return {lens,calls,frames,events,set,step,flush,control,surface,a,l,arrow,assets,constructed,mutations,caretUpdates,setCaret:id=>{caret=id;},
+  const forceChange=()=>lens.changed(elems,app,assets);
+  const visibility=hidden=>{doc.hidden=hidden;pageEvents.get('visibilitychange')?.();};
+  return {lens,calls,frames,events,set,step,flush,control,forceChange,visibility,pageEvents,surface,a,l,arrow,img,assets,constructed,mutations,caretUpdates,setCaret:id=>{caret=id;},addImage:(id,crop)=>{elems.push(e(id,'image','a4',{fileId:'a1',crop}));},
     block:()=>{readOnly=true;lens.changed(elems,app,assets);}};
 }
 const prefs={active:true,lensEnabled:true,lensWidth:260,lensMaxWidth:420,lensOpacity:92};
@@ -190,4 +196,74 @@ test('caption owner raster and native arrow notch still repaint when live label 
   assert.deepEqual(f.calls[0].elements.map(e=>e.id),['arrow','label']);
   f.l.width++;f.l.version++;f.set({},{editingTextElement:f.l});await f.flush();
   assert.equal(f.calls.length,2);assert.equal(f.calls[1].elements[1].width,f.l.width);
+});
+
+test('native lease release follows deselect, crop replacement, hidden tab, board reset and close synchronously',async()=>{
+  const f=fixture(null,true),releaseCount=()=>f.events.filter(x=>x==='source-release').length;
+  f.lens.configure(prefs);f.set({img:true});await f.flush();
+  let n=releaseCount();
+  f.img.version++;f.img.crop={x:1,y:2,width:10,height:10};f.forceChange();await f.flush();
+  assert.equal(releaseCount(),n,'crop change still uses exactly the selected source');
+  f.assets.a1.dataURL='data:image/png;base64,AAAA';f.forceChange();
+  assert.equal(releaseCount(),++n,'replaced bytes must release even when the same file object and scene key are reused');
+  await f.flush();assert.match(f.calls.at(-1).files.a1.dataURL,/AAAA/);
+  f.visibility(true);assert.equal(releaseCount(),++n);assert.equal(box(f).hidden,true);
+  const paused=f.calls.length;f.forceChange();await f.flush();assert.equal(f.calls.length,paused);
+  f.visibility(false);await f.flush();assert.equal(f.calls.length,paused+1);
+  n=releaseCount();f.set({});assert.equal(releaseCount(),++n,'deselect is synchronous');
+  f.set({img:true});await f.flush();n=releaseCount();f.lens.reset();
+  assert.equal(releaseCount(),++n,'board replacement is synchronous');
+  f.set({img:true});await f.flush();n=releaseCount();f.lens.configure({...prefs,active:false});
+  assert.equal(releaseCount(),++n,'pane handoff is synchronous');
+  f.lens.close();assert.equal(f.pageEvents.has('visibilitychange'),false);
+  assert.equal(releaseCount(),n,'closing an already-empty owner does not release again');
+});
+test('native source lease is invalidated on failing raster output without waiting for a new pick',async()=>{
+  const f=fixture(()=>Promise.reject(Error('native render test failure')),true);
+  f.lens.configure(prefs);f.set({img:true});
+  const count=()=>f.events.filter(x=>x==='source-release').length,n=count();
+  await f.flush();assert.equal(count(),n+1);f.lens.close();
+});
+
+test('a replacement on the same asset object never paints the obsolete in-flight crop',async()=>{
+  let deliveries=[];
+  const f=fixture(()=>new Promise(resolve=>deliveries.push(resolve)),true);f.lens.configure(prefs);
+  f.set({img:true});const old=f.step();
+  f.assets.a1.dataURL='data:image/png;base64,AAAA';f.forceChange();
+  deliveries.shift()({x:0,y:0,scale:1,bitmap:{width:180,height:90,close(){f.events.push('obsolete-closed');}}});
+  await old;assert.ok(f.events.includes('obsolete-closed'));assert.ok(!f.events.includes('paint'));
+  const fresh=f.step();
+  deliveries.shift()({x:0,y:0,scale:1,bitmap:{width:180,height:90,close(){}}});
+  await fresh;assert.equal(f.events.filter(e=>e==='paint').length,1);f.lens.close();
+});
+
+test('native pane invalidation happens once even while the retired image render is unwinding',async()=>{
+  let deliver;
+  const f=fixture(()=>new Promise(resolve=>{deliver=resolve;}),true);
+  f.lens.configure(prefs);f.set({img:true});const old=f.step();
+  const releases=()=>f.events.filter(x=>x==='source-release').length;
+  assert.equal(releases(),0);
+  f.block();assert.equal(releases(),1);
+  for(let i=0;i<64;i++)f.forceChange();
+  assert.equal(releases(),1);
+  deliver({x:0,y:0,scale:1,bitmap:{width:180,height:90,close(){f.events.push('retired-closed');}}});
+  await old;assert.ok(f.events.includes('retired-closed'));assert.ok(!f.events.includes('paint'));
+  f.lens.close();assert.equal(releases(),1);
+});
+test('different crop views of one exact source repaint independently without releasing its decode',async()=>{
+  let deliver;
+  const f=fixture(()=>new Promise(resolve=>{deliver=resolve;}),true);
+  const crop=x=>({x,y:0,width:40,height:40,naturalWidth:128,naturalHeight:128});
+  f.img.crop=crop(0);f.addImage('same-file',crop(64));f.lens.configure(prefs);
+  f.set({img:true});const first=f.step();
+  const releases=()=>f.events.filter(x=>x==='source-release').length;
+  f.set({'same-file':true});assert.equal(releases(),0);
+  const result=()=>({x:0,y:0,scale:1,bitmap:{width:180,height:90,close(){f.events.push('crop-output-closed');}}});
+  deliver(result());
+  await first;assert.ok(f.events.includes('crop-output-closed'));assert.ok(!f.events.includes('paint'));
+  const next=f.step();deliver(result());await next;
+  assert.deepEqual(f.calls.map(req=>[req.elements[0].id,req.elements[0].crop.x]),[['img',0],['same-file',64]]);
+  assert.equal(f.events.filter(x=>x==='paint').length,1);assert.equal(releases(),0);
+  f.set({});assert.equal(releases(),1);
+  f.lens.close();assert.equal(releases(),1);
 });

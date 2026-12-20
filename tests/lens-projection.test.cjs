@@ -166,3 +166,127 @@ test('a failed export evicts an existing lease and a late stale source does not 
  }finally{releaseClosableLease();}
  assert.equal(closed,2);
 });
+
+function leaseClock(){
+ let now=0,next=0;const timers=new Map;
+ return {now:()=>now,schedule:f=>{timers.set(++next,f);return next;},cancel:id=>timers.delete(id),
+   advance:ms=>{now+=ms;},timers};
+}
+const renderLease=url=>async env=>{
+ const x=env.createImage();
+ await new Promise((ok,no)=>{x.onload=ok;x.onerror=no;x.src=url;});
+ return {bitmap:{}};
+};
+test('separate owners roll a 180ms idle lease during 1.2s of actual source use, without retaining encoded bytes',async()=>{
+ const {readClosableRaster,withClosableRaster,getClosablyLeasedRaster,createClosableRasterLease}=await rasterTools();
+ const clock=leaseClock(),a=createClosableRasterLease(clock),b=createClosableRasterLease(clock);
+ const url=syntheticURL('png',pngHeader(1600,1250)),raster=readClosableRaster(url);
+ let decodes=0;const closed=[];
+ const decode=async()=>{const id=++decodes;return {width:1600,height:1250,close(){closed.push(id);}};};
+ const draw=owner=>withClosableRaster(getClosablyLeasedRaster(url,owner)??raster,url,renderLease(url),decode,owner);
+ try{
+  for(let i=0;i<25;i++){
+   if(i)clock.advance(50);
+   assert(await draw(a));
+   assert.deepEqual(getClosablyLeasedRaster(url,a),{mimeType:'image/png',width:1600,height:1250});
+  }
+  assert.equal(decodes,1);assert.deepEqual(closed,[]);
+  assert.equal(getClosablyLeasedRaster(url),null,'native owner never populates the primary helper cache');
+  clock.advance(50);assert(await draw(b));assert.equal(decodes,2);
+  const delayedA=[...clock.timers.values()][0];
+  clock.advance(129);assert(getClosablyLeasedRaster(url,a));assert(getClosablyLeasedRaster(url,b));
+  clock.advance(1);assert.equal(getClosablyLeasedRaster(url,a),null);assert.deepEqual(closed,[1]);
+  assert(getClosablyLeasedRaster(url,b),'A expiring does not affect B');
+  assert(await draw(a));assert.equal(decodes,3);
+  delayedA();assert(getClosablyLeasedRaster(url,a),'late timer cannot retire a replacement generation');
+  assert.deepEqual(closed,[1]);
+ }finally{a.release();b.release();}
+ assert.deepEqual(closed,[1,3,2]);assert.equal(clock.timers.size,0);
+});
+test('retiring an owner during a decode or borrow never overwrites its new source or a different owner',async()=>{
+ const {readClosableRaster,withClosableRaster,createClosableRasterLease}=await rasterTools();
+ const clock=leaseClock(),a=createClosableRasterLease(clock),b=createClosableRasterLease(clock);
+ const first=syntheticURL('png',pngHeader(1600,1250)),next=syntheticURL('png',pngHeader(320,240));
+ const closed=[],defer=()=>{let resolve;const p=new Promise(r=>{resolve=r;});return {p,resolve};};
+ const fake=(url,id)=>{const {width,height}=readClosableRaster(url);return {width,height,close(){closed.push(id);}};};
+ const draw=(owner,url,id)=>withClosableRaster(owner.peek(url)??readClosableRaster(url),url,renderLease(url),async()=>fake(url,id),owner);
+ try{
+  const waiting=defer();
+  const stale=withClosableRaster(readClosableRaster(first),first,renderLease(first),()=>waiting.p,a);
+  assert(await draw(b,first,'B'));
+  a.release();assert(await draw(a,next,'next'));waiting.resolve(fake(first,'stale'));
+  assert(await stale);assert.deepEqual(closed,['stale']);
+  assert(a.peek(next));assert(b.peek(first));
+  const ready=defer(),finish=defer();
+  const borrow=withClosableRaster(a.peek(next),next,async env=>{
+   await renderLease(next)(env);ready.resolve();return finish.p;
+  },()=>assert.fail('current source unexpectedly decoded'),a);
+  await ready.p;a.release();
+  assert.deepEqual(closed,['stale']);assert.equal(a.peek(next),null);
+  assert(await draw(a,first,'renewed'));finish.resolve({bitmap:{}});assert(await borrow);
+  assert.deepEqual(closed,['stale','next']);assert(a.peek(first));assert(b.peek(first));
+ }finally{a.release();b.release();}
+ assert.deepEqual(closed,['stale','next','renewed','B']);assert.equal(clock.timers.size,0);
+});
+
+test('primary preview protocol immediately retires the previous raster on non-image render or error',async()=>{
+ const {readFileSync}=require('node:fs'),{pathToFileURL}=require('node:url');
+ const {getClosablyLeasedRaster,releaseClosableLease}=await rasterTools();
+ const url=syntheticURL('png',pngHeader(80,50));
+ const moduleURL=source=>'data:text/javascript;base64,'+Buffer.from(source).toString('base64');
+ // Run the actual primary protocol/render function with only the outside
+ // canvas renderer and bitmap decoder supplied by this deterministic fixture.
+ const outside=moduleURL(`
+   export const getCommonBounds=()=>[0,0,80,50];
+   export async function exportScene({data,config}){
+     if(config.environment){
+       const x=config.environment.createImage();
+       await new Promise((ok,no)=>{x.onload=ok;x.onerror=no;x.src=Object.values(data.files)[0].dataURL;});
+     }
+     return {width:100,height:72};
+   }
+ `);
+ const rasterURL=new URL('../editor-deps/static-image.mjs',pathToFileURL(__filename));
+ const code=readFileSync(new URL('../editor-deps/selection-lens-native.mjs',pathToFileURL(__filename)),'utf8');
+ const {selectionLensRenderMode}=await import(moduleURL(code
+   .replace('"@excalidraw/excalidraw"',JSON.stringify(outside))
+   .replace('"./static-image.mjs"',JSON.stringify(rasterURL.href))));
+ const published=[],listeners=new Map;
+ const port={start(){},postMessage(data){published.push(data);}};
+ const parent={postMessage(){}},token='00000000-0000-0000-0000-000000000000';
+ let decodes=0,closed=0,serial=0;
+ const globals={location:{hash:'#selection-lens-'+token},parent,performance:{now:()=>0},
+   window:{addEventListener:(k,fn)=>listeners.set(k,fn),removeEventListener:k=>listeners.delete(k)},
+   document:{hidden:false,addEventListener(){}},
+   createImageBitmap:async source=>{
+     if(source instanceof Blob){decodes++;return {width:80,height:50,close(){closed++;}};}
+     return {width:source.width,height:source.height,close(){}};
+   }};
+ const saved=Object.fromEntries(Object.keys(globals).map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]));
+ const img={...defaultShape,id:'crop',type:'image',fileId:'source'},file={dataURL:url};
+ const render=async(elements,replace,ok)=>{
+   await port.onmessage({data:{kind:'render',assetIds:Object.keys(replace),replace,serial:++serial,
+     request:request(elements)}});
+   assert.equal(published.at(-1).serial,serial);assert.equal(published.at(-1).ok,ok);
+ };
+ try{
+  for(const [k,value] of Object.entries(globals))Object.defineProperty(globalThis,k,{configurable:true,writable:true,value});
+  assert.equal(selectionLensRenderMode(),true);
+  listeners.get('message')({source:parent,origin:'https://excalidraw.com',ports:[port],
+    data:{kind:'exr-selection-lens-open-v1',token}});
+  assert.deepEqual(published,[{ready:true}]);
+  await render([img],{source:file},true);
+  assert.equal(decodes,1);assert.equal(closed,0);assert(getClosablyLeasedRaster(url));
+  await render([defaultShape],{},true);
+  assert.equal(closed,1,'non-image primary result must retire the old bitmap immediately');
+  assert.equal(getClosablyLeasedRaster(url),null);
+  await render([img],{source:file},true);
+  assert.equal(decodes,2);assert(getClosablyLeasedRaster(url));
+  await render([defaultShape,img],{source:{dataURL:'not a data URL'}},false);
+  assert.equal(closed,2,'preflight errors also retire the old bitmap immediately');
+  assert.equal(getClosablyLeasedRaster(url),null);
+ }finally{
+  releaseClosableLease();
+  for(const [key,prop] of Object.entries(saved))if(prop)Object.defineProperty(globalThis,key,prop);else delete globalThis[key];
+ }
+});

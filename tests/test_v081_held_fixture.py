@@ -49,6 +49,106 @@ class BlurHandoffOracleTest(unittest.TestCase):
             held.blur_handoff(self.trace)
 
 
+    def test_rejects_any_original_renderer_modifier_up_even_after_blur(self):
+        held.assert_no_editor_command_release(self.trace)
+        self.trace['events'].append(self.key(7,'MetaRight','keyup',meta=True))
+        self.assertTrue(held.blur_handoff(self.trace)['firstForegroundLossSawLiveGhost'])
+        with self.assertRaisesRegex(AssertionError,'backgroundEditorReceivedTrustedCommandRelease'):
+            held.assert_no_editor_command_release(self.trace)
+
+    def test_rejects_unrelated_renderer_key_even_outside_the_shortcut_whitelist(self):
+        self.trace['events'].append(self.key(4,'KeyQ'))
+        with self.assertRaisesRegex(AssertionError,'inputCouldHaveCanceledDraftBeforeBrowserBlur'):
+            held.blur_handoff(self.trace)
+
+
+class BlurInputRoutingTest(unittest.TestCase):
+    class Session:
+        def __init__(self):
+            self.events=[]
+            self.detached=False
+
+        def send(self,method,args):
+            assert method=='Input.dispatchKeyEvent'
+            assert not self.detached
+            self.events.append(args)
+
+        def detach(self):
+            self.detached=True
+
+    def setUp(self):
+        self.editor,self.companion=(self.Session() for _ in range(2))
+        self.foreground='editor'
+        self.plan=held.BrowserBlurPlan(self.editor,self.companion,lambda:self.foreground)
+
+    def test_exact_modifiers_and_single_release_target(self):
+        first=self.plan.next()
+        self.assertEqual(first['verifiedForegroundRenderer'],'editor')
+        self.foreground='companion'
+        release=self.plan.next()
+        self.assertEqual(release['verifiedForegroundRenderer'],'companion')
+        self.plan.close()
+        fields=lambda rows:[(r['code'],r['type'],r['windowsVirtualKeyCode'],r['location'],r['modifiers']) for r in rows]
+        self.assertEqual(fields(self.editor.events),[
+            ('MetaLeft','rawKeyDown',91,1,4),('ArrowRight','rawKeyDown',39,0,4),('ArrowRight','keyUp',39,0,4)])
+        self.assertEqual(fields(self.companion.events),[('MetaLeft','keyUp',91,1,0)])
+        self.assertEqual(self.plan.held,set())
+        self.assertTrue(self.companion.detached)
+        self.assertFalse(self.editor.detached)
+
+    def test_rejects_editor_release_without_real_handoff(self):
+        self.plan.next()
+        with self.assertRaisesRegex(AssertionError,'blurInputWrongForeground'):
+            self.plan.next()
+        self.assertEqual(len(self.editor.events),3)
+        self.assertEqual(self.companion.events,[])
+        self.plan.close()
+        self.assertEqual([(r['code'],r['type']) for r in self.editor.events[3:]],[
+            ('Escape','rawKeyDown'),('Escape','keyUp'),('MetaLeft','keyUp')])
+
+    def test_cleanup_does_not_route_to_an_unverified_page(self):
+        self.plan.next()
+        self.foreground=None
+        with self.assertRaisesRegex(AssertionError,'No verified owned foreground'):
+            self.plan.close()
+        self.assertTrue(self.companion.detached)
+        self.assertEqual(len(self.editor.events),3)
+        self.assertEqual(self.companion.events,[])
+
+    def test_background_focus_emulation_is_not_a_foreground_target(self):
+        journey=held.Journey.__new__(held.Journey)
+        journey.editor,journey.sentinel=10,11
+        state={'activeTab':11,'editor':{'visible':False,'focused':True},
+               'companion':{'visible':True,'focused':True}}
+        self.assertIsNone(journey.foreground(state))
+        state['editor']['focused']=False
+        self.assertEqual(journey.foreground(state),'companion')
+        state['activeTab']=10
+        self.assertIsNone(journey.foreground(state))
+
+
+class LinkedSplitReadinessTest(unittest.TestCase):
+    def setUp(self):
+        self.snapshot={'loadedIds':['expected'],
+            'primary':{'visible':True,'unlocked':True,'canvasSize':[450,500]},
+            'owner':{'connected':True,'unlocked':True,'frameSize':[500,500]},
+            'secondary':{'visible':True,'focused':True,'unlocked':True,'activeCanvas':True,'canvasSize':[500,500]}}
+
+    def test_correct_scene_in_an_inert_or_not_yet_focused_split_is_insufficient(self):
+        self.assertTrue(held.split_input_ready(self.snapshot,'expected'))
+        for part,key in [('primary','unlocked'),('owner','unlocked'),('secondary','activeCanvas'),
+                         ('secondary','focused'),('owner','connected')]:
+            with self.subTest(part=part,key=key):
+                snapshot=deepcopy(self.snapshot)
+                snapshot[part][key]=False
+                self.assertFalse(held.split_input_ready(snapshot,'expected'))
+
+    def test_unpainted_surface_or_wrong_scene_cannot_report_ready(self):
+        self.assertFalse(held.split_input_ready(self.snapshot,'different'))
+        self.snapshot['secondary']['canvasSize']=[0,500]
+        self.assertFalse(held.split_input_ready(self.snapshot,'expected'))
+
+
 class ReplayOracleTest(unittest.TestCase):
     def setUp(self):
         self.caption=held.BATCH_CAPTION

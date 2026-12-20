@@ -173,7 +173,24 @@
     let drag=null,width=0,height=0,pendingWidth=null,scene=null,state=null,files=null,lastAsset=null,renderEpoch=0,lastAria="";
     let lastChange=null,indexedScene=null,fallbackIndex=null;
     let dock=null,dockActive=false,dockDirty=true,dockFrame=0,dockMutation=null;
-    let dockWatching=new Set();
+    let dockWatching=new Set(),nativeSource=null;
+    const managesNativeSource=typeof nativeRender?.releaseImage==="function";
+    function releaseNativeSource(){
+      // An eligible source is tracked before queueing its render. Once a
+      // release invalidates that generation, repeated inactive changes do
+      // not need to touch the renderer, even while old work is unwinding.
+      if(!nativeSource)return;
+      nativeSource=null;nativeRender.releaseImage();
+    }
+    function reconcileNativeSource(elements,assets,editing){
+      if(!managesNativeSource)return false;
+      const e=!editing&&elements.length===1&&elements[0].type==="image"?elements[0]:null;
+      const url=e&&assets[e.fileId]?.dataURL||null;
+      if(!url&&!nativeSource||url===nativeSource?.url&&e?.fileId===nativeSource?.fileId)return false;
+      // Paint still keys on each selected element/revision; a different crop
+      // of the exact same source can keep using this one decoded bitmap.
+      releaseNativeSource();nativeSource=url?{fileId:e.fileId,url}:null;return true;
+    }
     function getIndex(elements){
       if(!fallbackIndex||indexedScene!==elements){indexedScene=elements;fallbackIndex=new Map(elements.map(e=>[e.id,e]));}
       return fallbackIndex;
@@ -183,7 +200,7 @@
     const clearBitmap=()=>{if(canvas&&(canvas.width!==1||canvas.height!==1)){canvas.width=canvas.height=1;}paint=null;};
     const releaseRenderer=()=>{if(idle){win.clearTimeout(idle);idle=0;}if(remote){remote.close();remote=null;}};
     function conceal(immediately=false,keepDock=false){
-      remote?.releaseImage?.();
+      remote?.releaseImage?.();releaseNativeSource();
       if(!keepDock)stopDock();
       if(previous!==null||data)++renderEpoch;previous=null;data=null;dirty=false;clearBitmap();caret?.update(null);
       if(aside)aside.hidden=true;
@@ -191,7 +208,7 @@
       else if(remote&&!idle)idle=win.setTimeout(releaseRenderer,1800);
     }
     function readSurface(){return root.matches?.(".excalidraw")?root:root.querySelector?.(".excalidraw");}
-    const available=()=>!closed&&config.enabled&&config.active&&isAllowed()&&(!root.closest?.("[inert]"));
+    const available=()=>!closed&&config.enabled&&config.active&&isAllowed()&&(!managesNativeSource||!doc.hidden)&&(!root.closest?.("[inert]"));
     function stopDock(){
       observer?.disconnect();dockMutation?.disconnect();dockMutation=null;
       if(dockFrame)win.cancelAnimationFrame(dockFrame);
@@ -378,12 +395,14 @@
         const assets=Object.create(null);
         if(value.elements.some(e=>e.type==="image")){const source=files||api.getFiles();
           for(const e of value.elements)if(e.type==="image"&&Object.hasOwn(source,e.fileId))assets[e.fileId]=source[e.fileId];}
+        const changedNativeSource=reconcileNativeSource(value.elements,assets,omit);
+        if(changedNativeSource)++renderEpoch; // same ID/object can still carry different image bytes
         const key=keyFor(value.elements,omit,theme,dpr,width-2,height-2);
         const sameAssets=lastAsset&&Object.keys(assets).length===Object.keys(lastAsset).length&&Object.keys(assets).every(id=>lastAsset[id]===assets[id]);
         data={elements:value.elements,files:assets,editingId:omit,width:width-2,height:height-2,dpr,theme};lastAsset=assets;
         aside.hidden=false;
-        if(previous!==key||!sameAssets){
-          if(paint&&paint.ids!==value.elements.map(e=>e.id).join("\0")){clearBitmap();caret?.update(null);}
+        if(previous!==key||!sameAssets||changedNativeSource){
+          if(paint&&(changedNativeSource||paint.ids!==value.elements.map(e=>e.id).join("\0"))){clearBitmap();caret?.update(null);}
           // A cold hosted renderer can take a moment to load. Never show the
           // previous selection's paint, or a completely empty-looking panel.
           previous=key;dirty=true;display(paint?null:"Preparing preview…");
@@ -423,14 +442,20 @@
           paint={x:r.x,y:r.y,scale:r.scale,width:req.width,ids:req.elements.map(e=>e.id).join("\0")};
           updateOverlay();
         }finally{bitmap?.close?.();}
-      }catch{if(remote?.closed)remote=null;if(previous===key&&aside&&!aside.hidden){clearBitmap();display("Preview unavailable for this selection");}}
+      }catch{if(remote?.closed)remote=null;if(epoch===renderEpoch&&previous===key&&aside&&!aside.hidden){releaseNativeSource();clearBitmap();display("Preview unavailable for this selection");}}
       finally{busy=false;if(dirty&&data&&available()&&!drag)queue();}
     }
+    const visibility=()=>{
+      if(doc.hidden){conceal(true);releaseScene();}
+      else if(available())check(true);
+    };
+    if(managesNativeSource)doc.addEventListener?.("visibilitychange",visibility);
     return {
       changed(elements,a,f){
-        if(!available()){lastChange=null;if(aside&&!aside.hidden)conceal(true);return;}
+        if(!available()){lastChange=null;if(aside&&!aside.hidden)conceal(true);else releaseNativeSource();return;}
         const editing=a.editingTextElement||a.editingElement,changing=a.selectedElementsAreBeingDragged||a.isResizing||a.isRotating||a.editingLinearElement||editing;
-        if(!changing&&lastChange&&lastChange.elements===elements&&lastChange.ids===a.selectedElementIds&&lastChange.files===f&&
+        const replaced=nativeSource&&f?.[nativeSource.fileId]?.dataURL!==nativeSource.url;
+        if(!replaced&&!changing&&lastChange&&lastChange.elements===elements&&lastChange.ids===a.selectedElementIds&&lastChange.files===f&&
            lastChange.theme===a.theme&&lastChange.dialog===a.openDialog&&lastChange.readonly===a.viewModeEnabled&&
            lastChange.loading===a.isLoading&&lastChange.zen===a.zenModeEnabled&&lastChange.dpr===win.devicePixelRatio&&!lastChange.changing)return;
         lastChange={elements,ids:a.selectedElementIds,files:f,theme:a.theme,dialog:a.openDialog,readonly:a.viewModeEnabled,
@@ -450,7 +475,8 @@
         return true;
       },
       reset(){conceal();releaseScene();},
-      close(){closed=true;conceal(true);unmount();releaseScene();}
+      close(){closed=true;if(managesNativeSource)doc.removeEventListener?.("visibilitychange",visibility);
+        conceal(true);unmount();releaseScene();}
     };
   }
   Object.defineProperty(globalThis,"RevSelectionMagnifier",{value:Object.freeze({install,projector})});

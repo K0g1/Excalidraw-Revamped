@@ -64,24 +64,29 @@
   window.addEventListener("hashchange",navigation,true);window.addEventListener("popstate",navigation,true);
   window.navigation?.addEventListener("navigate",ev=>{if(typeof ev.downloadRequest==="string")return;try{const u=new URL(ev.destination.url);if(u.origin!==location.origin||u.pathname!=="/"||u.search||u.hash){blocked=true;enabled=false;stopMenu();void unmountSecondary();}}catch{}});
   document.addEventListener("pointerdown",e=>{if(enabled&&e.isTrusted&&e.target?.closest?.(".excalidraw"))fire("focus","primary");},true);
-  async function mountSecondary(container){
+  async function mountSecondary(container,signal){
     if(!enabled||!allowed())throw Error("Activate a local workspace before opening a split.");
     if(!container||typeof container.append!=="function")throw TypeError("A split container is required.");
+    if(signal?.aborted)throw Error("Opening the second canvas was canceled.");
     if(s&&s.frame.parentElement===container)return s.promise;
-    await unmountSecondary();const frame=document.createElement("iframe");frame.title="Second Excalidraw canvas";frame.style.cssText="width:100%;height:100%;border:0;display:block;";frame.setAttribute("referrerpolicy","no-referrer");frame.setAttribute("sandbox","allow-scripts allow-same-origin allow-downloads");
+    await unmountSecondary();
+    if(signal?.aborted)throw Error("Opening the second canvas was canceled.");
+    const frame=document.createElement("iframe");frame.title="Second Excalidraw canvas";frame.style.cssText="width:100%;height:100%;border:0;display:block;";frame.setAttribute("referrerpolicy","no-referrer");frame.setAttribute("sandbox","allow-scripts allow-same-origin allow-downloads");
     // This is a packaged extension page. It never navigates the top-level tab.
     const url=chrome.runtime.getURL("editor-pane.html"),target=new URL(url),origin=target.protocol+"//"+target.host;
-    const state={frame,port:null,promise:null};s=state;
+    const state={frame,port:null,promise:null,cancelReady:null};s=state;
     state.promise=new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{if(s===state)void unmountSecondary();reject(Error("The second editor could not load."));},20000);
+      const settle=(finish,value)=>{clearTimeout(timer);state.cancelReady=null;finish(value);};
+      const timer=setTimeout(()=>{settle(reject,Error("The second editor could not load."));if(s===state)void unmountSecondary();},20000);
+      state.cancelReady=()=>settle(reject,Error("Opening the second canvas was canceled."));
       frame.addEventListener("load",async()=>{if(s!==state)return;
         const c=new MessageChannel;state.port=link("secondary",c.port1,18000);
-        try{frame.contentWindow.postMessage({kind:"excalidraw-revamped:secondary-v1"},origin,[c.port2]);const r=await state.port.call("ready");clearTimeout(timer);resolve(r);}
-        catch(e){clearTimeout(timer);if(s===state)void unmountSecondary();reject(e);}
+        try{frame.contentWindow.postMessage({kind:"excalidraw-revamped:secondary-v1"},origin,[c.port2]);settle(resolve,await state.port.call("ready"));}
+        catch(e){settle(reject,e);if(s===state)void unmountSecondary();}
       },{once:true});frame.src=url;container.append(frame);
     });return state.promise;
   }
-  async function unmountSecondary(){if(!s)return;const old=s;s=null;old.port?.close();old.frame.remove();}
+  async function unmountSecondary(){if(!s)return;const old=s;s=null;old.cancelReady?.();old.port?.close();old.frame.remove();}
   const api={allowed,setEnabled,ready:async(p="primary")=>{const result=await action(p,"ready");if(p==="primary")pointerMenu?.restore();return result;},
     getScene:(p="primary",o)=>action(p,"scene",o?.files!==false),getElements:(p="primary")=>action(p,"elements"),
     getView:(p="primary")=>action(p,"view"),loadScene:(p,sc,view)=>action(p,"load",view?{scene:sc,cameraToken:view.token,camera:view.camera}:sc),command:(p,c)=>action(p,"command",c),focus:(p="primary")=>action(p,"focus"),
