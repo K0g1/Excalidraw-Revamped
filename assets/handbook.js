@@ -389,7 +389,7 @@ Choose when to fit in **Workspace settings → Fit shape to text**.
 
 - **Fit shapes manually** is the default. Select a labeled shape and run the command when you want it to resize.
 - **Fit shapes after editing their labels** waits for you to finish a changed label with \`Esc\`, \`Ctrl + Enter\` or a click on the canvas. An unchanged or empty label skips the fit. Excalidraw may still expand a small box to show new lines while you type.
-- **Fit shapes while editing their labels** resizes the box as you type. If you used this mode in v0.6.0, it stays on after the update.
+- **Fit shapes while editing their labels** resizes the box as you type. On an ordinary attached arrow, the tip and its existing caption follow the changing box before you finish editing.
 
 With after-edit selected instead of live fitting, the box fits automatically when you finish changing its label. If an ordinary attached arrow has its own caption, the arrow tip and existing caption move with the box. No Fit shortcut or nudge is needed.
 
@@ -413,7 +413,7 @@ For example: leave an explicit line break between a title and its subtitle, then
 
 Fit works on **rectangles, diamonds and ellipses** with a bound label. You can select the container, the bound label, or several labeled shapes at once. It keeps the center, angle, font size and explicit line breaks. Padding is a layout target: left-, right-, top- or bottom-aligned labels keep Excalidraw's own inset on the anchored edge.
 
-Loose text, images, sticky notes, and arrow captions on their own are not Fit targets. Manual Fit can update a supported arrow tip and caption as part of the same Undo. A locked arrow or caption, a broken binding, or an unsafe route can leave the box unchanged. For a connection routed by Organize or Optimize, the manual command checks the new path and caption against nearby ink. Fit while typing does not reflow connector captions.
+Loose text, images, sticky notes, and arrow captions on their own are not Fit targets. Manual Fit can update a supported arrow tip and caption as part of the same Undo. A locked arrow or caption, a broken binding, or an unsafe route can leave the box unchanged. For a connection routed by Organize or Optimize, Fit checks the new path and caption against nearby objects.
 
 If a label anchored in a rounded corner would touch the outline, Fit may leave that shape unchanged. To fit it, center the text on one axis or switch to sharp corners.
 
@@ -589,7 +589,7 @@ Under **Default shape**, try another outline, fill, stroke width, font, shape si
 
 On Mac, [preview branches before adding them](#/docs/keyboard/preview-branches-on-mac) by holding Command and tapping directions from a shape. Release Command to add them together.
 
-Choose [Fit shapes after editing their labels](#/docs/fit/fit-after-editing-a-label) to resize a box only when you finish changing its label. An ordinary attached arrow and its existing caption follow the box. Manual Fit is the default.
+Choose [Fit shapes after editing their labels](#/docs/fit/fit-after-editing-a-label) to resize a box only when you finish changing its label. An ordinary attached arrow and its existing caption follow the box. Choose **Fit shapes while editing their labels** if you want the box, the arrow tip and its caption to follow as you type instead. Manual Fit is the default.
 
 ## Selection and focus
 
@@ -778,7 +778,8 @@ For the install ZIP and checksum, use [GitHub Releases](https://github.com/K0g1/
 - Read and edit the selected label without zooming in. [Selection magnifier](#/docs/appearance/read-small-objects-without-zooming)
 - Choose from 25 interface themes, tune individual colors, or transfer your choices. [Workspace Studio](#/docs/appearance)
 - Configure a default shape and its outgoing arrow, control each inherited branch property, and assign an alternate shortcut.
-- Choose edge-touching box selection and protect connections from incidental drags. Live label fitting keeps a stable anchor while you type. Zen mode now tucks the workspace tabs away.
+- Choose edge-touching box selection and protect connections from incidental drags. Zen mode now tucks the workspace tabs away.
+- Choose **Fit shapes while editing their labels** to resize the box as you type. On an ordinary attached arrow, the tip and its existing caption follow the changing box before you finish editing. Locked elements and routes that cannot be updated safely stay protected.
 - Set the proportional resize step in **Movement → Scale up (%)**. Option/Alt + E enlarges the shape and text; Option/Alt + C uses the inverse factor. The original defaults are 125% and 80%.
 - Option/Alt + Shift + E fits a shape attached to a labeled arrow. Its endpoint and caption update immediately; a genuinely locked or unsafe route is left alone.
 - Choose **Fit shapes after editing their labels** instead of live fitting. When you finish a changed label, the box fits automatically and an ordinary attached arrow’s tip and existing caption follow. No extra Fit shortcut or nudge. Manual Fit remains the default. [Fit after editing a label](#/docs/fit/fit-after-editing-a-label)

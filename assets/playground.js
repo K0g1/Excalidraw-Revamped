@@ -19,7 +19,7 @@ const seed = [
 const copy = nodes => nodes.map(item => ({...item}));
 const active = () => document.documentElement.dataset.motion === "on" && canvas.classList.contains("watching");
 let nodes = copy(seed), curr = 0, history = [], shown = copy(seed), tick = 0;
-let drag = null, view = [0,0,660,405];
+let drag = null, view = [0,0,660,405], pending = [];
 const instrument = installInstrument(step => {
   if (!drag) select((curr + step + nodes.length) % nodes.length);
 });
@@ -40,6 +40,7 @@ function legend(key) {
 }
 function controls() {
   const mac = document.documentElement.dataset.platform === "mac";
+  document.getElementById("batch-help").hidden=!mac;
   const cmd = mac ? "⌘" : "Ctrl", alt = mac ? "⌥" : "Alt";
   const actions = [
     ["ArrowRight", "right", "Add right", cmd, "→"],
@@ -206,21 +207,54 @@ function render(messageText, added = false, skip = false, track = true) {
   }
   step(t0);
 }
-function free(x,y,index=-1) {
-  return nodes.every((n,i)=>i===index || Math.abs(x-n.x)>=157 || Math.abs(y-n.y)>=86);
+function free(x,y,index=-1,occupied=nodes) {
+  return occupied.every((n,i)=>i===index || Math.abs(x-n.x)>=157 || Math.abs(y-n.y)>=86);
 }
-function add(key) {
-  if (nodes.length === order.length) return render("All 12 stars connected. Undo or reset to start again.",false,true);
+function locationFor(key,occupied) {
   const here = nodes[curr], [dx,dy] = arrows[key];
   let x = here.x + dx*203, y = here.y + dy*116;
-  for (let offset=1; !free(x,y); offset++) {
+  for (let offset=1; !free(x,y,-1,occupied); offset++) {
     const sign = offset % 2 ? -1 : 1;
     x = here.x + dx*203 + dy*sign*Math.ceil(offset/2)*174;
     y = here.y + dy*116 + dx*sign*Math.ceil(offset/2)*98;
   }
+  return {x,y,parent:curr};
+}
+const ghosts=element("g",canvas,{"data-preview":"branches","aria-hidden":"true","pointer-events":"none",
+  fill:"none",stroke:"#f1e6ff","stroke-width":2.5,"stroke-dasharray":"8 5"});
+function preview(key) {
+  if (nodes.length+pending.length >= order.length) {
+    message.textContent=pending.length ? "The sample is full. Release Command to add the previews, or press Esc to discard." : "All 12 stars connected. Undo or reset to start again.";
+    return;
+  }
+  const child=locationFor(key,[...nodes,...pending]);
+  const label=order[nodes.length+pending.length];
+  pending.push(child);
+  cancelAnimationFrame(tick); shown=copy(nodes);
+  view=bounds([...nodes,...pending]); draw(); frameBoard();
+  // Paint into a separate overlay. Saving, hit testing and Undo see only committed nodes.
+  canvas.append(ghosts);
+  const branch=element("g",ghosts,{"data-preview-star":label});
+  wire(element("path",branch),nodes[curr],child);
+  element("rect",branch,{x:child.x-64,y:child.y-29,width:128,height:58,rx:14,fill:"#302940"});
+  element("text",branch,{x:child.x,y:child.y+8,"text-anchor":"middle",fill:"#f1e6ff",stroke:"none",
+    "font-family":"Caveat, cursive","font-size":26}).textContent=label;
+  message.textContent=pending.length+" preview"+(pending.length===1?"":"s")+" from "+order[curr]+". Release Command to add; Esc to discard.";
+}
+function finishPreview(commit=false) {
+  if (!pending.length) return;
+  const batch=pending; pending=[]; ghosts.replaceChildren();
+  if (!commit) { render("Preview canceled. "+order[curr]+" selected.",false,true); return; }
+  store(); nodes.push(...batch); curr=nodes.length-1;
+  instrument.chime(curr,nodes.length===order.length);
+  render(batch.length+" branch"+(batch.length===1?"":"es")+" added. "+order[curr]+" selected. One Undo removes this set.",true);
+}
+function add(key) {
+  if (nodes.length === order.length) return render("All 12 stars connected. Undo or reset to start again.",false,true);
+  const child=locationFor(key,nodes);
   store();
   const previous = order[curr];
-  nodes.push({x,y,parent:curr});
+  nodes.push(child);
   curr = nodes.length-1;
   const complete = nodes.length === order.length;
   instrument.chime(curr, complete);
@@ -295,13 +329,16 @@ cta.addEventListener("click",e=>{
 });
 canvas.addEventListener("keydown",e=>{
   if (drag || e.isComposing) return;
-  const key=e.key, cmd=e.ctrlKey || e.metaKey;
+  const key=e.key, mac=document.documentElement.dataset.platform==="mac", cmd=mac ? e.metaKey : e.ctrlKey;
+  if (key==="Escape" && pending.length) { e.preventDefault(); finishPreview(); return; }
+  if (pending.length && !Object.hasOwn(arrows,key) && key!=="Meta") finishPreview();
+  if ((!mac && e.metaKey) || (mac && e.ctrlKey)) return;
   if (cmd && (e.shiftKey || e.altKey || (e.ctrlKey && e.metaKey))) return;
   // Option can produce a different character (ƒ, å or Ø) on a Mac.
   const optionKey = e.altKey && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : key.toLowerCase();
   if (Object.hasOwn(arrows,key) && !e.altKey) {
     e.preventDefault();
-    if (cmd) { if (!e.repeat) action(key); return; }
+    if (cmd) { if (!e.repeat) { if (mac) preview(key); else action(key); } return; }
     const n=nodes[curr], [dx,dy]=arrows[key], scale=e.shiftKey?5:1;
     const x=n.x+dx*scale,y=n.y+dy*scale;
     if (free(x,y,curr)) {
@@ -315,10 +352,16 @@ canvas.addEventListener("keydown",e=>{
     e.preventDefault(); select((curr+1)%nodes.length);
   }
 });
+canvas.addEventListener("keyup",e=>{ if (e.key==="Meta" && !e.metaKey) finishPreview(true); });
+canvas.addEventListener("blur",()=>finishPreview());
+window.addEventListener("blur",()=>finishPreview());
+document.addEventListener("visibilitychange",()=>{ if (document.hidden) finishPreview(); });
+window.addEventListener("hashchange",()=>finishPreview());
 function local(e) {return new DOMPoint(e.clientX,e.clientY).matrixTransform(canvas.getScreenCTM().inverse());}
 canvas.addEventListener("pointerdown",e=>{
   const target=e.target.closest(".note");
   if (e.button!==0 || drag) return;
+  finishPreview();
   canvas.focus({preventScroll:true});
   if (!target) return;
   const i=Number(target.dataset.index);
@@ -339,7 +382,7 @@ canvas.addEventListener("lostpointercapture",e=>{
   if (drag.moved) render(order[curr]+" moved. Try Organize.");
   drag=null;
 });
-window.addEventListener("keyboard-change",controls);
+window.addEventListener("keyboard-change",()=>{ finishPreview(); controls(); });
 controls();
 instrument.display(order[curr],curr,nodes.length);
 draw();

@@ -73,7 +73,10 @@ assert(pages.fit.includes("the arrow tip and existing caption move with the box.
 assert(pages.fit.includes("A locked arrow or caption")&&pages.fit.includes("unsafe route can leave the box unchanged"));
 assert(pages.appearance.includes('href="#/docs/fit/fit-after-editing-a-label">Fit shapes after editing their labels</a>'));
 assert(pages.releases.includes("tip and existing caption follow")&&pages.releases.includes("Manual Fit remains the default."));
-assert(!pages.fit.includes("The automatic typing modes do not reflow connector captions."));
+for (const article of [pages.fit, pages.releases]) {
+  assert(article.includes("the tip and its existing caption follow the changing box before you finish editing."));
+  assert(!article.includes("does not reflow connector captions"));
+}
 for(const [os,mod] of [["win","Alt"],["mac","Option"]]){
   assert.equal(chords.get("Insert shape into arrow")[os],mod+" + Shift + J");
   assert.equal(chords.get("Cycle fill colour (10 colours)")[os],mod+" + Shift + I");

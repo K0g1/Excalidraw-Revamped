@@ -133,7 +133,9 @@ def viewport(p,base,name,motion,row,out):
     instructions.scroll_into_view_if_needed();expect(instructions).to_be_in_viewport()
     expect(book.locator('li').filter(has_text='Fit shapes manually')).to_contain_text('is the default')
     expect(book.locator('p').filter(has_text='A locked arrow or caption')).to_contain_text('unsafe route can leave the box unchanged')
-    row['afterEditFit']={'fitArticle':True,'studioLink':True,'releasesLinkAndScope':True}
+    live=book.locator('li').filter(has_text='Fit shapes while editing their labels')
+    expect(live).to_contain_text('the tip and its existing caption follow the changing box before you finish editing.')
+    row['afterEditFit']={'fitArticle':True,'studioLink':True,'releasesLinkAndScope':True,'liveFitContrast':True}
     no_overflow()
     row['stage']='Mac branch preview discovery, deep link, and visible instructions'
     ghost_path='#/docs/keyboard/preview-branches-on-mac'
@@ -247,6 +249,32 @@ def viewport(p,base,name,motion,row,out):
     row['stage']='keyboard playground'
     go('#/s/keys');p.locator('#commands button[data-act="ArrowRight"]').click()
     undo=p.locator('#undo');expect(undo).to_be_enabled();undo.click();expect(undo).to_be_disabled();no_overflow()
+    # The sample uses real key events independently of the handbook's binding strings.
+    canvas=p.locator('#canvas'); cards=canvas.locator('.note'); ghost=canvas.locator('[data-preview-star]')
+    os_demo=lambda os:p.locator('#keys [data-os="'+os+'"]').click()
+    os_demo('mac');expect(p.locator('#batch-help')).to_be_visible();canvas.focus();expect(cards).to_have_count(3)
+    p.keyboard.down('Meta')
+    for key in ['ArrowRight','ArrowRight','ArrowUp']:p.keyboard.press(key)
+    expect(ghost).to_have_count(3);expect(cards).to_have_count(3);expect(undo).to_be_disabled()
+    loc=canvas.evaluate("""el=>[...el.querySelectorAll('[data-preview-star] rect')].map(r=>[+r.getAttribute('x')+64,+r.getAttribute('y')+29])""")
+    assert loc[0][0]>270 and loc[1][0]>270 and loc[2][1]<188 and loc[0]!=loc[1],loc
+    expect(canvas.locator('.chosen')).to_have_attribute('aria-label','Vega')
+    canvas.screenshot(path=out/(name+'-batch-preview.png'),animations='disabled')
+    p.keyboard.up('Meta');expect(ghost).to_have_count(0);expect(cards).to_have_count(6)
+    expect(canvas.locator('.chosen')).to_have_attribute('aria-label','Polaris')
+    with p.expect_download() as saved:p.locator('#save-drawing').click()
+    scene=json.loads(Path(saved.value.path()).read_text())
+    assert [(e['startBinding']['elementId'],e['endBinding']['elementId']) for e in scene['elements']
+        if e['type']=='arrow' and e['id'] in ['branch-3','branch-4','branch-5']]==[('star-0','star-3'),('star-0','star-4'),('star-0','star-5')]
+    canvas.focus();p.keyboard.press('Meta+z');expect(cards).to_have_count(3);expect(undo).to_be_disabled()
+    p.keyboard.down('Meta');p.keyboard.down('ArrowLeft');p.keyboard.down('ArrowLeft');p.keyboard.up('ArrowLeft');expect(ghost).to_have_count(1)
+    p.keyboard.press('Escape');p.keyboard.up('Meta');expect(ghost).to_have_count(0);expect(cards).to_have_count(3);expect(undo).to_be_disabled()
+    p.keyboard.down('Meta');p.keyboard.press('ArrowDown');expect(ghost).to_have_count(1)
+    p.locator('#reset').focus();p.keyboard.up('Meta');expect(ghost).to_have_count(0);expect(cards).to_have_count(3)
+    os_demo('win');expect(p.locator('#batch-help')).to_be_hidden();canvas.focus();p.keyboard.down('Control');p.keyboard.press('ArrowRight')
+    expect(cards).to_have_count(4);expect(ghost).to_have_count(0);expect(undo).to_be_enabled()
+    p.keyboard.up('Control');p.keyboard.press('Control+z');expect(cards).to_have_count(3);expect(undo).to_be_disabled();no_overflow()
+    row['playground']={'macPreviewCommittedAsSiblings':3,'macUndo':1,'macCancelRepeatAndBlur':True,'windowsImmediate':True}
 
 def save(out, report):
     (out/'report.json').write_text(json.dumps(report,indent=2)+'\n')
