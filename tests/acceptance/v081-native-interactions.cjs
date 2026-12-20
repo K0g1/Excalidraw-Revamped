@@ -28,11 +28,49 @@ function canvasPrefs(scene,ids){
     end:d=>up(a.activeTool,d,ev)};
 }
 (async()=>{
- const bundled=await build({stdin:{contents:'export {Scene,dragSelectedElements,getElementsWithinSelection,computeContainerDimensionForBoundText,getBoundTextMaxWidth,getBoundTextMaxHeight,wrapText,measureText} from "@excalidraw/element";',resolveDir:deps},format:"iife",globalName:"Native",platform:"browser",bundle:true,minify:true,conditions:["production","browser","module"],write:false});
+ const bundled=await build({stdin:{contents:'export {Scene,mutateElement,dragSelectedElements,getElementsWithinSelection,computeContainerDimensionForBoundText,getBoundTextMaxWidth,getBoundTextMaxHeight,wrapText,measureText} from "@excalidraw/element";',resolveDir:deps},format:"iife",globalName:"Native",platform:"browser",bundle:true,minify:true,conditions:["production","browser","module"],write:false});
  const realm=vm.createContext({console,window:{},self:{},document:{},navigator:{platform:"Linux",userAgent:"Chromium"},setTimeout,clearTimeout,TextEncoder,TextDecoder,URL,performance,crypto:globalThis.crypto});
  vm.runInContext(bundled.outputFiles[0].text,realm);const n=realm.Native;
  const report={engine:require(path.join(deps,"node_modules/@excalidraw/element/package.json")).version,
    scope:"Pinned Excalidraw scene/geometry/drag/text-layout kernels, deterministic text advances; not browser input or painted frames."};
+ // A branch appends two index:null elements after an already-indexed source.
+ // Scene.replaceAllElements assigns their fractional indices in place *inside*
+ // its native write. Raw stamps taken before this call are not post-write proof.
+ {
+   const [initial,child,wire]=seed();
+   const scene=new n.Scene([{...initial,boundElements:[]}]);
+   const parent={...scene.getElement(initial.id),boundElements:[{type:"arrow",id:wire.id}],
+     version:initial.version+1,versionNonce:17};
+   child.index=null;wire.index=null;
+   const next=[parent,child,wire],before=next.map(e=>[e.version,e.versionNonce,e.index]);
+   const expected=snapshot(next);
+   let inWrite=false,observed=false;
+   const off=scene.onUpdate(()=>{
+     if(!inWrite)return;
+     for(const el of next)assert.equal(scene.getElement(el.id),el);
+     observed=true;
+   });
+   inWrite=true;scene.replaceAllElements(next);inWrite=false;
+   assert.equal(observed,true);
+   assert.deepEqual(snapshot(next),expected); // geometry, ownership and endpoint bindings
+   assert.deepEqual([parent.version,parent.versionNonce,parent.index],before[0]);
+   for(const [i,el] of [child,wire].entries()){
+     assert.equal(el.version,before[i+1][0]+1);
+     assert.equal(typeof el.index,"string");
+     assert.ok(Number.isSafeInteger(el.versionNonce));
+   }
+   assert.ok(parent.index<child.index&&child.index<wire.index);
+   const normalized=next.map(e=>[e.version,e.versionNonce,e.index]);
+   scene.replaceAllElements(next);
+   assert.deepEqual(next.map(e=>[e.version,e.versionNonce,e.index]),normalized);
+   const originalX=child.x;
+   n.mutateElement(child,scene.getNonDeletedElementsMap(),{x:originalX+7});
+   assert.equal(scene.getElement(child.id),child); // identity alone cannot attest later edits
+   assert.equal(child.x,originalX+7);assert.equal(child.version,normalized[1][0]+1);
+   off();scene.destroy();
+   report.branchPublication={freshIndicesAssignedInPlace:2,modelVisibleInsideNativeWrite:true,
+     repeatWithoutChangesPreservesStamps:true,laterInPlaceUserEditChangesStamp:true};
+ }
  function drag(ids,guard,dx,dy){
    const scene=new n.Scene(seed()),ctl=canvasPrefs(scene,ids);ctl.c.configure({boxSelectionMode:"enclose",protectConnections:guard});
    const d=ctl.begin("a"),els=scene.getNonDeletedElements(),orig=new Map(els.map(e=>[e.id,structuredClone(e)]));

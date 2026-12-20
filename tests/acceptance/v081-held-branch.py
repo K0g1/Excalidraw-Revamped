@@ -1148,6 +1148,8 @@ class Journey:
                 assert signatures[-1]==set(final) and all(k in (set(before),one,set(final)) for k in signatures),frames
                 r['preHistoryPaintedSceneChanges']=frames
                 self.saved(label,final)
+                # Capture the validated two-link chain, never pause between the trusted gestures.
+                self.shot('held-command-rapid-chain')
                 history=((False,single,[first['id']]),(False,before,[]),
                          (True,single,[first['id']]),(True,final,[first['id'],second['id']]))
                 for redo,expected,wires in history:

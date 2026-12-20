@@ -22,6 +22,8 @@ Select or focus a shape, hold **Command**, and tap **→ → ↑** without relea
 
 Release **Command** to add the branches and select the last new shape. One **Undo** removes all the new shapes and their arrows. Press **Esc** while still holding Command to discard the previews without changing the board. **Command + Control + arrow** still adds one branch immediately with the arrow selected, and **Command + Return** still makes a separate shape.
 
+To build a **chain** instead of several branches from one shape, release Command between gestures. For example, **Command + →**, release, then **Command + ↑**, release, adds a child to the right and a grandchild above that child. Each gesture has its own Undo.
+
 ## Set the starting shape
 
 **Default shape** controls the object created with Command/Ctrl + Enter. Change the shape type, stroke and fill, line width, font, size, and outgoing arrow width. The live preview shows how the choices work together before you draw. These settings affect future shapes; they do not restyle existing drawings.
