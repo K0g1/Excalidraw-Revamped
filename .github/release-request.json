@@ -1,6 +1,5 @@
 {
-  "version": "0.8.0",
-  "archive_sha256": "74db9cc42b1ead6b0116d5e82b8dad9c47863cafde8e65fc8670282e1dead4f5",
-  "repository_visibility": "PUBLIC",
-  "training_sha256": "deaf94ac225f17a29ebf9de61a8d958da01937c3ebebae4fe449086d1d7b6454"
+  "version": "0.8.1",
+  "archive_sha256": "57b4825a21de5cd1a7d13251c2d2b29f7bf57d6978098a5264e9617836dd1d87",
+  "repository_visibility": "PUBLIC"
 }
