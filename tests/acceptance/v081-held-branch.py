@@ -94,7 +94,7 @@ def elements(label):
                  backgroundColor='#cfb8ef',fillStyle='solid',strokeWidth=2,roughness=0)
     if label!='batch':return [a]
     t=G.rectangle(2);t.update(id='qa-held-start-title',type='text',x=254,y=285,width=74,height=26,
-        text='Main idea',originalText='Main idea',containerId=a['id'],fontSize=20,fontFamily=2,
+        text='Draft',originalText='Draft',containerId=a['id'],fontSize=20,fontFamily=2,
         verticalAlign='middle',textAlign='center',lineHeight=1.15,autoResize=True)
     a['boundElements']=[{'type':'text','id':t['id']}]
     return [a,t]
@@ -229,6 +229,20 @@ def geometry_view(elements):
     # native geometry, links, style, labels and custom authored data in the test.
     volatile={'version','versionNonce','updated','index'}
     return {k:{f:v for f,v in e.items() if f not in volatile} for k,e in elements.items()}
+
+
+def drawing_deltas(trace):
+    # A durable native app-state change (e.g. selecting a shape) can enable
+    # Undo even with zero changes to drawing elements. Keep it in the receipt,
+    # but never count it as a committed or reverted drawing.
+    return [r for r in trace['durable'] if any(r[k] for k in ('added','removed','updated'))]
+
+
+def assert_branch_delta(row,source,born,*,undo=False):
+    plus,minus=('removed','added') if undo else ('added','removed')
+    assert set(row[plus])==set(born) and not row[minus] and row['updated']==[source],{
+        'expectedSingleNativeDrawingDelta':{'sourceBacklinkUpdate':source,plus:sorted(born)},
+        'actual':row}
 
 
 def trace_burst(rows,second):
@@ -382,20 +396,65 @@ class Journey:
                 and all(es[k].get(f)==v.get(f) for f in fields) for k,v in disk.items())
                 and self.q.saved_or_issue()=='Saved locally')
         G.eventually(ready,14);return self.q.disk(board_path(label))
+    def type_prior_caption(self):
+        # Imported hard-coded glyph bounds aren't necessarily what this Mac's
+        # fonts lay out. Native history correctly remeasures a bound caption on
+        # replay. Establish geometry through an actual independent text edit,
+        # then require the exact same caption, bounds and ID after one Undo.
+        q=self.q;source=anchor_id('batch');caption='qa-held-start-title'
+        assert q.els()[caption]['originalText']=='Draft'
+        pick=self.pick('batch')
+        q.key('Enter');area=self.p.locator('textarea.excalidraw-wysiwyg')
+        area.wait_for(state='visible',timeout=4500)
+        G.eventually(lambda:area.evaluate('el=>document.activeElement===el') and area.input_value()=='Draft',4)
+        q.key('Mod+a');self.p.keyboard.insert_text('Main idea')
+        G.eventually(lambda:area.input_value()=='Main idea',4)
+        q.key('Escape');area.wait_for(state='detached',timeout=4500)
+        def updated():
+            es=q.els()
+            return es if set(es)=={source,caption} and es[caption].get('containerId')==source and es[caption].get('originalText')=='Main idea' else None
+        after=G.eventually(updated,5);self.saved('batch',after)
+        self.report['priorNativeCaptionEdit']={'pick':pick,'id':caption,'before':'Draft','after':'Main idea',
+            'nativeTextBounds':[after[caption][k] for k in ('x','y','width','height')],'savedToOPFS':True}
     def stage_board(self,label):
         want={e['id'] for e in elements(label)}
         if label!='batch':self.q.open_seeded(board_name(label),want)
         G.eventually(lambda:set(self.q.els())==want,8);self.q.require_saved()
         self.nav_idle(self.q.ax)
-        armed=self.pick(label);self.q.paint()
+        if label=='batch':self.type_prior_caption()
+        # The pinned editor records selection in its own Undo history. Witness
+        # the genuine pick separately rather than resetting or seeding history,
+        # or asserting that a *post-click* Undo button is disabled.
+        before=self.q.els();prior=self.q.state()['selected'];buttons=self.history()
+        self.arm()
+        try:
+            armed=self.pick(label);self.q.paint();source=anchor_id(label)
+            if prior!=[source]:
+                G.eventually(lambda:any(source in row['selectedAdded'] for row in self.trace()['durable']),5)
+            trace=self.trace()
+            assert not drawing_deltas(trace) and self.q.els()==before,trace
+            armed.update(selectionBefore=prior,historyControlsBeforeClick=buttons,
+                         nativeSetupDeltas=trace['durable'],sourceSelectedWithoutDrawingEdit=True)
+        finally:self.disarm()
         assert set(self.q.els())==want
         return armed
     def arm(self,surface=None,*,timing=False):
         (surface or self.p).evaluate("""timing=>{const t=window.__qaHeldBranch;
           if(!t)throw Error('Early passive input witness unavailable');
           if(t.armed)throw Error('Already armed');
-          t.events=[];t.frames=[];t.armed=true;
-          const a="""+G.N+""";let prev='';
+          const a="""+G.N+""";
+          if(typeof a.onIncrement!=='function')throw Error('Native history-increment observer unavailable');
+          t.events=[];t.frames=[];t.durable=[];t.armed=true;
+          t.off=a.onIncrement(e=>{
+            if(e.type!=='durable')return;
+            const d=e.delta.elements,state=e.delta.appState.delta;
+            // Never mutate, clear or inject into native history. A known edit
+            // in each commit case serves as a positive control for this observer.
+            t.durable.push({added:Object.keys(d.added).sort(),removed:Object.keys(d.removed).sort(),
+              updated:Object.keys(d.updated).sort(),selectedAdded:Object.keys(state.inserted.selectedElementIds||{}).sort(),
+              selectedRemoved:Object.keys(state.deleted.selectedElementIds||{}).sort()});
+          });
+          let prev='';
           t.readInstant=timing?()=>{const ids=a.getAppState().selectedElementIds;
             return {selectedAtCapture:Object.keys(ids).filter(k=>ids[k]),
                     elementCountAtCapture:a.getSceneElements().length};
@@ -404,13 +463,13 @@ class Journey:
             const row={elements:a.getSceneElements().filter(x=>!x.isDeleted).map(x=>x.id).sort(),
                        selected:Object.keys(s.selectedElementIds).filter(k=>s.selectedElementIds[k]).sort()};
             const str=JSON.stringify(row);if(str!==prev&&t.frames.length<32){prev=str;t.frames.push(row)}
-            requestAnimationFrame(sample);
+            t.frame=requestAnimationFrame(sample);
           };sample();
         }""",timing)
     def trace(self,surface=None):
-        return (surface or self.p).evaluate("()=>({events:__qaHeldBranch.events,frames:__qaHeldBranch.frames})")
+        return (surface or self.p).evaluate("()=>({events:__qaHeldBranch.events,frames:__qaHeldBranch.frames,durable:__qaHeldBranch.durable})")
     def disarm(self,surface=None):
-        (surface or self.p).evaluate("()=>{__qaHeldBranch.armed=false}")
+        (surface or self.p).evaluate("()=>{const t=__qaHeldBranch;t.armed=false;cancelAnimationFrame(t.frame);t.off?.();t.off=null}")
     @contextmanager
     def plan(self,label):
         sender=BrowserPlan(self.p,label) if CDP else QuartzPlan(self.binary,label)
@@ -438,6 +497,7 @@ class Journey:
         assert self.q.els()==before and state['selected']==[anchor_id(label)],entry
         assert self.q.disk(board_path(label))==disk and entry['status']=='Saved locally',entry
         assert self.history()==history and entry['camera']==self.base_camera,entry
+        assert not entry['snapshot']['durable'],{'nativeHistoryChangedWhileHeld':entry['snapshot']['durable']}
         assert entry['snapshot']['frames']==[{'elements':sorted(before),'selected':[anchor_id(label)]}],entry
         entry['opfsUnchanged']=entry['nativeHistoryControlsUnchanged']=True
         return look
@@ -445,10 +505,14 @@ class Journey:
         r=self.fixture_report[label]={'status':'UNVERIFIED','armed':self.stage_board(label),'phases':[]}
         before=self.q.els();disk=self.saved(label,before);history=self.history()
         assert ghost(self.p)['groups']==0
-        assert all(history.values()),{'expectedEmptyHistoryInSavedFixture':history}
+        # A newly opened board has no redoable drawing. A genuine source
+        # selection may have enabled Undo (and is witnessed separately above).
+        assert history['Redo'],{'unexpectedRedoInFreshFixture':history}
+        if r['armed']['nativeSetupDeltas']:
+            assert not history['Undo'],{'selectionCaptureDidNotEnableUndo':history}
         p=self.q.state();self.base_camera=[p[k] for k in ('zoom','x','y')]
         r.update(before={k:[e[f] for f in ('type','x','y','width','height')] for k,e in before.items()},
-                 originalNativeUndoRedoDisabled=history,browserTabsBefore=self.tabs(),cameraBefore=self.base_camera)
+                 nativeHistoryControlsAfterSourcePick=history,browserTabsBefore=self.tabs(),cameraBefore=self.base_camera)
         return r,before,disk,history
     def send(self,plan,r):
         row={'transportReceipt':plan.next()};r['phases'].append(row)
@@ -468,6 +532,10 @@ class Journey:
         r.update(postCommitIds=sorted(after),newElements=len(after)-len(before),topology=topo,selection=selection,
                  browserTabsAfter=tab,postCommitObservation=self.trace())
         n=len(after)
+        committed=G.eventually(lambda:drawing_deltas(self.trace()),5)
+        assert len(committed)==1,{'expectedExactlyOneDurableDrawingTransaction':committed}
+        assert_branch_delta(committed[0],anchor_id(label),set(after)-set(before))
+        r['singleDurableCommit']=committed[0]
         seen={tuple(row['elements']) for row in r['postCommitObservation']['frames']}
         assert seen and seen<= {tuple(sorted(before)),tuple(sorted(after))} and any(len(x)==n for x in seen),seen
         if check_disk:self.saved(label,after);r['commitSavedToOPFS']=True
@@ -526,6 +594,7 @@ class Journey:
                     # Store API. One Undo must remove every committed sibling.
                     q.key('Mod+z');G.eventually(lambda:set(q.els())==set(before),5)
                     restored=q.els()
+                    assert restored['qa-held-start-title']['originalText']=='Main idea','Undo consumed the earlier text edit'
                     assert all(restored[k].get('boundElements')==e.get('boundElements') and
                         all(restored[k][f]==e[f] for f in ('x','y','width','height')) for k,e in before.items()),restored
                     self.saved(label,restored)
@@ -533,7 +602,11 @@ class Journey:
                     redo=q.els()
                     assert geometric_graph(restored,redo,anchor_id(label),sides,r['selection'])==r['topology']
                     self.saved(label,redo)
-                    r.update(singleNativeUndoRedo=True,historyTransport='trusted native browser shortcuts via Playwright/CDP')
+                    changes=G.eventually(lambda:(d if len(d:=drawing_deltas(self.trace()))>=3 else None),5)
+                    assert len(changes)==3,changes
+                    for row,undo in zip(changes,(False,True,False)):
+                        assert_branch_delta(row,anchor_id(label),set(after)-set(before),undo=undo)
+                    r.update(nativeCommitUndoRedoDeltas=changes,singleNativeUndoRedo=True,historyTransport='trusted native browser shortcuts via Playwright/CDP')
                 r['status']='PASS'
         finally:self.disarm()
     def cancel(self,label):
@@ -572,6 +645,7 @@ class Journey:
                 q.paint()
                 r['cancelledWhileHeld']=True;r['nativeObservation']=self.trace()
                 self.check_keys(label if label!='pane' else 'blur',r['nativeObservation'])
+                assert not drawing_deltas(r['nativeObservation']),r['nativeObservation']['durable']
                 assert q.els()==before and q.disk(board_path(label))==disk and ghost(self.p)['groups']==0
                 if right:
                     assert q.disk(board_path('other'))==right_before and ghost(right)['groups']==0
@@ -613,13 +687,17 @@ class Journey:
                     assert g['items'].count('rectangle')==g['items'].count('arrow')==n,g
                     assert ro()==before and selected()==[source] and q.disk(board_path(right_label))==stored
                     assert q.saved_or_issue()=='Saved locally'
-                    assert self.trace(right)['frames']==[{'elements':sorted(before),'selected':[source]}],self.trace(right)
+                    trace=self.trace(right)
+                    assert trace['frames']==[{'elements':sorted(before),'selected':[source]}] and not trace['durable'],trace
                     unchanged_primary()
                 self.shot('held-command-secondary-preview')
                 self.send(native,r)
                 G.eventually(lambda:len(ro())==len(before)+4 and ghost(right)['groups']==0,8)
                 q.paint();after=ro();selected_after=selected()
                 r['topology']=geometric_graph(before,after,source,['right','up'],selected_after)
+                changes=G.eventually(lambda:drawing_deltas(self.trace(right)),5)
+                assert len(changes)==1,changes
+                assert_branch_delta(changes[0],source,set(after)-set(before))
                 r['rightTrace']=self.trace(right);r['rightSelection']=selected_after
                 self.check_keys(label,r['rightTrace'])
                 observed={tuple(row['elements']) for row in r['rightTrace']['frames']}
@@ -737,6 +815,11 @@ class Journey:
                 step['observedSelectionAfterNativeRedo']=selected
                 step['rendererHistoryKeys']=self.trace()['events'][mark:]
                 assert len([e for e in step['rendererHistoryKeys'] if key_event([e],'KeyZ',shift=True)])==1,step
+                changes=G.eventually(lambda:(d if len(d:=drawing_deltas(self.trace()))>=3 else None),5)
+                assert len(changes)==3,changes
+                for row,undo in zip(changes,(False,True,False)):
+                    assert_branch_delta(row,origin,set(after)-set(before),undo=undo)
+                r['immediateCommitUndoRedoDeltas']=changes
                 timing['undoSawNewChildSelected']=timing['secondKey']['selectedAtCapture']==[child]
                 timing['undoSawPreCommitSelection']=timing['secondKey']['selectedAtCapture']==[origin]
                 assert self.tabs()==r['browserTabsBefore'] and witness in after

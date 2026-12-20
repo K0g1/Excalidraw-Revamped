@@ -60,3 +60,9 @@ Omit `--installed` for an offline component run with the packaged worker and sim
 ## v0.8.0 Organize and fill workflow
 
 The [map workflow](v08-map-workflow.py) runs against the packaged editor in a disposable profile. It exercises both color cycles, current and dragged labels, imported long captions, native Undo/Redo, local selection scope, OPFS save and reopening. The exact-ZIP map interaction track calls this script separately with `--installed` for v0.8.0. The [scale probe](v08-organize-scale.py) records timing and images on generated boards. It is an additional local check, not a required hosted track. For commands and limitations, see [the development guide](../../docs/DEVELOPMENT.md#test-the-map-tools).
+
+## Split graph navigation and labelled Fit
+
+The installed [graph navigation test](v081-gestures.py) frames one graph in each pane, checks one trusted canvas click for each starting selection, and sends real keys without sleeps between rapid strokes. It exercises forward, reverse, alternating and custom keys in each pane; the other pane must keep its selection and drawing. A separate off-screen target in each pane must be selected **and** brought fully into view by the two Tab strokes. No test camera update is allowed after sending these strokes.
+
+The [labelled Fit test](v081-labeled-resize.py) and the graph test use the measured, unemulated Mac window for split input. Their receipts distinguish the browser's visible bounds, the iframe's box, where the cursor actually moved, and the one button-down/up pair. A stale position, hidden target or wrongly routed event fails the check; the driver never retries a click. The [input-guard unit tests](../test_v081_split_input.py) cover those failure modes without claiming to exercise macOS. Physical Command+Control arrow defaults and preserved remaps still require the separate fresh-install and upgrade HID jobs.

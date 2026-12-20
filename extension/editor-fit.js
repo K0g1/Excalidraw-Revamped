@@ -408,7 +408,7 @@
   // broken arrow/label pointing at the box without a reciprocal reference, but
   // never build full-board adjacency maps for thousands of unrelated nodes on
   // every keystroke. Include every affected wire/label and its frame ancestry.
-  // Final native caption projection also needs the opposite owners, but
+  // Native caption projection also needs the opposite owners, but
   // those owners never enter the resize selection.
   function typingScene(elements,box,label,index,withEndpoints=false) {
     if(!index||elements.length<256||!Array.isArray(box.boundElements||[]))return elements;
@@ -477,9 +477,8 @@
         }else if(permissive&&!caption){
           out={kind:"manual"};
         }else{
-          // A live textarea uses the preceding lightweight path. Only
-          // explicit geometry commands can read complete endpoint owners,
-          // wait for arrow fonts, and commit an atomic caption update.
+          // A caller without the complete endpoint neighborhood (for example
+          // a late submit on an older host) can't safely project this wire.
           if(typing||!globalThis.RevFitMetrics?.moveBoundArrow||!finiteBox(a)||!close(a.angle||0,0)||
              a.lastCommittedPoint||!a.elbowed&&a.fixedSegments?.length||
              !Array.isArray(a.points)||a.points.length<2||a.points.length>256||

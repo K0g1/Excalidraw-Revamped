@@ -355,7 +355,7 @@
     return Object.assign(resize,{permissiveConnectors:true,repositionManualArrow});
   }
   function planWithRoutes(elements,ids,opts,measurer,lockedGroups,shapeStrategy=null,editStart=null){
-    const captions=new Map(),strict=!shapeStrategy;
+    const captions=new Map(),strict=!shapeStrategy?.permissiveConnectors;
     let index;
     const routes={
       inspect(a,caption){
@@ -385,7 +385,7 @@
     return {...out,captions,lockedGroups};
   }
   const plan=(elements,ids,opts,measure,locks)=>planWithRoutes(elements,ids,null,measure,locks,strategy(options(opts)));
-  const fitPlan=(elements,ids,opts,measure,locks,editStart)=>planWithRoutes(elements,ids,opts,measure,locks,null,editStart);
+  const fitPlan=(elements,ids,opts,measure,locks,editStart,restore=null)=>planWithRoutes(elements,ids,opts,measure,locks,restore,editStart);
   Object.defineProperty(globalThis,"RevEditorScale",{value:Object.freeze({options,plan,fitPlan,legacyPlan,requiresVerification,
     verifyRoutes,verifyFitRoutes,verifyFitRoutesNow}),configurable:true});
 })();

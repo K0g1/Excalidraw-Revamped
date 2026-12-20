@@ -42,6 +42,8 @@ In **Canvas & selection**, choose whether a box must enclose a whole element or 
 
 In **Settings → Fit shape to text**, choose **Fit shapes after editing their labels** instead of live fitting. The box fits when you finish changing its label. With an ordinary attached arrow, its tip and existing caption follow the box automatically. You don’t need to press a Fit shortcut or nudge the shape.
 
+Choose **Fit shapes while editing their labels** if you want the box, an ordinary attached arrow tip and its existing caption to move together as you type, before you leave the label.
+
 Manual fitting is still the default. Use **Option/Alt + Shift + E** to fit on demand in any mode. Locked shapes, arrows and captions stay protected, as do routes that cannot be updated safely.
 
 Turn on native **Zen mode** with **Option/Alt + Z**. The workspace tab strip moves out of view. Bring the pointer to the top edge to reveal it; move away to hide it again. The strip remains usable with keyboard focus, and reduced-motion preferences turn off the fade.

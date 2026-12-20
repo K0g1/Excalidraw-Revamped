@@ -44,11 +44,19 @@ function pane(t,H,source,obstacles=[],extra={}){
   })}});
   const by=()=>index(rows),store=new H.Store({scene:{getElementsMapIncludingDeleted:by},state});
   store.scheduleCapture();store.commit(by(),state);
-  store.onDurableIncrementEmitter.on(i=>durable.push(i.delta));
+  const history=new H.History(store);
+  store.onDurableIncrementEmitter.on(i=>{history.record(i.delta);durable.push(i.delta);});
   const api={getAppState:()=>state,getSceneElements:()=>rows,getSceneElementsIncludingDeleted:()=>rows,
     getSceneElementsMapIncludingDeleted:by,getFiles:()=>({}),addFiles(){},onChange:()=>()=>{},
-    updateScene(d){writes.push(d);rows=d.elements??rows;Object.assign(state,d.appState);
-      store.scheduleMicroAction({action:d.captureUpdate,elements:d.elements,appState:d.appState});store.commit(by(),state);}};
+    updateScene(d){
+      // Match pinned App.updateScene ordering. Computing the delta after
+      // replacing rows loses already-present elements' backlink changes.
+      const app=d.appState&&H.getObservedAppState({...store.snapshot.appState,...d.appState});
+      store.scheduleMicroAction({action:d.captureUpdate,elements:d.elements,appState:app});
+      writes.push(d);Object.assign(state,d.appState);
+      if(d.elements){rows=d.elements;require('../editor-deps/node_modules/@excalidraw/element').syncInvalidIndices(rows);}
+      store.commit(by(),state);
+    }};
   const control=RevEditorCore.adapter(api,root,()=>{});
   t.after(()=>{
     const cancel=globalThis.cancelAnimationFrame;
@@ -68,8 +76,45 @@ function pane(t,H,source,obstacles=[],extra={}){
     begin(){assert.equal(signal('reserve'),true);return command('begin');},
     tap(dir,type='rectangle'){n++;
       return command('add',{dir,shape:el('child-'+n,type,0,0,100,68),arrow:el('edge-'+n,'arrow',0,0,1,1,{points:[[0,0],[1,1]]})});},
-    insert(e){rows=[...rows,e];}};
+    insert(e){rows=[...rows,e];},
+    history,capture(){store.scheduleCapture();store.commit(by(),state);},
+    replay(action){const [next,app]=history[action](by(),state,{});rows=[...next.values()];Object.assign(state,app);store.commit(by(),state);}};
 }
+
+test('pinned store: source selection itself enables Undo; a held batch and its inverse never absorb a prior independent edit',{skip},t=>{
+  // Model/store regression only. The installed Mac test observes real pointer
+  // selection and Quartz or Playwright keys, with the same durable-delta oracle.
+  const {H}=deps(),source=el('source','rectangle',235,262,112,72,{index:'a0'});
+  const f=pane(t,H,source,[],{selectedElementIds:{},selectedGroupIds:{},lockedMultiSelections:{}});
+  assert.ok(f.history.isUndoStackEmpty&&f.history.isRedoStackEmpty);
+  f.state.selectedElementIds={[source.id]:true};f.capture();
+  const picked=f.durable.at(-1);
+  assert.equal(picked.elements.isEmpty(),true);
+  assert.deepEqual(picked.appState.delta.inserted.selectedElementIds,{[source.id]:true});
+  assert.equal(f.history.isUndoStackEmpty,false);
+  assert.equal(f.history.isRedoStackEmpty,true);
+  const unrelated=el('prior-edit','rectangle',880,80,84,47,{index:'a1'});
+  f.insert(unrelated);f.capture();
+  assert.deepEqual(Object.keys(f.durable.at(-1).elements.added),[unrelated.id]);
+  const status=[f.history.undoStack.length,f.history.redoStack.length],cursor=f.durable.length;
+  assert.equal(f.begin().status,'begun');
+  for(const [i,dir] of ['right','right','up'].entries())assert.deepEqual(f.tap(dir),{status:'added',count:i+1});
+  assert.equal(f.durable.length,cursor);
+  assert.deepEqual([f.history.undoStack.length,f.history.redoStack.length],status);
+  assert.deepEqual(present(f.by()).map(e=>e.id),[source.id,unrelated.id]);
+  assert.equal(f.signal('release'),true);assert.equal(f.command('commit').status,'committed');
+  const born=['child-1','child-2','child-3','edge-1','edge-2','edge-3'];
+  for(const [i,op] of ['commit','undo','redo'].entries()){
+    if(i)f.replay(op);
+    assert.equal(f.durable.length,cursor+i+1,op+' was not a single drawing transaction');
+    const d=f.durable.at(-1).elements,undo=op==='undo';
+    assert.deepEqual(Object.keys(undo?d.removed:d.added).sort(),born);
+    assert.deepEqual(Object.keys(undo?d.added:d.removed),[]);
+    assert.deepEqual(Object.keys(d.updated),[source.id]);
+    assert.deepEqual(present(f.by()).map(e=>e.id).sort(),[source.id,unrelated.id,...(undo?[]:born)].sort());
+    assert.deepEqual(f.by().get(unrelated.id),unrelated);
+  }
+});
 
 function verifyArrow(E,source,target,wire,scene,stage){
   assert.equal(wire.startBinding.elementId,source.id,stage);

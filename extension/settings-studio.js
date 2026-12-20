@@ -410,7 +410,7 @@
       try{++pointerSerial;await storage.local.set({[POINTER_KEY]:pointer.value});if(active(token))say("");}
       catch{if(active(token)){say("Could not save the pointer tool.");void loadPointer();}}
     });
-    const lens=section("lens","A view-only preview of selected elements. Drag a frame edge or the top-right corner to resize it.");
+    const lens=section("lens","See the selection without zooming in. While editing a label, click its preview to place the cursor. Drag the top or right edge to resize.");
     bool("lensEnabled","Show selection magnifier",lens,"loupe lens preview selection enable disable hide show");
     number(lens,["lensOpacity","Magnifier opacity (%)",...K.lensLimits.lensOpacity,1]);
     number(lens,["lensMaxWidth","Magnifier maximum width (px)",...K.lensLimits.lensMaxWidth,1]);

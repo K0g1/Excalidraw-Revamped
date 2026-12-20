@@ -7,6 +7,7 @@ Only synthetic drawings. No product resize function is called or monkeypatched.
 """
 import importlib.util,json,math,sys,time,traceback
 from pathlib import Path
+from contextlib import nullcontext
 from urllib.parse import urlsplit
 from live import is_split_frame, TrustedFrameCanvasPointer
 HERE=Path(__file__).resolve().parent
@@ -23,6 +24,8 @@ AFTER={
     'fit-after-edit-off-control-source': ('source','Escape',False,'off','main'),
     'fit-after-edit-managed-escape-source': ('source','Escape',False,'after','managed'),
     'fit-after-edit-split-enter-target': ('target','Mod+Enter',False,'after','split'),
+    'fit-during-edit-grow-source': ('source','Escape',True,'live','main'),
+    'fit-during-edit-managed-shrink-target': ('target','Mod+Enter',False,'live','managed'),
 }
 IDS=BASE+CUSTOM+FIT+MANAGED+list(AFTER)
 FIT_KEY='Alt+Shift+E'
@@ -463,8 +466,11 @@ def after_lane(q,surface,case,lane,side,close_key,grow):
     else:TrustedFrameCanvasPointer(q.p,surface).click(lambda:tuple(body['pixel']),receipt=body.setdefault('nativePointer',{}))
     area=surface.locator('textarea.excalidraw-wysiwyg')
     assert not area.count(),('Body click opened the native text editor before explicit Enter',body)
-    surface.wait_for_function('''id=>{const a='''+N+''',s=a.getAppState(),ids=Object.keys(s.selectedElementIds).filter(k=>s.selectedElementIds[k]);
-      return ids.length===1&&ids[0]===id&&!s.editingTextElement&&!s.editingElement;}''',arg=rid,timeout=6000)
+    # Playwright's page-side polling evaluates a string and cannot run on
+    # the packaged MV3 editor. Poll trusted, read-only native observations
+    # from the driver, equally on the hosted document and the extension pane.
+    h.eventually(lambda:surface.evaluate('''id=>{const a='''+N+''',s=a.getAppState(),ids=Object.keys(s.selectedElementIds).filter(k=>s.selectedElementIds[k]);
+      return ids.length===1&&ids[0]===id&&!s.editingTextElement&&!s.editingElement;}''',rid),6)
     after_paint(surface)
     initial=after_snap(surface,lane)
     assert initial['nodeText'][side]['text']=='Tide' and not initial['editing']
@@ -473,7 +479,17 @@ def after_lane(q,surface,case,lane,side,close_key,grow):
     q.key('Enter')
     area.wait_for(timeout=5500);assert area.input_value()=='Tide'
     title='Fresh rain brings salt into the bay and the reeds use each drop' if grow else 'Bay'
-    q.key('Mod+a');q.p.keyboard.insert_text(title);assert area.input_value()==title
+    preview=None
+    q.key('Mod+a')
+    if AFTER[case][3]=='live':
+        surface.evaluate('([l,f])=>__qaResize.arm(l,f)',[lane,'a' if side=='source' else 'b'])
+    q.p.keyboard.insert_text(title);assert area.input_value()==title
+    if AFTER[case][3]=='live':
+        h.eventually(lambda:surface.evaluate('()=>window.__qaResizeTrace.done'),4.5)
+        preview=surface.evaluate('()=>window.__qaResizeTrace')
+        assert area.input_value()==title and preview['after']['editing'],'Preview requires the native editor to remain open'
+        assert preview['after']['pointer']==preview['start']['pointer'],'Extra pointer input before live Fit'
+        q.p.screenshot(path=q.out/(case+'-'+lane+'-while-typing.png'),caret='initial',animations='allow')
     if close_key=='click-away':
         # Position the pointer before measuring. Only the submit click may
         # arrive between the typing snapshot and closed native paint.
@@ -482,7 +498,7 @@ def after_lane(q,surface,case,lane,side,close_key,grow):
     surface.evaluate('l=>__qaResize.armClose(l)',lane)
     if close_key=='click-away':q.p.mouse.down();q.p.mouse.up()
     else:q.key(close_key)
-    surface.wait_for_function('window.__qaResizeClose.done',timeout=4500)
+    h.eventually(lambda:surface.evaluate('()=>window.__qaResizeClose.done'),4.5)
     trace=surface.evaluate('window.__qaResizeClose')
     count=2 if close_key=='click-away' else 0
     assert trace['after']['pointer']==trace['start']['pointer']+count,('Extra pointer input before observation',trace)
@@ -498,9 +514,9 @@ def after_lane(q,surface,case,lane,side,close_key,grow):
         states[epoch]=after_snap(surface,lane)
         # Detect the unwanted case where native Undo only reverts the fit.
         if states[epoch]['nodeText'][side]['text']!=text:break
-    return {'states':states,'trace':trace,'newText':title,'close':close_key,'bodyClick':body}
+    return {'states':states,'trace':trace,'newText':title,'close':close_key,'bodyClick':body,'preview':preview}
 
-def after_errors(result,lane,side,grow,enabled):
+def after_errors(result,lane,side,grow,enabled,live=False):
     states=result['states'];before=states['initial'];after=states['after'];trace=result['trace']
     f='a' if side=='source' else 'b';other='b' if f=='a' else 'a'
     tip='start' if f=='a' else 'end';far='end' if f=='a' else 'start'
@@ -510,14 +526,29 @@ def after_errors(result,lane,side,grow,enabled):
     def border(v):return v[f][0]+(v[f][2] if f=='a' else 0)
     def near_point(x,y,t=.6):return all(close(m,n,t) for m,n in zip(x,y))
     delta=after[f][2]-before[f][2]
-    if abs(trace['start'][f][2]-before[f][2])>.2:bad('Width changed while typing; after-edit is separate',trace['start'][f])
+    if not live and abs(trace['start'][f][2]-before[f][2])>.2:bad('Width changed while typing; after-edit is separate',trace['start'][f])
     if enabled and not (delta>24 if grow else delta<-28):bad('No expected Fit at the real textarea close',delta)
     if not enabled and (abs(delta)>.2 or not near_point(after[tip],before[tip])):bad('Fit happened in the no-fit control',after)
     if enabled:
         first=next((s for s in trace['firstClosedFrames'] if s['ink'][side] and
             abs(s['ink'][side][body_edge]-before['ink'][side][body_edge])>8),None)
         if first is None:bad('No fitted body painted in the first four textarea-closed frames')
-        for where,v in ([('first visible paint',first)] if first else [])+[('before next pointer',after)]:
+        samples=([('first visible paint',first)] if first else [])+[('before next pointer',after)]
+        if live:
+            preview=result['preview'];during=preview['after']
+            delta=during[f][2]-before[f][2]
+            if not (delta>24 if grow else delta<-28):bad('The shape did not fit before closing the native text editor',delta)
+            painted=next((s for s in preview['firstChangedFrames'] if s['ink'][side] and
+                abs(s['ink'][side][body_edge]-before['ink'][side][body_edge])>8),None)
+            if not painted:bad('No resized native shape painted in the first four live frames')
+            else:samples.append(('first visible live paint',painted))
+            samples.append(('during native typing',during))
+        for where,v in samples:
+            if v['bound']!=before['bound'] or v['anchor']!=before['anchor'] or v['modes']!=before['modes']:
+                bad(where+' changed a binding, port, or reciprocal reference',v['bound'])
+            if lane=='caption' and (not v['caption']['reciprocal'] or any(v['caption'][k]!=before['caption'][k]
+                for k in ['id','owner','text','fontFamily','fontSize','position'])):
+                bad(where+' changed caption ownership, content or style')
             offset=v[tip][0]-before[tip][0];want=border(v)-border(before)
             if abs(offset-want)>6 or not near_point(v[far],before[far],2):bad(where+' tips did not follow their original owners',[v[tip],v[far],want])
             if not v['ink']['wire'] or abs(v['ink']['wire'][wire_edge]-before['ink']['wire'][wire_edge]-offset)>4.5:
@@ -559,7 +590,7 @@ def open_after_split(q,case):
         q.ui('Open in other pane','menuitem')
     surface=opening.value
     w.native.await_native(surface)
-    surface.wait_for_function('id=>'+N+'.getSceneElements().some(e=>e.id===id)',arg=case+'-witness',timeout=9000)
+    h.eventually(lambda:surface.evaluate('id=>'+N+'.getSceneElements().some(e=>e.id===id)',case+'-witness'),9)
     return surface
 
 # Content read after the first-paint and undo/redo gates. Compare the closed
@@ -637,15 +668,23 @@ def after_edit(q,case):
     native_caption_setup(q);add_font_controls(q,side)
     if location=='managed':optimize_caption_setup(q)
     assert ready_scene(disk_obj(q),case)
-    q.prefs({'autoFitAfterEdit':mode=='after','autoFitTyping':False,'lensEnabled':False,'fitPaddingEm':.8})
+    q.prefs({'autoFitAfterEdit':mode=='after','autoFitTyping':mode=='live','lensEnabled':False,'fitPaddingEm':.8})
     prefs=q.read_stored(h.PROFILE)['settings']
-    assert prefs['autoFitAfterEdit']==(mode=='after') and not prefs['autoFitTyping']
+    assert prefs['autoFitAfterEdit']==(mode=='after') and prefs['autoFitTyping']==(mode=='live')
+    # Do setup that needs the wide fixture first. A hit test in a 1550px
+    # emulated page cannot prove an off-window point can reach its OOPIF.
+    with h.physical_viewport(q,'nativeCaptionSplitViewport') if location=='split' else nullcontext():
+        return measure_after_edit(q,case,side,method,grow,mode,location)
+
+def measure_after_edit(q,case,side,method,grow,mode,location):
     surface=q.p;unrelated=None
     if location=='split':
         q.ui('Plan','tab');h.eventually(lambda:'pixel-size-witness' in q.els(),8)
         unrelated=q.disk(w.BOARD)
         surface=open_after_split(q,case)
-        surface.evaluate('()=>{const a='+N+';const s=a.getAppState(),z=Math.min(.60,(s.width-48)/950);a.updateScene({appState:{zoom:{value:z},scrollX:s.width/2/z-710,scrollY:s.height/2/z-450},captureUpdate:"NEVER"})}')
+        h.eventually(lambda:surface.evaluate('()=>{const s='+N+""".getAppState(),r=document.querySelector('.excalidraw__canvas-wrapper canvas')?.getBoundingClientRect();
+          return !!r && s.width>150 && s.height>150 && Math.abs(r.width-s.width)<2 && Math.abs(r.height-s.height)<2;}"""),5)
+        surface.evaluate('()=>{const a='+N+';const s=a.getAppState(),z=Math.min(.60,(s.width-26)/810);a.updateScene({appState:{zoom:{value:z},scrollX:s.width/2/z-705,scrollY:s.height/2/z-450},captureUpdate:"NEVER"})}')
         after_paint(surface)
     try:
         surface.evaluate(MONITOR,None)
@@ -655,7 +694,7 @@ def after_edit(q,case):
             raw[lane]=after_lane(q,surface,case,lane,side,method,grow)
             (q.out/(case+'-observed.json')).write_text(json.dumps(raw,indent=2,ensure_ascii=False)+'\n')
         control=after_errors(raw['plain'],'plain',side,grow,True) if 'plain' in raw else []
-        labelled=after_errors(raw['caption'],'caption',side,grow,mode=='after' and not h.PARAM.baseline)
+        labelled=after_errors(raw['caption'],'caption',side,grow,mode in ('after','live') and not h.PARAM.baseline,live=mode=='live')
         if location=='split':
             assert q.disk(w.BOARD)==unrelated,'Right-tile fit changed the left board'
             def persisted():
@@ -674,7 +713,7 @@ def after_edit(q,case):
         elif h.PARAM.baseline:status='NOT_REPRODUCED' if labelled else 'REPRODUCED'
         else:status='FAIL' if labelled or reopen_failures else 'PASS'
         return status,{'fixturePath':fit_board_path(case),'surface':location,'side':side,'closeMethod':method,'afterEdit':mode=='after',
-            'liveFit':False,'plainControlFailures':control,'labelledFailures':labelled,'firstClosedFrames':len(raw['caption']['trace']['firstClosedFrames']),
+            'liveFit':mode=='live','plainControlFailures':control,'labelledFailures':labelled,'firstClosedFrames':len(raw['caption']['trace']['firstClosedFrames']),
             'oneUndoRedo':set(raw['caption']['states'])=={'initial','after','undo','redo'},'finalOPFS':True,
             'reopenEvidence':reopened,'postRedoReopenFailures':reopen_failures,
             'leftFileUnchanged':unrelated is not None and q.disk(w.BOARD)==unrelated,'frameEvidence':case+'-observed.json'}
@@ -707,8 +746,8 @@ def one(q,name):
     if control:return ('BLOCKED' if h.PARAM.baseline else 'FAIL'),result
     return ('REPRODUCED' if fault else 'NOT_REPRODUCED') if h.PARAM.baseline else ('FAIL' if fault else 'PASS'),result
 
-def run(page,ax,disk,out,report,passed,reference,navigation_idle):
-    store=next(p for p in page.context.pages if p.url.startswith(reference+'workspace-picker.html'));q=h.Session(page,ax,disk,out,report,store);report['platform']=page.evaluate('navigator.platform');report['cases']={}
+def run(page,ax,disk,out,report,passed,reference,navigation_idle,desktop_cdp=None):
+    store=next(p for p in page.context.pages if p.url.startswith(reference+'workspace-picker.html'));q=h.Session(page,ax,disk,out,report,store,desktop_cdp);report['platform']=page.evaluate('navigator.platform');report['cases']={}
     q._qa_native_caption_boards=set()
     for name in h.PARAM.cases:
         try:
@@ -738,7 +777,7 @@ if __name__=='__main__':
     if not any(k=='--only' or k.startswith('--only=') or k=='--cases' or k.startswith('--cases=') for k in sys.argv):
         # The managed cases need a clean fixture with real Optimize provenance.
         sys.argv+=['--only',','.join(BASE+FIT+[STOCK_AFTER] if '--baseline' in sys.argv else IDS)]
-    rc=h.main()
+    rc=h.main(native_settings=True)
     if h.PARAM.baseline:
         report=json.loads((h.PARAM.out/'observations.json').read_text());print('Official baseline classification:',report['result'],flush=True);sys.exit(0 if report['result']=='REPRODUCED' else 1)
     sys.exit(rc)

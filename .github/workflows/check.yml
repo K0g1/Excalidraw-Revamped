@@ -324,7 +324,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        journey: [pinned-editor, route-commit, route-overlay, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison, magnifier-resources, settings-retention, magnifier-typing-balance, magnifier-detached-attribution]
+        journey: [pinned-editor, route-commit, route-overlay, hosted-editor, selection-lens, hosted-selection-lens, labeled-resize, hosted-labeled-resize, zen, preferences, v08-upgrade, resource-comparison, magnifier-resources, settings-retention, magnifier-typing-balance, magnifier-detached-attribution, magnifier-image-retention]
     env:
       EXR_VERSION: ${{ needs.build.outputs.version }}
       EXR_DIGEST: ${{ needs.build.outputs.digest }}
@@ -355,7 +355,7 @@ jobs:
           echo "EXR_BROWSER=$browser" >> "$GITHUB_ENV"
           echo "EXR_ZIP=$zip" >> "$GITHUB_ENV"
       - name: Fetch the signed-off public v0.8.0 installer without repacking
-        if: matrix.journey == 'v08-upgrade' || matrix.journey == 'labeled-resize' || matrix.journey == 'resource-comparison' || matrix.journey == 'settings-retention'
+        if: matrix.journey == 'v08-upgrade' || matrix.journey == 'labeled-resize' || matrix.journey == 'resource-comparison' || matrix.journey == 'settings-retention' || matrix.journey == 'magnifier-image-retention'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -481,7 +481,42 @@ jobs:
               "$PY" tests/acceptance/v081-retention.py "${args[@]}" --controls --expect-bounded-settings --out "$out/retention-candidate"
               ;;
             magnifier-resources) "$PY" tests/acceptance/v081-lens-perf.py --installed "${args[@]}" --out "$out/lens-resource" ;;
-            magnifier-detached-attribution) "$PY" tests/acceptance/v081-lens-detached-attribution.py "${args[@]}" --long-resources --out "$out/lens-attribution" ;;
+            magnifier-detached-attribution) "$PY" tests/acceptance/v081-lens-detached-attribution.py "${args[@]}" --out "$out/lens-attribution" ;;
+            magnifier-image-retention)
+              # Three fresh installations on the same Linux VM. OFF is a true
+              # no-Lens control; all arms take the same trusted image/crop path.
+              fixture=tests/acceptance/v081-lens-detached-attribution.py
+              base=0; cand=0
+              "$PY" "$fixture" --zip "$EXR_V08_ZIP" --version 0.8.0 --digest "$OLD_DIGEST" --browser "$EXR_BROWSER" \
+                --image-only native-control --blocks 24 --out "$out/image-public-control" || base=$?
+              "$PY" "$fixture" "${args[@]}" --image-only candidate --blocks 24 --out "$out/image-candidate" || cand=$?
+              "$PY" - "$out" >> "$GITHUB_STEP_SUMMARY" <<'PYTHON'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          print("### Post-GC image/crop workloads on disposable Linux Chromium profiles")
+          print("144 measured picks per completed arm, six picks per block. Δ is the last eight block median minus the first eight. No thresholds on process PSS.")
+          print("| Build / Lens | Blocks | Δ browser PSS (MiB) | Δ primary V8 (MiB) | +45s idle PSS (MiB) |")
+          print("|---|---:|---:|---:|---:|")
+          for who, dest, arm in (("v0.8.0 / native", "image-public-control", "long-native-only-off"),
+                                 ("candidate / off", "image-candidate", "long-native-only-off"),
+                                 ("candidate / on", "image-candidate", "long-native-and-lens-on")):
+              path = root/dest/arm/"workflow.json"
+              doc = json.loads(path.read_text()) if path.is_file() else {}
+              r = doc.get("lensLongResources", {})
+              trend = r.get("ordinaryIdleTrend", {})
+              idle = r.get("terminalIdle", [])
+              def mib(raw, scale):
+                  return "unavailable" if raw is None else f"{raw/scale:.2f}"
+              def delta(key, scale):
+                  return mib((trend.get(key) or {}).get("delta"), scale)
+              final = mib(idle[1].get("pssKiB") if len(idle) == 2 else None, 1024)
+              blocks = sum("idle" in b for b in r.get("blocks", []))
+              mark = "" if doc.get("complete") else " (incomplete)"
+              print(f"| {who}{mark} | {blocks} | {delta('pssKiB',1024)} | {delta('primaryLiveV8UsedBytes',1048576)} | {final} |")
+          print("Process-group PSS includes reclaimable allocations, not just live objects. Raw per-PID private/anonymous pages, primary heap/backing store, documents, helper frames, and the separate optional Chromium pressure diagnostic are in the artifact. One run cannot prove a leak or a permanent plateau.")
+          PYTHON
+              test "$base" -eq 0 && test "$cand" -eq 0 || exit 1
+              ;;
             magnifier-typing-balance)
               fixture=tests/acceptance/v081-lens-typing-balance.py
               current_status=0 previous_status=null comparison=current-only

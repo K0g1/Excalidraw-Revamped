@@ -246,7 +246,7 @@ test('Fit keeps protected and malformed arrows atomic with the owning shape and 
 
 // Use the same ordering as the pinned WYSIWYG submit: native text update,
 // scheduleCapture, observe the text editor's close, then Store.commit.
-function submittedFrame(E,H,fixture,ownerId,source,{mode='after',settings={},beforeClose=()=>{}}={}){
+function submittedFrame(E,H,fixture,ownerId,source,{mode='after',settings={},beforeClose=()=>{},withReplayHook=false}={}){
   globalThis.cancelAnimationFrame??=clearTimeout;
   let rows=structuredClone(fixture);
   const state={selectedElementIds:{[ownerId]:true},activeTool:{type:'selection'}};
@@ -261,29 +261,39 @@ function submittedFrame(E,H,fixture,ownerId,source,{mode='after',settings={},bef
     getSceneElementsMapIncludingDeleted:by,getFiles:()=>({}),addFiles(){},onChange:()=>()=>{},
     onStateChange(k,f){states.set(k,f);return ()=>states.delete(k);},
     updateScene(update){writes.push(update);store.scheduleMicroAction({action:update.captureUpdate,elements:update.elements});rows=update.elements;}};
+  if(withReplayHook)api.onIncrement=()=>()=>{};
   const adapter=RevEditorCore.adapter(api,root,()=>{});
   adapter.command({type:'typingFitPrefs',enabled:mode!=='manual',afterEdit:mode==='after',settings});
   const title=by().get(ownerId+'-text'),input={value:title.originalText,matches:q=>q==='textarea.excalidraw-wysiwyg'};
   state.editingTextElement=title;
   const event=()=>({isTrusted:true,target:input});
   const fire=k=>listeners.get(k)?.forEach(fn=>fn(event()));
-  fire('focusin');fire('beforeinput');input.value=source;
-  const nativeScene=new E.Scene(by(),{skipValidation:true});
-  nativeScene.mutateElement(title,{text:source,originalText:source});
-  E.redrawTextBoundingBox(title,by().get(ownerId),nativeScene,env);
-  fire('input');
+  const previews=[];fire('focusin');
+  for(const value of (Array.isArray(source)?source:[source])){
+    const current=by().get(title.id);
+    state.editingTextElement=current;fire('beforeinput');input.value=value;
+    const nativeScene=new E.Scene(by(),{skipValidation:true});
+    nativeScene.mutateElement(current,{text:value,originalText:value});
+    E.redrawTextBoundingBox(current,by().get(ownerId),nativeScene,env);
+    fire('input');
+    if(Array.isArray(source))previews.push(structuredClone(rows));
+  }
   const during=structuredClone(rows),typedWrites=writes.length;
   beforeClose(rows);const preFit=rows;
   store.scheduleCapture();state.editingTextElement=null;
   const ended=states.get('editingTextElement');
   ended(null);store.commit(by(),state);ended(null);store.commit(by(),state);
   adapter.close();
-  return {during,preFit,typedWrites,writes,durable,rows};
+  return {during,preFit,typedWrites,writes,durable,rows,previews};
 }
-function replayClose(E,H,h,before){
+function replayClose(E,H,h,before,live=false){
   assert.equal(h.durable.length,1,'text and enclosing fit share the one native durable delta');
-  assert.equal(h.typedWrites,0,'after-edit must not write while the native textarea is active');
-  assert.equal(h.writes.length,1);assert.equal(h.writes[0].captureUpdate,'EVENTUALLY');
+  if(live)assert.ok(h.typedWrites>=1,'live fitting must update before the native textarea closes');
+  else{
+    assert.equal(h.typedWrites,0,'after-edit must not write while the native textarea is active');
+    assert.equal(h.writes.length,1);
+  }
+  assert.ok(h.writes.every(w=>w.captureUpdate==='EVENTUALLY'));
   const opt={excludedProperties:new Set(['version','versionNonce']),renderEnvironment:env},cur=cloned(h.rows);
   const d=h.durable[0].elements,[undo]=d.inverse().applyTo(cur,cur,opt),[redo]=d.applyTo(structuredClone(undo),undo,opt);
   for(const [m,f] of [[undo,before],[redo,h.rows]]){
@@ -327,14 +337,50 @@ test('native submit folds an attached caption and both tips into the text Undo/R
     }finally{delete globalThis.document;E.setCustomTextMetricsProvider(undefined);}
   });
 
-test('native submit separates after-edit from live/off and leaves locked/malformed connections alone',
+test('native live fit moves the real caption and both bound ports while editing and shares the undo with the text',
+  {skip:hasNative?false:'Build the paired native editor dependencies'},()=>{
+    require(metricFile);const E=require('../editor-deps/node_modules/@excalidraw/element'),H=require('../editor-deps/node_modules/@excalidraw/history');
+    globalThis.document=doc;E.setCustomTextMetricsProvider(env.textMetrics);
+    try{
+      for(const [id,bend,large] of [['a',false,false],['b',true,true]]){
+        const f=scene(E,RevFitMetrics,{bend}),initial=index(f),owner=initial.get(id);
+        const title=ownerLabel(E,owner,id+'-text','Tide');f.push(title);
+        // A real native ellipse rounds its inner text area independently
+        // of its outer hull. Seed the actual saved position for exact Undo.
+        E.redrawTextBoundingBox(title,owner,new E.Scene(index(f),{skipValidation:true}),env);
+        if(large){for(let i=0;i<300;i++)f.push(el('idle-'+i,'rectangle',60*i,900,40,30));E.syncInvalidIndices(f);}
+        const text=['Across the bay a strong tide carries the boat past the rocks','Bay'];
+        const h=submittedFrame(E,H,f,id,text,{mode:'live'});
+        assert.ok(h.previews[0].find(e=>e.id===id).width>owner.width+20,'grow while native text is still being edited');
+        assert.ok(h.previews[1].find(e=>e.id===id).width<owner.width-20,'shrink before closing the editor');
+        for(const [k,rows] of h.previews.entries()){
+          const m=index(rows),wire=m.get('edge'),caption=m.get('caption'),now=m.get(id);
+          equalPoint([now.x+now.width/2,now.y+now.height/2],[owner.x+owner.width/2,owner.y+owner.height/2]);
+          assert.equal(m.get(id+'-text').originalText,text[k]);
+          assert.deepEqual([wire.startBinding,wire.endBinding,wire.boundElements],[f[2].startBinding,f[2].endBinding,f[2].boundElements]);
+          assert.equal(caption.containerId,wire.id);assert.equal(caption.labelPosition,f[3].labelPosition);
+          assert.equal(caption.originalText,f[3].originalText);assert.equal(caption.fontSize,f[3].fontSize);
+          const route=world(RevFitMetrics.canonicalRoute(f[2],m));const shown=world(wire);
+          equalPoint(shown[0],route[0]);equalPoint(shown.at(-1),route.at(-1));
+          shown.slice(1,-1).forEach((p,i)=>equalPoint(p,world(f[2])[i+1]));
+          const pos=E.LinearElementEditor.getBoundTextElementPosition(wire,caption,m);
+          equalPoint([caption.x,caption.y],[pos.x,pos.y]);
+          if(large)assert.deepEqual(rows.slice(-300),f.slice(-300));
+        }
+        replayClose(E,H,h,f,true);
+      }
+    }finally{delete globalThis.document;E.setCustomTextMetricsProvider(undefined);}
+  });
+
+test('live and after-edit preserve locked/malformed connections; off never writes geometry',
   {skip:hasNative?false:'Build the paired native editor dependencies'},()=>{
     require(metricFile);const E=require('../editor-deps/node_modules/@excalidraw/element'),H=require('../editor-deps/node_modules/@excalidraw/history');
     globalThis.document=doc;E.setCustomTextMetricsProvider(env.textMetrics);
     try{
       for(const [mode,protect] of [
-        ['manual',()=>{}],['live',()=>{}],['after',([,,wire])=>wire.locked=true],
-        ['after',([,,,caption])=>caption.locked=true],['after',([,target])=>target.boundElements=[]],
+        ['manual',()=>{}],...['after','live'].flatMap(mode=>[
+          [mode,([,,wire])=>wire.locked=true],[mode,([,,,caption])=>caption.locked=true],
+          [mode,([,target])=>target.boundElements=[]]]),
       ]){
         const f=scene(E,RevFitMetrics,{bend:true});f.push(ownerLabel(E,f[0],'a-text','Tide'));
         protect(f);const h=submittedFrame(E,H,f,'a','Bay',{mode});
@@ -359,11 +405,38 @@ test('organized caption securely fits before native capture, with the same clear
       e.customData=org.stampRoute(e);
       l.originalText='via the tide';wrapLabel(E,e,l);
       f.push(ownerLabel(E,a,'a-text','Tide'));
-      const h=submittedFrame(E,H,f,'a','Bay');assert.ok(h.rows[0].width<f[0].width-30);replayClose(E,H,h,f);
       const obstacle=el('block','rectangle',396,177,6,3);
-      const blocked=submittedFrame(E,H,[...f,obstacle],'a','Bay');
-      assert.equal(blocked.durable.length,1);assert.equal(blocked.writes.length,0);
-      assert.deepEqual(blocked.rows[2],f[2]);
+      for(const mode of ['after','live']){
+        const h=submittedFrame(E,H,f,'a','Bay',{mode});assert.ok(h.rows[0].width<f[0].width-30);replayClose(E,H,h,f,mode==='live');
+        if(mode==='live'){
+          assert.ok(h.during[0].width<f[0].width-30);
+          assert.ok(org.isManagedRoute(h.during[2]));assert.notDeepEqual(h.during[2].points,f[2].points);
+          const pos=E.LinearElementEditor.getBoundTextElementPosition(h.during[2],h.during[3],index(h.during));
+          equalPoint([h.during[3].x,h.during[3].y],[pos.x,pos.y]);
+          const restored=submittedFrame(E,H,f,'a',['Bay','Tide'],{mode});
+          equalPoint([restored.during[0].x,restored.during[0].y],[a.x,a.y]);
+          equalPoint([restored.during[0].width,restored.during[0].height],[a.width,a.height]);
+          equalPoint([restored.during[3].x,restored.during[3].y],[l.x,l.y]);
+          // Native captures one durable text delta; intermediate keystrokes
+          // are not undo positions. Observe only the private geometry cache's
+          // route-stamped entries (never element or label maps) in this test.
+          const tracked=new Set,put=Map.prototype.set;
+          let repeated;
+          try{
+            Map.prototype.set=function(k,v){
+              if(typeof k==='string'&&k.startsWith('r1:')&&Array.isArray(v?.points)&&v.id===undefined)tracked.add(k);
+              return put.call(this,k,v);
+            };
+            repeated=submittedFrame(E,H,f,'a',Array.from({length:16},(_,i)=>'a'.repeat(i+1)),{mode,withReplayHook:true});
+          }finally{Map.prototype.set=put;}
+          assert.ok(repeated.typedWrites>=12);assert.equal(repeated.durable.length,1);
+          assert.deepEqual([...tracked].sort(),[e.customData.revampedMindMapRouteV1,repeated.rows[2].customData.revampedMindMapRouteV1].sort(),
+            'only original and submitted route geometry belong in durable undo history');
+        }
+        const blocked=submittedFrame(E,H,[...f,obstacle],'a','Bay',{mode});
+        assert.equal(blocked.durable.length,1);assert.equal(blocked.writes.length,0);
+        assert.deepEqual(blocked.rows[2],f[2]);assert.deepEqual(blocked.rows[3],f[3]);
+      }
       // An expired budget cannot commit a partial route/label pair.
       const cold=org.verifyRoutesNow(f,new Map(),[e.id],[e.id],performance.now()-1);
       assert.equal(cold,false);

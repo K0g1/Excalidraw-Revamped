@@ -299,15 +299,16 @@ def set_cdp_viewport(cdp,size):
                              'angle':0 if width>height else 90}})
 
 @contextmanager
-def settings_viewport(q):
+def physical_viewport(q,receipt_key):
     if q.desktop_cdp is None:
         yield None;return
     boot=q.report['nativeBoot']
     # Fixed world coordinates in the other cases need the large CDP layout.
-    # Studio must instead reflow and be operable in the actual Mac window.
+    # Studio and split-pane input must fit the actual Mac window. An emulated
+    # point on a 1550px page can lie beyond the runner's 1016px content area.
     native=boot['nativeViewport']
     assert q.p.viewport_size is None and native['unemulated'],native
-    receipt=q.report['nativeSettingsViewport']={'stage':'enter','controls':[]}
+    receipt=q.report[receipt_key]={'stage':'enter','controls':[]}
     try:
         q.desktop_cdp.send('Emulation.clearDeviceMetricsOverride')
         want={'content':native['contentSize'],'visual':native['contentSize'],
@@ -380,7 +381,7 @@ def eq_button(q,name,state):return any(v.get('name')=='pressed' and v['value'].g
 @register('settings-search-preview-real-shape')
 def preview(q):
     q.prefs();q.load(board())
-    with settings_viewport(q) as native:
+    with physical_viewport(q,'nativeSettingsViewport') as native:
         q.settings();q.ui('Search settings','searchbox');q.p.keyboard.insert_text('no matches for blueprint 721');q.field('No matching settings.','StaticText')
         q.key('Escape');q.ui('Search settings','searchbox');q.p.keyboard.insert_text('protect connections');q.field('Protect connections when moving shapes','checkbox');q.key('Escape')
         q.ui('Default shape')
@@ -792,6 +793,10 @@ def ordered_connections(q):
 
 @register('real-split-fast-graph-navigation')
 def split_traversal(q):
+    with physical_viewport(q,'nativeGraphSplitViewport'):
+        return split_routes(q)
+
+def split_routes(q):
     # A real split has a second Window, real editable renderer, and a different
     # order of listener registration. No follow/select test hook or synthetic
     # DOM keyboard event is used in either editor.
@@ -804,40 +809,64 @@ def split_traversal(q):
         q.ui('Open in other pane','menuitem')
     right=entering.value;w.native.await_native(right);panes={'left':q.p,'right':right}
     obs=q.report.setdefault('actualSplitGraphNavigation',{'secondaryURLPath':urlsplit(right.url).path})
-    right_pointer=TrustedFrameCanvasPointer(q.p,right)
+    pointers={side:TrustedFrameCanvasPointer(q.p,q.p.main_frame if side=='left' else f) for side,f in panes.items()}
     def ids(f):return {e['id'] for e in w.native.native_elements(f) if not e.get('isDeleted')}
     def sel(f):return f.evaluate('()=>{const d='+N+'.getAppState().selectedElementIds;return Object.keys(d).filter(k=>d[k])}')
     def id_(side,k):return 'route-'+side+'-'+k
+    def stage(side):
+        # Frame the whole synthetic graph ONCE. A prior Tab can legitimately
+        # select B before its separate reveal centers B. The previous fixture
+        # repeatedly changed the camera in this interval and clicked a stale
+        # desktop pixel. Here every destination is already on screen.
+        f=panes[side]
+        ready=lambda:f.evaluate("""()=>{const s="""+N+""".getAppState(),c=document.querySelector('.excalidraw__canvas-wrapper canvas');
+          if(!c)return false;const r=c.getBoundingClientRect();
+          return r.width>120 && r.height>120 && Math.abs(r.width-s.width)<2 && Math.abs(r.height-s.height)<2;}""")
+        eventually(ready,5)
+        expected=f.evaluate("""()=>{
+          const a="""+N+""",s=a.getAppState(),r=document.querySelector('.excalidraw__canvas-wrapper canvas').getBoundingClientRect();
+          const nodes=a.getSceneElements().filter(e=>!e.isDeleted&&e.type==='rectangle'),loX=Math.min(...nodes.map(n=>n.x)),
+            hiX=Math.max(...nodes.map(n=>n.x+n.width)),loY=Math.min(...nodes.map(n=>n.y)),hiY=Math.max(...nodes.map(n=>n.y+n.height));
+          const z=Math.min(.76,.46*r.width/(hiX-loX),.54*r.height/(hiY-loY));
+          const x=(r.left+.75*r.width-s.offsetLeft)/z-(loX+hiX)/2,y=(r.top+.36*r.height-s.offsetTop)/z-(loY+hiY)/2;
+          a.updateScene({appState:{zoom:{value:z},scrollX:x,scrollY:y},captureUpdate:'NEVER'});
+          return {zoom:z,scroll:[x,y],size:[r.width,r.height]};
+        }""")
+        f.evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
+        obs.setdefault('stagedOnce',{})[side]=expected
+        def visible():
+            return f.evaluate("""()=>{const a="""+N+""",s=a.getAppState(),z=s.zoom.value;
+              return a.getSceneElements().filter(e=>e.type==='rectangle'&&!e.isDeleted).every(e=>
+                (s.scrollX+e.x)*z>0&&(s.scrollY+e.y)*z>0&&
+                (s.scrollX+e.x+e.width)*z<s.width&&(s.scrollY+e.y+e.height)*z<s.height);
+            }""")
+        assert eventually(visible,5),('Not all navigation destinations are visible',side,expected)
     def pick(side,k):
         f=panes[side];eid=id_(side,k)
-        # Stage the known synthetic graph's camera only, placing the desired
-        # target at a pixel not covered by browser chrome or an inspector.
-        pt=f.evaluate('''id=>{
-          const api='''+N+''',s=api.getAppState(),e=api.getSceneElements().find(v=>v.id===id);
-          const c=document.querySelector('.excalidraw canvas.interactive')||document.querySelector('.excalidraw canvas');
-          const r=c.getBoundingClientRect();let p;
-          for(const y of [.43,.56,.36,.67]){for(const x of [.67,.53,.79,.43]){
-            const px=r.left+r.width*x,py=r.top+r.height*y,over=document.elementFromPoint(px,py);
-            if(over?.tagName==='CANVAS'&&over.closest('.excalidraw')){p=[px,py];break;}}if(p)break;}
-          if(!p||!e)throw Error('No real canvas hit for '+id);
-          let x=e.x+e.width*.39,y=e.y+e.height*.43;
-          if(e.type==='arrow'){const end=e.points.at(-1);x=e.x+end[0]*.42;y=e.y+end[1]*.42;}
-          const z=.76;api.updateScene({appState:{zoom:{value:z},scrollX:(p[0]-s.offsetLeft)/z-x,scrollY:(p[1]-s.offsetTop)/z-y},captureUpdate:'NEVER'});
-          return p;
-        }''',eid)
-        f.evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
-        assert f.evaluate("p=>document.elementFromPoint(...p)?.tagName",pt)=='CANVAS',(side,k,pt)
-        if side=='right':
-            def native_point():
-                return f.evaluate('''id=>{const api='''+N+''',s=api.getAppState(),e=api.getSceneElements().find(v=>v.id===id);
-                  let x=e.x+e.width*.39,y=e.y+e.height*.43;
-                  if(e.type==='arrow'){const end=e.points.at(-1);x=e.x+end[0]*.42;y=e.y+end[1]*.42;}
-                  return [s.offsetLeft+(x+s.scrollX)*s.zoom.value,s.offsetTop+(y+s.scrollY)*s.zoom.value];
-                }''',eid)
-            receipt={'node':eid};obs.setdefault('trustedRightPicks',[]).append(receipt)
-            right_pointer.click(native_point,receipt=receipt)
-        else:q.p.mouse.click(*pt)
-        eventually(lambda:sel(f)==[eid],5)
+        # Read the CURRENT native projection on each hover attempt, including
+        # after the cursor move. No retargeted/repeated click or scene selection.
+        def native_point():
+            return f.evaluate("""id=>{
+              const a="""+N+""",s=a.getAppState(),e=a.getSceneElements().find(el=>el.id===id),z=s.zoom.value;
+              const p=(x,y)=>[s.offsetLeft+(s.scrollX+x)*z,s.offsetTop+(s.scrollY+y)*z];
+              const spots=e.type==='arrow'?[.42,.56,.67,.28].map(t=>p(e.x+t*e.points.at(-1)[0],e.y+t*e.points.at(-1)[1])):
+                [[.39,.43],[.57,.54],[.73,.32],[.26,.71]].map(([dx,dy])=>p(e.x+dx*e.width,e.y+dy*e.height));
+              // The magnifier may intentionally let pointer input through its
+              // pixels. A real user still needs to SEE the target underneath.
+              const glass=document.querySelector('.exr-selection-magnifier:not([hidden])')?.getBoundingClientRect();
+              const safe=spots.find(([x,y])=>(!glass||x<glass.left||x>glass.right||y<glass.top||y>glass.bottom)&&
+                document.elementFromPoint(x,y)?.closest('.excalidraw__canvas-wrapper'));
+              if(!safe)throw Error('No unobscured canvas hit for '+id);
+              return safe;
+            }""",eid)
+        receipt={'node':eid,'nativeSelectionBefore':sel(f)}
+        obs.setdefault('trustedRightPicks' if side=='right' else 'trustedLeftPicks',[]).append(receipt)
+        pointers[side].click(native_point,receipt=receipt)
+        def picked():
+            receipt['nativeSelectionAfter']=sel(f)
+            return receipt['nativeSelectionAfter']==[eid]
+        try:eventually(picked,5)
+        except AssertionError as ex:raise AssertionError({'singleCanvasPickDidNotSelect':receipt}) from ex
     def emit(k):
         # Trust real physical modifier-down/up events. Deliberately release
         # Shift/Option between strokes, not just while a chord is held.
@@ -865,6 +894,7 @@ def split_traversal(q):
     try:
         for side,f in panes.items():eventually(lambda:ids(f)==refs[side],10)
         before={s:persistent(s) for s in panes}
+        for side in panes:stage(side)
         for side in ('right','left'):
             route(side,'rapid literal outgoing','C',['Tab','Tab'],'B')
             route(side,'physically separate Shift+Tabs','D',['Shift+Tab','Shift+Tab'],'A')
@@ -876,6 +906,31 @@ def split_traversal(q):
         for side in ('right','left'):
             route(side,'custom to literal outgoing','C',['Alt+Shift+j','Tab'],'B')
             route(side,'custom to literal incoming','D',['Alt+Shift+u','Shift+Tab'],'A')
+        # Keep auto-reveal coverage separate from fixed-camera routing. Stage
+        # the off-screen destination before issuing either key; never race a
+        # test-owned pan against the user's queued reveal after selection.
+        for side in panes:
+            f=panes[side];peer=panes['right' if side=='left' else 'left'];peer_before=sel(peer)
+            f.evaluate("""id=>{const a="""+N+""",s=a.getAppState(),e=a.getSceneElements().find(el=>el.id===id);
+              const z=1.25;a.updateScene({appState:{zoom:{value:z},scrollX:.70*s.width/z-e.x-e.width/2,
+                scrollY:.44*s.height/z-e.y-e.height/2},captureUpdate:'NEVER'});}""",id_(side,'C'))
+            f.evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
+            def destination_box():
+                return f.evaluate("""id=>{const a="""+N+""",s=a.getAppState(),e=a.getSceneElements().find(el=>el.id===id),z=s.zoom.value;
+                  const l=(s.scrollX+e.x)*z,t=(s.scrollY+e.y)*z;
+                  return {left:l,top:t,right:l+e.width*z,bottom:t+e.height*z,width:s.width,height:s.height,
+                    camera:[s.scrollX,s.scrollY,z]};}""",id_(side,'B'))
+            pick(side,'C');first=destination_box()
+            assert first['left']>=first['width'],('Destination must start beyond the pane',side,first)
+            row={'keys':['Tab','Tab'],'before':first}
+            obs.setdefault('offscreenReveal',{})[side]=row
+            emit('Tab');emit('Tab')
+            def arrived():
+                box=row['after']=destination_box();row['selection']=sel(f)
+                return (row['selection']==[id_(side,'B')] and box['camera']!=first['camera'] and
+                        0<=box['left']<box['right']<=box['width'] and 0<=box['top']<box['bottom']<=box['height'])
+            assert eventually(arrived,6),row
+            assert sel(peer)==peer_before,(side,'revealed target changed peer selection')
         assert all(persistent(s)==before[s] for s in panes),'Navigation rewrote geometry or graph bindings'
         assert {path:q.disk(path) for path in protected}==protected,'Navigation changed an unrelated board'
         q.shot('rapid-navigation-in-two-live-editors')

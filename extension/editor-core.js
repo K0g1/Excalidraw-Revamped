@@ -1151,12 +1151,14 @@
       const links=box.boundElements||[];
       if(!Array.isArray(links))return;
       const needsRef=live&&!links.some(b=>b?.type==="text");
-      // The native close notification runs before its history capture. Only
-      // that boundary may extend after-edit to a captioned connector, not
-      // live input or the late fallback of older hosts without a close hook.
-      const connected=final&&typingOpts.afterEdit&&captureUpdate==="EVENTUALLY";
+      // Project each affected tip and its caption in the same native edit as
+      // the owner. An armed live textarea has its own verified starting box;
+      // after-edit waits for the real close. Neither mode may add a later
+      // standalone geometry edit on a host that missed native capture.
+      const connected=captureUpdate==="EVENTUALLY"&&(typingOpts.afterEdit?final:!!task.start);
       const related=fit.typingScene?.(old,box,label,index,connected)||old;
-      const scene=needsRef?related.map(e=>e===box?{...box,boundElements:[...links,{id:label.id,type:"text"}]}:e):related;
+      const plannedBox=needsRef?{...box,boundElements:[...links,{id:label.id,type:"text"}]}:box;
+      const scene=needsRef?related.map(e=>e===box?plannedBox:e):related;
       try{
         const session=task.start;
         const measure=session?(session.measure??=fit.makeMeasurer(root.ownerDocument)):fit.makeMeasurer(root.ownerDocument);
@@ -1171,19 +1173,46 @@
         const scale=globalThis.RevEditorScale,org=globalThis.RevEditorOrganize;
         const routed=connected&&scale?.verifyFitRoutesNow&&scene.some(e=>e.type==="arrow"&&
           (e.startBinding?.elementId===box.id||e.endBinding?.elementId===box.id)&&org?.hasManagedRoute(e));
-        // Organized routes need their full scene for their ink/obstacle
-        // certificate. The same synchronous verifier has a fixed submit budget.
-        const plan=routed?scale.fitPlan(old,[box.id],typingOpts.settings,measure,a.lockedMultiSelections,anchor)
+        if(routed&&old.length>org.MAX_SCENE)return; // The full clearance check cannot certify this board.
+        // Only a touching organized route needs the full scene for clearance.
+        // A newly edited label has a provisional planning-only reference:
+        // the native editor remains responsible for committing that binding.
+        const routeScene=routed&&needsRef?old.map(e=>e===box?plannedBox:e):old;
+        const plan=routed?scale.fitPlan(routeScene,[box.id],typingOpts.settings,measure,a.lockedMultiSelections,anchor,strategy)
           :fit.plan(scene,[box.id],typingOpts.settings,measure,a.lockedMultiSelections,strategy,anchor,!connected);
-        if(plan.managed.size&&!scale.verifyFitRoutesNow(old,plan,measure))return;
+        if(plan.managed.size&&!scale.verifyFitRoutesNow(routeScene,plan,measure))return;
         const waiting=!final&&measure.waitForFonts();
         if(waiting&&!task.waiting){task.waiting=true;void waiting.then(()=>{if(typingEdit===task&&task.text===label.originalText)applyTyping();});}
         if(plan.patches.size){
           const next=plan.patches.get(box.id);
           if(session&&next)session.expected={x:next.x,y:next.y,width:next.width};
-          geometryCommit(old,plan,captureUpdate);
+          const previews=plan.managed.size&&offHistory&&session&&!typingOpts.afterEdit?
+            (session.routeStamps??=new Map()):null;
+          geometryCommit(old,plan,captureUpdate,previews);
         }
       }catch{/* Incomplete labels, unsafe routes or cold fonts remain native. */}
+    }
+    function finishTyping(captureUpdate="EVENTUALLY"){
+      const session=typingEdit?.start;
+      try{applyTyping(true,captureUpdate);}
+      finally{
+        // Native captures all live keystrokes in one undo step. Keep the
+        // original and actually submitted routes, never every temporary path.
+        const stamps=session?.routeStamps;
+        if(stamps?.size){
+          try{
+            if(session.board===sequence&&!closed&&!suppress&&canEdit()){
+              const index=api.getSceneElementsMapIncludingDeleted?.()||new Map(elementsNow().map(e=>[e.id,e]));
+              for(const [id,stamp] of stamps){
+                const wire=index.get(id);
+                if(wire&&!wire.isDeleted&&wire.customData?.revampedMindMapRouteV1===stamp)rememberRoute(wire);
+              }
+            }
+          }catch{/* A closing or replaced renderer owns its native history. */}
+          stamps.clear();
+        }
+        forgetTyping();
+      }
     }
     function typingInput(ev){
       if(!typingOpts||!ev.isTrusted||ev.isComposing||!ev.target?.matches?.("textarea.excalidraw-wysiwyg"))return;
@@ -1213,7 +1242,7 @@
     try{
       const offText=api.onStateChange?.("editingTextElement",editing=>{
         if(!typingEdit)return;
-        if(!editing){applyTyping(true);forgetTyping();}
+        if(!editing){finishTyping();}
         else if(editing.id!==typingEdit.label)forgetTyping();
       });
       if(typeof offText==="function"){panOff.push(offText);observesText=true;}
@@ -1283,7 +1312,7 @@
         // Older hosts may submit without a key or pointer event. History has
         // already captured the text, so a late resize needs its own undo entry.
         if(typingFrame)clock.cancelAnimationFrame(typingFrame);
-        typingFrame=clock.requestAnimationFrame(()=>{typingFrame=0;if(typingEdit!==ended)return;applyTyping(true,"IMMEDIATELY");forgetTyping();});
+        typingFrame=clock.requestAnimationFrame(()=>{typingFrame=0;if(typingEdit===ended)finishTyping("IMMEDIATELY");});
       }
       const s=stateSignature(appState), changed=elements!==lastEls||files!==lastFiles||s!==lastState;
       if(glide&&elements!==lastEls)glide.sceneIndexChanged=true;
@@ -1657,13 +1686,19 @@
       });
     });
     if(typeof offHistory==="function")panOff.push(offHistory);
-    function geometryCommit(els,{patches,result,managed},captureUpdate="IMMEDIATELY") {
+    function geometryCommit(els,{patches,result,managed},captureUpdate="IMMEDIATELY",previews=null) {
       // One native history transaction; no-op and excluded actions make no entries.
       if(patches.size){
-        const next=els.map(e=>patches.has(e.id)?bump(e,patches.get(e.id)):e);
-        if(managed?.size&&offHistory)for(let i=0;i<els.length;i++)if(managed.has(els[i].id)){
-          rememberRoute(els[i]);rememberRoute(next[i]);
-        }
+        const history=managed?.size&&offHistory;
+        const next=els.map(e=>{
+          const n=patches.has(e.id)?bump(e,patches.get(e.id)):e;
+          if(history&&managed.has(e.id)){
+            if(!previews||!previews.has(e.id))rememberRoute(e);
+            if(previews)previews.set(e.id,n.customData.revampedMindMapRouteV1);
+            else rememberRoute(n);
+          }
+          return n;
+        });
         api.updateScene({elements:next,captureUpdate});
       }
       return result;

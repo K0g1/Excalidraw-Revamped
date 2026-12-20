@@ -154,7 +154,7 @@ Choose when to resize a shape in **Workspace settings → Fit shape to text**.
 
 - **Fit shapes manually** is the default. Finish editing, select the shape and press **Alt+Shift+E** on Windows/Linux or **Option+Shift+E** on Mac.
 - **Fit shapes after editing their labels** is the alternative to fitting while you type. Finish a changed shape label with **Esc**, **Ctrl+Enter** (**Command+Return** on Mac), or a click on the canvas. The box fits automatically. If an ordinary attached arrow has its own caption, its tip and existing caption move with the box. No extra Fit shortcut or nudge is needed. An unchanged or empty label skips the fit. Excalidraw can still expand a small box to show new lines as you type.
-- **Fit shapes while editing their labels** adjusts the shape as you type. If you already had this turned on, it stays on after the update.
+- **Fit shapes while editing their labels** resizes the box as you type. On an ordinary attached arrow, the tip and its existing caption follow the changing box before you finish editing. You can keep typing without clicking the canvas or nudging the shape.
 
 Opening a board or changing a setting leaves existing shapes alone. You can still run **Fit shape to text** from the command palette in any mode, or remap it in **Customize shortcuts**. If the label’s font is still loading, wait and run the command again.
 
@@ -170,7 +170,7 @@ For example, leave an explicit line break between a title and its subtitle, then
 
 Fit works on rectangles, diamonds, and ellipses with a bound label. For manual Fit, select the container, the bound label, or several labeled shapes at once. Fit keeps the center, angle, font size, and explicit line breaks. Padding is a layout target: left-, right-, top-, or bottom-aligned labels keep Excalidraw’s own inset on the anchored edge. Loose text, images, sticky notes, and arrow captions selected on their own are not Fit targets.
 
-Manual Fit can reposition an attached arrow and its caption while preserving the caption text and compatible manual bends. For an arrow routed by Organize or Optimize, the manual command checks whether the adjusted path and caption still clear their neighbors. Fit while typing does not reflow connector captions. A locked shape, arrow or caption, a broken binding, or an unsafe route can keep the shape unchanged.
+Manual Fit can reposition an attached arrow and its caption while preserving the caption text and compatible manual bends. For an arrow routed by Organize or Optimize, Fit checks whether the adjusted path and caption still clear nearby objects. A locked shape, arrow or caption, a broken binding, or an unsafe route can keep the shape unchanged.
 
 If a label anchored in a rounded corner would touch the outline, Fit may skip the shape rather than change the label’s alignment. To fit it, center the text on one axis or switch the shape to sharp corners, then try again.
 

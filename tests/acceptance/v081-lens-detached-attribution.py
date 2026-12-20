@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import statistics
 from pathlib import Path
 import sys
 import tempfile
@@ -26,6 +27,9 @@ ALT_PIGMENT=(230,115,35)
 WARMUP=4
 PER_BLOCK=6
 BLOCKS=6
+MAX_BLOCKS=24
+EXTENDED=False
+NATIVE_CONTROL=False
 PROFILE='exr.keyboard.v1'
 PAIRS=6
 ARM=None
@@ -62,7 +66,8 @@ def set_mode(store,value):
 
 def seed(store):
     perf.seed(store)
-    set_mode(store,ARM in ('native-and-lens-constant-on','long-native-and-lens-on'))
+    if not NATIVE_CONTROL:  # Published v0.8.0 has no Lens preference.
+        set_mode(store,ARM in ('native-and-lens-constant-on','long-native-and-lens-on'))
     if ARM in LONG_ARMS:
         # Create a second selectable native image element, not another file.
         # Its crop is wholly inside the existing 2MP PNG's orange quadrant.
@@ -131,23 +136,55 @@ def detached_report(cdp):
                 except Exception:pass
     return out
 
-def run_long(page,ax,disk,report,passed,reference):
+# Report OS accounting separately from live V8 allocations. Anonymous/private pages
+# may be allocator caches; post-GC process PSS by itself does not prove a leak.
+MEMORY_FIELDS=('Rss','Pss','Pss_Anon','Pss_File','Pss_Shmem','Private_Clean',
+               'Private_Dirty','Anonymous','SwapPss')
+
+def linux_memory(pid):
+    try:
+        with open(f'/proc/{pid}/smaps_rollup') as f:
+            fields={name:int(parts[0]) for line in f if ':' in line
+                    for name,rest in [line.split(':',1)] if name in MEMORY_FIELDS
+                    for parts in [rest.split()] if len(parts)==2 and parts[1]=='kB'}
+        return fields
+    except (OSError,ValueError):
+        return {}
+
+def trajectory(samples):
+    # First/last thirds reduce sensitivity to one noisy endpoint. Never use this
+    # descriptive delta, or a single successful run, to assert an asymptote.
+    width=max(1,len(samples)//3)
+    def compare(values):
+        if not values or any(v is None for v in values):return None
+        first=statistics.median(values[:width]);last=statistics.median(values[-width:])
+        return {'firstMedian':first,'lastMedian':last,'delta':last-first}
+    return {'blocksPerWindow':width,'pssKiB':compare([s['pssKiB'] for s in samples]),
+            'primaryLiveV8UsedBytes':compare([s['v8UsedBytes'] for s in samples]),
+            'primaryBackingStoreBytes':compare([s['primaryHeapBytes'].get('backingStorageSize') for s in samples]),
+            'helperFrames':compare([s['helperFrames'] for s in samples]),
+            'documents':compare([s['dom']['documents'] for s in samples]),
+            'nodes':compare([s['dom']['nodes'] for s in samples]),
+            'listeners':compare([s['dom']['jsEventListeners'] for s in samples])}
+
+def run_long(page,ax,disk,report,passed,reference,out):
     ax.c.detach()
     cdp=page.context.new_cdp_session(page)
     browser=page.context.browser
     b=browser.new_browser_cdp_session() if browser else None
     enable=ARM=='long-native-and-lens-on'
     receipt=report['lensLongResources']={
-        'enabled':enable,'warmupPicks':WARMUP,'measuredPicks':PER_BLOCK*BLOCKS,
+        'enabled':enable,'publicNativeOnlyControl':NATIVE_CONTROL,'browserProduct':b.send('Browser.getVersion')['product'] if b else None,
+        'warmupPicks':WARMUP,'measuredPicks':PER_BLOCK*BLOCKS,
         'stepsPerBlock':PER_BLOCK,'blocks':[],'minimumTapMs':perf.MIN_TAP_MS,'idleMs':CAPS['quietAfterPairMs'],
         'notes':['Fresh installed profile. Alternating two real image elements referencing one unchanged 2MP OPFS asset. One is a native crop with a distinct orange pixel oracle.',
                  'Every warm and idle process snapshot reports all readable Chrome PIDs and roles. A null total means a PID was unreadable, not zero. Same-PID figures are intersections with the first corresponding warm/idle phase, never cross-profile.',
                  'Idle begins immediately after deselection, waits beyond the timeout for helper release, then collects primary V8 garbage. All strict document checks use the same quiet collected pre-pick baseline.',
-                 'A known extra real iframe document after the final measurement checks that the document guard rejects retention; it never changes the measured selection workload. No hardware GPU or OS memory pressure.']}
+                 'A known extra real iframe document after the final measurement checks that the document guard rejects retention; it never changes the measured selection workload. No hardware GPU measurements or OS memory pressure. Optional final Chromium cache-pressure sample is diagnostic, not ordinary idle.']}
     page.wait_for_function("()=>"+N+".getSceneElements().length===2400")
     page.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})')
     page.evaluate(perf.PROBE)
-    deadline=time.monotonic()+95
+    deadline=time.monotonic()+max(95,12*BLOCKS)
     initial=disk()
     digests={id:hashlib.sha256(f['dataURL'].encode('ascii')).hexdigest() for id,f in initial['files'].items()}
     assert set(digests)=={perf.FILE}
@@ -162,14 +199,13 @@ def run_long(page,ax,disk,report,passed,reference):
         if b:
             for row in b.send('SystemInfo.getProcessInfo')['processInfo']:
                 v={'pid':row['id'],'kind':row['type'],'pssKiB':None}
-                try:
-                    with open(f"/proc/{v['pid']}/smaps_rollup") as f:
-                        v['pssKiB']=next(int(l.split()[1]) for l in f if l.startswith('Pss:'))
-                except (OSError,StopIteration):pass
+                v['rollupKiB']=linux_memory(v['pid'])
+                v['pssKiB']=v['rollupKiB'].get('Pss')
                 processes.append(v)
         live={x['pid']:x for x in processes if x['pssKiB'] is not None}
+        heap=cdp.send('Runtime.getHeapUsage')
         result={'stage':stage,'dom':cdp.send('Memory.getDOMCounters'),
-            'v8UsedBytes':cdp.send('Runtime.getHeapUsage')['usedSize'],
+            'primaryHeapBytes':heap,'v8UsedBytes':heap['usedSize'],
             'helperFrames':count_helper(),'processes':processes,
             'pssKiB':sum(x['pssKiB'] for x in live.values()) if processes and len(live)==len(processes) else None}
         if baseline:
@@ -228,6 +264,22 @@ def run_long(page,ax,disk,report,passed,reference):
             row['warm']=probe('warm-selected',warm)
             assert row['warm']['helperFrames']<=int(enable),'Unexpected Lens helper while selected'
             row['idle']=idle(quiet)
+            # A timed-out runner still has the latest fully completed block.
+            (out/'workflow.partial').write_text(json.dumps(report))
+            (out/'workflow.partial').replace(out/'workflow.json')
+        receipt['ordinaryIdleTrend']=trajectory([block['idle'] for block in receipt['blocks']])
+        if EXTENDED:
+            # No new selection or input during these measurements. Do not press
+            # Escape again (even on an empty selection it dispatches an event).
+            receipt['terminalIdle']=[]
+            last_idle=time.monotonic()
+            for at_seconds in (15,45):
+                page.wait_for_timeout(max(0,1000*(last_idle+at_seconds-time.monotonic())))
+                for _ in range(2):
+                    cdp.send('HeapProfiler.collectGarbage');page.wait_for_timeout(45)
+                sample=probe('uninterrupted-idle-and-gc',quiet)
+                sample['secondsSinceLastIdle']=round(time.monotonic()-last_idle,3)
+                require_idle(sample,initial_documents);receipt['terminalIdle'].append(sample)
         final=disk()
         assert final['elements']==initial['elements'] and final['files']==initial['files'],'Pure image selection changed the saved board or asset'
         # Positive control after every measurement: a real extra same-origin
@@ -250,7 +302,23 @@ def run_long(page,ax,disk,report,passed,reference):
         finally:
             page.evaluate('()=>document.getElementById("qaExtraLensDocument")?.remove()')
         control['afterRemoval']=idle(quiet,stage='settled-after-control-document-removal')
-        passed('Repeated trusted Image/Crop selections verified one unchanged 2MP asset, both pixel witnesses, and stable document count with no Lens helper after each idle interval')
+        if EXTENDED:
+            # This is a notification inside this disposable Chrome only. It
+            # never induces OS pressure and is deliberately after every normal
+            # sample. A reduction suggests reclaimable memory, not its owner.
+            pressure=receipt['optionalCachePressure']={'level':'critical','scope':'disposable Chromium only'}
+            pressure['before']=probe('before-test-only-pressure',quiet)
+            try:
+                cdp.send('Memory.simulatePressureNotification',{'level':'critical'})
+            except Exception as e:
+                pressure['available']=False;pressure['reason']=str(e).splitlines()[0][:180]
+            else:
+                pressure['available']=True
+                page.wait_for_timeout(3000)
+                for _ in range(2):
+                    cdp.send('HeapProfiler.collectGarbage');page.wait_for_timeout(45)
+                pressure['after']=probe('post-test-only-pressure-and-gc',quiet)
+        passed('Trusted image/crop picks preserved the 2MP asset and board, all idle document counts, and zero idle helpers; '+('verified both distinct Lens rasters' if enable else 'verified native selection with no Lens visible'))
     finally:
         page.evaluate('()=>__qaLensPerf?.dispose()')
         cdp.detach()
@@ -258,7 +326,7 @@ def run_long(page,ax,disk,report,passed,reference):
 
 def run(page,ax,disk,out,report,passed,reference,navigation_idle):
     if ARM in LONG_ARMS:
-        return run_long(page,ax,disk,report,passed,reference)
+        return run_long(page,ax,disk,report,passed,reference,out)
     ax.c.detach()
     cdp=page.context.new_cdp_session(page)
     browser=page.context.browser
@@ -330,33 +398,45 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
         if b:b.detach()
 
 def main():
-    global ARM
+    global ARM,BLOCKS,EXTENDED,NATIVE_CONTROL
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--zip',required=True,type=Path);p.add_argument('--digest',required=True)
     p.add_argument('--browser',required=True);p.add_argument('--version',default='0.8.1')
     p.add_argument('--out',required=True,type=Path)
-    p.add_argument('--long-resources',action='store_true',help='Append warm constant ON/OFF image resource trajectories in separate fresh profiles')
-    a=p.parse_args();assert __debug__ and hashlib.sha256(a.zip.read_bytes()).hexdigest()==a.digest
+    modes=p.add_mutually_exclusive_group()
+    modes.add_argument('--long-resources',action='store_true',help='Append standard warm ON/OFF trajectories to the short detached-tree arms')
+    modes.add_argument('--image-only',choices=('candidate','native-control'),help='Run only extended image trajectories. Native-control is the public v0.8.0 without a Lens.')
+    p.add_argument('--blocks',type=int,choices=range(6,MAX_BLOCKS+1),help='Measured blocks of six image/crop picks for --image-only (maximum 144 picks)')
+    a=p.parse_args()
+    if a.blocks is not None and not a.image_only:p.error('--blocks requires --image-only')
+    EXTENDED=bool(a.image_only);NATIVE_CONTROL=a.image_only=='native-control'
+    if EXTENDED and (a.version=='0.8.0')!=NATIVE_CONTROL:p.error('Use --image-only native-control only with the public v0.8.0')
+    BLOCKS=(a.blocks or MAX_BLOCKS) if EXTENDED else 6
+    assert __debug__ and hashlib.sha256(a.zip.read_bytes()).hexdigest()==a.digest
+    if NATIVE_CONTROL and a.digest!='74db9cc42b1ead6b0116d5e82b8dad9c47863cafde8e65fc8670282e1dead4f5':p.error('Wrong published v0.8.0 archive digest')
+    arms=(LONG_ARMS[:1] if NATIVE_CONTROL else LONG_ARMS) if EXTENDED else (ARMS+LONG_ARMS if a.long_resources else ARMS)
     a.out.mkdir(parents=True,exist_ok=True)
     failure=[]
     with tempfile.TemporaryDirectory(prefix='exr-lens-retention-') as td,sync_playwright() as pw:
         td=Path(td).resolve(); ext=td/'extension';manifest=w.native.unpack(a.zip,ext,a.version)
-        for ARM in (ARMS+LONG_ARMS if a.long_resources else ARMS):
+        for ARM in arms:
             out=a.out/ARM;out.mkdir(exist_ok=True)
             report={'mode':'installed synthetic Lens attribution','sha256':a.digest,'version':a.version,'passed':[]}
             flags=['--disable-dev-shm-usage','--site-per-process','--disable-extensions-except='+str(ext),'--load-extension='+str(ext)]
             profile=td/ARM
-            ctx=pw.chromium.launch_persistent_context(profile,headless=True,executable_path=a.browser,args=flags,
-                ignore_default_args=['--disable-extensions'],viewport={'width':1630,'height':960},screen={'width':1920,'height':1280})
+            ctx=None
             try:
+                ctx=pw.chromium.launch_persistent_context(profile,headless=True,executable_path=a.browser,args=flags,
+                    ignore_default_args=['--disable-extensions'],viewport={'width':1630,'height':960},screen={'width':1920,'height':1280})
                 report['installIsolation']=w.verify_launch_profile(ctx,profile,ext)
                 w.exercise(ctx,ext,manifest,report,out,True,sys.modules[__name__])
                 report['complete']=True
             except Exception as e:
                 report['error']=str(e).split('Call log:')[0];failure.append(ARM)
             finally:
-                ctx.close()
-                (out/'workflow.json').write_text(json.dumps(report,indent=2)+'\n')
+                try:
+                    if ctx is not None:ctx.close()
+                finally:(out/'workflow.json').write_text(json.dumps(report,indent=2)+'\n')
     if failure:raise AssertionError('Preserved failed lens attribution arms: '+', '.join(failure))
 
 if __name__=='__main__':
