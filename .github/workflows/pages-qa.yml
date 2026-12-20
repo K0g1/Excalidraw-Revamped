@@ -16,6 +16,8 @@ jobs:
           persist-credentials: false
       - name: Check all handbook routes, gallery assets and v0.8.1 shortcut metadata
         run: node .github/qa/studio-site.mjs
+      - name: Check the public-download verifier against matching and mismatched artifacts
+        run: python3 .github/qa/verify-download.py --self-test
       - name: Install test browser
         run: |
           python3 -m venv "$RUNNER_TEMP/py"
@@ -28,20 +30,28 @@ jobs:
         run: |
           set -euo pipefail
           url=https://k0g1.github.io/Excalidraw-Revamped/
-          # Wait for Pages to serve the same HTML we just tested, not its old release.
-          sha=$(sha256sum index.html | cut -d' ' -f1)
+          # A text-only handbook or interaction change can leave index.html unchanged.
+          served=false
           for attempt in $(seq 1 50); do
-            observed=$(curl -fsSL --max-time 12 "$url?publication=$GITHUB_SHA" | sha256sum | cut -d' ' -f1)
-            if [[ "$observed" == "$sha" ]]; then break; fi
+            served=true
+            for asset in index.html assets/handbook.js assets/playground.js; do
+              expected=$(sha256sum "$asset" | cut -d' ' -f1)
+              if ! observed=$(curl -fsSL --max-time 8 "${url}${asset}?publication=$GITHUB_SHA" | sha256sum | cut -d' ' -f1) || [[ "$observed" != "$expected" ]]; then
+                served=false
+                break
+              fi
+            done
+            if [[ "$served" == true ]]; then break; fi
             sleep 6
           done
-          test "$sha" = "$observed"
+          [[ "$served" == true ]]
           base=https://github.com/K0g1/Excalidraw-Revamped/releases/download/v0.8.1
           mkdir "$RUNNER_TEMP/public-download"
           cd "$RUNNER_TEMP/public-download"
           curl -fsSLO --retry 2 "$base/excalidraw-revamped-v0.8.1.zip"
           curl -fsSLO --retry 2 "$base/SHA256SUMS.txt"
-          sha256sum -c SHA256SUMS.txt
+          curl -fsSL --retry 2 --max-time 20 https://raw.githubusercontent.com/K0g1/Excalidraw-Revamped/v0.8.1/.github/release-request.json -o release-request.json
+          python3 "$GITHUB_WORKSPACE/.github/qa/verify-download.py" .
           cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/py/bin/python" .github/qa/studio-pages.py --url "$url" --out "$RUNNER_TEMP/pages-qa/public"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

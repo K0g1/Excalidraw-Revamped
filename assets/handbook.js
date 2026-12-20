@@ -240,7 +240,7 @@ Revamped uses the folder you select. The Excalidraw website still loads from the
 
   keyboard: `# Keyboard-first drawing
 
-Press \`Ctrl + K\` for the command palette and \`Ctrl + /\` for keyboard settings. Most commands use **Ctrl** and **Alt** on Windows/Linux, and **Command (⌘)** and **Option (⌥)** on Mac. **Control (⌃)** on Mac is a separate key. Use the platform switch at the top of this page to flip every key on the site.
+Press \`Ctrl + K\` for the command palette and \`Ctrl + /\` for keyboard settings. Most commands use **Ctrl** and **Alt** on Windows/Linux, and **Command (⌘)** and **Option (⌥)** on Mac. **Control (⌃)** on Mac is a separate key. Use the platform switch for the interactive shortcut examples and key map. Screenshots keep the keys shown when they were taken.
 
 Revamped ignores AltGr input and input-method composition rather than treating text-entry keystrokes as commands.
 
@@ -741,7 +741,7 @@ The packager enumerates runtime files under \`extension/\` in a fixed order, sto
 
 The browser suite uses **temporary profiles and disposable workspaces**, never your Chrome profile or drawings. Installed checks load the actual extension ZIP. The pinned-editor lane uses a packaged editor on a synthetic board; the hosted-editor lane exercises live Excalidraw. The reports distinguish a browser pass from a component check and from blocked or skipped coverage.
 
-The **Validate extension** workflow runs on \`main\` and \`candidate/**\` branches with read-only repository access. Its artifacts contain only allowlisted JSON, screenshots and a checksum — no browser profiles, traces, network captures or credentials.
+The **Validate extension** workflow runs on \`main\` and \`candidate/**\` branches with read-only repository access. The build uploads the tested installation ZIP and its checksum. Acceptance artifacts include allowlisted reports, screenshots and checksums. They exclude browser profiles, raw browser traces, network captures and credentials.
 
 ### Upgrade contract
 
