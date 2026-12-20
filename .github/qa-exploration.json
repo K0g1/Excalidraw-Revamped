@@ -8,7 +8,7 @@
   "profiles": {
     "fresh": [
       {
-        "id": "selection-and-zen",
+        "id": "isolated-graph-and-caret",
         "after": "initial",
         "actions": [
           {
@@ -28,6 +28,20 @@
           },
           {
             "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
             "key": "Shift+Tab"
           },
           {
@@ -39,83 +53,6 @@
           },
           {
             "op": "screenshot"
-          },
-          {
-            "op": "key",
-            "key": "Escape"
-          },
-          {
-            "op": "key",
-            "key": "Alt+z"
-          },
-          {
-            "op": "move",
-            "x": 900,
-            "y": 780
-          },
-          {
-            "op": "screenshot"
-          },
-          {
-            "op": "move",
-            "x": 960,
-            "y": 2
-          },
-          {
-            "op": "screenshot"
-          }
-        ]
-      },
-      {
-        "id": "target-and-live-text",
-        "after": "selection-and-zen",
-        "actions": [
-          {
-            "op": "move",
-            "x": 902,
-            "y": 744,
-            "steps": 20
-          },
-          {
-            "op": "screenshot"
-          },
-          {
-            "op": "key",
-            "key": "Alt+z"
-          },
-          {
-            "op": "click",
-            "x": 780,
-            "y": 436
-          },
-          {
-            "op": "key",
-            "key": "Tab"
-          },
-          {
-            "op": "key",
-            "key": "Tab"
-          },
-          {
-            "op": "move",
-            "x": 930,
-            "y": 515,
-            "steps": 20
-          },
-          {
-            "op": "screenshot"
-          },
-          {
-            "op": "key",
-            "key": "Shift+Tab"
-          },
-          {
-            "op": "key",
-            "key": "Shift+Tab"
-          },
-          {
-            "op": "key",
-            "key": "Enter"
           },
           {
             "op": "key",
@@ -139,17 +76,13 @@
           },
           {
             "op": "screenshot"
-          },
-          {
-            "op": "key",
-            "key": "Escape"
           }
         ]
       }
     ],
     "upgraded": [
       {
-        "id": "selection-and-zen",
+        "id": "isolated-graph-and-caret",
         "after": "initial",
         "actions": [
           {
@@ -169,6 +102,20 @@
           },
           {
             "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
             "key": "Shift+Tab"
           },
           {
@@ -180,83 +127,6 @@
           },
           {
             "op": "screenshot"
-          },
-          {
-            "op": "key",
-            "key": "Escape"
-          },
-          {
-            "op": "key",
-            "key": "Alt+z"
-          },
-          {
-            "op": "move",
-            "x": 900,
-            "y": 780
-          },
-          {
-            "op": "screenshot"
-          },
-          {
-            "op": "move",
-            "x": 960,
-            "y": 2
-          },
-          {
-            "op": "screenshot"
-          }
-        ]
-      },
-      {
-        "id": "target-and-live-text",
-        "after": "selection-and-zen",
-        "actions": [
-          {
-            "op": "move",
-            "x": 902,
-            "y": 744,
-            "steps": 20
-          },
-          {
-            "op": "screenshot"
-          },
-          {
-            "op": "key",
-            "key": "Alt+z"
-          },
-          {
-            "op": "click",
-            "x": 780,
-            "y": 436
-          },
-          {
-            "op": "key",
-            "key": "Tab"
-          },
-          {
-            "op": "key",
-            "key": "Tab"
-          },
-          {
-            "op": "move",
-            "x": 930,
-            "y": 515,
-            "steps": 20
-          },
-          {
-            "op": "screenshot"
-          },
-          {
-            "op": "key",
-            "key": "Shift+Tab"
-          },
-          {
-            "op": "key",
-            "key": "Shift+Tab"
-          },
-          {
-            "op": "key",
-            "key": "Enter"
           },
           {
             "op": "key",
@@ -280,10 +150,6 @@
           },
           {
             "op": "screenshot"
-          },
-          {
-            "op": "key",
-            "key": "Escape"
           }
         ]
       }
