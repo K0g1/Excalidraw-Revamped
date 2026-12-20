@@ -1,8 +1,398 @@
 {
   "schema": 1,
-  "candidate": null,
+  "candidate": {
+    "run_id": 50608807397,
+    "revision": "21b6703dcb0a9385dc6723bfb76c19681eb25c11",
+    "sha256": "57b4825a21de5cd1a7d13251c2d2b29f7bf57d6978098a5264e9617836dd1d87"
+  },
   "profiles": {
-    "fresh": [],
-    "upgraded": []
+    "fresh": [
+      {
+        "id": "isolated-graph-and-caret",
+        "after": "initial",
+        "actions": [
+          {
+            "op": "click",
+            "x": 780,
+            "y": 436
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Enter"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "End"
+          },
+          {
+            "op": "key",
+            "key": "x"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 621,
+            "y": 778
+          },
+          {
+            "op": "key",
+            "key": "q"
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      },
+      {
+        "id": "zen-reveal-dismiss",
+        "after": "isolated-graph-and-caret",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Escape"
+          },
+          {
+            "op": "key",
+            "key": "Alt+z"
+          },
+          {
+            "op": "move",
+            "x": 910,
+            "y": 720
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "move",
+            "x": 960,
+            "y": 2
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "move",
+            "x": 910,
+            "y": 720
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      },
+      {
+        "id": "settled-oval-resize",
+        "after": "zen-reveal-dismiss",
+        "actions": [
+          {
+            "op": "click",
+            "x": 1102,
+            "y": 375
+          },
+          {
+            "op": "move",
+            "x": 530,
+            "y": 700,
+            "steps": 12
+          },
+          {
+            "op": "move",
+            "x": 528,
+            "y": 700,
+            "steps": 3
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "drag",
+            "x": 528,
+            "y": 700,
+            "to_x": 598,
+            "to_y": 652,
+            "steps": 20
+          },
+          {
+            "op": "move",
+            "x": 692,
+            "y": 734,
+            "steps": 12
+          }
+        ]
+      },
+      {
+        "id": "open-studio-settings",
+        "after": "settled-oval-resize",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Alt+z"
+          },
+          {
+            "op": "move",
+            "x": 1478,
+            "y": 21,
+            "steps": 18
+          },
+          {
+            "op": "click",
+            "x": 1478,
+            "y": 21
+          }
+        ]
+      },
+      {
+        "id": "open-split-picker",
+        "after": "open-studio-settings",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Escape"
+          },
+          {
+            "op": "move",
+            "x": 1445,
+            "y": 21,
+            "steps": 12
+          },
+          {
+            "op": "click",
+            "x": 1445,
+            "y": 21
+          }
+        ]
+      }
+    ],
+    "upgraded": [
+      {
+        "id": "isolated-graph-and-caret",
+        "after": "initial",
+        "actions": [
+          {
+            "op": "click",
+            "x": 780,
+            "y": 436
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Enter"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "End"
+          },
+          {
+            "op": "key",
+            "key": "x"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 621,
+            "y": 778
+          },
+          {
+            "op": "key",
+            "key": "q"
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      },
+      {
+        "id": "zen-reveal-dismiss",
+        "after": "isolated-graph-and-caret",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Escape"
+          },
+          {
+            "op": "key",
+            "key": "Alt+z"
+          },
+          {
+            "op": "move",
+            "x": 910,
+            "y": 720
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "move",
+            "x": 960,
+            "y": 2
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "move",
+            "x": 910,
+            "y": 720
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      },
+      {
+        "id": "settled-oval-resize",
+        "after": "zen-reveal-dismiss",
+        "actions": [
+          {
+            "op": "click",
+            "x": 1102,
+            "y": 375
+          },
+          {
+            "op": "move",
+            "x": 530,
+            "y": 700,
+            "steps": 12
+          },
+          {
+            "op": "move",
+            "x": 528,
+            "y": 700,
+            "steps": 3
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "drag",
+            "x": 528,
+            "y": 700,
+            "to_x": 598,
+            "to_y": 652,
+            "steps": 20
+          },
+          {
+            "op": "move",
+            "x": 692,
+            "y": 734,
+            "steps": 12
+          }
+        ]
+      },
+      {
+        "id": "open-studio-settings",
+        "after": "settled-oval-resize",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Alt+z"
+          },
+          {
+            "op": "move",
+            "x": 1478,
+            "y": 21,
+            "steps": 18
+          },
+          {
+            "op": "click",
+            "x": 1478,
+            "y": 21
+          }
+        ]
+      },
+      {
+        "id": "open-split-picker",
+        "after": "open-studio-settings",
+        "actions": [
+          {
+            "op": "key",
+            "key": "Escape"
+          },
+          {
+            "op": "move",
+            "x": 1445,
+            "y": 21,
+            "steps": 12
+          },
+          {
+            "op": "click",
+            "x": 1445,
+            "y": 21
+          }
+        ]
+      }
+    ]
   }
 }
