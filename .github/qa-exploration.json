@@ -6,7 +6,127 @@
     "sha256": "f135f94b1bab95991a3a88365d5202b25f5f972cd8afc181a3eefba07149c252"
   },
   "profiles": {
-    "fresh": [],
-    "upgraded": []
+    "fresh": [
+      {
+        "id": "selection-and-zen",
+        "after": "initial",
+        "actions": [
+          {
+            "op": "click",
+            "x": 780,
+            "y": 436
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Enter"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Escape"
+          },
+          {
+            "op": "key",
+            "key": "Alt+z"
+          },
+          {
+            "op": "move",
+            "x": 900,
+            "y": 780
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "move",
+            "x": 960,
+            "y": 2
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      }
+    ],
+    "upgraded": [
+      {
+        "id": "selection-and-zen",
+        "after": "initial",
+        "actions": [
+          {
+            "op": "click",
+            "x": 780,
+            "y": 436
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Enter"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Escape"
+          },
+          {
+            "op": "key",
+            "key": "Alt+z"
+          },
+          {
+            "op": "move",
+            "x": 900,
+            "y": 780
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "move",
+            "x": 960,
+            "y": 2
+          },
+          {
+            "op": "screenshot"
+          }
+        ]
+      }
+    ]
   }
 }
