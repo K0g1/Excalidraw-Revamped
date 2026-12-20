@@ -7,7 +7,6 @@ Only synthetic drawings. No product resize function is called or monkeypatched.
 """
 import importlib.util,json,math,sys,time,traceback
 from pathlib import Path
-from contextlib import nullcontext
 from urllib.parse import urlsplit
 from live import is_split_frame, TrustedFrameCanvasPointer
 HERE=Path(__file__).resolve().parent
@@ -147,6 +146,26 @@ def disk_obj(q):
     case=getattr(q,'_qa_fit_case',None)
     path=fit_board_path(case) if case else w.BOARD
     return {e['id']:e for e in q.disk(path)['elements'] if not e.get('isDeleted')}
+
+def frame_primary_rails(q):
+    # Test the actual canvas location. The full-window Mac fixture is
+    # 1016×537 on the runner. At 1× with a zero origin the lower caption can
+    # be below the system viewport even when CDP advertises a larger page.
+    q.paint()
+    q.p.evaluate('native=>{const a='+N+''',s=a.getAppState();
+      let z=1,x=0,y=0;
+      if(native){
+        const r=document.querySelector('.excalidraw canvas.static').getBoundingClientRect(),v=visualViewport;
+        const left=Math.max(r.left,v.offsetLeft),right=Math.min(r.right,v.offsetLeft+v.width);
+        const top=Math.max(r.top,v.offsetTop),bottom=Math.min(r.bottom,v.offsetTop+v.height);
+        z=Math.min(1,(right-left-58)/980,(bottom-top-68)/560);
+        if(!Number.isFinite(z)||z<.35)throw Error('The real content area cannot show both labelled rails.');
+        x=((left+right)/2-s.offsetLeft)/z-709;
+        y=((top+bottom)/2-s.offsetTop)/z-466;
+      }
+      a.updateScene({appState:{zoom:{value:z},scrollX:x,scrollY:y},captureUpdate:"NEVER"});
+    }''',q.desktop_cdp is not None)
+    q.paint()
 def close(a,b,tol=2):return abs(a-b)<=tol
 def stage(q,lane,side,key,stem):
     field='a' if side=='source' else 'b'
@@ -237,7 +256,7 @@ def native_caption_setup(q):
     def match():
         l=disk_obj(q).get('manual-caption',{});return l.get('originalText')=='Drifts east' and all(l.get(k)==e.get(k) for k in ['x','y','width','height'])
     h.eventually(match,14);q.ui('Scratch','tab');h.eventually(lambda:'caption-wire' not in q.els(),7);q.ui(tab,'tab');h.eventually(lambda:'caption-wire' in q.els(),8)
-    q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint();q._qa_native_caption_boards.add(tab)
+    frame_primary_rails(q);q._qa_native_caption_boards.add(tab)
 
 def configure_scale(q):
     ctl='Scale up (%)';px='Resize increment (px)';read=lambda n:h.node_value(q,n,'spinbutton','return Number(this.value)')
@@ -245,14 +264,19 @@ def configure_scale(q):
     q.settings();q.ui('Search settings','searchbox');q.p.keyboard.insert_text('scaling percentage');q.field(ctl,'spinbutton');q.key('Escape');q.ui('Movement')
     assert read(ctl)==125 and read(px)==20,(read(ctl),read(px))
     assert '80%' in hint(),hint()
-    q.set_text(px,37,'spinbutton');q.set_text(ctl,150,'spinbutton')
-    actual=h.eventually(lambda:(t if (t:=hint()) and '66.67%' in t else None),4)
+    for name,value in [(px,37),(ctl,150)]:
+        q.ui(name,'spinbutton')
+        assert h.node_value(q,name,'spinbutton','return this.getRootNode().activeElement===this'),('Native settings field did not receive input focus',name,q.state())
+        q.key('Mod+a');q.p.keyboard.insert_text(str(value));q.key('Tab');q.paint()
+    try:actual=h.eventually(lambda:(t if (t:=hint()) and '66.67%' in t else None),4)
+    except AssertionError as exc:
+        raise ProductFailure(f'Focused custom scale controls did not show their reciprocal: hint={hint()!r}, percent={read(ctl)!r}, pixels={read(px)!r}') from exc
     assert read(px)==37 and read(ctl)==150
     h.eventually(lambda:(q.read_stored(h.PROFILE) or {}).get('settings',{}).get('scalingPercent')==150 and q.read_stored(h.PROFILE)['settings']['resizeStep']==37,5)
     q.p.screenshot(path=q.out/'resize-custom-150-settings.png');q.ui('Done')
     q.p.reload(wait_until='domcontentloaded');w.native.await_native(q.p);q.ax=h.Ax(q.p);q.field('Plan','tab');h.eventually(lambda:'pixel-size-witness' in q.els(),8)
     q.settings();q.ui('Movement');assert read(ctl)==150 and read(px)==37 and '66.67%' in hint();q.ui('Done')
-    q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint()
+    frame_primary_rails(q)
     # Deliberately exercise shape-only pixel commands on an isolated body, then
     # compare the proportional command on the independent arrow fixtures.
     q.pick('pixel-size-witness');n=q.els()['pixel-size-witness'];q.key('Alt+BracketRight')
@@ -284,7 +308,7 @@ def fit_notice(q):
     rows=q.ax.names(['StaticText','status'])
     return next((v for v in rows if v.startswith(('Fitted ','Already fits.','1 skipped.'))),'')
 
-def fit_lane(q,lane,side):
+def fit_lane(q,case,lane,side):
     q.pick(lane+'-'+side);q.paint();q.p.wait_for_timeout(100)
     base=q.p.evaluate('l=>__qaResize.snap(l)',lane)
     assert all(base['ink'][x] for x in ['source','target','wire']),('Synthetic native rail is not visible',lane)
@@ -292,7 +316,8 @@ def fit_lane(q,lane,side):
     label=base['nodeText'][side]
     assert label and label['text']=='Tide' and math.isfinite(label.get('fontFamily') or 0) and (label.get('fontFamily') or 0)>0,(
         'Native shape label telemetry missing text or font family',lane,label)
-    stem='fit-'+side+'-'+lane
+    # Manual and optimized routes each need independent image receipts.
+    stem=case+'-'+lane
     q.p.screenshot(path=q.out/(stem+'-before.png'),animations='allow')
     field='a' if side=='source' else 'b'
     tr=stage(q,lane,side,FIT_KEY,stem+'-after')
@@ -379,14 +404,14 @@ def optimize_caption_setup(q):
     h.eventually(lambda:disk_obj(q).get(key,{}).get('customData')==end['customData'],14)
     q.ui('Scratch','tab');h.eventually(lambda:key not in q.els(),7)
     q.ui(board_tab(q),'tab');h.eventually(lambda:key in q.els() and optimized(),8)
-    q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint()
+    frame_primary_rails(q)
 
 def one_fit(q,name):
     side=name.rsplit('-',1)[1];q.prefs();managed=name in MANAGED
     if managed and h.PARAM.baseline:raise ValueError('The managed Fit acceptance lane belongs only to the new package')
     q._qa_fit_case=name
     q.open_seeded(fit_board_title(name),{e['id'] for e in fixture(name)['elements']})
-    q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint()
+    frame_primary_rails(q)
     h.eventually(lambda:ready_scene(q.els(),name),10);assert ready_scene(disk_obj(q),name)
     native_caption_setup(q);add_font_controls(q,side)
     if managed:optimize_caption_setup(q)
@@ -396,8 +421,8 @@ def one_fit(q,name):
     assert before['manual-caption']['containerId']=='caption-wire'
     assert bool((before['caption-wire'].get('customData') or {}).get('revampedMindMapRouteV1'))==managed
     q.p.evaluate(MONITOR,None)
-    plain=fit_lane(q,'plain',side)
-    labelled=fit_lane(q,'caption',side)
+    plain=fit_lane(q,name,'plain',side)
+    labelled=fit_lane(q,name,'caption',side)
     # Retain the raw native observations even when the interpretation fails.
     raw={'fixturePath':fit_board_path(name),'plain':plain,'labelled':labelled}
     (q.out/(name+'-observed.json')).write_text(json.dumps(raw,indent=2,ensure_ascii=False)+'\n')
@@ -435,6 +460,16 @@ def after_snap(surface,lane):
 
 def after_paint(surface):
     surface.evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
+
+def native_edit_caret(area):
+    # Caret blink is not reliable in a screenshot. Read the active native
+    # textarea's range/geometry as well, without setting focus or selection.
+    return area.evaluate('''t=>{
+      const r=t.getBoundingClientRect(),css=getComputedStyle(t);
+      return {focused:t.ownerDocument.activeElement===t,selection:[t.selectionStart,t.selectionEnd],
+        length:t.value.length,box:[r.x,r.y,r.width,r.height],caretColor:css.caretColor,
+        visible:css.visibility==='visible'&&Number(css.opacity)>0&&r.width>0&&r.height>0};
+    }''')
 
 def after_xy(surface,q,x,y):
     local=surface.evaluate('([x,y])=>{const s='+N+'.getAppState();return [s.offsetLeft+(x+s.scrollX)*s.zoom.value,s.offsetTop+(y+s.scrollY)*s.zoom.value]}',[x,y])
@@ -476,10 +511,15 @@ def after_lane(q,surface,case,lane,side,close_key,grow):
     assert initial['nodeText'][side]['text']=='Tide' and not initial['editing']
     assert initial['ink']['wire'] and initial['ink'][side],('Fixture rail not visible',initial)
     if lane=='caption':assert initial['ink']['caption'],initial
+    pictures={}
+    def screenshot(stage):
+        pictures[stage]=case+'-'+lane+'-'+stage+'.png'
+        q.p.screenshot(path=q.out/pictures[stage],caret='initial',animations='allow')
+    screenshot('before')
     q.key('Enter')
     area.wait_for(timeout=5500);assert area.input_value()=='Tide'
     title='Fresh rain brings salt into the bay and the reeds use each drop' if grow else 'Bay'
-    preview=None
+    preview=None;caret={'opened':native_edit_caret(area)}
     q.key('Mod+a')
     if AFTER[case][3]=='live':
         surface.evaluate('([l,f])=>__qaResize.arm(l,f)',[lane,'a' if side=='source' else 'b'])
@@ -489,7 +529,14 @@ def after_lane(q,surface,case,lane,side,close_key,grow):
         preview=surface.evaluate('()=>window.__qaResizeTrace')
         assert area.input_value()==title and preview['after']['editing'],'Preview requires the native editor to remain open'
         assert preview['after']['pointer']==preview['start']['pointer'],'Extra pointer input before live Fit'
-        q.p.screenshot(path=q.out/(case+'-'+lane+'-while-typing.png'),caret='initial',animations='allow')
+    caret['afterInput']=native_edit_caret(area)
+    screenshot('while-typing')
+    if preview:
+        # Trusted arrow keys should move the native caret, not the selected
+        # node or its newly fitted arrow. Verify before touching the canvas.
+        q.key('ArrowLeft');caret['left']=native_edit_caret(area);screenshot('caret-left')
+        q.key('ArrowRight');caret['returned']=native_edit_caret(area)
+        after_paint(surface);caret['afterArrows']=after_snap(surface,lane)
     if close_key=='click-away':
         # Position the pointer before measuring. Only the submit click may
         # arrive between the typing snapshot and closed native paint.
@@ -507,14 +554,31 @@ def after_lane(q,surface,case,lane,side,close_key,grow):
     if close_key=='Escape':assert any(e[0]=='Escape' for e in trace['keyEvents']),trace['keyEvents']
     if close_key=='Mod+Enter':assert any(e[0]=='Enter' and (e[2] or e[3]) for e in trace['keyEvents']),trace['keyEvents']
     assert trace['after']['nodeText'][side]['text']==title,('Native text was not submitted',trace['after'])
-    q.p.screenshot(path=q.out/(case+'-'+lane+'-submit.png'),animations='allow')
+    screenshot('submit')
     states={'initial':initial,'after':trace['after']}
     for epoch,key,text in [('undo','Mod+z','Tide'),('redo','Mod+Shift+z',title)]:
         q.key(key);after_paint(surface)
         states[epoch]=after_snap(surface,lane)
+        screenshot(epoch)
         # Detect the unwanted case where native Undo only reverts the fit.
         if states[epoch]['nodeText'][side]['text']!=text:break
-    return {'states':states,'trace':trace,'newText':title,'close':close_key,'bodyClick':body,'preview':preview}
+    return {'states':states,'trace':trace,'newText':title,'close':close_key,'bodyClick':body,'preview':preview,
+            'nativeCaret':caret,'screenshots':pictures}
+
+def first_resized_body(frames,previous,final,side,edge,border):
+    # AppState can already contain the final Fit when requestAnimationFrame
+    # still sees the *whole* previous canvas. For live edits the previous
+    # canvas is the preview, not the pre-edit shape. Match the newly painted
+    # border at its measured world displacement; never choose a frame by
+    # its connector/caption pixels (those are the evidence under test).
+    start,painted=previous['ink'][side],final['ink'][side]
+    if not start or not painted:return None
+    expected=start[edge]+border(final)-border(previous)
+    tolerance=max(2.3,1.8/previous['camera'][0])
+    return next((s for s in frames if s['ink'][side] and
+        abs(s['ink'][side][edge]-expected)<=tolerance and
+        all(abs(s['ink'][side][k]-painted[k])<=tolerance for k in ('top','bottom'))),None)
+
 
 def after_errors(result,lane,side,grow,enabled,live=False):
     states=result['states'];before=states['initial'];after=states['after'];trace=result['trace']
@@ -530,20 +594,30 @@ def after_errors(result,lane,side,grow,enabled,live=False):
     if enabled and not (delta>24 if grow else delta<-28):bad('No expected Fit at the real textarea close',delta)
     if not enabled and (abs(delta)>.2 or not near_point(after[tip],before[tip])):bad('Fit happened in the no-fit control',after)
     if enabled:
-        first=next((s for s in trace['firstClosedFrames'] if s['ink'][side] and
-            abs(s['ink'][side][body_edge]-before['ink'][side][body_edge])>8),None)
+        first=first_resized_body(trace['firstClosedFrames'],trace['start'],after,side,body_edge,border)
         if first is None:bad('No fitted body painted in the first four textarea-closed frames')
         samples=([('first visible paint',first)] if first else [])+[('before next pointer',after)]
         if live:
             preview=result['preview'];during=preview['after']
             delta=during[f][2]-before[f][2]
             if not (delta>24 if grow else delta<-28):bad('The shape did not fit before closing the native text editor',delta)
-            painted=next((s for s in preview['firstChangedFrames'] if s['ink'][side] and
-                abs(s['ink'][side][body_edge]-before['ink'][side][body_edge])>8),None)
+            caret=result['nativeCaret'];end=len(result['newText'])
+            for stage,want in [('afterInput',end),('left',end-1),('returned',end)]:
+                c=caret[stage]
+                if not c['focused'] or not c['visible'] or c['selection']!=[want,want] or c['length']!=end:
+                    bad('Native text caret or focus was lost after live Fit: '+stage,c)
+            if any(caret['afterArrows'][key]!=during[key] for key in ['a','b','points','bound','caption','nodeText']):
+                bad('Moving the caret changed the fitted shape, arrow or caption',caret['afterArrows'])
+            painted=first_resized_body(preview['firstChangedFrames'],preview['start'],during,side,body_edge,border)
             if not painted:bad('No resized native shape painted in the first four live frames')
             else:samples.append(('first visible live paint',painted))
             samples.append(('during native typing',during))
         for where,v in samples:
+            if not camera_equal(v['camera'],before['camera']):
+                bad(where+' unexpectedly changed the viewport',v['camera'])
+            if not near_point([v[f][i]+v[f][i+2]/2 for i in (0,1)],
+                              [before[f][i]+before[f][i+2]/2 for i in (0,1)],.3):
+                bad(where+' moved the editable shape away from its original center',v[f])
             if v['bound']!=before['bound'] or v['anchor']!=before['anchor'] or v['modes']!=before['modes']:
                 bad(where+' changed a binding, port, or reciprocal reference',v['bound'])
             if lane=='caption' and (not v['caption']['reciprocal'] or any(v['caption'][k]!=before['caption'][k]
@@ -664,17 +738,14 @@ def after_edit(q,case):
     expected={e['id'] for e in fixture(case)['elements']}
     q.prefs({'autoFitAfterEdit':False,'autoFitTyping':False,'lensEnabled':False})
     q._qa_fit_case=case;q.open_seeded(fit_board_title(case),expected)
-    q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint()
+    frame_primary_rails(q)
     native_caption_setup(q);add_font_controls(q,side)
     if location=='managed':optimize_caption_setup(q)
     assert ready_scene(disk_obj(q),case)
     q.prefs({'autoFitAfterEdit':mode=='after','autoFitTyping':mode=='live','lensEnabled':False,'fitPaddingEm':.8})
     prefs=q.read_stored(h.PROFILE)['settings']
     assert prefs['autoFitAfterEdit']==(mode=='after') and prefs['autoFitTyping']==(mode=='live')
-    # Do setup that needs the wide fixture first. A hit test in a 1550px
-    # emulated page cannot prove an off-window point can reach its OOPIF.
-    with h.physical_viewport(q,'nativeCaptionSplitViewport') if location=='split' else nullcontext():
-        return measure_after_edit(q,case,side,method,grow,mode,location)
+    return measure_after_edit(q,case,side,method,grow,mode,location)
 
 def measure_after_edit(q,case,side,method,grow,mode,location):
     surface=q.p;unrelated=None
@@ -726,15 +797,14 @@ def measure_after_edit(q,case,side,method,grow,mode,location):
 def one(q,name):
     if getattr(q,'_qa_fit_case',None):
         q.ui('Plan','tab');h.eventually(lambda:ready_scene(q.els()),8);q._qa_fit_case=None
-    side=name.rsplit('-',1)[1];q.prefs();q.p.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})');q.paint()
+    side=name.rsplit('-',1)[1];q.prefs();frame_primary_rails(q)
     custom=name in CUSTOM;factor=1.5 if custom else 1.25;variant='150pct' if custom else 'default'
     h.eventually(lambda:ready_scene(q.els()),10);stored=disk_obj(q);assert ready_scene(stored) and stored['manual-caption']['containerId']=='caption-wire'
     assert all('customData' not in e or not e['customData'] for e in stored.values()),'Fixture must use manual, never organizer-stamped arrows'
     native_caption_setup(q);prefs={}
     if custom:
         if h.PARAM.baseline:raise ValueError('Custom percentage belongs only to the new package')
-        try:prefs=configure_scale(q)
-        except Exception as e:raise ProductFailure('Installed custom percentage or independent pixel resize failed: '+str(e)) from e
+        prefs=configure_scale(q)
         add_font_controls(q,side)
     q.p.evaluate(MONITOR,None)
     plain=exercise_lane(q,'plain',side,variant);control=errors(plain,'plain',side,scale=factor,require_font=custom)
@@ -749,6 +819,12 @@ def one(q,name):
 def run(page,ax,disk,out,report,passed,reference,navigation_idle,desktop_cdp=None):
     store=next(p for p in page.context.pages if p.url.startswith(reference+'workspace-picker.html'));q=h.Session(page,ax,disk,out,report,store,desktop_cdp);report['platform']=page.evaluate('navigator.platform');report['cases']={}
     q._qa_native_caption_boards=set()
+    # Settings fields, caption authoring, split clicks and captures must
+    # agree with the actual window for the entire native journey.
+    with h.physical_viewport(q,'nativeCaptionViewport'):
+        run_cases(q,out,report,passed)
+
+def run_cases(q,out,report,passed):
     for name in h.PARAM.cases:
         try:
             if name in AFTER:
@@ -762,6 +838,10 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,desktop_cdp=Non
         except Exception as exc:
             status='FAIL' if isinstance(exc,ProductFailure) else 'BLOCKED';report['cases'][name]={'status':status,'reason':str(exc)[:800],'where':traceback.format_exc().splitlines()[-7:]}
             try:q.p.screenshot(path=out/('blocked-'+name+'.png'))
+            except Exception:pass
+            # A setup error must not strand the next independent synthetic
+            # board behind an open Settings sheet or an editing textarea.
+            try:q.close_settings();q.key('Escape');q.paint()
             except Exception:pass
         print(status,name,flush=True);h.write(report)
     statuses=[r['status'] for r in report['cases'].values()]

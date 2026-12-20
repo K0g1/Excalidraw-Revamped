@@ -107,31 +107,65 @@ PROBE = '''()=>{
   document.addEventListener('pointerup',physical,true);
   const active=()=>{const o=native.getAppState().selectedElementIds||{};return Object.keys(o).filter(k=>o[k]);};
   const visible=()=>{const a=document.querySelector(lens);return !!a&&!a.hidden&&a.offsetWidth>0&&a.offsetHeight>0;};
-  function pixels(expected){
-    const panel=document.querySelector(lens),c=panel?.querySelector(bitmap);if(!c||panel.hidden||c.width<=2||c.height<=2)return false;
-    const p=c.getContext('2d').getImageData(Math.floor(c.width/2)-2,Math.floor(c.height/2)-2,5,5).data;
+  function pixelWitness(c,x,y,expected){
+    if(!c||x<2||y<2||x+2>=c.width||y+2>=c.height)return false;
+    ++pointing.pixelReads;
+    const p=c.getContext('2d').getImageData(x-2,y-2,5,5).data;
     for(let i=0;i<p.length;i+=4)if(p[i+3]>240&&Math.max(...expected.map((v,j)=>Math.abs(p[i+j]-v)))<=10)return true;
     return false;
   }
+  function pixels(expected){
+    const panel=document.querySelector(lens),c=panel?.querySelector(bitmap);if(!c||panel.hidden||c.width<=2||c.height<=2)return false;
+    return pixelWitness(c,Math.floor(c.width/2),Math.floor(c.height/2),expected);
+  }
+  function witness(p){
+    if(p.mode==='native-raster'){
+      // Existing native visible canvas only. No extra canvas or decoded
+      // image allocation in the OFF arm.
+      const c=document.querySelector('.excalidraw__canvas-wrapper > canvas.excalidraw__canvas.static');
+      if(!c)return false;
+      const r=c.getBoundingClientRect(),[x,y]=p.point;
+      return r.width>0&&r.height>0&&pixelWitness(c,
+        Math.floor((x-r.x)*c.width/r.width),Math.floor((y-r.y)*c.height/r.height),p.rgb);
+    }
+    if(p.mode==='lens-ready'){
+      const a=document.querySelector(lens),c=a?.querySelector(bitmap);
+      // A different image ID clears the existing bitmap to 1x1 before it
+      // paints. Observe its size attributes rather than reading the pixels.
+      return p.resized&&visible()&&c?.width>2&&c.height>2&&a.querySelector('.exr-lens-status')?.hidden===true;
+    }
+    return pixels(p.rgb);
+  }
   window.__qaLensPerf={
     active,visible,
-    arm(id,rgb,on){pointing={id,rgb,on,t:null};},
+    arm(id,rgb,on,mode='default',point=null){
+      const p=pointing={id,rgb,on,mode,point,t:null,pixelReads:0,resized:false,observer:null};
+      if(mode==='lens-ready'){
+        const c=document.querySelector(lens+' '+bitmap);
+        if(!c)throw Error('Cold Lens boundary must paint before no-readback selection');
+        p.observer=new MutationObserver(()=>{p.resized=true;});
+        p.observer.observe(c,{attributes:true,attributeFilter:['width','height']});
+      }
+    },
     async tap(minimum){
       const p=pointing;if(!p||p.t===null)throw Error('No trusted pointer release was measured');
       const timeout=performance.now()+6500;let selected=null,paint=null;
       do{
         const ids=active(),match=ids.length===1&&ids[0]===p.id;
         if(match&&selected===null)selected=performance.now()-p.t;
-        if(match&&p.on&&pixels(p.rgb)){
-          await frame(); // next animation opportunity with actual, non-stale raster pixels
-          if(visible()&&pixels(p.rgb)){paint=performance.now()-p.t;break;}
+        if(match&&!p.on&&visible())throw Error('Magnifier painted while disabled');
+        if(match&&(p.on||p.mode==='native-raster')&&witness(p)){
+          await frame(); // next animation opportunity following the observed raster/paint
+          if((p.on?visible():!visible())&&witness(p)){paint=performance.now()-p.t;break;}
         }
-        if(match&&!p.on){if(visible())throw Error('Magnifier painted while disabled');break;}
+        if(match&&!p.on&&p.mode!=='native-raster')break;
         await frame();
       }while(performance.now()<timeout);
-      if(selected===null||p.on&&paint===null)throw Error('Expected native selection/raster not seen: '+p.id+' '+active());
+      p.observer?.disconnect();
+      if(selected===null||(p.on||p.mode==='native-raster')&&paint===null)throw Error('Expected native selection/raster not seen: '+p.id+' '+active());
       const left=minimum-(performance.now()-p.t);if(left>0)await asleep(left);
-      pointing=null;return {id:p.id,selectionObservedMs:selected,matchingRasterNextFrameObservedMs:paint};
+      pointing=null;return {id:p.id,selectionObservedMs:selected,matchingRasterNextFrameObservedMs:paint,
+        witness:p.mode==='lens-ready'?'dom-paint':p.mode==='native-raster'?'native-5x5-pixel':p.on?'lens-5x5-pixel':'selection-only',pixelReadbacks:p.pixelReads};
     },
     sampleStart(){
       records=[];longs=[];prev=null;
@@ -147,7 +181,7 @@ PROBE = '''()=>{
       if(longObserver){longs.push(...longObserver.takeRecords().map(e=>e.duration));longObserver.disconnect();longObserver=null;}
       return {framesMs:records,longTasksMs:longs};
     },
-    dispose(){document.removeEventListener('pointerup',physical,true);delete window.__qaLensPerf;}
+    dispose(){pointing?.observer?.disconnect();document.removeEventListener('pointerup',physical,true);delete window.__qaLensPerf;}
   };
 }'''.replace('__NATIVE__',N)
 

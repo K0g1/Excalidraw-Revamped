@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 from live import Ax, eventually, blank, rectangle
+from canvas_input import INPUT_CANVAS
 
 HERE=Path(__file__).resolve().parent
 s=importlib.util.spec_from_file_location('v081_renderer',HERE/'v07-workflow.py')
@@ -684,6 +685,18 @@ def tab_fallback(q):
             'previousSyntheticReplacementRecovered':recovered,'unrelatedFilesUnchanged':True}
 
 
+def close_fixture_split(q,frame,receipt):
+    # The next independent case must not inherit a retained secondary. If
+    # cleanup fails as well, keep the original failure and also report cleanup.
+    primary=sys.exc_info()[1]
+    try:
+        if not frame.is_detached():
+            q.ui('Split view');eventually(frame.is_detached,7)
+        receipt['closed']=True
+    except Exception as e:
+        receipt.update(closed=False,error=str(e).split('Call log:')[0][:300])
+        if primary is None:raise
+
 @register('ordered-click-chain-and-option-k')
 def ordered_connections(q):
     # Z-order/creation is C,D,B,A; spatial x order is D,C,A,B. Neither
@@ -776,18 +789,21 @@ def ordered_connections(q):
     with q.p.expect_event('framenavigated',predicate=lambda frame:is_split_frame(frame,q.p,ext_id),timeout=20000) as opened:
         q.ui('Open in other pane','menuitem')
     f=opened.value
-    trace.append({'splitFrameNavigated':urlsplit(f.url).path})
-    w.native.await_native(f)
-    right_ids={right+k for k in CHAIN_POSITIONS}
-    eventually(lambda:set(native(f))==right_ids,8)
-    trace.append({'rightNativeSceneReady':sorted(right_ids)})
-    f.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:.62},scrollX:-192,scrollY:20},captureUpdate:"NEVER"})');q.paint()
-    right_pointer=TrustedFrameCanvasPointer(q.p,f)
-    pick('A','A',False,f,right);pick('C','AC',True,f,right);pick('B','ACB',True,f,right);key()
-    expect([('A','C'),('C','B')],f,right);expect([('A','C'),('C','B')],f,right,True);expect([('A','B')],from_disk=True)
-    assert q.disk(board_path(prefix))==left_before,'Right split edit changed the left file'
-    assert {path:q.disk(path) for path in unrelated}==unrelated,'Option+K probe changed Plan or Scratch'
-    q.shot('ordered-click-secondary');q.ui('Split view')
+    try:
+        trace.append({'splitFrameNavigated':urlsplit(f.url).path})
+        w.native.await_native(f)
+        right_ids={right+k for k in CHAIN_POSITIONS}
+        eventually(lambda:set(native(f))==right_ids,8)
+        trace.append({'rightNativeSceneReady':sorted(right_ids)})
+        f.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:.62},scrollX:-192,scrollY:20},captureUpdate:"NEVER"})');q.paint()
+        right_pointer=TrustedFrameCanvasPointer(q.p,f)
+        pick('A','A',False,f,right);pick('C','AC',True,f,right);pick('B','ACB',True,f,right);key()
+        expect([('A','C'),('C','B')],f,right);expect([('A','C'),('C','B')],f,right,True);expect([('A','B')],from_disk=True)
+        assert q.disk(board_path(prefix))==left_before,'Right split edit changed the left file'
+        assert {path:q.disk(path) for path in unrelated}==unrelated,'Option+K probe changed Plan or Scratch'
+        q.shot('ordered-click-secondary')
+    finally:
+        cleanup={};trace.append({'splitCleanup':cleanup});close_fixture_split(q,f,cleanup)
     return {'sourceOrder':['C','D','B','A'],'twoNode':['A→B'],'threeNode':['B→A','A→C'],'singleUndoRedo':True,'oldShiftFirst':['C→A','A→B'],'toggleRetractsAndReappends':['A→C','C→B'],'blankCancels':True,'explicitAltM':['A→B'],'marqueeDidNotInventOrder':True,'secondaryOnly':['A→C','C→B'],'bothFilesSavedWithCorrectBacklinks':True,'unrelatedFilesUnchanged':True,'previousSyntheticReplacementRecovered':recovered}
 
 
@@ -807,9 +823,9 @@ def split_routes(q):
     q.ax.click(NAV_FILES['right'],'treeitem',button='right')
     with q.p.expect_event('framenavigated',predicate=lambda f:is_split_frame(f,q.p,ext_id),timeout=20000) as entering:
         q.ui('Open in other pane','menuitem')
-    right=entering.value;w.native.await_native(right);panes={'left':q.p,'right':right}
+    right=entering.value;panes={'left':q.p,'right':right}
     obs=q.report.setdefault('actualSplitGraphNavigation',{'secondaryURLPath':urlsplit(right.url).path})
-    pointers={side:TrustedFrameCanvasPointer(q.p,q.p.main_frame if side=='left' else f) for side,f in panes.items()}
+    pointers={}
     def ids(f):return {e['id'] for e in w.native.native_elements(f) if not e.get('isDeleted')}
     def sel(f):return f.evaluate('()=>{const d='+N+'.getAppState().selectedElementIds;return Object.keys(d).filter(k=>d[k])}')
     def id_(side,k):return 'route-'+side+'-'+k
@@ -819,19 +835,19 @@ def split_routes(q):
         # repeatedly changed the camera in this interval and clicked a stale
         # desktop pixel. Here every destination is already on screen.
         f=panes[side]
-        ready=lambda:f.evaluate("""()=>{const s="""+N+""".getAppState(),c=document.querySelector('.excalidraw__canvas-wrapper canvas');
+        ready=lambda:f.evaluate("""selector=>{const s="""+N+""".getAppState(),c=document.querySelector(selector);
           if(!c)return false;const r=c.getBoundingClientRect();
-          return r.width>120 && r.height>120 && Math.abs(r.width-s.width)<2 && Math.abs(r.height-s.height)<2;}""")
+          return r.width>120 && r.height>120 && Math.abs(r.width-s.width)<2 && Math.abs(r.height-s.height)<2;}""",INPUT_CANVAS)
         eventually(ready,5)
-        expected=f.evaluate("""()=>{
-          const a="""+N+""",s=a.getAppState(),r=document.querySelector('.excalidraw__canvas-wrapper canvas').getBoundingClientRect();
+        expected=f.evaluate("""selector=>{
+          const a="""+N+""",s=a.getAppState(),r=document.querySelector(selector).getBoundingClientRect();
           const nodes=a.getSceneElements().filter(e=>!e.isDeleted&&e.type==='rectangle'),loX=Math.min(...nodes.map(n=>n.x)),
             hiX=Math.max(...nodes.map(n=>n.x+n.width)),loY=Math.min(...nodes.map(n=>n.y)),hiY=Math.max(...nodes.map(n=>n.y+n.height));
           const z=Math.min(.76,.46*r.width/(hiX-loX),.54*r.height/(hiY-loY));
           const x=(r.left+.75*r.width-s.offsetLeft)/z-(loX+hiX)/2,y=(r.top+.36*r.height-s.offsetTop)/z-(loY+hiY)/2;
           a.updateScene({appState:{zoom:{value:z},scrollX:x,scrollY:y},captureUpdate:'NEVER'});
           return {zoom:z,scroll:[x,y],size:[r.width,r.height]};
-        }""")
+        }""",INPUT_CANVAS)
         f.evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
         obs.setdefault('stagedOnce',{})[side]=expected
         def visible():
@@ -841,12 +857,12 @@ def split_routes(q):
                 (s.scrollX+e.x+e.width)*z<s.width&&(s.scrollY+e.y+e.height)*z<s.height);
             }""")
         assert eventually(visible,5),('Not all navigation destinations are visible',side,expected)
-    def pick(side,k):
+    def pick(side,k,*,test_occlusion=False):
         f=panes[side];eid=id_(side,k)
         # Read the CURRENT native projection on each hover attempt, including
         # after the cursor move. No retargeted/repeated click or scene selection.
         def native_point():
-            return f.evaluate("""id=>{
+            return f.evaluate("""([id,selector])=>{
               const a="""+N+""",s=a.getAppState(),e=a.getSceneElements().find(el=>el.id===id),z=s.zoom.value;
               const p=(x,y)=>[s.offsetLeft+(s.scrollX+x)*z,s.offsetTop+(s.scrollY+y)*z];
               const spots=e.type==='arrow'?[.42,.56,.67,.28].map(t=>p(e.x+t*e.points.at(-1)[0],e.y+t*e.points.at(-1)[1])):
@@ -855,10 +871,34 @@ def split_routes(q):
               // pixels. A real user still needs to SEE the target underneath.
               const glass=document.querySelector('.exr-selection-magnifier:not([hidden])')?.getBoundingClientRect();
               const safe=spots.find(([x,y])=>(!glass||x<glass.left||x>glass.right||y<glass.top||y>glass.bottom)&&
-                document.elementFromPoint(x,y)?.closest('.excalidraw__canvas-wrapper'));
+                document.elementFromPoint(x,y)?.matches(selector));
               if(!safe)throw Error('No unobscured canvas hit for '+id);
               return safe;
-            }""",eid)
+            }""",[eid,INPUT_CANVAS])
+        if test_occlusion:
+            # Exercise the negative oracle in the same real split canvas. A
+            # DOM overlay with pointer capture must NOT pass either as native
+            # canvas or as a successful click; remove it before the real pick.
+            point=native_point();pointer=pointers[side]
+            blocked=obs['realOverlayWitness']={'node':eid,'point':point}
+            f.evaluate("""([x,y])=>{
+              const layer=document.createElement('div');layer.id='qa-input-overlay';
+              layer.setAttribute('aria-hidden','true');
+              Object.assign(layer.style,{position:'fixed',left:(x-10)+'px',top:(y-10)+'px',
+                width:'20px',height:'20px',zIndex:'2147483647',pointerEvents:'auto'});
+              document.body.append(layer);
+            }""",point)
+            before=pointer.cursor_events();selection=sel(f)
+            try:
+                try:pointer.click(lambda:point,receipt=blocked,timeout=.25)
+                except AssertionError:
+                    assert not blocked['clickIssued'] and (blocked.get('canvasHit') or {}).get('tag')=='DIV',blocked
+                    assert blocked['ownerHit']['atFrame'],blocked
+                else:raise AssertionError('Input oracle clicked a real overlay before the canvas')
+                trace=pointer.cursor_events()
+                assert trace['seq']==before['seq'] and sel(f)==selection,('Overlay changed native input',blocked,trace)
+                blocked['nativePointerEvents']=[];blocked['unchangedSelection']=selection
+            finally:f.evaluate("()=>document.getElementById('qa-input-overlay')?.remove()")
         receipt={'node':eid,'nativeSelectionBefore':sel(f)}
         obs.setdefault('trustedRightPicks' if side=='right' else 'trustedLeftPicks',[]).append(receipt)
         pointers[side].click(native_point,receipt=receipt)
@@ -877,7 +917,7 @@ def split_routes(q):
             for mod in reversed(mods):q.p.keyboard.up(mod)
     def route(side,label,start,keys,want,waits=()):
         f=panes[side];peer=panes['right' if side=='left' else 'left']
-        pick(side,start);peer_before=sel(peer)
+        pick(side,start,test_occlusion=side=='right' and label=='rapid literal outgoing');peer_before=sel(peer)
         row={'stage':label,'start':start,'realKeys':keys,'expected':want,'intermediateWaits':list(waits)}
         obs.setdefault(side,[]).append(row)
         for i,k in enumerate(keys):
@@ -892,7 +932,9 @@ def split_routes(q):
         return {e['id']:(e['type'],e['x'],e['y'],e.get('startBinding'),e.get('endBinding'))
                 for e in q.disk(NAV_FILES[side]+'.excalidraw')['elements'] if not e.get('isDeleted')}
     try:
+        w.native.await_native(right)
         for side,f in panes.items():eventually(lambda:ids(f)==refs[side],10)
+        pointers.update({side:TrustedFrameCanvasPointer(q.p,q.p.main_frame if side=='left' else f) for side,f in panes.items()})
         before={s:persistent(s) for s in panes}
         for side in panes:stage(side)
         for side in ('right','left'):
@@ -910,7 +952,7 @@ def split_routes(q):
         # the off-screen destination before issuing either key; never race a
         # test-owned pan against the user's queued reveal after selection.
         for side in panes:
-            f=panes[side];peer=panes['right' if side=='left' else 'left'];peer_before=sel(peer)
+            f=panes[side];peer=panes['right' if side=='left' else 'left']
             f.evaluate("""id=>{const a="""+N+""",s=a.getAppState(),e=a.getSceneElements().find(el=>el.id===id);
               const z=1.25;a.updateScene({appState:{zoom:{value:z},scrollX:.70*s.width/z-e.x-e.width/2,
                 scrollY:.44*s.height/z-e.y-e.height/2},captureUpdate:'NEVER'});}""",id_(side,'C'))
@@ -920,7 +962,7 @@ def split_routes(q):
                   const l=(s.scrollX+e.x)*z,t=(s.scrollY+e.y)*z;
                   return {left:l,top:t,right:l+e.width*z,bottom:t+e.height*z,width:s.width,height:s.height,
                     camera:[s.scrollX,s.scrollY,z]};}""",id_(side,'B'))
-            pick(side,'C');first=destination_box()
+            pick(side,'C');peer_before=sel(peer);first=destination_box()
             assert first['left']>=first['width'],('Destination must start beyond the pane',side,first)
             row={'keys':['Tab','Tab'],'before':first}
             obs.setdefault('offscreenReveal',{})[side]=row
@@ -936,8 +978,8 @@ def split_routes(q):
         q.shot('rapid-navigation-in-two-live-editors')
         return {'twoRealEditors':True,'twoDistinctFiles':True,'unchangedDrawingGeometry':True,'selections':obs}
     finally:
-        q.prefs()
-        if not right.is_detached():q.ui('Split view')
+        try:close_fixture_split(q,right,obs.setdefault('splitCleanup',{}))
+        finally:q.prefs()
 
 
 @register('v080-control-existing-behavior')

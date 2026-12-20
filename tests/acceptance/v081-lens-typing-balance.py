@@ -124,6 +124,21 @@ def mode(ax,page,enabled):
     page.wait_for_function("!document.querySelector('body > #root').inert")
 
 
+def wait_for_pane(page,frame,predicate,arg=None,*,timeout_ms=30000,condition):
+    if frame is page:
+        return page.wait_for_function(predicate,arg=arg,timeout=timeout_ms)
+    # Playwright's injected JS poller can be blocked by the packaged MV3
+    # document's CSP. The runner polls direct read-only evaluations in the
+    # real pane; it never changes the page CSP, the frame, or any input.
+    deadline=time.monotonic()+timeout_ms/1000
+    while True:
+        if frame.evaluate(predicate,arg):return
+        remaining_ms=1000*(deadline-time.monotonic())
+        if remaining_ms<=0:
+            raise AssertionError(f'Secondary editor did not achieve {condition} within {timeout_ms} ms')
+        frame.wait_for_timeout(min(16,remaining_ms))
+
+
 def picked_scene(frame):
     return frame.evaluate("""([keys,fields])=>{
       const a="""+N+""",es=a.getSceneElements().filter(e=>!e.isDeleted);
@@ -214,7 +229,7 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
         else:
             page.mouse.click(*points[key](IMAGE))
         if enabled is not None:return frame.evaluate('()=>__qaLensPerf.tap(0)')
-        frame.wait_for_function(f'__qaLensPerf.active().includes({IMAGE!r})')
+        wait_for_pane(page,frame,'id=>__qaLensPerf.active().includes(id)',IMAGE,condition='native image selection')
     def open_text(frame,key,target,expected):
         page.mouse.dblclick(*points[key](target))
         edit=frame.locator(TEXTAREA);edit.wait_for(state='visible',timeout=6000)
@@ -229,20 +244,22 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
             return {'disabled':True}
         args=[require_caret,OWNER_RGB[key] if id==CAPTION else None]
         try:
-            frame.wait_for_function('(args)=>('+PAINTED_WITNESS+')(args).ready',
-                arg=args,timeout=5000)
+            wait_for_pane(page,frame,'(args)=>('+PAINTED_WITNESS+')(args).ready',
+                args,timeout_ms=5000,condition=f'{stage} glyph/caret and raster witness')
             return frame.evaluate(PAINTED_WITNESS,args)
         except Exception:
             data['failedPaintWitness']={'stage':stage,'pane':key,'label':id,**frame.evaluate(PAINTED_WITNESS,args)}
             raise
     def clear(frame):
         page.keyboard.press('Escape')
-        frame.wait_for_function('!__qaLensPerf.visible() && __qaLensPerf.active().length===0',timeout=5000)
+        wait_for_pane(page,frame,'()=>!__qaLensPerf.visible() && __qaLensPerf.active().length===0',
+            timeout_ms=5000,condition='empty selection and hidden Lens')
     styles={}
     try:
         for key,frame in panes.items():
             c=contexts[key];c.send('Performance.enable')
-            frame.wait_for_function('()=>'+N+'.getSceneElements().length===2400',timeout=13000)
+            wait_for_pane(page,frame,'count=>'+N+'.getSceneElements().length===count',CAPS['objectsPerPane'],
+                timeout_ms=13000,condition='complete synthetic scene')
             frame.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0,theme:"light"},captureUpdate:"NEVER"})')
             frame.evaluate(perf.PROBE)
             frame.evaluate("""()=>{

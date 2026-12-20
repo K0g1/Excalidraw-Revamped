@@ -17,13 +17,17 @@ class Owner:
 class Surface:
     def __init__(self,parent=None):
         self.parent_frame=parent;self.owner=Owner() if parent else None
-        self.events=[];self.canvas=True
+        self.events=[];self.canvas=True;self.selector=None
     def is_detached(self):return False
     def frame_element(self):return self.owner
     def evaluate(self,js,*args):
-        if 'AbortController' in js:return None
+        if 'AbortController' in js:self.selector=args[0];return None
         if 'qaOwnedCanvasInput.seq' in js:return {'seq':len(self.events),'events':self.events.copy()}
-        if 'elementFromPoint' in js:return self.canvas
+        if 'elementFromPoint' in js:
+            if 'interactive:hit?.matches(selector)' not in js:raise AssertionError('Use the live input canvas, not the static wrapper')
+            self.selector=args[0][1]
+            return {'interactive':self.canvas,'tag':'CANVAS' if self.canvas else 'DIV',
+                'classes':'excalidraw__canvas interactive' if self.canvas else 'overlay'}
         raise ValueError(js)
 
 
@@ -62,6 +66,8 @@ class FirstPhysicalPickTest(unittest.TestCase):
                 self.assertEqual([a['type'] for a in receipt['nativePointerEvents']],['pointerdown','pointerup'])
                 self.assertEqual(receipt['screenPoint'],[800,168] if child else [160,125])
                 self.assertEqual(receipt['livePointAfterHover'],[160,125])
+                self.assertEqual(page.surface.selector,'.excalidraw canvas.excalidraw__canvas.interactive')
+                self.assertEqual(receipt['canvasHit']['classes'],'excalidraw__canvas interactive')
 
     def test_camera_move_reprojects_without_clicking_stale_pixel(self):
         page=Page();pointer=mod.TrustedFrameCanvasPointer(page,page.surface)

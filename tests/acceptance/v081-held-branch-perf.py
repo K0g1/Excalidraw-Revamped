@@ -147,9 +147,18 @@ def seed(store):
 def plain_native(surface,code,arg=None):
     return surface.evaluate(code.replace('__EDITOR__',G.N),arg)
 
-def wait_scene(surface,prefix,count):
-    surface.wait_for_function(('([key,n])=>{const a='+G.N+';return a.getSceneElements().length===n && a.getSceneElementsMapIncludingDeleted?.().has(key);}'),
-                              arg=[prefix,count],timeout=16000)
+def wait_renderer(page,surface,predicate,*,arg=None,timeout):
+    if surface is page:
+        # Preserve the primary performance lane's existing rAF polling cadence.
+        return surface.wait_for_function(predicate,arg=arg,timeout=timeout*1000)
+    # The installed extension iframe has MV3 CSP that forbids the Playwright
+    # function poller's in-page eval. Read only the named condition through
+    # a fresh Playwright evaluate; do not alter CSP, render state or input.
+    return G.eventually(lambda:surface.evaluate(predicate,arg),timeout)
+
+def wait_scene(page,surface,prefix,count):
+    wait_renderer(page,surface,'([key,n])=>{const a='+G.N+';return a.getSceneElements().length===n && a.getSceneElementsMapIncludingDeleted?.().has(key);}',
+                  arg=[prefix,count],timeout=16)
 
 def select_source(page,surface,source,pointer):
     # No drawing/state-history write: normalize only the pane's ephemeral
@@ -164,16 +173,30 @@ def select_source(page,surface,source,pointer):
     surface.evaluate('()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')
     point=lambda:plain_native(surface,"""id=>{
       const a=__EDITOR__,s=a.getAppState(),o=a.getSceneElementsMapIncludingDeleted().get(id);
-      const p=[s.offsetLeft+(o.x+o.width*.5+s.scrollX)*s.zoom.value,s.offsetTop+(o.y+o.height*.5+s.scrollY)*s.zoom.value];
-      if(!document.elementFromPoint(...p)?.matches('canvas.interactive'))throw Error('Source point does not hit the owning native canvas');
+      // The source is transparent, so its center is not painted. Hit its
+      // straight top stroke, independent of the zoom-specific outline slop.
+      const p=[s.offsetLeft+(o.x+o.width*.5+s.scrollX)*s.zoom.value,s.offsetTop+(o.y+s.scrollY)*s.zoom.value];
+      if(!document.elementFromPoint(...p)?.matches('canvas.interactive'))throw Error('Source stroke does not hit the owning native canvas');
       return p;
     }""",source)
-    evidence={}
-    if pointer:pointer.click(point,receipt=evidence)
-    else:
-        p=point();page.mouse.click(*p);evidence={'oneTrustedPlaywrightClickCSS':p}
-    surface.wait_for_function(('id=>{const a='+G.N+'.getAppState();return document.hasFocus()&&!document.hidden&&'
-      'Object.keys(a.selectedElementIds).filter(k=>a.selectedElementIds[k]).join("")===id;}'),arg=source,timeout=5000)
+    if pointer is None:
+        from live import TrustedFrameCanvasPointer
+        assert surface is page
+        pointer=TrustedFrameCanvasPointer(page,page.main_frame)
+    evidence={'target':'painted top stroke of the transparent source'}
+    pointer.click(point,receipt=evidence)
+    def canvas_focus():
+        return surface.evaluate("()=>!!document.activeElement?.matches('.excalidraw,.excalidraw canvas.interactive')")
+    evidence['pointerLeftCanvasFocused']=canvas_focus()
+    if not evidence['pointerLeftCanvasFocused']:
+        # The same native macOS toolbar behavior observed in the Quartz
+        # fixture may retain a Button focus after the one correct source
+        # selection. Normalize focus during setup, never during a sample.
+        surface.locator('.excalidraw').first.focus(timeout=3500)
+    wait_renderer(page,surface,("id=>{const a="+G.N+".getAppState(),ids=Object.keys(a.selectedElementIds).filter(k=>a.selectedElementIds[k]);"
+      "return document.hasFocus()&&!document.hidden&&!!document.activeElement?.matches('.excalidraw,.excalidraw canvas.interactive')"
+      "&&ids.length===1&&ids[0]===id;}"),arg=source,timeout=5)
+    evidence['nativeCanvasFocusedAndSourceAloneSelected']=True
     return evidence
 
 def asset(scene):
@@ -270,7 +293,7 @@ def arm(page,surface,disk,path,source,count,keys,evidence,cpu_browser,peer=None)
         for i,key in enumerate(keys,1):
             assert time.monotonic()<deadline,'Bounded held-branch measurement expired'
             page.keyboard.press(key)
-            surface.wait_for_function('i=>!!__qaBranchTiming.run.r.taps[i-1]?.stableAt',arg=i,timeout=5000)
+            wait_renderer(page,surface,'i=>!!__qaBranchTiming.run.r.taps[i-1]?.stableAt',arg=i,timeout=5)
         phase('pause');held=snap()
         staged=surface.evaluate('()=>__qaBranchTiming.run.state()')
         assert staged['hasGhost'] and staged['bodies']==staged['links']==len(keys) and staged['picked']==[source]
@@ -280,14 +303,14 @@ def arm(page,surface,disk,path,source,count,keys,evidence,cpu_browser,peer=None)
         if peer is not None:assert peer.evaluate("!document.querySelector('[data-exr-branch-preview]')")
         release0=snap();phase('release')
         page.keyboard.up('Meta');meta=False
-        surface.wait_for_function("""n=>{const t=__qaBranchTiming.run.r;
-          return t.firstCommitFrame?.count===n && t.firstNoGhostFrame!==null;}""",arg=count+2*len(keys),timeout=6000)
+        wait_renderer(page,surface,"""n=>{const t=__qaBranchTiming.run.r;
+          return t.firstCommitFrame?.count===n && t.firstNoGhostFrame!==null;}""",arg=count+2*len(keys),timeout=6)
         phase('pause');release1=snap()
         final={e['id']:e for e in plain_native(surface,'()=>__EDITOR__.getSceneElements()')}
         selected=surface.evaluate('()=>__qaBranchTiming.run.state().picked')
         pairs=verify_graph(baseline,final,source,keys,selected)
         page.keyboard.press('Escape')
-        surface.wait_for_function("()=>{const s=__qaBranchTiming.run.state();return !s.hasGhost&&!s.picked.length;}",timeout=6000)
+        wait_renderer(page,surface,"()=>{const s=__qaBranchTiming.run.state();return !s.hasGhost&&!s.picked.length;}",timeout=6)
         phase('afterIdle',2*len(keys));i0=snap();surface.wait_for_timeout(700);i1=snap()
         readback=surface.evaluate('()=>__qaBranchTiming.run.close()');started=False
         assert not readback['invalid'],readback['invalid']
@@ -335,6 +358,7 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,**_):
     assert not profile.get('overrides') and not profile.get('secondaryOverrides')
     report['heldBranchPerformance']={'transport':'headed real macOS Chromium with trusted Playwright/CDP input; not Quartz',
         'timing':'rAF observations in browser, controlled taps; timing is not a pass threshold or panel scanout',
+        'cadence':'Primary waits for rAF; the MV3 secondary uses passive host polling between inputs. Compare only identical workloads in the same pane.',
         'cpu':'CDP target counters and stable browser PID CPU where exposed, never physical GPU workload',
         'region':'Native-size viewport; camera only normalized before timing. Some batch ghosts are clipped; timings are of stable SVG geometry, not a pixel witness.',
         'idle':'Selected source before the hold, no selection after intentional Escape. Untouched shortcut/default Lens preferences.',
@@ -348,14 +372,14 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle,**_):
         for n,name,id in CASES:
             row={'name':name,'pane':'primary'};recorded.append(row)
             if name!='Plan':q.ui(name,'treeitem');q.key('Enter')
-            wait_scene(page,id,n);navigation_idle(ax);q.require_saved()
+            wait_scene(page,page,id,n);navigation_idle(ax);q.require_saved()
             arm(page,page,disk,G.w.BOARD if name=='Plan' else name+'.excalidraw',id,n,['ArrowRight']*32,row,browser)
             row['status']='PASS';write(report,out)
         ext=urlsplit(reference).hostname
         ax.click(SPLIT[0],'treeitem',button='right')
         with page.expect_event('framenavigated',predicate=lambda f:is_split_frame(f,page,ext),timeout=18000) as opened:
             q.ui('Open in other pane','menuitem')
-        secondary=opened.value;G.w.native.await_native(secondary);wait_scene(secondary,SPLIT[1],1);navigation_idle(ax)
+        secondary=opened.value;G.w.native.await_native(secondary);wait_scene(page,secondary,SPLIT[1],1);navigation_idle(ax)
         row={'name':SPLIT[0],'pane':'secondary','pointer':TrustedFrameCanvasPointer(page,secondary)};recorded.append(row)
         arm(page,secondary,disk,SPLIT[0]+'.excalidraw',SPLIT[1],1,['ArrowRight','ArrowRight','ArrowUp'],row,browser,peer=page)
         row['status']='PASS'

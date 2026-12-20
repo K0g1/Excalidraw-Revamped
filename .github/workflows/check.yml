@@ -483,23 +483,27 @@ jobs:
             magnifier-resources) "$PY" tests/acceptance/v081-lens-perf.py --installed "${args[@]}" --out "$out/lens-resource" ;;
             magnifier-detached-attribution) "$PY" tests/acceptance/v081-lens-detached-attribution.py "${args[@]}" --out "$out/lens-attribution" ;;
             magnifier-image-retention)
-              # Three fresh installations on the same Linux VM. OFF is a true
-              # no-Lens control; all arms take the same trusted image/crop path.
+              # Fresh disposable profiles on one Linux VM. Matched readback
+              # verifies boundaries on Lens or reads the existing native
+              # canvas with Lens off; never allocate an extra test canvas.
               fixture=tests/acceptance/v081-lens-detached-attribution.py
-              base=0; cand=0
+              base=0; cand=0; matched=0
               "$PY" "$fixture" --zip "$EXR_V08_ZIP" --version 0.8.0 --digest "$OLD_DIGEST" --browser "$EXR_BROWSER" \
                 --image-only native-control --blocks 24 --out "$out/image-public-control" || base=$?
               "$PY" "$fixture" "${args[@]}" --image-only candidate --blocks 24 --out "$out/image-candidate" || cand=$?
+              "$PY" "$fixture" "${args[@]}" --image-only matched --blocks 12 --out "$out/image-matched" || matched=$?
               "$PY" - "$out" >> "$GITHUB_STEP_SUMMARY" <<'PYTHON'
           import json, pathlib, sys
           root = pathlib.Path(sys.argv[1])
           print("### Post-GC image/crop workloads on disposable Linux Chromium profiles")
-          print("144 measured picks per completed arm, six picks per block. Δ is the last eight block median minus the first eight. No thresholds on process PSS.")
+          print("144 picks per standard arm, 72 per matched arm; six picks per block. Δ compares the last third of samples with the first third. No thresholds on process PSS.")
           print("| Build / Lens | Blocks | Δ browser PSS (MiB) | Δ primary V8 (MiB) | +45s idle PSS (MiB) |")
           print("|---|---:|---:|---:|---:|")
           for who, dest, arm in (("v0.8.0 / native", "image-public-control", "long-native-only-off"),
                                  ("candidate / off", "image-candidate", "long-native-only-off"),
-                                 ("candidate / on", "image-candidate", "long-native-and-lens-on")):
+                                 ("candidate / on", "image-candidate", "long-native-and-lens-on"),
+                                 ("candidate / off with native pixel reads", "image-matched", "long-native-only-off"),
+                                 ("candidate / on with boundary pixel reads", "image-matched", "long-native-and-lens-on")):
               path = root/dest/arm/"workflow.json"
               doc = json.loads(path.read_text()) if path.is_file() else {}
               r = doc.get("lensLongResources", {})
@@ -515,7 +519,7 @@ jobs:
               print(f"| {who}{mark} | {blocks} | {delta('pssKiB',1024)} | {delta('primaryLiveV8UsedBytes',1048576)} | {final} |")
           print("Process-group PSS includes reclaimable allocations, not just live objects. Raw per-PID private/anonymous pages, primary heap/backing store, documents, helper frames, and the separate optional Chromium pressure diagnostic are in the artifact. One run cannot prove a leak or a permanent plateau.")
           PYTHON
-              test "$base" -eq 0 && test "$cand" -eq 0 || exit 1
+              test "$base" -eq 0 && test "$cand" -eq 0 && test "$matched" -eq 0 || exit 1
               ;;
             magnifier-typing-balance)
               fixture=tests/acceptance/v081-lens-typing-balance.py

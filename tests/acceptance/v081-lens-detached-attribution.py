@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import re
 import statistics
 from pathlib import Path
 import sys
@@ -29,6 +30,7 @@ PER_BLOCK=6
 BLOCKS=6
 MAX_BLOCKS=24
 EXTENDED=False
+MATCHED=False
 NATIVE_CONTROL=False
 PROFILE='exr.keyboard.v1'
 PAIRS=6
@@ -151,6 +153,50 @@ def linux_memory(pid):
     except (OSError,ValueError):
         return {}
 
+SMAPS_HEADER=re.compile(r'^[0-9a-f]+-[0-9a-f]+\s+[rwxps-]{4}\s+[0-9a-f]+\s+[0-9a-f]+:[0-9a-f]+\s+(\d+)(?:\s+(.*))?$')
+SMAPS_FIELDS=('Rss','Pss','Shared_Clean','Shared_Dirty','Private_Clean','Private_Dirty','Anonymous','SwapPss')
+
+def mapping_class(inode,name):
+    name=(name or '').strip().lower()
+    leaf=name.rsplit('/',1)[-1]
+    if name.startswith(('/memfd:','memfd:')):return 'memfd'
+    if 'ashmem' in name and name.startswith('/dev/'):return 'ashmem-device'
+    if name.startswith('/dev/shm/') or name.startswith('[anon_shmem:'):return 'shared-memory'
+    if name.startswith(('/dev/dri/','/dev/nvidia','/dev/dxg')):return 'graphics-device'
+    if name.startswith(('/tmp/','/var/tmp/','/dev/shm/')) and ('chromium' in leaf or 'chrome' in leaf):
+        return 'chromium-temp-deleted' if name.endswith(' (deleted)') else 'chromium-temp'
+    if 'swiftshader' in leaf or leaf.startswith(('libegl','libgles','libvulkan')):return 'graphics-library'
+    if name.startswith('/tmp/') or name.startswith('/var/tmp/'):
+        return 'other-temp-deleted' if name.endswith(' (deleted)') else 'other-temp'
+    if name=='[heap]':return 'anonymous-heap'
+    if name.startswith('[stack'):return 'anonymous-stack'
+    if not inode or (name.startswith('[') and name.endswith(']')):return 'other-anonymous'
+    if leaf.endswith(('.pak','.bin','.dat','.so')) or leaf in ('chrome','chromium'):
+        return 'code-or-packaged-resource'
+    return 'other-mapped-file-deleted' if name.endswith(' (deleted)') else 'other-mapped-file'
+
+def mapped_memory(pid):
+    # Never publish raw memory addresses, filenames or filesystem paths. CDP
+    # supplies only PIDs belonging to this disposable, checked browser.
+    groups={}
+    try:
+        with open(f'/proc/{pid}/smaps') as f:
+            cohort=None
+            for line in f:
+                head=SMAPS_HEADER.match(line)
+                if head:
+                    inode,name=head.groups()
+                    cohort=groups.setdefault(mapping_class(int(inode),name),{'mappings':0})
+                    cohort['mappings']+=1
+                elif cohort is not None and ':' in line:
+                    label,value=line.split(':',1)
+                    if label in SMAPS_FIELDS:
+                        parts=value.split()
+                        if len(parts)==2 and parts[1]=='kB':cohort[label]=cohort.get(label,0)+int(parts[0])
+        return groups
+    except (OSError,ValueError):
+        return {}
+
 def trajectory(samples):
     # First/last thirds reduce sensitivity to one noisy endpoint. Never use this
     # descriptive delta, or a single successful run, to assert an asymptote.
@@ -176,11 +222,12 @@ def run_long(page,ax,disk,report,passed,reference,out):
     receipt=report['lensLongResources']={
         'enabled':enable,'publicNativeOnlyControl':NATIVE_CONTROL,'browserProduct':b.send('Browser.getVersion')['product'] if b else None,
         'warmupPicks':WARMUP,'measuredPicks':PER_BLOCK*BLOCKS,
-        'stepsPerBlock':PER_BLOCK,'blocks':[],'minimumTapMs':perf.MIN_TAP_MS,'idleMs':CAPS['quietAfterPairMs'],
+        'stepsPerBlock':PER_BLOCK,'matchedReadbackControl':MATCHED,'blocks':[],'minimumTapMs':perf.MIN_TAP_MS,'idleMs':CAPS['quietAfterPairMs'],
         'notes':['Fresh installed profile. Alternating two real image elements referencing one unchanged 2MP OPFS asset. One is a native crop with a distinct orange pixel oracle.',
                  'Every warm and idle process snapshot reports all readable Chrome PIDs and roles. A null total means a PID was unreadable, not zero. Same-PID figures are intersections with the first corresponding warm/idle phase, never cross-profile.',
                  'Idle begins immediately after deselection, waits beyond the timeout for helper release, then collects primary V8 garbage. All strict document checks use the same quiet collected pre-pick baseline.',
-                 'A known extra real iframe document after the final measurement checks that the document guard rejects retention; it never changes the measured selection workload. No hardware GPU measurements or OS memory pressure. Optional final Chromium cache-pressure sample is diagnostic, not ordinary idle.']}
+                 'A known extra real iframe document after the final measurement checks that the document guard rejects retention; it never changes the measured selection workload. No hardware GPU measurements or OS memory pressure. Optional final Chromium cache-pressure sample is diagnostic, not ordinary idle.',
+                 'Matched ON reads Lens pixels only for two warmup and two final-block selections; all intermediate cold renderer epochs use non-pixel DOM paint checks. Matched OFF reads only the existing native canvas.']}
     page.wait_for_function("()=>"+N+".getSceneElements().length===2400")
     page.evaluate('()=>'+N+'.updateScene({appState:{zoom:{value:1},scrollX:0,scrollY:0},captureUpdate:"NEVER"})')
     page.evaluate(perf.PROBE)
@@ -194,13 +241,14 @@ def run_long(page,ax,disk,report,passed,reference,out):
     initial_documents=None
     def count_helper():
         return sum(f.url.startswith(reference+'editor-pane.html#selection-lens-') for f in page.frames)
-    def probe(stage,baseline=None):
+    def probe(stage,baseline=None,*,mappings=False):
         processes=[]
         if b:
             for row in b.send('SystemInfo.getProcessInfo')['processInfo']:
                 v={'pid':row['id'],'kind':row['type'],'pssKiB':None}
                 v['rollupKiB']=linux_memory(v['pid'])
                 v['pssKiB']=v['rollupKiB'].get('Pss')
+                if mappings:v['mapClassesKiB']=mapped_memory(v['pid'])
                 processes.append(v)
         live={x['pid']:x for x in processes if x['pssKiB'] is not None}
         heap=cdp.send('Runtime.getHeapUsage')
@@ -219,17 +267,17 @@ def run_long(page,ax,disk,report,passed,reference,out):
         assert s['helperFrames']==0,'Lens helper did not release after deselection and idle grace'
         if documents is not None:
             assert s['dom']['documents']==documents,('Unexpected retained documents after idle',s['dom'],documents)
-    def idle(baseline=None,stage='same-idle-after-release-and-gc'):
+    def idle(baseline=None,stage='same-idle-after-release-and-gc',*,mappings=False):
         page.keyboard.press('Escape')
         page.wait_for_function("()=>__qaLensPerf.active().length===0 && !__qaLensPerf.visible()",timeout=5000)
         page.wait_for_timeout(CAPS['quietAfterPairMs'])
         for _ in range(2):
             cdp.send('HeapProfiler.collectGarbage');page.wait_for_timeout(45)
-        s=probe(stage,baseline)
+        s=probe(stage,baseline,mappings=mappings)
         receipt['lastIdleBeforeGuard']=s # preserve raw evidence if the gate fires
         require_idle(s,initial_documents)
         return s
-    def picks(count):
+    def picks(count,*,verify_boundaries=False):
         out=[]
         for i in range(count):
             assert time.monotonic()<deadline,'Bounded long resource workload deadline exceeded'
@@ -241,9 +289,17 @@ def run_long(page,ax,disk,report,passed,reference,out):
                 if(!document.elementFromPoint(x,y)?.matches("canvas.interactive"))throw Error("Synthetic image point did not hit the native canvas");
                 return [x,y];
             }""",id)
-            page.evaluate('([id,rgb,on])=>__qaLensPerf.arm(id,rgb,on)',[id,list(pigment),enable])
+            if not MATCHED:mode='default'
+            elif not enable:mode='native-raster'
+            elif verify_boundaries and i in (0,count-1):mode='default'
+            else:mode='lens-ready'
+            page.evaluate('args=>__qaLensPerf.arm(...args)',[id,list(pigment),enable,mode,point])
             page.mouse.click(*point)
-            out.append(page.evaluate('ms=>__qaLensPerf.tap(ms)',perf.MIN_TAP_MS))
+            sample=page.evaluate('ms=>__qaLensPerf.tap(ms)',perf.MIN_TAP_MS)
+            if mode=='lens-ready':assert sample['pixelReadbacks']==0 and sample['witness']=='dom-paint'
+            if mode=='native-raster':assert sample['pixelReadbacks']>=2 and sample['witness']=='native-5x5-pixel'
+            if MATCHED and mode=='default':assert sample['pixelReadbacks']>=2 and sample['witness']=='lens-5x5-pixel'
+            out.append(sample)
         assert [s['id'] for s in out]==[perf.IMAGE,ALT]*(count//2)
         return out
     try:
@@ -251,22 +307,25 @@ def run_long(page,ax,disk,report,passed,reference,out):
         # even with Lens OFF. Freeze the exact document gate only after both
         # the same idle interval and the same two primary collections.
         receipt['startupBeforeIdleGC']=probe('fresh-attachment-before-idle-gc')
-        receipt['startup']=idle(stage='before-first-preview-idle-and-gc')
+        receipt['startup']=idle(stage='before-first-preview-idle-and-gc',mappings=EXTENDED)
         initial_documents=receipt['startup']['dom']['documents']
         assert initial_documents>=1
-        receipt['warmupSelections']=picks(WARMUP)
+        receipt['warmupSelections']=picks(WARMUP,verify_boundaries=True)
         warm=receipt['warmupSelected']=probe('after-warmup-selected')
         assert warm['helperFrames']<=int(enable),'Unexpected Lens helper while selected'
         quiet=receipt['warmupIdle']=idle()
         for i in range(1,BLOCKS+1):
-            row={'block':i,'totalPicks':WARMUP+i*PER_BLOCK,'selections':picks(PER_BLOCK)}
+            row={'block':i,'totalPicks':WARMUP+i*PER_BLOCK,'selections':picks(PER_BLOCK,verify_boundaries=i==BLOCKS)}
             receipt['blocks'].append(row)
             row['warm']=probe('warm-selected',warm)
             assert row['warm']['helperFrames']<=int(enable),'Unexpected Lens helper while selected'
-            row['idle']=idle(quiet)
+            row['idle']=idle(quiet,mappings=EXTENDED and i in (1,BLOCKS//2,BLOCKS))
             # A timed-out runner still has the latest fully completed block.
             (out/'workflow.partial').write_text(json.dumps(report))
             (out/'workflow.partial').replace(out/'workflow.json')
+        if MATCHED and enable:
+            measured=[pick for block in receipt['blocks'] for pick in block['selections']]
+            assert sum(pick['pixelReadbacks']>0 for pick in measured)==2
         receipt['ordinaryIdleTrend']=trajectory([block['idle'] for block in receipt['blocks']])
         if EXTENDED:
             # No new selection or input during these measurements. Do not press
@@ -277,7 +336,7 @@ def run_long(page,ax,disk,report,passed,reference,out):
                 page.wait_for_timeout(max(0,1000*(last_idle+at_seconds-time.monotonic())))
                 for _ in range(2):
                     cdp.send('HeapProfiler.collectGarbage');page.wait_for_timeout(45)
-                sample=probe('uninterrupted-idle-and-gc',quiet)
+                sample=probe('uninterrupted-idle-and-gc',quiet,mappings=at_seconds==45)
                 sample['secondsSinceLastIdle']=round(time.monotonic()-last_idle,3)
                 require_idle(sample,initial_documents);receipt['terminalIdle'].append(sample)
         final=disk()
@@ -307,7 +366,7 @@ def run_long(page,ax,disk,report,passed,reference,out):
             # never induces OS pressure and is deliberately after every normal
             # sample. A reduction suggests reclaimable memory, not its owner.
             pressure=receipt['optionalCachePressure']={'level':'critical','scope':'disposable Chromium only'}
-            pressure['before']=probe('before-test-only-pressure',quiet)
+            pressure['before']=probe('before-test-only-pressure',quiet,mappings=True)
             try:
                 cdp.send('Memory.simulatePressureNotification',{'level':'critical'})
             except Exception as e:
@@ -317,7 +376,7 @@ def run_long(page,ax,disk,report,passed,reference,out):
                 page.wait_for_timeout(3000)
                 for _ in range(2):
                     cdp.send('HeapProfiler.collectGarbage');page.wait_for_timeout(45)
-                pressure['after']=probe('post-test-only-pressure-and-gc',quiet)
+                pressure['after']=probe('post-test-only-pressure-and-gc',quiet,mappings=True)
         passed('Trusted image/crop picks preserved the 2MP asset and board, all idle document counts, and zero idle helpers; '+('verified both distinct Lens rasters' if enable else 'verified native selection with no Lens visible'))
     finally:
         page.evaluate('()=>__qaLensPerf?.dispose()')
@@ -398,20 +457,20 @@ def run(page,ax,disk,out,report,passed,reference,navigation_idle):
         if b:b.detach()
 
 def main():
-    global ARM,BLOCKS,EXTENDED,NATIVE_CONTROL
+    global ARM,BLOCKS,EXTENDED,NATIVE_CONTROL,MATCHED
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--zip',required=True,type=Path);p.add_argument('--digest',required=True)
     p.add_argument('--browser',required=True);p.add_argument('--version',default='0.8.1')
     p.add_argument('--out',required=True,type=Path)
     modes=p.add_mutually_exclusive_group()
     modes.add_argument('--long-resources',action='store_true',help='Append standard warm ON/OFF trajectories to the short detached-tree arms')
-    modes.add_argument('--image-only',choices=('candidate','native-control'),help='Run only extended image trajectories. Native-control is the public v0.8.0 without a Lens.')
+    modes.add_argument('--image-only',choices=('candidate','native-control','matched'),help='Run only extended image trajectories (matched varies pixel sampling on the candidate).')
     p.add_argument('--blocks',type=int,choices=range(6,MAX_BLOCKS+1),help='Measured blocks of six image/crop picks for --image-only (maximum 144 picks)')
     a=p.parse_args()
     if a.blocks is not None and not a.image_only:p.error('--blocks requires --image-only')
-    EXTENDED=bool(a.image_only);NATIVE_CONTROL=a.image_only=='native-control'
+    EXTENDED=bool(a.image_only);NATIVE_CONTROL=a.image_only=='native-control';MATCHED=a.image_only=='matched'
     if EXTENDED and (a.version=='0.8.0')!=NATIVE_CONTROL:p.error('Use --image-only native-control only with the public v0.8.0')
-    BLOCKS=(a.blocks or MAX_BLOCKS) if EXTENDED else 6
+    BLOCKS=(a.blocks or (12 if MATCHED else MAX_BLOCKS)) if EXTENDED else 6
     assert __debug__ and hashlib.sha256(a.zip.read_bytes()).hexdigest()==a.digest
     if NATIVE_CONTROL and a.digest!='74db9cc42b1ead6b0116d5e82b8dad9c47863cafde8e65fc8670282e1dead4f5':p.error('Wrong published v0.8.0 archive digest')
     arms=(LONG_ARMS[:1] if NATIVE_CONTROL else LONG_ARMS) if EXTENDED else (ARMS+LONG_ARMS if a.long_resources else ARMS)

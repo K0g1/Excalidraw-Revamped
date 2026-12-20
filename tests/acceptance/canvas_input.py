@@ -3,6 +3,10 @@ No Playwright dependency: the routing guards are also exercised by isolated unit
 """
 import time
 
+# The input canvas is a sibling of the static canvas's wrapper. A UI overlay
+# must not pass merely because it appears inside the editor.
+INPUT_CANVAS = '.excalidraw canvas.excalidraw__canvas.interactive'
+
 def eventually(fn,timeout=12):
     t=time.monotonic();last=None
     while time.monotonic()-t<timeout:
@@ -19,18 +23,18 @@ class TrustedFrameCanvasPointer:
         assert frame is page.main_frame or frame.parent_frame is page.main_frame and not frame.is_detached()
         self.page,self.frame=page,frame
         self.owner=None if frame is page.main_frame else frame.frame_element()
-        frame.evaluate("""()=>{
+        frame.evaluate("""selector=>{
           window.qaOwnedCanvasInput?.abort.abort();
           const state=window.qaOwnedCanvasInput={seq:0,events:[],abort:new AbortController()};
           for(const type of ['pointermove','pointerdown','pointerup']){
             document.addEventListener(type,e=>{
               if(!e.isTrusted||e.pointerType!=='mouse'||!e.isPrimary)return;
               state.events.push({type,seq:++state.seq,x:e.clientX,y:e.clientY,buttons:e.buttons,
-                button:e.button,shift:e.shiftKey,canvas:!!e.target.closest?.('.excalidraw canvas,.excalidraw__canvas-wrapper')});
+                button:e.button,shift:e.shiftKey,canvas:e.target.matches?.(selector)===true});
               if(state.events.length>20)state.events.shift();
             },{capture:true,passive:true,signal:state.abort.signal});
           }
-        }""")
+        }""",INPUT_CANVAS)
 
     def cursor_events(self):
         return self.frame.evaluate("()=>({seq:qaOwnedCanvasInput.seq,events:qaOwnedCanvasInput.events})")
@@ -46,6 +50,7 @@ class TrustedFrameCanvasPointer:
         row=receipt if receipt is not None else {}
         row['hoverAttempts']=0
         row['clickIssued']=False
+        row.pop('failure',None)
 
         def hover_ready():
             row['hoverAttempts']+=1
@@ -66,11 +71,12 @@ class TrustedFrameCanvasPointer:
                           local:exact?.tagName||null,frame:frame.getAttribute('src')?.split(/[?#]/)[0]?.split('/').pop()};
                 }""",screen)
                 if not row['ownerHit']['atFrame']:return False
-            row['canvasHit']=self.frame.evaluate("""p=>{
+            row['canvasHit']=self.frame.evaluate("""([p,selector])=>{
                 const hit=document.elementFromPoint(...p);
-                return !!hit?.closest('.excalidraw__canvas-wrapper');
-            }""",local)
-            if not row['canvasHit']:return False
+                return {interactive:hit?.matches(selector)===true,tag:hit?.tagName??null,
+                        classes:hit?.getAttribute('class')??null};
+            }""",[local,INPUT_CANVAS])
+            if not row['canvasHit']['interactive']:return False
             prior=self.cursor_events()['seq']
             self.page.mouse.move(*screen,steps=3)
             state=self.cursor_events()
@@ -87,6 +93,7 @@ class TrustedFrameCanvasPointer:
         try:
             local,floor=eventually(hover_ready,timeout)
         except AssertionError as e:
+            row['failure']=str(e).split('Call log:')[0][:300]
             raise AssertionError({'wrongFrameOrCanvasHover':row,'nativeClickIssued':False}) from e
         # No retry (and no extra implicit mousemove) after this point.
         if shift:self.page.keyboard.down('Shift')

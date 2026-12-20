@@ -6,6 +6,7 @@ Default: real Quartz cghidEventTap events in a disposable official Mac runner.
 Synthetic boards only. No staging API, settings mutation, real account, user board,
 OS permission changes, document event dispatch, or a retry of any selection click.
 """
+import base64
 import hashlib
 import importlib.util
 import json
@@ -13,6 +14,7 @@ import math
 import os
 from pathlib import Path
 import select
+import struct
 import subprocess
 import sys
 import time
@@ -24,6 +26,8 @@ GHOST='[data-exr-branch-preview]'
 BODY='[data-exr-branch-ghost]:not([data-ghost-kind="arrow"]):not([data-ghost-kind="line"]) .exr-branch-ghost-ink'
 NAMES=('batch','quick','repeat','escape','blur','pane','secondary','connector','rapid','immediate-undo','partial-ellipse')
 SECONDARY='QA Held command other'
+BATCH_CAPTION='qa-held-start-title'
+ROUTE_GEOMETRY=('x','y','width','height','points')
 UNDO=('holdCommand','zDown','zUp','releaseCommand')
 REDO=('holdCommand','holdShift','zDown','zUp','releaseShift','releaseCommand')
 QUICK_RIGHT=('holdCommand','rightDown','rightUp','releaseCommand')
@@ -87,13 +91,17 @@ def anchor_id(label):
 
 def elements(label):
     a=G.shape(1,anchor_id(label),150 if label=='secondary-right' else 235,262,'rectangle',112,72)
+    # Native History undoes the last backlink to an empty array, even
+    # if the imported unbound shape used null. Seed the native canonical
+    # value and keep exact authored geometry/bindings comparisons on replay.
+    a['boundElements']=[]
     if label=='partial-ellipse':
         # Native Excalidraw pie sector: solid left half with a vertical painted
         # diameter. Right is intentionally the invisible side of the full oval.
         a.update(type='ellipse',y=182,width=132,height=84,arc={'start':math.pi/2,'sweep':math.pi},
                  backgroundColor='#cfb8ef',fillStyle='solid',strokeWidth=2,roughness=0)
     if label!='batch':return [a]
-    t=G.rectangle(2);t.update(id='qa-held-start-title',type='text',x=254,y=285,width=74,height=26,
+    t=G.rectangle(2);t.update(id=BATCH_CAPTION,type='text',x=254,y=285,width=74,height=26,
         text='Draft',originalText='Draft',containerId=a['id'],fontSize=20,fontFamily=2,
         verticalAlign='middle',textAlign='center',lineHeight=1.15,autoResize=True)
     a['boundElements']=[{'type':'text','id':t['id']}]
@@ -238,11 +246,90 @@ def drawing_deltas(trace):
     return [r for r in trace['durable'] if any(r[k] for k in ('added','removed','updated'))]
 
 
-def assert_branch_delta(row,source,born,*,undo=False):
+def assert_branch_delta(row,source,born,*,undo=False,remeasured_caption=None):
     plus,minus=('removed','added') if undo else ('added','removed')
-    assert set(row[plus])==set(born) and not row[minus] and row['updated']==[source],{
-        'expectedSingleNativeDrawingDelta':{'sourceBacklinkUpdate':source,plus:sorted(born)},
+    updated=set(row['updated'])
+    # Only the source may change on commit. On Undo/Redo the pinned editor
+    # may also report the bound caption it remeasured. The caller must first
+    # prove that caption's text, geometry, styling and identity survived.
+    permitted={source} if remeasured_caption is None else {source,remeasured_caption}
+    assert set(row[plus])==set(born) and not row[minus] and source in updated and updated<=permitted,{
+        'expectedSingleNativeDrawingDelta':{'sourceBacklinkUpdate':source,plus:sorted(born),
+                                           'allowedRemeasuredCaption':remeasured_caption},
         'actual':row}
+
+
+def assert_replayed_originals(expected,replayed,caption):
+    # Preserve source, original z-order, content, bindings and every semantic
+    # field; version, nonce, wall-clock stamp and fractional index are native
+    # bookkeeping. The R12 Mac Undo matched exact bounds and the replayed
+    # text pixels were identical. Allow only floating-point roundoff in the
+    # remeasured caption's four layout values, not a visible displacement.
+    assert list(expected)==list(replayed),{'expectedOriginalOrder':list(expected),'actual':list(replayed)}
+    was,now=geometry_view(expected),geometry_view(replayed)
+    a,b=was.pop(caption),now.pop(caption)
+    fields=('x','y','width','height')
+    previous={f:a.pop(f) for f in fields};current={f:b.pop(f) for f in fields}
+    assert all(math.isclose(previous[f],current[f],rel_tol=0,abs_tol=1e-9) for f in fields),{
+        'replayedCaptionGeometryChanged':caption,'before':previous,'after':current}
+    assert a==b,{'replayedCaptionContentOrStyleChanged':caption,'before':a,'after':b}
+    assert was==now,{'replayedOriginalSourceChanged':{'before':was,'after':now}}
+    bookkeeping={k:{f:replayed[k].get(f) for f in ('version','versionNonce','updated','index')
+                     if e.get(f)!=replayed[k].get(f)} for k,e in expected.items()}
+    return {'captionId':caption,'boundsBefore':previous,'boundsAfter':current,
+            'text':b['originalText'],'unchangedOriginalIds':list(expected),
+            'bookkeepingUpdates':{k:v for k,v in bookkeeping.items() if v}}
+
+
+def assert_projected_chain_replay(authored,replayed,projected):
+    # History reattaches a restored arrow and a surviving arrow incident to
+    # the updated box. Geometry may differ from its just-authored shape; the
+    # only permitted change is the pinned native projection of that exact
+    # earlier wire using the EXPECTED owners, not whatever the editor returned.
+    assert list(authored)==list(replayed),{
+        'replaySceneOrderChanged':{'expected':list(authored),'actual':list(replayed)}}
+    expected,actual=geometry_view(authored),geometry_view(replayed)
+    receipt={}
+    def same_coords(want,got):
+        if isinstance(want,list):
+            return isinstance(got,list) and len(want)==len(got) and all(same_coords(a,b) for a,b in zip(want,got))
+        return type(want) in (int,float) and type(got) in (int,float) and math.isfinite(want) and math.isfinite(got) and math.isclose(
+            want,got,rel_tol=0,abs_tol=1e-9)
+    for id,bounds in projected.items():
+        assert id in expected and expected[id]['type']=='arrow' and set(bounds)==set(ROUTE_GEOMETRY),{
+            'unexpectedProjectionTarget':id,'fields':list(bounds)}
+        got={k:actual[id].get(k) for k in ROUTE_GEOMETRY}
+        assert all(same_coords(bounds[k],got[k]) for k in ROUTE_GEOMETRY),{
+            'nativeReplayDidNotMatchExpectedRoute':id,'expected':bounds,'actual':got}
+        receipt[id]={'authored':{k:expected[id][k] for k in ROUTE_GEOMETRY},
+                     'expectedNativeProjection':bounds,'observedReplay':got}
+        expected[id].update(bounds)
+        actual[id].update(bounds)  # only already-proven floating-point roundoff
+    changed=[k for k in expected if expected[k]!=actual[k]]
+    assert not changed,{'unexpectedReplayDrawingChanges':{k:{'expected':expected[k],'actual':actual[k]} for k in changed}}
+    return receipt
+
+
+def capture_css_png(page,session,destination,expected):
+    def metrics():
+        return page.evaluate('()=>[innerWidth,innerHeight,devicePixelRatio,visualViewport.scale]')
+    before=metrics()
+    assert before==[*expected,1,1],{'cdpScreenshotUnexpectedMetrics':before,'expectedCSS':expected}
+    # Use the same CDP owner as the device-metrics override; specifically no
+    # viewport clip. Playwright's Page.screenshot clip used another session
+    # and R12 reset the renderer to its physical desktop after the first PNG.
+    response=session.send('Page.captureScreenshot',{'format':'png','fromSurface':True,
+                                                    'captureBeyondViewport':False})
+    data=base64.b64decode(response['data'],validate=True)
+    destination.write_bytes(data)
+    assert data[:16]==b'\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR','Compositor did not return a PNG'
+    measured=list(struct.unpack('>II',data[16:24]))
+    after=metrics()
+    assert before==after and measured==list(expected),{
+        'cdpScreenshotChangedViewport':{'before':before,'after':after,'pngSize':measured,
+                                        'expectedCSS':expected}}
+    return {'capture':'owned CDP compositor surface without clip','viewportBefore':before,
+            'viewportAfter':after,'pngCSSPixels':measured}
 
 
 def trace_burst(rows,second):
@@ -401,7 +488,7 @@ class Journey:
         # fonts lay out. Native history correctly remeasures a bound caption on
         # replay. Establish geometry through an actual independent text edit,
         # then require the exact same caption, bounds and ID after one Undo.
-        q=self.q;source=anchor_id('batch');caption='qa-held-start-title'
+        q=self.q;source=anchor_id('batch');caption=BATCH_CAPTION
         assert q.els()[caption]['originalText']=='Draft'
         pick=self.pick('batch')
         q.key('Enter');area=self.p.locator('textarea.excalidraw-wysiwyg')
@@ -485,6 +572,18 @@ class Journey:
         G.w.native.await_native(frame)
         G.eventually(lambda:{e['id'] for e in G.w.native.native_elements(frame)}=={anchor_id(label)},10)
         return frame,TrustedFrameCanvasPointer(self.p,frame)
+    def close_secondary(self,right):
+        assert not right.is_detached(),'Expected the owning live split before close'
+        with self.p.expect_event('framedetached',predicate=lambda f:f is right,timeout=12000):
+            self.q.ui('Split view')
+        def primary_ready():
+            state=self.focus()
+            released=G.node_value(self.q,'Split view','button',"return this.getAttribute('aria-pressed')==='false'")
+            return state if released and all(state[k] for k in ('visible','focused','canvas')) else None
+        # The next single tree Enter must not race protect()/unmount, which
+        # can otherwise reject navigation or open the file in the old pane.
+        ready=G.eventually(primary_ready,8);self.q.paint()
+        return {'closedExactSecondaryFrame':right.is_detached(),'primaryReadyFocus':ready}
     def assert_staging(self,label,before,disk,history,entry,n,*,kind='rectangle'):
         if n:
             look=G.eventually(lambda:(x if len((x:=ghost(self.p))['bodies'])==n and x['groups']==1 else None),4)
@@ -518,7 +617,13 @@ class Journey:
         row={'transportReceipt':plan.next()};r['phases'].append(row)
         return row
     def shot(self,stem):
-        self.p.screenshot(path=self.q.out/(stem+'.png'),animations='allow',scale='css')
+        dest=self.q.out/(stem+'.png')
+        if self.q.desktop_cdp is None:
+            self.p.screenshot(path=dest,animations='allow',scale='css')
+            return
+        expected=[G.DESKTOP_VIEWPORT[k] for k in ('width','height')]
+        self.report.setdefault('cdpScreenshotReceipts',{})[stem]=capture_css_png(
+            self.p,self.q.desktop_cdp,dest,expected)
     def commit(self,label,r,before,sides,*,arrow_first=False,check_disk=True,kind='rectangle'):
         def found():
             after=self.q.els()
@@ -594,19 +699,28 @@ class Journey:
                     # Store API. One Undo must remove every committed sibling.
                     q.key('Mod+z');G.eventually(lambda:set(q.els())==set(before),5)
                     restored=q.els()
-                    assert restored['qa-held-start-title']['originalText']=='Main idea','Undo consumed the earlier text edit'
-                    assert all(restored[k].get('boundElements')==e.get('boundElements') and
-                        all(restored[k][f]==e[f] for f in ('x','y','width','height')) for k,e in before.items()),restored
+                    assert before[BATCH_CAPTION]['originalText']=='Main idea','Fixture lacked the earlier text edit'
+                    r['originalsAfterUndo']=assert_replayed_originals(before,restored,BATCH_CAPTION)
                     self.saved(label,restored)
                     q.key('Mod+Shift+z');G.eventually(lambda:set(q.els())==set(after),5)
                     redo=q.els()
-                    assert geometric_graph(restored,redo,anchor_id(label),sides,r['selection'])==r['topology']
+                    original_subset=lambda scene:{k:v for k,v in scene.items() if k in before}
+                    r['originalsAfterRedo']=assert_replayed_originals(original_subset(after),original_subset(redo),BATCH_CAPTION)
+                    # The earlier caption and the original source were checked
+                    # exactly above. Compare the distinct native sibling graph
+                    # as well, without counting the remeasured text as a node.
+                    graph=lambda scene:geometry_view({k:v for k,v in scene.items() if k!=BATCH_CAPTION})
+                    assert geometric_graph(graph(restored),graph(redo),anchor_id(label),sides,r['selection'])==r['topology']
                     self.saved(label,redo)
                     changes=G.eventually(lambda:(d if len(d:=drawing_deltas(self.trace()))>=3 else None),5)
                     assert len(changes)==3,changes
-                    for row,undo in zip(changes,(False,True,False)):
-                        assert_branch_delta(row,anchor_id(label),set(after)-set(before),undo=undo)
-                    r.update(nativeCommitUndoRedoDeltas=changes,singleNativeUndoRedo=True,historyTransport='trusted native browser shortcuts via Playwright/CDP')
+                    assert_branch_delta(changes[0],anchor_id(label),set(after)-set(before))
+                    for row,undo in zip(changes[1:],(True,False)):
+                        assert_branch_delta(row,anchor_id(label),set(after)-set(before),undo=undo,
+                                            remeasured_caption=BATCH_CAPTION)
+                    r.update(nativeCommitUndoRedoDeltas=changes,singleNativeUndoRedo=True,
+                             unchangedEarlierCaptionSavedAfterBothHistoryActions=True,
+                             historyTransport='trusted native browser shortcuts via Playwright/CDP')
                 r['status']='PASS'
         finally:self.disarm()
     def cancel(self,label):
@@ -650,7 +764,7 @@ class Journey:
                 if right:
                     assert q.disk(board_path('other'))==right_before and ghost(right)['groups']==0
                     assert {e['id'] for e in G.w.native.native_elements(right)}=={anchor_id('other')}
-                    q.ui('Split view')
+                    r['splitClose']=self.close_secondary(right)
                 assert self.tabs()==r['browserTabsBefore']
                 r['status']='PASS';r['nothingEmittedToOPFS']=True
         finally:self.disarm()
@@ -711,11 +825,12 @@ class Journey:
                 redo=ro()
                 assert geometric_graph(restored,redo,source,['right','up'],selected_after)==r['topology']
                 self.saved(right_label,redo);unchanged_primary()
-                r.update(status='PASS',uniqueSecondaryEditor=True,oneSecondaryNativeUndoRedo=True,
+                r.update(uniqueSecondaryEditor=True,oneSecondaryNativeUndoRedo=True,
                          primarySceneAndOPFSUnchanged=True,secondarySceneSavedToOPFS=True)
         finally:
-            self.disarm(right)
-            if not right.is_detached():q.ui('Split view')
+            if not right.is_detached():self.disarm(right)
+        r['splitClose']=self.close_secondary(right)
+        r['status']='PASS'
     def connector(self):
         label='connector';r,before,_,_=self.prepare(label)
         self.arm()
@@ -738,6 +853,18 @@ class Journey:
             return t if sum(1 for r in t['events'] if r['code']=='MetaLeft' and r['type']=='keyup')==2 else None
         t=G.eventually(witness,5)
         return trace_burst(t['events'],second)
+    def project_history_routes(self,scene,wires):
+        if not wires:return {}
+        # Use the same pinned renderer's pure binding calculation on the
+        # expected historical snapshot, with no editor reads or writes.
+        result=self.p.evaluate("""([rows,wires])=>{
+          const by=new Map(rows.map(e=>[e.id,e]));
+          const project=globalThis.RevFitMetrics?.canonicalRoute;
+          if(typeof project!=='function')throw Error('Pinned binding projection unavailable');
+          return Object.fromEntries(wires.map(id=>[id,project(by.get(id),by)]));
+        }""",[list(scene.values()),wires])
+        assert set(result)==set(wires),result
+        return result
     def rapid(self):
         label='rapid';q=self.q;r,before,_,_=self.prepare(label);origin=anchor_id(label)
         self.arm(timing=True)
@@ -755,25 +882,29 @@ class Journey:
                 r.update(twoIndependentPhysicalGestures=True,firstConnector=first['id'],firstChild=kid,
                     secondConnector=second['id'],secondChild=last,actualChain=[origin,kid,last])
                 one=set(before)|{first['id'],kid}
+                single={k:v for k,v in final.items() if k in one}
+                single[kid]={**single[kid],'boundElements':[b for b in single[kid]['boundElements'] if b['id']!=second['id']]}
+                first_graph=geometric_graph(geometry_view(before),geometry_view(single),origin,['right'],[kid])
+                second_graph=geometric_graph(geometry_view(single),geometry_view(final),kid,['up'],[last])
+                assert first_graph[0]['connectorId']==first['id'] and second_graph[0]['connectorId']==second['id']
+                r['preHistoryTopology']=[first_graph,second_graph]
                 frames=self.trace()['frames']
                 signatures=[set(row['elements']) for row in frames]
                 assert signatures[-1]==set(final) and all(k in (set(before),one,set(final)) for k in signatures),frames
                 r['preHistoryPaintedSceneChanges']=frames
                 self.saved(label,final)
-                expected=[one,set(before),one,set(final)]
-                for i,(ids,redo) in enumerate(zip(expected,(False,False,True,True))):
+                history=((False,single,[first['id']]),(False,before,[]),
+                         (True,single,[first['id']]),(True,final,[first['id'],second['id']]))
+                for redo,expected,wires in history:
+                    ids=set(expected)
+                    projected=self.project_history_routes(expected,wires)
                     cursor=len(self.trace()['events']);step=self.send(native,r)
                     G.eventually(lambda:set(q.els())==ids and ghost(self.p)['groups']==0,6)
                     q.paint();now=q.els();observed=self.trace()['events'][cursor:]
                     assert len([e for e in observed if key_event([e],'KeyZ',shift=redo)])==1,observed
-                    if i in (0,2):
-                        first_graph=geometric_graph(geometry_view(before),geometry_view(now),origin,['right'],[kid])
-                        next_graph=geometric_graph(geometry_view(now),geometry_view(final),kid,['up'],[last])
-                        assert first_graph[0]['connectorId']==first['id'] and next_graph[0]['connectorId']==second['id']
-                        step.update(firstTransaction=first_graph,secondTransaction=next_graph)
-                    else:
-                        assert geometry_view(now)==geometry_view(before if i==1 else final)
-                    step.update(history='redo' if redo else 'undo',expectedNativeIds=sorted(ids),rendererHistoryKeys=observed)
+                    replay=assert_projected_chain_replay(expected,now,projected)
+                    step.update(history='redo' if redo else 'undo',expectedNativeIds=sorted(ids),
+                                rendererHistoryKeys=observed,verifiedNativeRouteReprojection=replay)
                     self.saved(label,now)
                 assert self.tabs()==r['browserTabsBefore']
                 r.update(status='PASS',twoNativeUndoAndTwoRedo=True,allStatesSavedToOPFS=True)
@@ -928,19 +1059,26 @@ class Journey:
             finally:save_report(self.report,self.q.out)
 
 
-def run(page,ax,disk,out,report,passed,reference,navigation_idle,**_):
+def run(page,ax,disk,out,report,passed,reference,navigation_idle,desktop_cdp=None,**_):
     assert 'Mac' in page.evaluate('navigator.platform') and reference.startswith('chrome-extension://')
+    assert CDP==(desktop_cdp is not None),'Expected CDP owner only for the Playwright comparator'
     if not CDP:assert page.viewport_size is None,'The real Quartz window must not be emulated'
     sy=next(p for p in page.context.pages if p.url==reference+'workspace-picker.html#companion')
-    q=G.Session(page,ax,disk,out,report,sy)
+    q=G.Session(page,ax,disk,out,report,sy,desktop_cdp)
     report.update(chordLane='held-command-branch-batch',cases={},
                    backend='Playwright/CDP' if CDP else 'Quartz cghidEventTap',
                    nativeViewport=page.evaluate('[innerWidth,innerHeight,outerWidth,outerHeight]'))
-    try:Journey(q,reference,report).run(navigation_idle)
-    except Exception:
-        report['result']='FAIL';save_report(report,out);raise
-    passed('Exact installed native renderer completed scoped held-Command input and intentionally synthetic board checks')
-    assert {n for n,r in report['cases'].items() if r['status']=='PASS'}==set(NAMES)
+    try:
+        Journey(q,reference,report).run(navigation_idle)
+        passed('Exact installed native renderer completed scoped held-Command input and intentionally synthetic board checks')
+        assert {n for n,r in report['cases'].items() if r['status']=='PASS'}==set(NAMES)
+    except Exception as e:
+        report['result']='FAIL'
+        # Keep the causal failure visible even if runner cleanup independently
+        # fails after this callback exits. Do not suppress either failure.
+        report['primaryFailure']={'type':type(e).__name__,'reason':str(e).split('Call log:')[0][:1000]}
+        print('Held-Command primary failure:',report['primaryFailure'],flush=True)
+        save_report(report,out);raise
     report['result']='PASS';save_report(report,out)
 
 
