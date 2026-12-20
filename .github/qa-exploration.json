@@ -65,6 +65,86 @@
             "op": "screenshot"
           }
         ]
+      },
+      {
+        "id": "target-and-live-text",
+        "after": "selection-and-zen",
+        "actions": [
+          {
+            "op": "move",
+            "x": 902,
+            "y": 744,
+            "steps": 20
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Alt+z"
+          },
+          {
+            "op": "click",
+            "x": 780,
+            "y": 436
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "move",
+            "x": 930,
+            "y": 515,
+            "steps": 20
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "key",
+            "key": "Enter"
+          },
+          {
+            "op": "key",
+            "key": "End"
+          },
+          {
+            "op": "key",
+            "key": "x"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 621,
+            "y": 778
+          },
+          {
+            "op": "key",
+            "key": "q"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Escape"
+          }
+        ]
       }
     ],
     "upgraded": [
@@ -124,6 +204,86 @@
           },
           {
             "op": "screenshot"
+          }
+        ]
+      },
+      {
+        "id": "target-and-live-text",
+        "after": "selection-and-zen",
+        "actions": [
+          {
+            "op": "move",
+            "x": 902,
+            "y": 744,
+            "steps": 20
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Alt+z"
+          },
+          {
+            "op": "click",
+            "x": 780,
+            "y": 436
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "key",
+            "key": "Tab"
+          },
+          {
+            "op": "move",
+            "x": 930,
+            "y": 515,
+            "steps": 20
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "key",
+            "key": "Shift+Tab"
+          },
+          {
+            "op": "key",
+            "key": "Enter"
+          },
+          {
+            "op": "key",
+            "key": "End"
+          },
+          {
+            "op": "key",
+            "key": "x"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "click",
+            "x": 621,
+            "y": 778
+          },
+          {
+            "op": "key",
+            "key": "q"
+          },
+          {
+            "op": "screenshot"
+          },
+          {
+            "op": "key",
+            "key": "Escape"
           }
         ]
       }
