@@ -83,7 +83,7 @@
     shell.setAttribute("aria-hidden","true");shell.inert=true;
     frame.width=5;frame.height=5;frame.tabIndex=-1;frame.title="Local selection preview renderer";
     const {port1,port2}=new win.MessageChannel();
-    let serial=0,pending=null,closed=false,hasPort=false,done,sent=Object.create(null);
+    let serial=0,pending=null,closed=false,hasPort=false,done,sent=Object.create(null),releaseEpoch=0,mayHaveSource=false;
     const ready=new Promise(r=>done=r);
     function close(){
       if(closed)return;closed=true;win.clearTimeout(timeout);win.removeEventListener("message",connect);
@@ -104,13 +104,19 @@
     };
     port1.onmessageerror=close;port1.start();win.addEventListener("message",connect);
     frame.src=url.href;sh.append(frame);root.append(shell);
-    return {close,get closed(){return closed;},async render(request){
-      if(!await ready||closed||pending)throw Error("Preview renderer unavailable.");
+    return {close,releaseImage(){
+      releaseEpoch++;
+      if(!mayHaveSource||closed)return;
+      mayHaveSource=false;
+      try{port1.postMessage({kind:"release-image"});}catch{close();}
+    },get closed(){return closed;},async render(request){
+      const epoch=releaseEpoch;
+      if(!await ready||closed||pending||epoch!==releaseEpoch)throw Error("Preview renderer unavailable.");
       return new Promise((resolve,reject)=>{pending={resolve,reject,serial:++serial};
         timeout=win.setTimeout(close,12000);
         const {files,...scene}=request,assetIds=Object.keys(files),replace=Object.create(null);
         for(const id of assetIds)if(files[id]!==sent[id])replace[id]=files[id];
-        try{port1.postMessage({kind:"render",serial,request:scene,assetIds,replace});sent=files;}catch{close();}
+        try{port1.postMessage({kind:"render",serial,request:scene,assetIds,replace});sent=files;mayHaveSource=assetIds.length>0;}catch{close();}
       });
     }};
   }
@@ -177,6 +183,7 @@
     const clearBitmap=()=>{if(canvas&&(canvas.width!==1||canvas.height!==1)){canvas.width=canvas.height=1;}paint=null;};
     const releaseRenderer=()=>{if(idle){win.clearTimeout(idle);idle=0;}if(remote){remote.close();remote=null;}};
     function conceal(immediately=false,keepDock=false){
+      remote?.releaseImage?.();
       if(!keepDock)stopDock();
       if(previous!==null||data)++renderEpoch;previous=null;data=null;dirty=false;clearBitmap();caret?.update(null);
       if(aside)aside.hidden=true;

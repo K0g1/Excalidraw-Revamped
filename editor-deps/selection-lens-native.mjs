@@ -1,11 +1,11 @@
 /* The magnifier's pinned native rasterizer. No workspace handles, network,
  * downloads, scene updates or editor instance are created by this endpoint. */
 import {exportScene,getCommonBounds} from "@excalidraw/excalidraw";
-import {measureStaticImage,readClosableRaster,withClosableRaster} from "./static-image.mjs";
+import {measureStaticImage,readClosableRaster,withClosableRaster,getClosablyLeasedRaster,releaseClosableLease} from "./static-image.mjs";
 const checkedFiles=new WeakMap();
 const MAX_PIXELS=12*1024*1024;
 const invalid=()=>{throw Error("Selection cannot fit the live preview budget.");};
-export async function renderSelectionLens({elements,files,editingId,width,height,dpr,theme}) {
+export async function renderSelectionLens({elements,files,editingId,width,height,dpr,theme},allowLease=false) {
   if(!Array.isArray(elements)||!elements.length||elements.length>1500||
       !Number.isFinite(width)||width<1||width>720||!Number.isFinite(height)||height<1||height>480||
       !Number.isFinite(dpr)||dpr<1||dpr>2||!files||typeof files!=="object")invalid();
@@ -20,9 +20,10 @@ export async function renderSelectionLens({elements,files,editingId,width,height
   for(const v of Object.values(files)){
     if(typeof v?.dataURL!=="string"||!/^data:image\/(?:png|jpeg|gif|webp|avif|bmp|svg\+xml)[;,]/i.test(v.dataURL)||
       (bytes+=v.dataURL.length)>16*1024*1024)invalid();
-    if(v===only)raster=readClosableRaster(v.dataURL,MAX_PIXELS);
+    if(v===only)raster=(allowLease?getClosablyLeasedRaster(v.dataURL):null)??readClosableRaster(v.dataURL,MAX_PIXELS);
     if(!raster)pixels+=await measureStaticImage(v,checkedFiles,MAX_PIXELS-pixels);
   }
+  if(allowLease&&!raster)releaseClosableLease();
   const [l,t,r,b]=getCommonBounds(elements,new Map(elements.map(e=>[e.id,e])));
   if(![l,t,r,b].every(Number.isFinite))invalid();
   // Keep a little room for rough edges and pressure strokes even when a
@@ -44,7 +45,7 @@ export async function renderSelectionLens({elements,files,editingId,width,height
     finally{canvas.width=canvas.height=1;}
   }
   if(raster){
-    const result=await withClosableRaster(raster,only.dataURL,render);
+    const result=await withClosableRaster(raster,only.dataURL,render,undefined,allowLease);
     if(result)return result;
     await measureStaticImage(only,checkedFiles,MAX_PIXELS);
   }
@@ -62,6 +63,7 @@ export function selectionLensRenderMode() {
     claimed=true;window.removeEventListener("message",open);
     const port=ev.ports[0];let busy=false,assets=Object.create(null);
     port.onmessage=async({data:m})=>{
+      if(m?.kind==="release-image"){releaseClosableLease();return;}
       if(busy||m?.kind!=="render"||!Number.isSafeInteger(m.serial))return;
       busy=true;
       try{
@@ -74,14 +76,15 @@ export function selectionLensRenderMode() {
         // Never retain unselected image bytes or retransmit unchanged bytes on
         // a drag. The native image loader receives the same URL for its cache.
         assets=files;
-        const v=await renderSelectionLens({...m.request,files});
+        const v=await renderSelectionLens({...m.request,files},!document.hidden);
         try{port.postMessage({serial:m.serial,ok:true,...v},v.bitmap?[v.bitmap]:[]);}catch{v.bitmap?.close();}
       }catch{port.postMessage({serial:m.serial,ok:false});}
       finally{busy=false;}
     };
     port.start();port.postMessage({ready:true});
-    window.addEventListener("pagehide",()=>port.close(),{once:true});
+    window.addEventListener("pagehide",()=>{releaseClosableLease();port.close();},{once:true});
   }
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)releaseClosableLease();});
   window.addEventListener("message",open);
   parent.postMessage({kind:"exr-selection-lens-frame-ready-v1"},host);
   return true;

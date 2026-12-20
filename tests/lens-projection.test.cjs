@@ -102,3 +102,67 @@ test('closable adapter releases failed, mismatched, duplicate and unclaimed outp
  assert.equal(await withClosableRaster(raster,raw,()=>{unexpected++;},async()=>{throw Error('decode failure');}),null);
  assert.equal(unexpected,0);
 });
+
+test('a same-source short lease reuses one source; replacement/hide closes it exactly once',async()=>{
+ const {readClosableRaster,withClosableRaster,getClosablyLeasedRaster,releaseClosableLease}=await rasterTools();
+ const a=syntheticURL('png',pngHeader(1600,1250)),b=syntheticURL('png',pngHeader(320,240));
+ let allocations=0;const closed=[];let src;
+ const decode=(w,h)=>async()=>{const index=++allocations;return {width:w,height:h,close(){closed.push(index);}};};
+ const render=url=>async env=>{src=env.createImage();await new Promise((ok,no)=>{src.onload=ok;src.onerror=no;src.src=url;});return {bitmap:{}};};
+ try{
+  assert(await withClosableRaster(readClosableRaster(a),a,render(a),decode(1600,1250),true));
+  assert(getClosablyLeasedRaster(a));assert.equal(getClosablyLeasedRaster(a).bytes,undefined);assert.equal(closed.length,0);
+  assert(await withClosableRaster(getClosablyLeasedRaster(a),a,render(a),()=>assert.fail('same source unexpectedly decoded'),true));
+  assert.equal(allocations,1);assert.equal(getClosablyLeasedRaster(b),null);assert.deepEqual(closed,[1]);
+  assert(await withClosableRaster(readClosableRaster(b),b,render(b),decode(320,240),true));
+  releaseClosableLease();releaseClosableLease();assert.deepEqual(closed,[1,2]);assert.equal(getClosablyLeasedRaster(b),null);
+ }finally{releaseClosableLease();}
+});
+test('pause expires the lease, and over-cap and non-leased renders preserve the ordinary close-after-export path',async()=>{
+ const {readClosableRaster,withClosableRaster,getClosablyLeasedRaster,releaseClosableLease}=await rasterTools();
+ const run=async (w,h,eligible)=>{const url=syntheticURL('png',pngHeader(w,h));let closed=0;
+  const decode=async()=>({width:w,height:h,close(){closed++;}});
+  const render=async env=>{const x=env.createImage();await new Promise((ok,no)=>{x.onload=ok;x.onerror=no;x.src=url;});return {bitmap:{}};};
+  assert(await withClosableRaster(readClosableRaster(url),url,render,decode,eligible));
+  return {url,closed:()=>closed};
+ };
+ try{
+  const atCap=await run(1600,1250,true);
+  assert.equal(atCap.closed(),0);assert(getClosablyLeasedRaster(atCap.url));
+  await new Promise(r=>setTimeout(r,230));
+  assert.equal(atCap.closed(),1);assert.equal(getClosablyLeasedRaster(atCap.url),null);
+  const beyond=await run(1600,1251,true);assert.equal(beyond.closed(),1);assert.equal(getClosablyLeasedRaster(beyond.url),null);
+  const ordinary=await run(320,240,false);assert.equal(ordinary.closed(),1);assert.equal(getClosablyLeasedRaster(ordinary.url),null);
+ }finally{releaseClosableLease();}
+});
+test('hide during an in-flight decode or render cannot repopulate a lease; in-use bitmaps close only after native output',async()=>{
+ const {readClosableRaster,withClosableRaster,getClosablyLeasedRaster,releaseClosableLease}=await rasterTools();
+ const url=syntheticURL('png',pngHeader(100,100)),raster=readClosableRaster(url);
+ const render=async env=>{const x=env.createImage();await new Promise((ok,no)=>{x.onload=ok;x.onerror=no;x.src=url;});return {bitmap:{}};};
+ const deferred=()=>{let resolve;const p=new Promise(r=>{resolve=r});return {promise:p,resolve};};
+ let close=0;
+ const bitmap=()=>({width:100,height:100,close(){close++;}});
+ try{
+  const pendingDecode=deferred(),running=withClosableRaster(raster,url,render,()=>pendingDecode.promise,true);
+  releaseClosableLease();pendingDecode.resolve(bitmap());assert(await running);
+  assert.equal(close,1);assert.equal(getClosablyLeasedRaster(url),null);
+  assert(await withClosableRaster(raster,url,render,async()=>bitmap(),true));
+  const started=deferred(),complete=deferred();
+  const next=withClosableRaster(getClosablyLeasedRaster(url),url,async env=>{await render(env);started.resolve();return complete.promise;},()=>assert.fail('leased source should not decode'),true);
+  await started.promise;releaseClosableLease();assert.equal(close,1);assert.equal(getClosablyLeasedRaster(url),null);
+  complete.resolve({bitmap:{}});assert(await next);assert.equal(close,2);assert.equal(getClosablyLeasedRaster(url),null);
+ }finally{releaseClosableLease();}
+});
+test('a failed export evicts an existing lease and a late stale source does not replace it',async()=>{
+ const {readClosableRaster,withClosableRaster,getClosablyLeasedRaster,releaseClosableLease}=await rasterTools();
+ const url=syntheticURL('png',pngHeader(100,100)),raster=readClosableRaster(url);let closed=0,opened=0;
+ const decode=async()=>{opened++;return {width:100,height:100,close(){closed++;}};};
+ const render=async env=>{const x=env.createImage();await new Promise((ok,no)=>{x.onload=ok;x.onerror=no;x.src=url;});return {bitmap:{}};};
+ try{
+  assert(await withClosableRaster(raster,url,render,decode,true));
+  const result=await withClosableRaster(getClosablyLeasedRaster(url),url,async env=>{await render(env);throw Error('rasterization failed');},decode,true);
+  assert.equal(result,null);assert.equal(closed,1);assert.equal(getClosablyLeasedRaster(url),null);
+  assert(await withClosableRaster(raster,url,render,decode,true));assert.equal(opened,2);
+ }finally{releaseClosableLease();}
+ assert.equal(closed,2);
+});
